@@ -155,6 +155,8 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn fields_json(op: &str, fields: &[(&str, Field<'_>)]) -> String {
     let typed = fields.iter().any(|(key, _)| *key == "type");
     let number = |key: &str, value: &str| {
@@ -178,6 +180,8 @@ fn fields_json(op: &str, fields: &[(&str, Field<'_>)]) -> String {
     json.into_string()
 }
 
+#[cold]
+#[inline(never)]
 fn read_spec(source: &str) -> Result<String> {
     let bytes = if source == "-" {
         let mut bytes = Vec::new();

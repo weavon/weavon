@@ -19,6 +19,8 @@ pub(super) enum TextOp<'a> {
 }
 
 impl TextOp<'_> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn expected(&self, before: &str, budget: &mut Budget) -> EditResult<String> {
         match self {
             TextOp::Set(text) => {
@@ -51,6 +53,8 @@ pub(super) struct SlideChange {
     pub(super) expected: Vec<String>,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn edit_slide(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -111,6 +115,8 @@ pub(super) fn edit_slide(
     Ok(SlideChange { page, expected })
 }
 
+#[cold]
+#[inline(never)]
 fn edit_paragraph(
     tree: &Tree,
     node: usize,
@@ -175,6 +181,8 @@ fn edit_paragraph(
     Ok(Some(bytes))
 }
 
+#[cold]
+#[inline(never)]
 fn replace_in(
     bytes: &mut Vec<u8>,
     bindings: &[(&str, &str)],
@@ -209,6 +217,8 @@ fn replace_in(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn fill_empty(tree: &Tree, node: usize, text: &str) -> EditResult<Splice> {
     markup::check_text(text)?;
     if text.contains('\r') {
@@ -285,6 +295,8 @@ fn run_properties(tree: &Tree, props: usize) -> Vec<u8> {
     out
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(
     output: &[u8],
     limits: &weavon_core::Limits,
@@ -305,6 +317,8 @@ pub(super) fn check(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn fill_deck(
     session: &mut Session<'_>,
     deck: &Deck,

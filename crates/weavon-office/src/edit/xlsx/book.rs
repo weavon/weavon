@@ -44,6 +44,8 @@ pub(super) struct SheetRef {
 }
 
 impl Book {
+    #[cold]
+    #[inline(never)]
     pub(super) fn open(parts: &mut Parts<'_>) -> EditResult<Self> {
         let root = Rels::load(parts, "")?;
         let path = root
@@ -84,6 +86,8 @@ impl Book {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn sheet(
         &self,
         session: &Session<'_>,
@@ -148,6 +152,8 @@ impl Book {
         Ok(found)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn defined(
         &self,
         session: &Session<'_>,
@@ -246,6 +252,8 @@ impl Book {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn parse_reference(text: &str) -> Option<(String, Area)> {
     let text = text.trim();
     let (sheet, area) = match text.strip_prefix('\'') {
@@ -323,6 +331,8 @@ fn area_to_rect(sheet: usize, area: Area) -> DepRect {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn read_workbook_defined_names(tree: &Tree) -> Vec<DefinedNameDef> {
     let mut defs = Vec::new();
     for node in tree.find(Vocab::Spreadsheet, "definedName") {
@@ -341,6 +351,8 @@ fn read_workbook_defined_names(tree: &Tree) -> Vec<DefinedNameDef> {
     defs
 }
 
+#[cold]
+#[inline(never)]
 fn propagate_dirty(edited_keys: &[CellKey], nodes: &[FormulaNode]) -> (Vec<CellKey>, Vec<DepRect>) {
     let mut dirty = vec![false; nodes.len()];
     let mut keys = edited_keys.to_vec();
@@ -495,6 +507,8 @@ pub(super) fn values_changed(
     recalculate(session, book, formulas_changed)
 }
 
+#[cold]
+#[inline(never)]
 fn load_sheet_into_calc(
     ctx: &mut RecalcContext,
     sheet_idx: usize,
@@ -512,6 +526,8 @@ fn load_sheet_into_calc(
                 Some("array" | "dataTable") => {
                     if let Some(area) = tree.attr(f_node, "ref").and_then(Area::parse) {
                         range_formulas.push(area);
+                        ctx.calc
+                            .add_unavailable_range(area_to_rect(sheet_idx, area));
                     }
                 }
                 Some("shared") => {
@@ -529,9 +545,6 @@ fn load_sheet_into_calc(
 
     for row in &grid.rows {
         for cell in &row.cells {
-            let Some(at) = cell_at(cell.col, row.number) else {
-                continue;
-            };
             let pos = (row.number as usize, cell.col as usize);
             let key = cell_key(sheet_idx, pos.0, pos.1);
             let value = tree_cell_calc_value(tree, cell.node, &ctx.strings);
@@ -635,7 +648,7 @@ fn load_sheet_into_calc(
                         });
                         (formula, unsupported)
                     }
-                    None => (None, range_formulas.iter().any(|area| area.contains(at))),
+                    None => (None, false),
                 };
             ctx.calc.insert(
                 sheet_idx,
@@ -648,6 +661,8 @@ fn load_sheet_into_calc(
     range_formulas
 }
 
+#[cold]
+#[inline(never)]
 fn apply_recalc_to_sheet(
     calc: &mut CalcBook,
     sheet_idx: usize,
@@ -712,6 +727,8 @@ fn apply_recalc_to_sheet(
     splices
 }
 
+#[cold]
+#[inline(never)]
 fn tree_cell_calc_value(tree: &Tree, cell: usize, strings: &[String]) -> CalcValue {
     let kind = tree.attr(cell, "t").unwrap_or("n");
     if kind == "inlineStr" {
@@ -819,6 +836,8 @@ fn splice_formula_value(tree: &Tree, cell: usize, evaluated: &CalcValue) -> Opti
 /// opens the workbook. The calculation chain lists the formula cells, so a
 /// formula that the edit writes or removes, `formulas_changed`, also makes
 /// the chain stale.
+#[cold]
+#[inline(never)]
 pub(super) fn recalculate(
     session: &mut Session<'_>,
     book: &Book,

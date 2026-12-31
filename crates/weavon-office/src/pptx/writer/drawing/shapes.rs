@@ -23,6 +23,8 @@ fn push_alignment(xml: &mut String, alignment: &str) {
 }
 
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
+    #[cold]
+    #[inline(never)]
     fn code_runs(&mut self, xml: &mut String, attr: &Attr, code: &str) -> Result<()> {
         let base = Style {
             code_font: Some(self.code_font()),
@@ -86,6 +88,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.paragraph_with_prefix(xml, para, alignment, size, "", false)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn paragraph_with_prefix(
         &mut self,
         xml: &mut String,
@@ -182,6 +186,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn plain_paragraph(
         &mut self,
         xml: &mut String,
@@ -206,6 +212,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         xml.push_str("</a:p>");
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn open_placeholder(
         &mut self,
         xml: &mut String,
@@ -236,6 +244,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn open_text_shape(
         &mut self,
         xml: &mut String,
@@ -302,6 +312,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn picture(
         &mut self,
         xml: &mut String,
@@ -351,6 +363,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn speaker_notes(&mut self, notes: &Notes<'c>) -> Result<Option<String>> {
         if notes.is_empty() {
             return Ok(None);
@@ -385,6 +399,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(Some(xml))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn raw(&self, raw: &str) -> Result<()> {
         let budget = XmlBudget::new(XmlLimits::from_conversion_limits(
             &self.state.context.conversion_limits(),

@@ -12,6 +12,8 @@ use crate::settings::Settings;
 
 /// Writes each entry of `context.media` under `dir` and returns the new
 /// target of each media key and each image URL.
+#[cold]
+#[inline(never)]
 pub(super) fn write_media_entries(
     dir: &str,
     url_to_key: HashMap<String, String>,
@@ -57,6 +59,8 @@ pub(super) fn write_media_entries(
     Ok(rewrites)
 }
 
+#[cold]
+#[inline(never)]
 fn write_extracted_media(
     dir: &str,
     rel_path: &str,
@@ -91,6 +95,8 @@ fn is_input_media_target(dir: &str, rel_path: &str, context: &Context) -> bool {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn remove_replaceable_compat_media(
     dir: &str,
     rel_path: &str,

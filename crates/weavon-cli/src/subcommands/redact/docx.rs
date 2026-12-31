@@ -5,21 +5,21 @@ use super::markup::walk_xml_elements;
 use super::*;
 use weavon_archive::xml::XmlBudget;
 
-pub(super) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
-
-pub(super) const CP_NS: &str =
-    "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
-
-const EP_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
-
-const EP_STRICT_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/extendedProperties";
+pub(super) fn dc_ns() -> &'static str {
+    cold!("http://purl.org/dc/elements/1.1/")
+}
 
 const WML_UNWRAP_ELEMENTS: &str = "ins moveTo";
 
-pub(super) const WML_FORBIDDEN_REVISIONS: &str = "ins del delText moveFrom moveTo rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange";
+pub(super) fn wml_forbidden_revisions() -> &'static str {
+    cold!(
+        "ins del delText moveFrom moveTo rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange"
+    )
+}
 
-pub(super) const WML_FORBIDDEN_COMMENTS: &str =
-    "comment commentRangeStart commentRangeEnd commentReference";
+pub(super) fn wml_forbidden_comments() -> &'static str {
+    cold!("comment commentRangeStart commentRangeEnd commentReference")
+}
 
 pub(super) fn is_ns_element(
     elem: &XmlElement,
@@ -39,14 +39,29 @@ pub(super) fn is_ns_element(
 pub(super) fn is_core_metadata(elem: &XmlElement) -> bool {
     is_ns_element(
         elem,
-        &[DC_NS],
+        &[dc_ns()],
         Some("dc"),
         &["creator", "title", "subject", "description"],
-    ) || is_ns_element(elem, &[CP_NS], Some("cp"), &["lastModifiedBy", "keywords"])
+    ) || is_ns_element(
+        elem,
+        &[cold!(
+            "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+        )],
+        Some("cp"),
+        &["lastModifiedBy", "keywords"],
+    )
 }
 
 pub(super) fn is_app_metadata(elem: &XmlElement) -> bool {
-    is_ns_element(elem, &[EP_NS, EP_STRICT_NS], None, &["Company", "Manager"])
+    is_ns_element(
+        elem,
+        &[
+            cold!("http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"),
+            cold!("http://purl.oclc.org/ooxml/officeDocument/extendedProperties"),
+        ],
+        None,
+        &["Company", "Manager"],
+    )
 }
 
 fn is_body_part(name: &str) -> bool {
@@ -105,6 +120,8 @@ pub(super) struct OmittedParts {
 }
 
 impl OmittedParts {
+    #[cold]
+    #[inline(never)]
     pub(super) fn of(bytes: &[u8], context: &Context, scrubs_metadata: bool) -> Result<Self> {
         let mut archive = open_docx(bytes, context)?;
         let mut names = part_names(&archive);
@@ -127,7 +144,7 @@ impl OmittedParts {
                     {
                         properties += 1;
                     } else if elem.name.local != "delText"
-                        && is_wml_element(elem, WML_FORBIDDEN_REVISIONS)
+                        && is_wml_element(elem, wml_forbidden_revisions())
                     {
                         changes += 1;
                     }
@@ -166,6 +183,8 @@ impl OmittedParts {
         Ok(OmittedParts { kinds })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn warn(&self) {
         let mut list = String::new();
         let mut found = (self.kinds.iter()).filter(|kind| kind.count > 0).peekable();
@@ -188,6 +207,8 @@ impl OmittedParts {
 
 /// Returns the deleted text, the comments, and the metadata values of the
 /// input for `--verify`, without very short values.
+#[cold]
+#[inline(never)]
 pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
     let mut tokens: HashSet<String> = HashSet::new();
     let mut meta_vals: HashSet<String> = HashSet::new();
@@ -256,6 +277,8 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 ///   `docProps/app.xml`, and `docProps/custom.xml` when `scrubs_metadata` is enabled;
 /// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
 ///   refuses a malformed one.
+#[cold]
+#[inline(never)]
 pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Vec<u8>> {
     let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
     let names = part_names(&archive);
@@ -335,6 +358,8 @@ fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
     Ok(out)
 }
 
+#[cold]
+#[inline(never)]
 fn scrub_wml_element_tree(root: &mut XmlElement) {
     let mut pending = vec![root];
     while let Some(elem) = pending.pop() {
@@ -356,8 +381,8 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
                     elem.children.append(&mut child.children);
                     continue;
                 }
-                if is_wml_element(child, WML_FORBIDDEN_REVISIONS)
-                    || is_wml_element(child, WML_FORBIDDEN_COMMENTS)
+                if is_wml_element(child, wml_forbidden_revisions())
+                    || is_wml_element(child, wml_forbidden_comments())
                 {
                     continue;
                 }

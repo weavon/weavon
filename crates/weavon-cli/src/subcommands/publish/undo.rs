@@ -38,6 +38,8 @@ fn verified_result(input: &Path, backup: &Path, hash: &str) -> Result<String> {
 }
 
 impl Wording {
+    #[cold]
+    #[inline(never)]
     pub(super) fn record_undo(
         &self,
         input: &Path,
@@ -72,6 +74,8 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
     paths
 }
 
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn orphans() -> Vec<String> {
     entries(Path::new("."))
         .into_iter()

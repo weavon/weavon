@@ -50,6 +50,8 @@ pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::
 /// the `-V` and `-M` values of [`weavon_pdf::EMBEDDED_FONT_FIELDS`] (also
 /// from a defaults file) that name font files. The document metadata is not
 /// in `settings`, so it never adds a file.
+#[cold]
+#[inline(never)]
 pub(crate) fn caller_font_files(settings: &Settings) -> BTreeSet<String> {
     fn json_texts(value: &VarJson, out: &mut Vec<String>) {
         match value {
@@ -105,6 +107,8 @@ impl SandboxHost {
     /// Returns a host that permits the files that the settings name: each
     /// named file and a highlighting theme file. Templates are read past
     /// this host (`TemplateFiles`).
+    #[cold]
+    #[inline(never)]
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
         let mode = settings.native.mode;
         let input_paths = inputs
@@ -445,6 +449,8 @@ fn ancestor_in_dir(root: &Path, cwd: &Path) -> bool {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn verify_absolute_media_root(root: &Path) -> std::io::Result<String> {
     let denied = || {
         std::io::Error::new(
@@ -514,6 +520,8 @@ fn is_macos_system_alias(_path: &Path) -> bool {
 
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`
 /// on Unix), bounded by `max_bytes` when given.
+#[cold]
+#[inline(never)]
 fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
 

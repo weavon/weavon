@@ -62,6 +62,8 @@ impl DataFormat {
     }
 
     /// Detects the dataset format from an explicit option or file extension.
+    #[cold]
+    #[inline(never)]
     pub(super) fn detect(path: &str, explicit: Option<&str>) -> Result<Self> {
         if let Some(name) = explicit {
             return Self::parse(name);
@@ -244,6 +246,8 @@ pub(super) fn lookup_field<'a>(
 ///
 /// Returns an error if the format is unknown, the file is malformed or empty,
 /// or any row/cell/depth budget is exceeded.
+#[cold]
+#[inline(never)]
 pub(super) fn load_dataset(
     bytes: &[u8],
     path: &str,
@@ -286,6 +290,8 @@ pub(super) fn load_dataset(
 
 /// Decodes text bytes for CSV/TSV/YAML, stripping a UTF-8 BOM and rejecting
 /// embedded NUL bytes or non-UTF-8 binary data cleanly.
+#[cold]
+#[inline(never)]
 fn decode_utf8_text<'a>(bytes: &'a [u8], path: &str) -> Result<&'a str> {
     let rest = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if rest.contains(&0) {
@@ -327,6 +333,8 @@ fn next_fallback_col_name(start: usize, used: &mut HashSet<String>) -> String {
 
 /// Normalizes header column names from a tabular dataset without allowing
 /// generated `col_N` placeholders to collide with explicit named headers.
+#[cold]
+#[inline(never)]
 fn normalize_headers(raw_headers: &[String], path: &str) -> Result<Vec<String>> {
     if raw_headers.is_empty() {
         return Err(parse_err!(
@@ -359,6 +367,8 @@ fn normalize_headers(raw_headers: &[String], path: &str) -> Result<Vec<String>> 
 }
 
 /// Loads CSV or TSV records with incremental row and cell budgets.
+#[cold]
+#[inline(never)]
 fn load_delimited(
     bytes: &[u8],
     delimiter: u8,
@@ -437,6 +447,8 @@ fn load_delimited(
 const WRAPPER_KEYS: &[&str] = &["rows", "records", "items", "data"];
 
 /// Loads records from a JSON array of objects or a wrapper JSON object.
+#[cold]
+#[inline(never)]
 fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let tape = JsonTape::parse_with_max_values(bytes, MAX_JSON_VALUES)
@@ -497,6 +509,8 @@ fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn select_json_wrapper_key<'t>(root: JsonValue<'t>, path: &str) -> Result<&'t str> {
     for &key in WRAPPER_KEYS {
         if let Some(val) = root.lookup(key) {
@@ -526,6 +540,8 @@ fn select_json_wrapper_key<'t>(root: JsonValue<'t>, path: &str) -> Result<&'t st
     ))
 }
 
+#[cold]
+#[inline(never)]
 fn json_object_to_row(
     val: JsonValue<'_>,
     path: &str,
@@ -547,6 +563,8 @@ fn json_object_to_row(
     Ok(row)
 }
 
+#[cold]
+#[inline(never)]
 fn json_to_value(
     val: JsonValue<'_>,
     path: &str,
@@ -590,6 +608,8 @@ fn json_to_value(
 }
 
 /// Loads records from a YAML sequence of mappings or wrapper mapping.
+#[cold]
+#[inline(never)]
 fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
     let text = decode_utf8_text(bytes, path)?;
     if text.trim().is_empty() {
@@ -660,6 +680,8 @@ fn yaml_key_name(node: &YamlNode) -> String {
         .unwrap_or_default()
 }
 
+#[cold]
+#[inline(never)]
 fn select_yaml_wrapper_sequence<'a>(
     entries: &'a [(YamlNode, YamlNode)],
     path: &str,
@@ -696,6 +718,8 @@ fn select_yaml_wrapper_sequence<'a>(
     ))
 }
 
+#[cold]
+#[inline(never)]
 fn yaml_mapping_to_row(
     node: &YamlNode,
     path: &str,
@@ -716,6 +740,8 @@ fn yaml_mapping_to_row(
     Ok(row)
 }
 
+#[cold]
+#[inline(never)]
 fn yaml_to_value(
     node: &YamlNode,
     path: &str,
@@ -792,6 +818,8 @@ fn sheet_value_to_merge(cell: &SheetValue) -> MergeValue {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn load_xlsx_with_max_rows(
     bytes: &[u8],
     path: &str,

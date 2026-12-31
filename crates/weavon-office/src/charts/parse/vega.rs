@@ -46,6 +46,8 @@ impl<'v> Channel<'v> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
     for feature in xml!("transform|layer|facet|repeat|concat|hconcat|vconcat").split('|') {
         if root.get(feature).is_some() {
@@ -167,6 +169,8 @@ pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
     Ok(spec)
 }
 
+#[cold]
+#[inline(never)]
 fn vega_stack(
     value: &Channel<'_>,
     kind: ChartKind,
@@ -214,6 +218,8 @@ fn need<'v>(found: Option<Channel<'v>>, name: &str) -> Result<Channel<'v>, Chart
     })
 }
 
+#[cold]
+#[inline(never)]
 fn vega_legend(color: Option<&Channel<'_>>, split: bool) -> LegendPosition {
     if !split {
         return LegendPosition::None;
@@ -259,6 +265,8 @@ impl FirstSeen {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn categorical(
     rows: &[Val],
     category: &str,
@@ -308,6 +316,8 @@ fn categorical(
     Ok(Table { categories, series })
 }
 
+#[cold]
+#[inline(never)]
 fn scatter(
     rows: &[Val],
     x: &str,

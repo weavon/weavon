@@ -44,6 +44,8 @@ struct Builder<'a, 'b, 'c> {
     hidden: bool,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn draw_slide<'d>(
     state: &mut DocumentState<'_, 'd>,
     reference: &mut Reference,
@@ -190,6 +192,8 @@ fn split_column(frame: Bounds, index: usize, count: usize) -> Bounds {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn metadata_paragraph(xml: &mut String, text: &str, authors: &str) {
     let style = Style {
         compact: true,
@@ -215,6 +219,8 @@ fn metadata_paragraph(xml: &mut String, text: &str, authors: &str) {
     xml.push_str("</a:p>");
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn draw_endnotes(
     state: &mut DocumentState<'_, '_>,
     reference: &mut Reference,
@@ -253,6 +259,8 @@ pub(super) fn draw_endnotes(
 }
 
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
+    #[cold]
+    #[inline(never)]
     fn new(
         state: &'a mut DocumentState<'b, 'c>,
         reference: &'a mut Reference,
@@ -282,6 +290,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             .then(|| self.reference.bounds(self.layout, slot))
     }
 
+    #[cold]
+    #[inline(never)]
     fn contents(
         &mut self,
         shapes: &mut String,
@@ -339,6 +349,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         (self.add_rel("slide", path, false), true)
     }
 
+    #[cold]
+    #[inline(never)]
     fn resolve_media(&mut self, source: &str) -> Result<super::Media> {
         let at = self.state.media(self.reference, source)?;
         let media = self.state.media.at(at).clone();
@@ -444,6 +456,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         id
     }
 
+    #[cold]
+    #[inline(never)]
     fn finish(self, shapes: &str, background: &str, notes: Option<String>) -> Result<SlideOutput> {
         let timing = timing(&self.animations);
         let group = self.reference.slide_group(self.layout);
@@ -476,6 +490,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn items(
         &mut self,
         slot: usize,

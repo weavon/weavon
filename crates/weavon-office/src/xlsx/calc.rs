@@ -75,6 +75,8 @@ impl CalcValue {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn matches_cached(&self, cached: &CalcValue) -> bool {
         match (self, cached) {
             (CalcValue::Number(a), CalcValue::Number(b)) => {
@@ -198,6 +200,7 @@ impl CalcCell {
 pub(crate) struct CalcBook {
     pub(super) sheets: Vec<String>,
     pub(super) cells: Vec<(CellKey, CalcCell)>,
+    pub(super) unavailable: Vec<DepRect>,
     sorted: bool,
     steps: usize,
 }
@@ -207,9 +210,14 @@ impl CalcBook {
         Self {
             sheets,
             cells: Vec::new(),
+            unavailable: Vec::new(),
             sorted: true,
             steps: 0,
         }
+    }
+
+    pub(crate) fn add_unavailable_range(&mut self, rect: DepRect) {
+        self.unavailable.push(rect);
     }
 
     pub(crate) fn insert(&mut self, sheet: usize, row: usize, col: usize, cell: CalcCell) {
@@ -253,6 +261,9 @@ impl CalcBook {
         if self.steps > MAX_STEPS {
             return None;
         }
+        if self.unavailable.iter().any(|r| r.contains_key(key)) {
+            return None;
+        }
         let Ok(idx) = self.cells.binary_search_by_key(&key, |(k, _)| *k) else {
             return Some(CalcValue::Empty);
         };
@@ -288,6 +299,8 @@ pub(super) fn scan_ident_end(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scan_quoted(src: &[u8], start: usize, quote: u8) -> Option<(String, usize)> {
     let mut i = start + 1;
     let mut out = String::new();
@@ -308,6 +321,8 @@ pub(super) fn scan_quoted(src: &[u8], start: usize, quote: u8) -> Option<(String
     None
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scan_quoted_end(bytes: &[u8], start: usize, quote: u8) -> Option<usize> {
     let mut i = start + 1;
     while i < bytes.len() {
@@ -332,6 +347,8 @@ pub(super) fn scan_error_end(bytes: &[u8], start: usize) -> usize {
     i + usize::from(matches!(bytes.get(i), Some(b'!' | b'?')))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scan_number_end(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() && bytes[i].is_ascii_digit() {
         i += 1;
@@ -359,6 +376,8 @@ pub(super) fn scan_number_end(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scan_sheet_prefix(
     src: &[u8],
     start: usize,
@@ -481,6 +500,8 @@ fn parse_col_only(src: &[u8]) -> Option<(usize, usize)> {
     (!src.get(end).copied().is_some_and(is_ident_cont)).then_some((col, end))
 }
 
+#[cold]
+#[inline(never)]
 fn parse_range_tail(src: &[u8]) -> Option<(usize, usize, usize, usize, usize)> {
     let bad_after = |idx: usize| matches!(src.get(idx), Some(b'(' | b'!' | b'['));
     if let Some((r1, c1, _, _, end1)) = parse_a1_bytes(src) {
@@ -665,6 +686,8 @@ fn is_volatile_or_dynamic_fn(name: &str) -> bool {
     .is_some()
 }
 
+#[cold]
+#[inline(never)]
 fn push_sheet_rects(spec: &str, tail: &[u8], sheets: &[String], out: &mut Vec<DepRect>) -> usize {
     let Some((r1, c1, r2, c2, len)) = parse_range_tail(tail) else {
         return 0;

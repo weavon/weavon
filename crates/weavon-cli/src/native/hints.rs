@@ -17,6 +17,8 @@ use crate::opts::OPTIONS;
 use super::native_options;
 
 /// Suggests a close native subcommand name for a mistyped word.
+#[cold]
+#[inline(never)]
 pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
     if typed.len() > 16 || !typed.is_ascii() {
         return None;
@@ -67,6 +69,8 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
 /// Formats an I/O error for native mode (and native subcommands) cleanly
 /// without Haskell `withBinaryFile` wording, adding a near-filename hint when
 /// an entry with a similar name exists in the same folder.
+#[cold]
+#[inline(never)]
 pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
     use std::io::ErrorKind;
     let msg = match error.kind() {
@@ -96,6 +100,8 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
 }
 
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+#[cold]
+#[inline(never)]
 pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> crate::BoxError {
     use std::io::ErrorKind;
     let path = path.to_string_lossy();
@@ -160,6 +166,8 @@ pub const PDF_ENGINE_HINT: &str =
     "Use --pdf-engine=embedded to make the PDF with the built-in engine, which needs no TeX.";
 
 /// Returns the suggested replacement token for an unknown format or extension.
+#[cold]
+#[inline(never)]
 pub fn error_suggestion(error: &Error, args: &[String]) -> Option<String> {
     let mode = CompatMode::Native;
     match error {
@@ -196,6 +204,8 @@ pub fn error_suggestion(error: &Error, args: &[String]) -> Option<String> {
 /// a `+` or a `-`, so `markdown+fenced-divs` gives the unknown extension
 /// `fenced`. The hint also tries the text up to the next `+` in the
 /// argument, `fenced-divs`, which gives `fenced_divs`.
+#[cold]
+#[inline(never)]
 pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
     if matches!(error, Error::PdfProgramNotFound(_)) {
         return Some(PDF_ENGINE_HINT.to_owned());

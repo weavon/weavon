@@ -20,6 +20,8 @@ pub(super) fn whole(page: &Page, diagnostic: Diagnostic, out: &mut Vec<Finding>)
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn mark(
     page: &Page,
     index: usize,
@@ -44,6 +46,8 @@ pub(super) fn mark(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn white(color: Color) -> bool {
     matches!(
         color,
@@ -72,6 +76,8 @@ enum Paint {
     Area,
 }
 
+#[cold]
+#[inline(never)]
 fn overlap(a: Rect, a_paint: Paint, b: Rect, b_paint: Paint) -> Option<Rect> {
     let shared = a.intersect(b)?;
     let area = shared.area();
@@ -94,6 +100,8 @@ fn overlap(a: Rect, a_paint: Paint, b: Rect, b_paint: Paint) -> Option<Rect> {
     collides.then_some(shared)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -> Result<()> {
     let visible = bounds(page)?;
     let mut regions = Vec::new();
@@ -206,6 +214,8 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn source(
     page: &Page,
     conversion: &mut Conversion,
@@ -260,6 +270,8 @@ pub(super) fn source(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn locate(page: &Page, text: &str) -> Option<Rect> {
     let mut remaining = text;
     let mut found: Option<Rect> = None;

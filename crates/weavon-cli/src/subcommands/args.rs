@@ -37,6 +37,8 @@ impl<'a> Args<'a> {
     }
 
     /// Returns the next argument.
+    #[cold]
+    #[inline(never)]
     pub(super) fn next_arg(&mut self) -> Option<Arg<'a>> {
         let arg = self.rest.next()?;
         if self.only_inputs || arg == "-" || !arg.starts_with('-') {
@@ -99,6 +101,8 @@ impl<'a> Args<'a> {
     }
 
     /// Returns the error for an unknown option, with a "did you mean?" hint.
+    #[cold]
+    #[inline(never)]
     pub(super) fn unknown(&self) -> BoxError {
         let name = self.name;
         let mut message = say!("weavon {}: unknown option {}.", self.command, name);

@@ -34,6 +34,8 @@ impl<'a> Request<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn take(&mut self, name: &'a str, args: &mut Args<'a>) -> Result<bool> {
         match name {
             "--stream" => {
@@ -56,6 +58,8 @@ impl<'a> Request<'a> {
         Ok(true)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn check(
         &self,
         input: &str,
@@ -91,6 +95,8 @@ impl<'a> Request<'a> {
         Ok(true)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         input: &str,
@@ -185,6 +191,8 @@ impl<'a> Request<'a> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn summary(overlay: &Overlay<'_>, numbers: &[PageNumber]) -> JsonWriter {
     let mut json = JsonWriter::new();
     json.object(|w| {

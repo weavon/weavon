@@ -30,6 +30,8 @@ fn cell_at<'c, 'a>(row: &'c [SheetCell<'a>], col: usize) -> Option<&'c SheetCell
         .and_then(|at| row.get(at))
 }
 
+#[cold]
+#[inline(never)]
 fn open_sheet<'a>(
     bytes: &'a [u8],
     sheet: Option<&str>,
@@ -103,6 +105,8 @@ fn cap_rows(cells: &mut Vec<SheetCell<'_>>, last_row: usize, strings: &[SharedTe
     truncated
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_window<'a>(
     cells: Option<Vec<SheetCell<'a>>>,
     strings: &[SharedText],
@@ -159,6 +163,8 @@ fn check_width(width: usize, max_cells: usize) -> Result<()> {
     )))
 }
 
+#[cold]
+#[inline(never)]
 fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
     if rows
         .checked_mul(columns)
@@ -178,6 +184,8 @@ fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
     )))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn extract_sheet_rows_inner<F>(
     bytes: &[u8],
     sheet: Option<&str>,
@@ -263,6 +271,8 @@ where
     Ok(rows)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn extract_sheet_values_inner(
     bytes: &[u8],
     sheet: Option<&str>,
@@ -346,6 +356,8 @@ pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<SheetValue> {
     let decoded = super::inspect::decode_typed_value(book, cell);
     let bytes = match (&decoded, cell.kind) {
@@ -366,6 +378,8 @@ fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<Sheet
     Ok(decoded)
 }
 
+#[cold]
+#[inline(never)]
 fn decode_cell(book: &mut Book<'_>, cell: Option<&SheetCell<'_>>) -> Result<Cell> {
     let Some(cell) = cell else {
         return Ok(Cell::default());

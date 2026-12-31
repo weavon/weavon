@@ -1,10 +1,11 @@
 use super::calc::{
-    CalcBook, CalcCell, CalcValue, XLSX_FORMULA_UNCACHED_CODE, format_a1, format_calc_number,
-    parse_error_code, uncached_warning,
+    CalcBook, CalcCell, CalcValue, DepRect, XLSX_FORMULA_UNCACHED_CODE, format_a1,
+    format_calc_number, parse_error_code, uncached_warning,
 };
 use super::cells::FormulaKind;
 use super::inspect::{
-    SharedMasters, collect_shared_masters, decode_typed_value, resolve_formula_text,
+    SharedMasters, collect_shared_masters, decode_typed_value, parse_range_coords,
+    resolve_formula_text,
 };
 use super::*;
 use crate::gather::Gather as _;
@@ -28,6 +29,8 @@ pub fn sheet_cells(bytes: &[u8], context: &Context) -> weavon_core::Result<Vec<(
     sheet_cells_inner(bytes, context).map_err(Into::into)
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> {
     let mut book = Book::open(bytes, context)?;
     book.load(true, TextForm::native(book.native))?;
@@ -95,6 +98,8 @@ impl<'a> Book<'a> {
         )
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn from_package(
         mut package: Package<'a>,
         size: u64,
@@ -161,6 +166,8 @@ impl<'a> Book<'a> {
         self.load_parts(styles, form, false).map(drop)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn load_scene(
         &mut self,
         form: TextForm,
@@ -183,6 +190,8 @@ impl<'a> Book<'a> {
         Ok(SceneFill::new(parts, max_bytes).ok())
     }
 
+    #[cold]
+    #[inline(never)]
     fn load_parts(
         &mut self,
         styles: bool,
@@ -216,7 +225,7 @@ impl<'a> Book<'a> {
     pub(super) fn sheet_path(&self, id: Option<&str>) -> Result<String> {
         let rel = id
             .and_then(|id| self.rels.get(id))
-            .ok_or_else(|| self.package.error("Missing sheet relationship"))?;
+            .ok_or_else(|| self.package.error(xml!("Missing sheet relationship")))?;
         target(&self.package, &self.workbook, rel)
     }
 
@@ -238,6 +247,8 @@ impl<'a> Book<'a> {
         inlines
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn formatted_inlines(&mut self, cell: &SheetCell<'_>) -> Result<Vec<Inline>> {
         if cell.kind != CellKind::Number {
             return self.unformatted_inlines(cell, self.native);
@@ -259,6 +270,8 @@ impl<'a> Book<'a> {
         )
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn unformatted_inlines(
         &mut self,
         cell: &SheetCell<'_>,
@@ -268,7 +281,7 @@ impl<'a> Book<'a> {
             CellKind::Inline => match &cell.item {
                 Some(item) => {
                     let text = SharedText::from_item(item, TextForm::native(native));
-                    self.charge(text.bytes, "Cell text exceeds the output limit")?;
+                    self.charge(text.bytes, xml!("Cell text exceeds the output limit"))?;
                     text.inlines(native)
                 }
                 None => Vec::new(),
@@ -276,7 +289,7 @@ impl<'a> Book<'a> {
             CellKind::Shared => match lookup_shared_string(&cell.value, &self.strings) {
                 Some(shared) => {
                     let (inlines, bytes) = (shared.inlines(native), shared.bytes);
-                    self.charge(bytes, "Shared strings exceed the output limit")?;
+                    self.charge(bytes, xml!("Shared strings exceed the output limit"))?;
                     inlines
                 }
                 None => Vec::new(),
@@ -428,6 +441,8 @@ impl<'a> Book<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn populate_calc_sheet(
         &self,
         calc: &mut CalcBook,
@@ -439,6 +454,11 @@ impl<'a> Book<'a> {
             let value = sheet_cell_to_calc_value(self, cell);
             let (formula, unsupported_formula) = match &cell.formula {
                 Some(f) if matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable) => {
+                    if let Some((r1, c1, r2, c2)) =
+                        f.range_ref.as_deref().and_then(parse_range_coords)
+                    {
+                        calc.add_unavailable_range(DepRect::new(sheet_idx, r1, c1, r2, c2));
+                    }
                     (None, true)
                 }
                 Some(f) => match resolve_formula_text(cell, f, shared_masters) {
@@ -489,6 +509,8 @@ fn sheet_cell_to_calc_value(book: &Book<'_>, cell: &SheetCell<'_>) -> CalcValue 
     }
 }
 
+#[cold]
+#[inline(never)]
 fn apply_calc_value(cell: &mut SheetCell<'_>, value: CalcValue) {
     cell.has_value = true;
     cell.item = None;

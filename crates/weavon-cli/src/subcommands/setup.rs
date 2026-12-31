@@ -195,6 +195,8 @@ fn usage_error(message: &str) -> BoxError {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn status(program: &Path, path_var: &OsStr) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "weavon {WEAVON_VERSION} at {}", program.display());
@@ -232,6 +234,8 @@ fn row(out: &mut String, label: &str, command: &str) {
 }
 
 /// Returns `path` in a form that a shell reads as one word.
+#[cold]
+#[inline(never)]
 pub(super) fn quote(path: &Path) -> String {
     let text = path.display().to_string();
     let safe: &[u8] = if cfg!(windows) {
@@ -254,6 +258,8 @@ pub(super) fn quote(path: &Path) -> String {
 
 /// A backslash before a double quote is doubled, as the argument parser of
 /// Windows programs needs.
+#[cold]
+#[inline(never)]
 fn quote_for_windows(text: &str) -> String {
     let mut out = String::from("\"");
     let mut backslashes = 0;
@@ -270,6 +276,8 @@ fn quote_for_windows(text: &str) -> String {
     out
 }
 
+#[cold]
+#[inline(never)]
 fn at_path(path: &Path, error: &std::io::Error) -> String {
     let shown = path.display().to_string();
     #[cfg(unix)]

@@ -30,6 +30,8 @@ impl Rollback {
         Ok(file)
     }
 
+    #[cold]
+    #[inline(never)]
     fn parent_folder(&mut self, path: &Path) -> Result<()> {
         let missing: Vec<&Path> = path
             .ancestors()
@@ -100,6 +102,8 @@ pub(super) struct Overlay<'a> {
 }
 
 impl<'a> Overlay<'a> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn new(path: &'a str) -> Result<Self> {
         let target = Path::new(path);
         let is_svg = |name: &std::ffi::OsStr| name.eq_ignore_ascii_case("svg");
@@ -141,6 +145,8 @@ impl<'a> Overlay<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn plan(&mut self, numbers: &[PageNumber], records: Option<&str>) -> Result<()> {
         self.first = numbers.first().copied();
         let records = records.map(Path::new);
@@ -160,6 +166,8 @@ impl<'a> Overlay<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn write(
         &self,
         input: &str,
@@ -186,6 +194,8 @@ fn exists(file: &Path) -> BoxError {
     opt_err!("{} exists. Give --overlay a new name.", display: file.display())
 }
 
+#[cold]
+#[inline(never)]
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
     let Some((folder, metadata)) = first_non_folder(path)? else {
         return Ok(());

@@ -36,6 +36,8 @@ pub(super) struct CitationCheck<'a> {
 
 impl<'a> CitationCheck<'a> {
     /// Reads an option of this check. Returns `false` for another option.
+    #[cold]
+    #[inline(never)]
     pub(super) fn option(&mut self, args: &mut Args<'a>, name: &str) -> Result<bool> {
         match name {
             "--citations" => {

@@ -26,6 +26,8 @@ pub(crate) fn local_candidates(name: &str, resource_path: &[weavon::ast::Text]) 
     paths
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn build_read_policy(
     settings: &Settings,
     roots: &[impl AsRef<Path>],

@@ -737,3 +737,118 @@ fn edit_clears_data_table_followers_and_warns_dependents() {
         out_dt.warnings()
     );
 }
+
+#[test]
+fn edit_keeps_sparse_data_table_and_array_dependents_uncached_on_save_and_reopen() {
+    let sparse_dt = custom_three_sheet_book(
+        concat!(
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>3</v></c><c r="C1"><v>4</v></c><c r="D1"><v>2</v></c><c r="E1"><v>2</v></c><c r="F1"><f>Z9+D1</f><v>2</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>5</v></c><c r="B2"><f t="dataTable" ref="B2:C4" dt2D="1" r1="D1" r2="E1"/><v>15</v></c><c r="C2"><v>20</v></c><c r="D2"><f>C4+1</f><v>33</v></c><c r="E2"><f>D2+1</f><v>34</v></c></row>"#,
+            r#"<row r="3"><c r="A3"><v>6</v></c><c r="D3"><f>SUM(B3:C3)</f><v>39</v></c></row>"#,
+            r#"<row r="4"><c r="A4"><v>8</v></c><c r="B4"><v>24</v></c></row>"#,
+        ),
+        r#"<row r="1"><c r="A1"><f>Sales!C4+1</f><v>33</v></c></row>"#,
+    );
+    let out = edit(&sparse_dt, &one("Sales/D1:D1", CellValue::Number(10.0)));
+    let s1 = part(out.bytes(), SALES);
+    let s2 = part(out.bytes(), DATA);
+    assert!(
+        s1.contains(r#"<c r="F1"><f>Z9+D1</f><v>10</v></c>"#),
+        "ordinary absent cell Z9 should stay 0: {s1}"
+    );
+    assert!(s1.contains(r#"<c r="D2"><f>C4+1</f></c>"#), "{s1}");
+    assert!(s1.contains(r#"<c r="E2"><f>D2+1</f></c>"#), "{s1}");
+    assert!(s1.contains(r#"<c r="D3"><f>SUM(B3:C3)</f></c>"#), "{s1}");
+    assert!(s2.contains(r#"<c r="A1"><f>Sales!C4+1</f></c>"#), "{s2}");
+    for expected in ["B2", "D2", "E2", "D3", "A1"] {
+        assert!(
+            out.warnings().iter().any(
+                |w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains(expected)
+            ),
+            "missing warning for {expected}: {:?}",
+            out.warnings()
+        );
+    }
+
+    let ctx = weavon_core::Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let sheets = crate::sheet_cells(out.bytes(), &ctx).unwrap();
+    let sales_cells: Vec<(String, String)> = sheets[0]
+        .1
+        .iter()
+        .map(|(c, t)| (c.to_string(), t.clone()))
+        .collect();
+    let data_cells: Vec<(String, String)> = sheets[1]
+        .1
+        .iter()
+        .map(|(c, t)| (c.to_string(), t.clone()))
+        .collect();
+    assert!(
+        sales_cells.contains(&("D2".into(), "[uncached: =C4+1]".into())),
+        "{sales_cells:?}"
+    );
+    assert!(
+        sales_cells.contains(&("E2".into(), "[uncached: =D2+1]".into())),
+        "{sales_cells:?}"
+    );
+    assert!(
+        sales_cells.contains(&("D3".into(), "[uncached: =SUM(B3:C3)]".into())),
+        "{sales_cells:?}"
+    );
+    assert!(
+        data_cells.contains(&("A1".into(), "[uncached: =Sales!C4+1]".into())),
+        "{data_cells:?}"
+    );
+
+    let sparse_arr = custom_three_sheet_book(
+        concat!(
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f t="array" ref="B1:B2">A1:A2*2</f><v>4</v></c><c r="C1"><f>B2+1</f><v>9</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>4</v></c></row>"#,
+        ),
+        "",
+    );
+    let out_arr = edit(&sparse_arr, &one("Sales/A2:A2", CellValue::Number(10.0)));
+    let arr_xml = part(out_arr.bytes(), SALES);
+    assert!(
+        arr_xml.contains(r#"<c r="C1"><f>B2+1</f></c>"#),
+        "{arr_xml}"
+    );
+    assert!(
+        out_arr
+            .warnings()
+            .iter()
+            .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("C1")),
+        "{:?}",
+        out_arr.warnings()
+    );
+    let arr_sheets = crate::sheet_cells(out_arr.bytes(), &ctx).unwrap();
+    let arr_cells: Vec<(String, String)> = arr_sheets[0]
+        .1
+        .iter()
+        .map(|(c, t)| (c.to_string(), t.clone()))
+        .collect();
+    assert!(
+        arr_cells.contains(&("C1".into(), "[uncached: =B2+1]".into())),
+        "{arr_cells:?}"
+    );
+}
+
+#[test]
+fn edit_skips_invalid_explicit_cell_refs_without_shifting_omitted_coords() {
+    for bad in [
+        r#"<c r="XFE1"><v>99</v></c>"#,
+        r#"<c r="A0"><v>99</v></c>"#,
+        r#"<c r="BAD"><v>99</v></c>"#,
+        r#"<c r="XFE1"><v>99</v></c><c r="A0"><v>99</v></c><c r="BAD"><v>99</v></c>"#,
+    ] {
+        let rows = format!(
+            r#"<row r="1"><c r="A1"><v>2</v></c>{bad}<c><v>5</v></c><c r="C1"><f>A1+B1</f><v>7</v></c></row>"#
+        );
+        let book = custom_three_sheet_book(&rows, "");
+        let out = edit(&book, &one("Sales/A1:A1", CellValue::Number(10.0)));
+        let xml = part(out.bytes(), SALES);
+        assert!(
+            xml.contains(r#"<c r="C1"><f>A1+B1</f><v>15</v></c>"#),
+            "{bad}: {xml}"
+        );
+    }
+}

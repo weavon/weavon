@@ -10,6 +10,8 @@ const BLOCK: usize = 512;
 /// Returns the file `member` of the archive `bytes` that `url` names. The
 /// end of `url` gives the archive format. The file and, for a `.tar.gz`
 /// archive, the uncompressed archive are at most `max` bytes.
+#[cold]
+#[inline(never)]
 pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result<Vec<u8>, String> {
     if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
         let mut tar = Vec::new();
@@ -37,6 +39,8 @@ pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result
 }
 
 /// Returns the regular file `member` of an uncompressed ustar archive.
+#[cold]
+#[inline(never)]
 fn tar_member(tar: &[u8], member: &str) -> Result<Vec<u8>, String> {
     let mut offset = 0;
     while let Some(header) = tar.get(offset..offset + BLOCK) {
@@ -60,6 +64,8 @@ fn tar_member(tar: &[u8], member: &str) -> Result<Vec<u8>, String> {
 }
 
 /// The path of a ustar header: the prefix field, a slash and the name field.
+#[cold]
+#[inline(never)]
 fn tar_name(header: &[u8]) -> String {
     let field = |range: std::ops::Range<usize>| {
         let bytes = header.at(range);

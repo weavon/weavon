@@ -57,6 +57,8 @@ const MAX_LINKS: usize = 40;
 const OVERFLOW_UID: u32 = 65534;
 
 impl Refusal {
+    #[cold]
+    #[inline(never)]
     pub(super) fn fact(&self) -> String {
         let entry = &self.entry;
         match &self.cause {
@@ -159,6 +161,8 @@ fn group(entry: &UnixEntry, accounts: &UnixAccounts) -> Option<Cause> {
         .then(|| Cause::Group(entry.group_name.to_string()))
 }
 
+#[cold]
+#[inline(never)]
 fn acl(entry: &UnixEntry, accounts: &UnixAccounts) -> Option<Cause> {
     let trusted = |principal: &Principal| match principal {
         Principal::User(name) => {
@@ -266,6 +270,8 @@ fn windows_grants(entry: &WindowsEntry, accounts: &WindowsAccounts, change: u32)
 /// # Errors
 ///
 /// The refusal names the entry and the cause.
+#[cold]
+#[inline(never)]
 pub(super) fn check(file: &str, host: &mut dyn Host) -> Result<(), Refusal> {
     let cwd = host
         .working_directory()
@@ -318,6 +324,8 @@ fn no_facts() -> io::Error {
 /// from `/`, each symbolic link and each entry of its target, and the file.
 /// A `..` part goes to the parent of the folder that the system is in,
 /// after each link before it.
+#[cold]
+#[inline(never)]
 fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Result<(), Refusal> {
     let parts = |path: &str| -> VecDeque<String> {
         path.split('/')
@@ -369,6 +377,8 @@ fn check_unix(path: &str, accounts: &UnixAccounts, host: &mut dyn Host) -> Resul
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn unix_entry(
     path: &str,
     accounts: &UnixAccounts,
@@ -394,6 +404,8 @@ fn unix_entry(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn check_windows(
     file: &str,
     cwd: &str,

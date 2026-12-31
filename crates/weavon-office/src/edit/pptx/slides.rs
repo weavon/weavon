@@ -24,6 +24,8 @@ enum CopyRule {
     Refuse,
 }
 
+#[cold]
+#[inline(never)]
 fn copy_rule(kind: &str) -> CopyRule {
     let last = kind.rsplit('/').next().unwrap_or(kind);
     if last == "notesSlide" {
@@ -44,6 +46,8 @@ pub(super) struct NewOrder {
     paths: Vec<String>,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(
     output: &[u8],
     limits: &weavon_core::Limits,
@@ -81,6 +85,8 @@ fn position(page: PageNo) -> usize {
     usize::try_from(page.get()).unwrap_or(usize::MAX) - 1
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn duplicate(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -134,6 +140,8 @@ pub(super) fn duplicate(
     list_slide(session, deck, &slide, new_path, to, &text)
 }
 
+#[cold]
+#[inline(never)]
 fn list_slide(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -205,6 +213,8 @@ fn list_slide(
     Ok(NewOrder { paths })
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn insert(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -251,6 +261,8 @@ pub(super) fn insert(
     list_slide(session, deck, &like, new_path, to, &text.join("\n"))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> EditResult<NewOrder> {
     let slide = deck.slide(page)?.clone();
     let parts = &mut session.parts;
@@ -337,6 +349,8 @@ pub(super) fn delete(session: &mut Session<'_>, deck: &Deck, page: PageNo) -> Ed
     Ok(NewOrder { paths })
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn move_slide(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -387,6 +401,8 @@ pub(super) fn move_slide(
 
 /// Records the new address of each slide of `moves` and of its blocks. A move
 /// has the position of the slide before and after the edit, counted from 0.
+#[cold]
+#[inline(never)]
 fn record_moves(
     session: &mut Session<'_>,
     deck: &Deck,
@@ -437,6 +453,8 @@ fn section_lists(tree: &Tree) -> Vec<(usize, Vec<u32>)> {
         .gather()
 }
 
+#[cold]
+#[inline(never)]
 fn place_in_sections(tree: &Tree, id: u32, previous: Option<u32>) -> Vec<Splice> {
     let mut first = true;
     section_edits(tree, &mut |section| {
@@ -454,6 +472,8 @@ fn place_in_sections(tree: &Tree, id: u32, previous: Option<u32>) -> Vec<Splice>
     })
 }
 
+#[cold]
+#[inline(never)]
 fn section_edits(tree: &Tree, change: &mut dyn FnMut(&mut Vec<u32>)) -> Vec<Splice> {
     let mut edits = Vec::new();
     for (list, old) in section_lists(tree) {
@@ -493,6 +513,8 @@ fn custom_show_edits(tree: &Tree, rel_id: &str) -> Vec<Splice> {
         .gather()
 }
 
+#[cold]
+#[inline(never)]
 fn refuse_own_parts(rels: &Rels, what: &str) -> EditResult<()> {
     match rels
         .list
@@ -509,6 +531,8 @@ fn refuse_own_parts(rels: &Rels, what: &str) -> EditResult<()> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn copy_notes(parts: &mut Parts<'_>, notes: &str, slide: &str) -> EditResult<String> {
     let rels = Rels::load(parts, notes)?;
     refuse_own_parts(&rels, &weavon_data::concat2("The notes slide ", notes))?;
@@ -544,6 +568,8 @@ fn replace_types(
 
 /// OPC part names do not differ only in the case of ASCII letters, so the
 /// comparison ignores it.
+#[cold]
+#[inline(never)]
 fn fresh_name(parts: &Parts<'_>, like: &str, stem: &str) -> EditResult<String> {
     let folder = like.rsplit_once('/').map_or("", |(folder, _)| folder);
     let prefix = if folder.is_empty() {

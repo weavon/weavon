@@ -33,6 +33,8 @@ fn unique_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     keys
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn docx_parts(bytes: &[u8], context: &Context) -> Result<Parts> {
     let mut archive = open_docx(bytes, context)?;
     let budget = XmlBudget::for_document(context);
@@ -88,6 +90,8 @@ fn find_part<'a>(parts: &'a Parts, key: &str) -> Option<&'a (String, String, Str
         .and_then(|pos| parts.get(pos))
 }
 
+#[cold]
+#[inline(never)]
 fn part_text(root: &XmlElement, boxes_only: bool) -> String {
     const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
@@ -182,6 +186,8 @@ fn part_text(root: &XmlElement, boxes_only: bool) -> String {
     text
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn append_changes(
     old: &mut Pandoc,
     new: &mut Pandoc,
@@ -253,6 +259,8 @@ pub(super) fn append_changes(
     labels
 }
 
+#[cold]
+#[inline(never)]
 fn push_sheet_value(out: &mut String, value: &SheetValue) {
     match value {
         SheetValue::Empty => out.push_str("none"),
@@ -304,6 +312,8 @@ fn format_cell_state(state: &XlsxCellState) -> String {
     out
 }
 
+#[cold]
+#[inline(never)]
 fn push_labeled_para(blocks: &mut Vec<Block>, label: &str, text: &str) {
     let mut inlines = Vec::new();
     for field in [label, text] {

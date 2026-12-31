@@ -311,6 +311,8 @@ impl EditError {
 
     /// Returns the diagnostic of the error, with `loc`, the secondary parts
     /// and, for a stale input, the fix.
+    #[cold]
+    #[inline(never)]
     pub fn to_diagnostic_entry(&self) -> DiagnosticEntry {
         let mut entry = DiagnosticEntry::from(Diagnostic::error(self.code(), &self.0.message));
         if let Some(loc) = &self.0.loc {

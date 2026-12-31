@@ -7,6 +7,8 @@ use crate::package::{P, R};
 use super::super::reference::{append_main_children, types_ns};
 use super::*;
 
+#[cold]
+#[inline(never)]
 pub(super) fn finish(
     mut reference: Reference,
     slides: &[String],
@@ -116,6 +118,8 @@ impl RelIds {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn notes_master_xml(
     reference: &mut Reference,
     ids: &mut RelIds,
@@ -154,6 +158,8 @@ fn notes_master_xml(
     notes_xml
 }
 
+#[cold]
+#[inline(never)]
 fn slide_id_list(
     reference: &mut Reference,
     slides: &[String],
@@ -217,6 +223,8 @@ fn slide_id_list(
     Ok(slide_xml)
 }
 
+#[cold]
+#[inline(never)]
 fn content_types_xml(reference: &Reference) -> String {
     let mut types = weavon_data::concat4(
         super::super::reference::DECLARATION,
@@ -276,6 +284,8 @@ fn content_types_xml(reference: &Reference) -> String {
     types
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn write_entries(
     entries: &[(&str, &[u8])],
     stamp: i64,

@@ -275,6 +275,8 @@ pub(super) fn write_latex_media_pngs(
 
 /// Injects native CLI DOCX/PDF option values into document metadata so writers
 /// and downstream filters observe them. Compat mode never calls this function.
+#[cold]
+#[inline(never)]
 pub(super) fn apply_native_metadata(doc: &mut Pandoc, native: &NativeSettings) {
     if native.docx_live_fields {
         doc.meta
@@ -315,6 +317,8 @@ pub(super) fn apply_native_metadata(doc: &mut Pandoc, native: &NativeSettings) {
 /// Injects native CLI DOCX/PDF option values into writer template variables so
 /// writers (`weavon-docx`, `weavon-pdf`) pick them up directly. Compat mode
 /// never calls this function.
+#[cold]
+#[inline(never)]
 pub(super) fn apply_native_variables(
     variables: &mut weavon_templates::Context,
     native: &NativeSettings,
@@ -376,6 +380,8 @@ pub(crate) fn take_shown(error: &Error) -> bool {
 /// diagnostics as text, and a conversion that succeeds writes its errors
 /// and warnings as text unless `--quiet` is set. Thus a missing glyph
 /// (`W_PDF_GLYPH_MISSING`) never shows only as `?` in the output.
+#[cold]
+#[inline(never)]
 pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, error: Option<&Error>) {
     let diagnostics = context.diagnostics();
     let format = match native.diagnostics {
@@ -510,6 +516,8 @@ fn render_machine(
 
 /// Returns a log message as a diagnostic. The code comes from the message
 /// type, for example `W_DUPLICATE_LINK_REFERENCE`.
+#[cold]
+#[inline(never)]
 fn log_diagnostic(message: &LogMessage) -> Diagnostic {
     let (prefix, severity) = match message.level() {
         Verbosity::Error => ("E_", Severity::Error),

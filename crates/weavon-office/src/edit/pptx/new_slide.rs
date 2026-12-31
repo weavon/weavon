@@ -31,6 +31,8 @@ struct TextBox<'a> {
     run_props: &'a str,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn slide_xml(
     layout: &Tree,
     (cx, cy): (u64, u64),
@@ -90,6 +92,8 @@ pub(super) fn slide_xml(
     Ok(out)
 }
 
+#[cold]
+#[inline(never)]
 fn placeholder(layout: &Tree, kinds: &str) -> Option<String> {
     layout
         .find(Vocab::Presentation, "ph")
@@ -111,6 +115,8 @@ fn placeholder(layout: &Tree, kinds: &str) -> Option<String> {
         })
 }
 
+#[cold]
+#[inline(never)]
 fn shape(out: &mut String, text_shape: &TextShape<'_>) {
     let TextShape { id, name, .. } = text_shape;
     fill!(

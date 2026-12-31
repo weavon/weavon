@@ -12,6 +12,8 @@ pub(super) const OUTPUT_NEEDS: &str = "An output needs";
 /// and before the output; a failure for warnings writes no output. In
 /// native mode, a structured warning or error, for example
 /// `W_PDF_GLYPH_MISSING`, also fails `--fail-if-warnings`.
+#[cold]
+#[inline(never)]
 pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) -> Result<()> {
     if let Some(path) = &settings.log_file {
         write_log(path, context.log())?;
@@ -53,6 +55,8 @@ pub(super) fn create_parent_dirs(path: &str) -> Result<()> {
     create_dir_if_missing(&normalized)
 }
 
+#[cold]
+#[inline(never)]
 fn create_dir_if_missing(dir: &str) -> Result<()> {
     let path = decode(dir);
     if path.is_dir() {
@@ -97,6 +101,8 @@ pub(super) fn chunks_to_bytes(chunks: &[String]) -> Vec<u8> {
     out
 }
 
+#[cold]
+#[inline(never)]
 fn flush_iov(
     writer: &mut dyn std::io::Write,
     mut slices: &mut [std::io::IoSlice<'_>],
@@ -136,6 +142,8 @@ fn push_iov<'a>(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn write_chunks_vectored(
     writer: &mut dyn std::io::Write,
     chunks: &[String],
@@ -160,6 +168,8 @@ fn write_chunks_vectored(
 }
 
 /// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.
+#[cold]
+#[inline(never)]
 pub(super) fn write_output_chunks(
     mode: weavon::CompatMode,
     output: Option<&str>,
@@ -184,6 +194,8 @@ pub(super) fn write_output_chunks(
 }
 
 /// Writes the output to a file or to standard output.
+#[cold]
+#[inline(never)]
 pub(super) fn write_output(
     mode: weavon::CompatMode,
     output: Option<&str>,
@@ -217,6 +229,8 @@ fn spool(write: &FileWriter<'_>) -> std::io::Result<(StagedFile, std::fs::File)>
     Ok((stage, file))
 }
 
+#[cold]
+#[inline(never)]
 fn write_file(path: &str, write: &FileWriter<'_>) -> Result<()> {
     let target = decode(path);
     crate::memory::child::record_output(&target);
@@ -301,6 +315,8 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     publish(&mut [stage_chunked_html(dir, zip)?])
 }
 
+#[cold]
+#[inline(never)]
 fn stage_chunked_html(dir: &str, zip: &[u8]) -> Result<StagedFile> {
     use weavon_archive::zip::{Archive, ArchiveLimits};
     let target = decode(dir);
@@ -372,6 +388,8 @@ fn stdout_stream() -> std::io::Result<std::io::StdoutLock<'static>> {
 
 /// Streams Pandoc JSON directly into a 64 KiB buffered writer without
 /// materializing the full JSON string while the `Pandoc` AST is still live.
+#[cold]
+#[inline(never)]
 pub(super) fn stream_json_output(
     mode: weavon::CompatMode,
     doc: &Pandoc,
@@ -511,6 +529,8 @@ pub(super) fn write_media(
     context.host().write_media_file(dir, path, &bytes)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn envelope(
     converted: Converted,
     facts: Option<Facts>,
@@ -547,6 +567,8 @@ pub(super) fn envelope(
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn commit(
     outputs: Vec<(String, Converted)>,
     media: Vec<StagedMedia>,
@@ -577,6 +599,8 @@ pub(super) fn commit(
     publish(&mut staged)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn deliver(
     converted: Converted,
     output: Option<&mut Option<Vec<u8>>>,
@@ -627,6 +651,8 @@ pub(super) fn check_shallow(
     )
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn try_write_stream_json(
     doc: Pandoc,
     settings: &Settings,

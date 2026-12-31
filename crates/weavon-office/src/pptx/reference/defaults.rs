@@ -5,6 +5,8 @@ use crate::package::internal_target;
 use super::*;
 
 impl Reference {
+    #[cold]
+    #[inline(never)]
     pub(super) fn default_package(context: &Context) -> Result<Self> {
         let main_path = "ppt/presentation.xml".to_owned();
         let width = 9_144_000;
@@ -151,6 +153,8 @@ pub(super) fn has_main_part(package: &mut Package<'_>) -> Result<bool> {
     Ok(main.is_some_and(|path| package.contains(&path)))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn default_bounds(
     layout: Layout,
     slot: usize,

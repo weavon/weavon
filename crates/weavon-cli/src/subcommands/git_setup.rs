@@ -160,6 +160,8 @@ fn report(text: &str) -> Result<()> {
     crate::write_output(text.as_bytes())
 }
 
+#[cold]
+#[inline(never)]
 fn git_text(dir: &Path, args: &[&str], optional: bool) -> Result<Option<String>> {
     let Output {
         status,
@@ -181,6 +183,8 @@ fn git_text(dir: &Path, args: &[&str], optional: bool) -> Result<Option<String>>
     Err(crate::app_err(String::from_utf8_lossy(&stderr).trim_end()))
 }
 
+#[cold]
+#[inline(never)]
 fn global_attributes(dir: &Path) -> Result<PathBuf> {
     if let Some(path) = git_text(
         dir,
@@ -216,6 +220,8 @@ fn read_existing(path: &Path) -> Result<String> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn attributes_file(path: &Path, dry: bool) -> Result<bool> {
     let text = read_existing(path)?;
     let missing = RULES
@@ -262,6 +268,8 @@ fn sets(line: &str, pattern: &str, name: &str) -> bool {
         })
 }
 
+#[cold]
+#[inline(never)]
 fn pre_commit(path: &Path, dry: bool) -> Result<()> {
     if dry {
         return install_hook(path, true);
@@ -289,6 +297,8 @@ fn hook_metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn install_hook(path: &Path, dry: bool) -> Result<()> {
     let original = hook_metadata(path)?;
     let script = check_script();
@@ -366,6 +376,8 @@ fn install_hook(path: &Path, dry: bool) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn replace(path: &Path, text: &str, permissions: Option<fs::Permissions>) -> Result<()> {
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|err| path_error(dir, &err))?;

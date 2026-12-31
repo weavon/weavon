@@ -607,6 +607,8 @@ fn convert_one(
         .transpose()
 }
 
+#[cold]
+#[inline(never)]
 fn collect_reader_warnings(ctx: &mut Context, messages: &mut String) -> bool {
     if ctx.diagnostics().is_empty() {
         return false;
@@ -712,6 +714,8 @@ pub(super) fn output_path(output_dir: &str, relative: &str, extension: &str) -> 
 }
 
 /// Returns the file extension for an output format.
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn output_extension(format: &str) -> &str {
     match FormatId::from_name(format) {
         Some(
@@ -766,6 +770,8 @@ pub(in crate::subcommands) fn output_extension(format: &str) -> &str {
 
 /// Expands the inputs to files. A folder gives its document files; a glob
 /// pattern gives the files that match it.
+#[cold]
+#[inline(never)]
 fn expand_inputs(
     inputs: &[String],
     output_dir: &Path,
@@ -913,6 +919,8 @@ fn is_generated_weavon_html(path: &Path) -> bool {
     text.contains("<meta name=\"generator\" content=\"weavon ") || text.contains("id=\"book-toc\"")
 }
 
+#[cold]
+#[inline(never)]
 fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {
     let input_set: HashSet<String> = input_paths
         .iter()

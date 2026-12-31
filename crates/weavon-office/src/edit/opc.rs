@@ -52,6 +52,8 @@ impl Rels {
         Ok(Rels::parse(owner_of(name), parts.xml(name)?))
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse(owner: String, part: XmlPart) -> Self {
         let tree = &part.tree;
         let list = tree
@@ -96,6 +98,8 @@ impl Rels {
             .find_map(|rel| Some((rel, self.target(rel)?)))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn fresh_id(&self) -> EditResult<String> {
         let next = self
             .list
@@ -128,6 +132,8 @@ impl Rels {
         parts.splice(part, edit(&part.tree))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn append(
         &self,
         parts: &mut Parts<'_>,
@@ -213,6 +219,8 @@ pub(super) fn retarget(target: &str, path: &str) -> String {
 
 /// OPC finds the relationships of a part at its relationship part name. A
 /// new part must not take a name whose relationship part already exists.
+#[cold]
+#[inline(never)]
 pub(super) fn free_number(
     parts: &Parts<'_>,
     types: &ContentTypes,

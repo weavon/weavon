@@ -41,6 +41,8 @@ pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
 fn fields_text(fields: &[FormField]) -> String {
     if fields.is_empty() {
         return cold!("The file has no form fields.\n").into();
@@ -86,6 +88,8 @@ fn fields_text(fields: &[FormField]) -> String {
     blocks.join("\n")
 }
 
+#[cold]
+#[inline(never)]
 fn fields_json(fields: &[FormField]) -> String {
     let mut out = JsonWriter::pretty(2);
     out.object(|out| {
@@ -104,6 +108,8 @@ fn fields_json(fields: &[FormField]) -> String {
     text
 }
 
+#[cold]
+#[inline(never)]
 fn field_json(out: &mut JsonWriter, field: &FormField) {
     out.object(|out| {
         out.field_str("name", &field.name);
@@ -165,6 +171,8 @@ fn field_json(out: &mut JsonWriter, field: &FormField) {
     });
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
     let mut settings = match flags.one("--data") {
         Some(file) => data(file)?,
@@ -186,6 +194,8 @@ pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
     Ok(settings)
 }
 
+#[cold]
+#[inline(never)]
 fn data(file: &str) -> Result<Vec<Setting>> {
     let bytes = read(Path::new(file), MAX_DATA)?;
     let refuse = |reason: &str| crate::opt_err(&weavon::ast::join_text!(file, " ", reason));

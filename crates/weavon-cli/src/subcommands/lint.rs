@@ -43,6 +43,8 @@ pub(super) struct Lint<'a> {
 }
 
 impl<'a> Lint<'a> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn of_check(
         from: Option<&'a str>,
         input: String,
@@ -65,6 +67,8 @@ impl<'a> Lint<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse(arguments: &'a [String]) -> Result<(DiagnosticFormat, FailOn, Self)> {
         let mut args = Args::new("lint", arguments);
         let mut from = None;
@@ -397,6 +401,8 @@ fn read_shared_keys(
     read_keys(meta, ".", Reach::Any, None, findings)
 }
 
+#[cold]
+#[inline(never)]
 fn bibliography_meta(meta: &Meta) -> Option<Meta> {
     let mut out = Meta::default();
     let files: Vec<MetaValue> = match meta.get("bibliography") {
@@ -428,6 +434,8 @@ fn has_text(value: &MetaValue) -> bool {
     ) && !weavon::shared::stringify_meta(value).trim().is_empty()
 }
 
+#[cold]
+#[inline(never)]
 fn project_root(project: Option<&Project>, dir: &str) -> PathBuf {
     let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = real(Path::new(dir));
@@ -548,6 +556,8 @@ fn read_keys(
 
 /// Moves the spans of a diagnostic from the file of its own run to the
 /// file of the combined map. A binary input has no file, so its spans go.
+#[cold]
+#[inline(never)]
 fn move_spans(diagnostic: &mut Diagnostic, file: Option<FileId>, sources: &SourceMap) {
     let place = |mut span: ByteSpan| {
         span.file = sources.file_id(file?.index().checked_add(span.file.index())?)?;
@@ -628,6 +638,8 @@ impl BookTargets {
 
 /// Strips extensions that read external files or rewrite cross-references so
 /// sibling chapter target discovery stays bounded and side-effect free.
+#[cold]
+#[inline(never)]
 fn safe_sibling_format(spec: &str) -> String {
     let stripped = weavon::config::strip_charts(&weavon::config::strip_include(spec));
     let start = stripped.find(['+', '-']).unwrap_or(stripped.len());

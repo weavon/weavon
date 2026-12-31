@@ -27,6 +27,8 @@ pub(super) struct SlideRef {
 }
 
 impl Deck {
+    #[cold]
+    #[inline(never)]
     pub(super) fn open(parts: &mut Parts<'_>) -> EditResult<Self> {
         let root = Rels::load(parts, "")?;
         let path = root
@@ -119,6 +121,8 @@ pub(super) struct SlideText {
 }
 
 impl SlideText {
+    #[cold]
+    #[inline(never)]
     pub(super) fn load(parts: &mut Parts<'_>, slide: &SlideRef) -> EditResult<Self> {
         let part = parts.xml(&slide.path)?;
         let rels = Rels::load(parts, &slide.path)?;
@@ -156,6 +160,8 @@ impl SlideText {
             .try_gather()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn shape_paragraph(
         &self,
         session: &Session<'_>,
@@ -266,6 +272,8 @@ fn is_shape(tree: &Tree, idx: usize) -> bool {
     tree.vocab(idx) == Vocab::Presentation && list_has("sp|graphicFrame|cxnSp|pic", tree.local(idx))
 }
 
+#[cold]
+#[inline(never)]
 fn paragraphs(tree: &Tree, holder: Holder) -> Vec<Para> {
     visible(tree)
         .into_iter()

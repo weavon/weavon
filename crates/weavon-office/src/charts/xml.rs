@@ -37,6 +37,8 @@ pub(crate) fn rel_type(kind: &str) -> String {
 
 /// A formula names a sheet without quotes only when the name cannot read
 /// as a cell, as an R1C1 reference, or as the boolean `TRUE` or `FALSE`.
+#[cold]
+#[inline(never)]
 pub(crate) fn sheet_ref(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
@@ -63,6 +65,8 @@ fn is_cell_like(name: &str) -> bool {
     (1..=3).contains(&letters) && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
+#[cold]
+#[inline(never)]
 fn is_r1c1_like(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let part = |text: &str, letter: char| -> Option<usize> {
@@ -107,6 +111,8 @@ impl Placed {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, ChartError> {
     let (rows, cols) = spec.table_size();
     let (c0, r0) = (usize::from(at.col.get()), at.row.get() as usize);
@@ -139,6 +145,8 @@ enum Layout {
     ColumnPairs,
 }
 
+#[cold]
+#[inline(never)]
 fn placed(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell, layout: Layout) -> Placed {
     let (c0, r0) = (usize::from(from.col.get()), from.row.get() as usize);
     let letters = |offset: usize| {
@@ -183,6 +191,8 @@ fn placed(spec: &ChartSpec, sheet: &str, from: Cell, to: Cell, layout: Layout) -
     Placed { from, to, refs }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {
     let label = |text: &Option<String>| text.clone().map_or(CellValue::Empty, CellValue::Text);
     if spec.kind.is_categorical() {
@@ -239,6 +249,8 @@ fn rich(out: &mut String, title: &str, vertical: bool) {
     );
 }
 
+#[cold]
+#[inline(never)]
 fn str_ref<'a>(out: &mut String, formula: &str, texts: impl ExactSizeIterator<Item = &'a str>) {
     fill!(
         out,
@@ -257,6 +269,8 @@ fn str_ref<'a>(out: &mut String, formula: &str, texts: impl ExactSizeIterator<It
     out.push_str(xml!("</c:strCache></c:strRef>"));
 }
 
+#[cold]
+#[inline(never)]
 fn num_ref(out: &mut String, formula: &str, values: &[f64]) {
     fill!(
         out,
@@ -280,6 +294,8 @@ fn rgb(color: [u8; 3]) -> String {
     format!(r#"<a:srgbClr val="{r:02X}{g:02X}{b:02X}"/>"#)
 }
 
+#[cold]
+#[inline(never)]
 fn series(out: &mut String, spec: &ChartSpec, placed: &Placed) {
     for (idx, (series, refs)) in spec.series.iter().zip(&placed.refs).enumerate() {
         fill!(
@@ -363,6 +379,8 @@ fn axis_ids(out: &mut String) {
     ));
 }
 
+#[cold]
+#[inline(never)]
 fn plot(out: &mut String, spec: &ChartSpec, placed: &Placed) {
     let group = grouping(spec);
     match spec.kind {
@@ -454,6 +472,8 @@ struct ValueAxis<'a> {
     between: &'a str,
 }
 
+#[cold]
+#[inline(never)]
 fn value_axis(out: &mut String, axis: &ValueAxis<'_>) {
     out.push_str("<c:valAx>");
     axis_start(out, axis.id, axis.position, axis.gridlines, axis.title);
@@ -471,6 +491,8 @@ fn value_axis(out: &mut String, axis: &ValueAxis<'_>) {
     );
 }
 
+#[cold]
+#[inline(never)]
 fn axes(out: &mut String, spec: &ChartSpec) {
     let (x_title, y_title) = (spec.x_title.as_deref(), spec.y_title.as_deref());
     let percent = spec.grouping == ChartGrouping::PercentStacked;
@@ -515,6 +537,8 @@ fn axes(out: &mut String, spec: &ChartSpec) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, workbook_rel: Option<&str>) -> String {
     let mut out = xml!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:date1904 val="0"/><c:roundedCorners val="0"/><c:chart>"#).to_owned();
     if let Some(title) = &spec.title {
@@ -624,6 +648,8 @@ fn cell_name(col: usize, row: usize) -> String {
     weavon_ast::join_text!(col, row)
 }
 
+#[cold]
+#[inline(never)]
 fn worksheet(rows: &[Vec<CellValue>]) -> String {
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let dimension = if rows.is_empty() || width == 0 {
@@ -666,6 +692,8 @@ fn worksheet(rows: &[Vec<CellValue>]) -> String {
     )
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn workbook(sheet: &str, rows: &[Vec<CellValue>]) -> Result<Vec<u8>, ArchiveError> {
     let types = xml!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#).to_owned();
     let book = filled!(

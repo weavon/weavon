@@ -694,3 +694,147 @@ fn xlsx_edit_handles_blank_aggregates_and_signed_zero() {
         "{xml}"
     );
 }
+
+#[test]
+fn xlsx_invalid_explicit_refs_and_data_table_binding_diffs() {
+    let dir = TestDir::new("bounds-and-dt-diff");
+    let implicit_bad = concat!(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="XFE1"><v>99</v></c>"#,
+        r#"<c><v>5</v></c><c r="C1"><f>A1+B1</f><v>7</v></c></row>"#,
+    );
+    let explicit_ok = concat!(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>5</v></c>"#,
+        r#"<c r="C1"><f>A1+B1</f><v>7</v></c></row>"#,
+    );
+    dir.write("bad.xlsx", &build_xlsx(&[("Data", implicit_bad)], ""));
+    dir.write("good.xlsx", &build_xlsx(&[("Data", explicit_ok)], ""));
+
+    let read = dir.run(&["read", "bad.xlsx#Data/A1:C1"]);
+    assert_eq!(read.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&read.stdout), "2\t5\t7\n");
+
+    let diff = dir.run(&["diff", "bad.xlsx", "good.xlsx", "--exit-code", "--json"]);
+    assert_eq!(
+        diff.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&diff.stdout)
+    );
+
+    let dt = |attrs: &str| {
+        format!(
+            concat!(
+                r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>D1*2+E1*3</f><v>10</v></c><c r="D1"><v>2</v></c><c r="E1"><v>2</v></c></row>"#,
+                r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="dataTable" ref="B2:B3" {attrs}/><v>10</v></c></row>"#,
+                r#"<row r="3"><c r="A3"><v>2</v></c><c r="B3"><v>10</v></c></row>"#,
+            ),
+            attrs = attrs,
+        )
+    };
+    for (tag, a, b) in [
+        ("retarget", r#"r1="D1""#, r#"r1="E1""#),
+        (
+            "swap",
+            r#"dt2D="1" r1="D1" r2="E1""#,
+            r#"dt2D="1" r1="E1" r2="D1""#,
+        ),
+        ("orient", r#"r1="D1""#, r#"r1="D1" dtr="1""#),
+    ] {
+        let left = format!("{tag}_a.xlsx");
+        let right = format!("{tag}_b.xlsx");
+        dir.write(&left, &build_xlsx(&[("Data", &dt(a))], ""));
+        dir.write(&right, &build_xlsx(&[("Data", &dt(b))], ""));
+        let j = dir.run(&["diff", &left, &right, "--exit-code", "--json"]);
+        assert_eq!(j.status.code(), Some(1), "{tag} json");
+        let parsed: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+        let cells = parsed["xlsx_cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 2, "{tag}: {cells:?}");
+        assert_eq!(cells[0]["formula_changed"], true, "{tag}: {cells:?}");
+        let cm = dir.run(&[
+            "diff",
+            &left,
+            &right,
+            "--exit-code",
+            "--stats",
+            "-t",
+            "criticmarkup",
+        ]);
+        assert_eq!(cm.status.code(), Some(1), "{tag} criticmarkup");
+        assert!(
+            String::from_utf8_lossy(&cm.stderr).contains("Data!B2"),
+            "{tag}: {}",
+            String::from_utf8_lossy(&cm.stderr)
+        );
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn xlsx_edit_and_reopen_keep_unavailable_range_dependents_uncached() {
+    let dir = TestDir::new("reopen-unavailable-ranges");
+    let sheet1 = concat!(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>D1*2</f><v>4</v></c><c r="D1"><v>2</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="dataTable" ref="B2:B3" r1="D1"/><v>6</v></c><c r="C2"><f>B3+1</f><v>9</v></c><c r="E2"><f>SUM(B2:B3)</f><v>14</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>4</v></c></row>"#,
+    );
+    let sheet2 = r#"<row r="1"><c r="A1"><f>Data!B3+1</f><v>9</v></c></row>"#;
+    dir.write(
+        "sparse.xlsx",
+        &build_xlsx(&[("Data", sheet1), ("Totals", sheet2)], ""),
+    );
+    let ed = dir.run(&[
+        "edit",
+        "set-cell",
+        "sparse.xlsx",
+        "--at",
+        "Data/A3",
+        "--value",
+        "10",
+        "-o",
+        "sparse_out.xlsx",
+        "--json",
+    ]);
+    assert_eq!(
+        ed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ed.stderr)
+    );
+    let s1 = read_part(&dir.0.join("sparse_out.xlsx"), "xl/worksheets/sheet1.xml");
+    let s2 = read_part(&dir.0.join("sparse_out.xlsx"), "xl/worksheets/sheet2.xml");
+    assert!(s1.contains(r#"<c r="C2"><f>B3+1</f></c>"#), "{s1}");
+    assert!(s1.contains(r#"<c r="E2"><f>SUM(B2:B3)</f></c>"#), "{s1}");
+    assert!(s2.contains(r#"<c r="A1"><f>Data!B3+1</f></c>"#), "{s2}");
+
+    let read = dir.run(&["read", "sparse_out.xlsx#Data/A1:E3"]);
+    assert_eq!(read.status.code(), Some(0));
+    let read_out = String::from_utf8_lossy(&read.stdout);
+    assert!(read_out.contains("[uncached: =B3+1]"), "{read_out}");
+    assert!(read_out.contains("[uncached: =SUM(B2:B3)]"), "{read_out}");
+
+    let ext = dir.run(&["extract", "sparse_out.xlsx", "--json"]);
+    assert_eq!(ext.status.code(), Some(0));
+    let parsed: serde_json::Value = serde_json::from_slice(&ext.stdout).unwrap();
+    let msgs: Vec<String> = parsed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("C2") && m.contains("could not be recalculated")),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("E2") && m.contains("could not be recalculated")),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("Totals")
+            && m.contains("A1")
+            && m.contains("could not be recalculated")),
+        "{msgs:?}"
+    );
+}

@@ -156,6 +156,8 @@ impl ChartSpec {
     /// Returns `E_LIMIT` for more series than a spreadsheet chart holds, a
     /// text longer than the label limit, or a data table with more cells
     /// than `limits.max_table_cells`.
+    #[cold]
+    #[inline(never)]
     pub fn validate(&self, limits: &Limits) -> Result<(), ChartError> {
         if self.series.is_empty() {
             return Err(chart_err!(InvalidValue, "The chart has no series"));
@@ -220,6 +222,8 @@ impl ChartSpec {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn check_series(&self, series: &ChartSeries) -> Result<(), ChartError> {
         let name = &series.name;
         check_text("A series name", name)?;
@@ -306,6 +310,8 @@ fn kind_name(kind: ChartKind) -> &'static str {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn check_text(what: &str, text: &str) -> Result<(), ChartError> {
     if let Some((_, ch)) = first_invalid_xml_char(text) {
         return Err(chart_err!(

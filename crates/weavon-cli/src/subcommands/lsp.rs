@@ -130,6 +130,8 @@ fn normalize_lsp_frame(frame: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn normalize_line_endings(text: &str) -> Option<String> {
     if !text.contains('\r') {
         return None;
@@ -150,6 +152,8 @@ fn normalize_line_endings(text: &str) -> Option<String> {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn rewrite_message_or_batch(value: weavon::ast::json::JsonValue<'_>, out: &mut String) -> bool {
     if value.is_array() {
         out.push('[');
@@ -168,6 +172,8 @@ fn rewrite_message_or_batch(value: weavon::ast::json::JsonValue<'_>, out: &mut S
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn rewrite_message(value: weavon::ast::json::JsonValue<'_>, out: &mut String) -> bool {
     let method = value.lookup("method").and_then(|m| m.as_str());
     let Some(mode) = (match method {
@@ -208,6 +214,8 @@ enum SyncKind {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn rewrite_params(
     params: weavon::ast::json::JsonValue<'_>,
     mode: SyncKind,
@@ -247,6 +255,8 @@ fn rewrite_params(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn rewrite_text_field_object(object: weavon::ast::json::JsonValue<'_>, out: &mut String) -> bool {
     let mut changed = false;
     out.push('{');

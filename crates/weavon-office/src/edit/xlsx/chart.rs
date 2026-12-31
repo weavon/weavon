@@ -97,6 +97,8 @@ pub fn build_xlsx_with_chart(
     Ok(embed_xlsx_chart(&blank, sheet, at, spec, &options)?.into_bytes())
 }
 
+#[cold]
+#[inline(never)]
 fn check_sheet_name(name: &str) -> EditResult<()> {
     SheetName::new(name).map_err(|error| {
         edit_err!(
@@ -131,6 +133,8 @@ fn check_sheet_name(name: &str) -> EditResult<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn embed(
     bytes: &[u8],
     sheet: &str,
@@ -154,6 +158,8 @@ fn embed(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn embed_range(
     bytes: &[u8],
     target: &CellTarget,
@@ -194,6 +200,8 @@ fn embed_range(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn read_range(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -258,6 +266,8 @@ fn read_range(
     Ok(spec)
 }
 
+#[cold]
+#[inline(never)]
 fn add_chart(
     parts: &mut Parts<'_>,
     sheet: &SheetRef,
@@ -284,6 +294,8 @@ fn add_chart(
     Ok((drawing, chart))
 }
 
+#[cold]
+#[inline(never)]
 fn attach(
     parts: &mut Parts<'_>,
     types: &ContentTypes,
@@ -355,6 +367,8 @@ fn attach(
     Ok((path, true))
 }
 
+#[cold]
+#[inline(never)]
 fn held_elements(tree: &Tree, child: usize) -> Vec<usize> {
     let mut held = Vec::new();
     let mut pending = vec![child];
@@ -382,6 +396,8 @@ fn sheet_drawing(tree: &Tree) -> Option<usize> {
         .find(|&held| tree.is(held, Vocab::Spreadsheet, "drawing"))
 }
 
+#[cold]
+#[inline(never)]
 fn check_chart(
     output: &[u8],
     limits: &Limits,

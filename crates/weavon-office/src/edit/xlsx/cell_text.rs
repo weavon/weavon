@@ -27,6 +27,8 @@ struct Found {
     count: usize,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply(
     session: &mut Session<'_>,
     book: &Book,
@@ -119,6 +121,8 @@ pub(super) fn apply(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn find_cells(
     tree: &Tree,
     grid: &Grid,
@@ -183,6 +187,8 @@ fn find_cells(
     Ok(found)
 }
 
+#[cold]
+#[inline(never)]
 fn add_strings(
     session: &mut Session<'_>,
     path: &str,
@@ -224,6 +230,8 @@ fn add_strings(
     session.parts.splice(&part, edits)
 }
 
+#[cold]
+#[inline(never)]
 fn cut(tree: &Tree, item: usize, find: &str, replace: &str) -> EditResult<Vec<Splice>> {
     if tree.child(item, Vocab::Spreadsheet, "rPh").is_some() {
         return Err(edit_err!(

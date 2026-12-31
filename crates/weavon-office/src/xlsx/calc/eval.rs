@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use super::{
-    CalcBook, CalcValue, MAX_COL, MAX_STEPS, cell_key, cmp_ascii_ci_fold, find_sheet_idx,
+    CalcBook, CalcValue, DepRect, MAX_COL, MAX_STEPS, cell_key, cmp_ascii_ci_fold, find_sheet_idx,
     norm_zero, parse_a1_bytes, parse_error_code, scan_error_end, scan_ident_end, scan_number_end,
     scan_quoted, scan_quoted_end, scan_sheet_prefix,
 };
@@ -187,6 +187,8 @@ impl Evaluator<'_> {
         Some(left)
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse_unary(&mut self) -> Option<CalcValue> {
         self.skip_ws();
         let mut out = match self.peek() {
@@ -213,6 +215,8 @@ impl Evaluator<'_> {
         Some(out)
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse_primary(&mut self) -> Option<CalcValue> {
         self.skip_ws();
         let b = self.peek()?;
@@ -345,6 +349,8 @@ impl Evaluator<'_> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn skip_arg_expr(&mut self) -> Option<()> {
         let mut depth = 0usize;
         while self.pos < self.src.len() {
@@ -368,6 +374,8 @@ impl Evaluator<'_> {
         None
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse_call(&mut self, raw_name: &str) -> Option<CalcValue> {
         self.pos += 1;
         let id = FnId::parse(raw_name)?;
@@ -404,6 +412,8 @@ impl Evaluator<'_> {
         self.eval_function(id, &args)
     }
 
+    #[cold]
+    #[inline(never)]
     fn eval_if(&mut self) -> Option<CalcValue> {
         let cond = self.parse_expr(1)?;
         self.skip_ws();
@@ -463,6 +473,10 @@ impl Evaluator<'_> {
                 } => {
                     let area = (r2 - r1 + 1).checked_mul(c2 - c1 + 1)?;
                     if area > MAX_STEPS {
+                        return None;
+                    }
+                    let rect = DepRect::new(sheet, r1, c1, r2, c2);
+                    if self.book.unavailable.iter().any(|u| u.overlaps(rect)) {
                         return None;
                     }
                     let lo = cell_key(sheet, r1, 0);
@@ -605,6 +619,8 @@ impl Evaluator<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn eval_variadic(id: FnId, vals: Vec<(CalcValue, bool)>) -> CalcValue {
     match id {
         FnId::Count | FnId::CountA => {
@@ -691,6 +707,8 @@ fn eval_variadic(id: FnId, vals: Vec<(CalcValue, bool)>) -> CalcValue {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn pow_int(mut base: f64, exp: i32) -> f64 {
     if exp == 0 {
         return 1.0;
@@ -721,6 +739,8 @@ fn eval_pow_int(base: f64, exp: f64) -> Option<CalcValue> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn eval_arith(left: CalcValue, right: CalcValue, op: u8) -> Option<CalcValue> {
     match (left.as_number(), right.as_number()) {
         (Ok(a), Ok(b)) => {
@@ -757,6 +777,8 @@ fn type_rank(v: &CalcValue) -> u8 {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn eval_cmp(left: CalcValue, right: CalcValue, op: u8) -> CalcValue {
     if let CalcValue::Error(e) = left {
         return CalcValue::Error(e);

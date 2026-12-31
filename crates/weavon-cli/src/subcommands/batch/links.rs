@@ -34,6 +34,8 @@ fn split_url_suffix(url: &str) -> (&str, &str) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn rewrite_folder_markdown_links(doc: &mut Pandoc) {
     weavon::ast::walk::walk_inlines_mut(doc, |inline| {
         let Inline::Link(b) = inline else {
@@ -69,6 +71,8 @@ fn normalize_rel_key(path: &str, base_dir: &str) -> String {
 
 /// Computes the globally unique heading ID for one heading block, matching
 /// the deduplication performed by [`render_html_book`]. Returns `(base_id, unique_id)`.
+#[cold]
+#[inline(never)]
 pub(super) fn next_unique_heading_id(
     attr_id: &str,
     text: &str,
@@ -88,6 +92,8 @@ pub(super) fn next_unique_heading_id(
     (base, id)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn collect_chapter_anchor(
     chapter_path: &str,
     project_dir: &str,
@@ -118,6 +124,8 @@ pub(super) fn collect_chapter_anchor(
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[ChapterAnchor]) {
     weavon::ast::walk::walk_inlines_mut(doc, |inline| {
         let Inline::Link(b) = inline else {
@@ -160,6 +168,8 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
     });
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn normalize_chapter_image_urls(
     doc: &mut Pandoc,
     chapter_path: &str,
@@ -200,6 +210,8 @@ fn is_media(path: &Path) -> bool {
         .is_some_and(|mime| media.iter().any(|kind| mime.starts_with(kind)))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn copy_referenced_local_assets(
     doc: &mut Pandoc,
     source_dir: &Path,
@@ -219,6 +231,8 @@ pub(super) fn copy_referenced_local_assets(
     )
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn copy_assets(
     doc: &mut Pandoc,
     source_dir: &Path,
@@ -363,6 +377,8 @@ pub(super) fn copy_assets(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
     let from_parts: Vec<_> = from_dir.components().collect_vec();
     let to_parts: Vec<_> = to_file.components().collect_vec();

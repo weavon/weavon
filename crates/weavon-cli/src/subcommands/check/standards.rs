@@ -24,6 +24,8 @@ pub(super) enum Profile {
 }
 
 impl Profile {
+    #[cold]
+    #[inline(never)]
     pub(super) fn parse(value: Option<&str>) -> Result<Self> {
         let Some(value) = value else {
             return Ok(Self::OfFile);

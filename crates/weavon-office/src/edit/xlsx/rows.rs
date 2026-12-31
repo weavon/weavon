@@ -31,6 +31,8 @@ impl RowEdit {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn area(self, area: Area) -> Option<Area> {
         let (top, bottom) = (area.from().row.get(), area.to().row.get());
         let (top, bottom) = match self {
@@ -71,6 +73,8 @@ impl RowCells {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(
     output: &[u8],
     limits: &weavon_core::Limits,
@@ -113,6 +117,8 @@ fn formula_texts(tree: &Tree) -> Vec<String> {
         .gather()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply(
     session: &mut Session<'_>,
     book: &Book,
@@ -212,6 +218,8 @@ pub(super) fn apply(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn formula_moves(
     tree: &Tree,
     sheet: &str,
@@ -261,6 +269,8 @@ fn formula_moves(
     Ok((splices, texts))
 }
 
+#[cold]
+#[inline(never)]
 fn area_edits(tree: &Tree, edit: RowEdit) -> EditResult<Vec<Splice>> {
     let mut splices = Vec::new();
     if let Some(dimension) = tree.child(0, Vocab::Spreadsheet, "dimension")
@@ -329,6 +339,8 @@ fn area_edits(tree: &Tree, edit: RowEdit) -> EditResult<Vec<Splice>> {
     Ok(splices)
 }
 
+#[cold]
+#[inline(never)]
 fn record(
     session: &mut Session<'_>,
     sheet: &SheetRef,
@@ -367,6 +379,8 @@ fn record(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn refuse_dependents(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -548,6 +562,8 @@ fn refuse_dependents(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_spans(text: &str) -> Vec<(String, String)> {
     let mut spans = Vec::new();
     let mut name = String::new();

@@ -3,6 +3,8 @@
 use super::*;
 use crate::lists::CollectVec as _;
 
+#[cold]
+#[inline(never)]
 fn filter(
     node: &Node,
     context: &mut FileContext,
@@ -58,6 +60,8 @@ fn filter(
 }
 
 /// Decodes the value of `key` by the table and applies it to the settings.
+#[cold]
+#[inline(never)]
 pub(super) fn apply_key(
     s: &mut Settings,
     key: &str,
@@ -125,6 +129,8 @@ fn text_value(decoded: Decoded) -> Option<String> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn set(
     s: &mut Settings,
     key: &str,
@@ -277,6 +283,8 @@ fn set_input_files(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn set_metadata(s: &mut Settings, v: &Node) {
     // Pandoc ignores a value that is not a mapping. A key replaces the
     // earlier values of the same key in the place of the first one.
@@ -339,6 +347,8 @@ fn eol(decoded: &Decoded) -> Eol {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn set_request_headers(s: &mut Settings, v: &Node) -> std::result::Result<(), KeyError> {
     for (index, item) in list(v)?.iter().enumerate() {
         let Kind::Sequence(pair) = &item.kind else {
@@ -447,6 +457,8 @@ fn unknown_key(key: &str, v: &Node) -> KeyError {
 
 /// Decodes `html-math-method`: a method name, or a mapping with `method` and `url`.
 /// Native mode also accepts `mathsvg` without a URL (ADR 31).
+#[cold]
+#[inline(never)]
 fn html_math_method(v: &Node, native: bool) -> std::result::Result<HtmlMathMethod, KeyError> {
     let unknown = || {
         let shown = match v.resolve() {

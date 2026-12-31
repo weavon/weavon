@@ -23,6 +23,8 @@ use crate::settings::Settings;
 /// Converts a YAML metadata node: a string is Markdown text. With
 /// `preserve_yaml_types`, a plain number keeps its source text, so
 /// `version: 3.10` stays `3.10`.
+#[cold]
+#[inline(never)]
 fn yaml_to_meta(node: &Node, options: &ReaderOptions, context: &mut Context) -> Result<MetaValue> {
     Ok(match node.resolve() {
         Value::Sequence(items) => {
@@ -98,6 +100,8 @@ fn yaml_quoted(text: &str) -> String {
 /// metadata block: blocks for a final line break, else inlines.
 ///
 /// Without a Markdown reader the text becomes words and spaces.
+#[cold]
+#[inline(never)]
 fn markdown_meta(text: &str, options: &ReaderOptions, context: &mut Context) -> Result<MetaValue> {
     if let Some(reader) = formats::text_reader("markdown") {
         let source = say!("---\nx: {}\n---\n", (yaml_quoted(text)));
@@ -134,6 +138,8 @@ pub(super) fn data_metadata_file(path: &str, data_dir: &str) -> String {
 }
 
 /// Reads a metadata file from the working directory or the user data directory.
+#[cold]
+#[inline(never)]
 pub(super) fn read_metadata_file(
     path: &str,
     data_dir: &str,
@@ -232,6 +238,8 @@ pub(super) fn read_metadata_files(
 /// Adds the metadata of the metadata files and the `-M` values to the
 /// document metadata. The keys of the files come first. A value of the
 /// document replaces the value of a file at the position of the file key.
+#[cold]
+#[inline(never)]
 pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Settings) {
     let from_document = std::mem::replace(&mut doc.meta, from_files);
     doc.meta.0.extend(from_document.0);
@@ -270,6 +278,8 @@ pub(super) fn group_by_key<K: AsRef<str>, V>(
 }
 
 /// Sets the metadata fields of `--bibliography`, `--csl` and `--citation-abbreviations`.
+#[cold]
+#[inline(never)]
 pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
     if let Some(file) = &settings.citation_abbreviations {
         doc.meta.insert(
@@ -322,6 +332,8 @@ pub(super) enum Phase {
 /// As in Pandoc, the files load at the first label lookup
 /// ([`Context::set_lazy_translations`]), so a conversion that uses no label
 /// reads and parses no translation table.
+#[cold]
+#[inline(never)]
 pub(super) fn load_translations(
     lang: Option<&str>,
     phase: Phase,
@@ -354,6 +366,8 @@ pub(super) fn load_translations(
 
 /// Sets the translation table of `lookup` now: the first file of the user
 /// data folder or the first embedded table of the candidate tags.
+#[cold]
+#[inline(never)]
 fn load_translation_table(
     lookup: &weavon_data::terms::LangTagLookup,
     data_dir: &str,
@@ -487,6 +501,8 @@ pub(super) fn run_citeproc(
     )
 }
 
+#[cold]
+#[inline(never)]
 fn process_citations(
     doc: &mut Pandoc,
     settings: &Settings,
@@ -541,6 +557,8 @@ pub(super) fn abbreviations_file_name(name: &str) -> String {
 }
 
 impl<'a> CitationPaths<'a> {
+    #[cold]
+    #[inline(never)]
     fn new(doc: &'a mut Pandoc, mode: weavon::CompatMode) -> (Self, Option<String>) {
         let mut saved = Vec::new();
         let mut abbrev_name = None;
@@ -587,6 +605,8 @@ impl Drop for CitationPaths<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Context) {
     let Some(name) = doc
         .meta
@@ -655,6 +675,8 @@ pub(crate) fn citation_keys(
 }
 
 #[cfg(feature = "lua")]
+#[cold]
+#[inline(never)]
 pub(crate) fn run_lua_citeproc(
     context: &mut Context,
     doc: &mut Pandoc,
@@ -684,6 +706,8 @@ pub(crate) fn run_lua_citeproc(
 }
 
 #[cfg(feature = "lua")]
+#[cold]
+#[inline(never)]
 pub(crate) fn with_lua_citation_hooks<T>(
     context: &mut Context,
     environment: &weavon_lua::FilterEnvironment,
@@ -737,6 +761,8 @@ fn find_citation_resource(
     None
 }
 
+#[cold]
+#[inline(never)]
 fn with_citation_hooks<T>(
     resource_path: &VecDeque<String>,
     options: &ReaderOptions,

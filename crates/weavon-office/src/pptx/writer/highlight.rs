@@ -11,6 +11,8 @@ pub(super) struct Highlight {
 }
 
 impl Highlight {
+    #[cold]
+    #[inline(never)]
     pub(super) fn new(options: &WriterOptions, name: &str) -> Result<Self> {
         let decode = |bytes| {
             std::str::from_utf8(bytes).map_err(|error| {

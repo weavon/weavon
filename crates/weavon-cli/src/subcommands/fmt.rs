@@ -82,6 +82,8 @@ pub(super) fn run(arguments: &[String], json: bool) -> Result<i32> {
     Ok(i32::from(check && needs_change))
 }
 
+#[cold]
+#[inline(never)]
 fn format_inputs(
     inputs: Vec<&str>,
     options: &FmtOptions,

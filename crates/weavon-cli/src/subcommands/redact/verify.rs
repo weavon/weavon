@@ -38,6 +38,8 @@ impl VerificationReport {
 /// [`RedactOptions`], redacted literal tokens, stripped metadata values,
 /// Word revision/comment/metadata rules, PDF text/stream/ActualText/Alt/Info/XMP/URI
 /// surfaces, and embedded image metadata chunks.
+#[cold]
+#[inline(never)]
 pub fn verify_redacted_output(
     written_bytes: &[u8],
     format: &str,
@@ -82,6 +84,8 @@ pub fn verify_redacted_output(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn verify_pdf(
     bytes: &[u8],
     verifier: &mut RedactionVerifier,
@@ -195,6 +199,8 @@ fn push_leak(leaks: &mut Vec<RedactionLeak>, location: &str, category: &str, det
     });
 }
 
+#[cold]
+#[inline(never)]
 fn scan_xmp_metadata(
     loc: &str,
     xmp: &str,
@@ -218,7 +224,7 @@ fn scan_xmp_metadata(
             for name in ["creator", "title"] {
                 let mut present = false;
                 walk_xml_elements(&doc.root, |elem| {
-                    if is_ns_element(elem, &[DC_NS], Some("dc"), &[name])
+                    if is_ns_element(elem, &[dc_ns()], Some("dc"), &[name])
                         && !elem.all_text().trim().is_empty()
                     {
                         present = true;
@@ -251,6 +257,8 @@ fn scan_xmp_metadata(
     leaks.extend(unique);
 }
 
+#[cold]
+#[inline(never)]
 fn verify_zip_container(
     bytes: &[u8],
     format: &str,
@@ -382,6 +390,8 @@ fn verify_zip_container(
 
 /// Finds the revisions, the comments and the metadata in a DOCX XML part
 /// that the scrub removes. Each element name gives one leak.
+#[cold]
+#[inline(never)]
 fn docx_part_leaks(
     root: &XmlElement,
     name: &str,
@@ -391,9 +401,9 @@ fn docx_part_leaks(
 ) {
     let mut seen: HashSet<String> = HashSet::new();
     walk_xml_elements(root, |elem| {
-        let (category, before, part) = if is_wml_element(elem, WML_FORBIDDEN_REVISIONS) {
+        let (category, before, part) = if is_wml_element(elem, wml_forbidden_revisions()) {
             ("DOCX_REVISION", cold!("Revision element <"), "DOCX XML")
-        } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
+        } else if is_wml_element(elem, wml_forbidden_comments()) {
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")
         } else if scrubs_metadata
             && (name == "docprops/core.xml" && is_core_metadata(elem)
@@ -436,6 +446,8 @@ fn verify_text_output(
     text_leaks(&text, format, format, 0, verifier, leaks);
 }
 
+#[cold]
+#[inline(never)]
 fn text_leaks(
     text: &str,
     format: &str,
@@ -501,6 +513,8 @@ fn text_leaks(
 
 /// Without a `verifier`, checks only the images and not the text of an SVG
 /// image.
+#[cold]
+#[inline(never)]
 fn data_image_leaks(
     decoded_text: &str,
     name: &str,
@@ -550,6 +564,8 @@ const HEIF_BRANDS: [[u8; 4]; 12] = [
     *b"hevx", *b"hevm", *b"hevs",
 ];
 
+#[cold]
+#[inline(never)]
 fn is_ico_heif_or_jxl(bytes: &[u8]) -> bool {
     match bytes {
         // The 16-bit numbers 0, 1 and 2 also start this way, so one entry of
@@ -593,6 +609,8 @@ struct DataUri {
     end: usize,
 }
 
+#[cold]
+#[inline(never)]
 fn next_data_uri(text: &str, from: usize) -> Option<DataUri> {
     for (colon, _) in text.at(from..).match_indices(':') {
         let colon = from + colon;
@@ -645,6 +663,8 @@ fn svg_text_without_drawing(bytes: &[u8]) -> Option<String> {
 }
 
 /// The SVG path `M 1.5.3.2` is not an IP address.
+#[cold]
+#[inline(never)]
 fn without_drawing_data(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut before = "";

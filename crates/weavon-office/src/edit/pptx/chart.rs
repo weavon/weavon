@@ -43,6 +43,8 @@ pub fn embed_pptx_chart(
 ///
 /// Returns an [`EditError`] with a stable code, for example
 /// `E_INVALID_VALUE` for a chart that [`ChartSpec::validate`] refuses.
+#[cold]
+#[inline(never)]
 pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8>, EditError> {
     spec.validate(limits)?;
     let mut context = Context::new(PureHost::default().boxed());
@@ -60,6 +62,8 @@ pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8
     Ok(embed_pptx_chart(&deck, first, None, spec, &options)?.into_bytes())
 }
 
+#[cold]
+#[inline(never)]
 fn embed(
     bytes: &[u8],
     page: PageNo,
@@ -157,6 +161,8 @@ fn default_frame(size: (u64, u64)) -> ChartFrame {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn check(
     output: &[u8],
     limits: &Limits,

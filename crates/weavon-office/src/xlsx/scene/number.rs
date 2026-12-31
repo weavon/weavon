@@ -16,6 +16,8 @@ const END_OF_DATES: f64 = 2_958_466.0;
 const DAYS_1904: i64 = 1462;
 const NO_DATE: &str = "########";
 /// The code of a built-in format in the language en-US.
+#[cold]
+#[inline(never)]
 pub(super) fn builtin(id: usize) -> Option<&'static str> {
     let idx = match id {
         1..=22 => id - 1,
@@ -85,6 +87,8 @@ impl<'a> Section<'a> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn bracket(&mut self, inner: &'a str) {
         let lower = inner.to_ascii_lowercase();
         let first = lower.chars().next().unwrap_or(' ');
@@ -118,6 +122,8 @@ impl<'a> Section<'a> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn sections(code: &str) -> Vec<Section<'_>> {
     let mut all = Vec::new();
     let mut section = Section::default();
@@ -199,6 +205,8 @@ pub(super) struct Shown {
 
 /// The text of a number, a date or a time. `code` is `None` for the general
 /// format.
+#[cold]
+#[inline(never)]
 pub(super) fn number(code: Option<&str>, value: f64, date1904: bool) -> Shown {
     let code = code.filter(|code| !code.is_empty() && code.len() <= MAX_CODE);
     let mut all = sections(code.unwrap_or("General"));
@@ -251,6 +259,8 @@ pub(super) fn number(code: Option<&str>, value: f64, date1904: bool) -> Shown {
 
 /// The text of a text cell. The fourth part of a code applies to text, or the
 /// last part when it has an `@`.
+#[cold]
+#[inline(never)]
 pub(super) fn text(code: Option<&str>, value: &str) -> Option<Shown> {
     let mut all = sections(code.filter(|code| code.len() <= MAX_CODE)?);
     let last = all.pop()?;
@@ -303,6 +313,8 @@ impl Digits {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn round_half_up(&mut self, decimals: usize) {
         let keep = self.point.saturating_add(decimals as i32);
         let up = usize::try_from(keep)
@@ -354,6 +366,8 @@ fn general(out: &mut String, value: f64) {
     out.push_str(text.replace(".E", "E").trim_end_matches('.'));
 }
 
+#[cold]
+#[inline(never)]
 fn decimal(out: &mut String, tokens: &[Token<'_>], value: f64) {
     if !tokens
         .iter()
@@ -371,6 +385,8 @@ fn decimal(out: &mut String, tokens: &[Token<'_>], value: f64) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn place(out: &mut String, tokens: &[Token<'_>], mut digits: Digits) {
     let find = |wanted: fn(&Token<'_>) -> bool, end: usize| {
         tokens.iter().take(end).position(wanted).unwrap_or(end)
@@ -470,6 +486,8 @@ fn fixed_digit(token: &Token<'_>) -> Option<u32> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn fraction(out: &mut String, tokens: &[Token<'_>], slash: usize, value: f64) {
     let run = |tokens: &mut dyn Iterator<Item = &Token<'_>>| {
         tokens.take_while(|token| token.is_digit()).count()
@@ -518,6 +536,8 @@ fn fraction(out: &mut String, tokens: &[Token<'_>], slash: usize, value: f64) {
 
 /// The fraction with the smallest distance to `value` and a denominator up to
 /// `limit`, from the continued fraction of `value`.
+#[cold]
+#[inline(never)]
 fn nearest_fraction(value: f64, limit: f64) -> (f64, f64) {
     let (mut before, mut last) = ((0.0, 1.0), (1.0, 0.0));
     let mut rest = value;
@@ -543,6 +563,8 @@ fn nearest_fraction(value: f64, limit: f64) -> (f64, f64) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn date(tokens: &[Token<'_>], value: f64, date1904: bool) -> String {
     let start = if date1904 { DAYS_1904 } else { 0 };
     if value < 0.0 || value + start as f64 >= END_OF_DATES {

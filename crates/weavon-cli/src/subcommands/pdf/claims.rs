@@ -13,6 +13,8 @@ enum Checked {
     PdfA2u,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
     let source = SliceSource(&bytes[..]);
     let output = CosDoc::open(&source, limits(false)).map_err(failed)?;

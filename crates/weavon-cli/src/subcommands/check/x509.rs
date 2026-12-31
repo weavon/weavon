@@ -41,6 +41,8 @@ impl Drop for Secret {
 
 /// Takes one DER element from the start of `input`, and returns its tag and
 /// its value.
+#[cold]
+#[inline(never)]
 fn any<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
     let (&[tag, len], rest) = input.split_first_chunk::<2>()?;
     let (len, rest) = match len {
@@ -78,6 +80,8 @@ pub(in crate::subcommands) struct Block<'a> {
 }
 
 /// Returns `None` for a damaged PEM file.
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn blocks(file: &[u8]) -> Option<Vec<Block<'_>>> {
     let mut rest = match std::str::from_utf8(file) {
         Ok(text) if text.contains(BEGIN) => text,
@@ -171,6 +175,8 @@ pub(super) fn read_certificates(path: &str, sandbox: bool) -> Result<Vec<Certifi
     })
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn name_text(der: &[u8]) -> String {
     let mut parts = Vec::new();
     let mut name = only(der, SEQUENCE).unwrap_or_default();

@@ -5,6 +5,8 @@ use weavon::shared::IntoText;
 
 const MAX_OUTPUTS: usize = 16;
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     let outputs = &settings.native.outputs;
     if outputs.len() > MAX_OUTPUTS {
@@ -99,6 +101,8 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn convert_targets(
     settings: &Settings,
     inputs: &[String],

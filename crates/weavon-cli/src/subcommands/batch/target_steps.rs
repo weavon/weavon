@@ -19,6 +19,8 @@ pub(super) struct BookFilters {
 }
 
 impl BookFilters {
+    #[cold]
+    #[inline(never)]
     pub(super) fn new(
         config: &ResolvedConfig,
         cli: &BookCli,
@@ -53,6 +55,8 @@ impl BookFilters {
         filters
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         doc: Pandoc,
@@ -142,6 +146,8 @@ fn filter_host(settings: &Settings, chapters: &[String], data_dir: &str) -> Box<
 }
 
 /// Draws the diagrams and the charts of `doc` for the writer of `format`.
+#[cold]
+#[inline(never)]
 pub(super) fn expand_target_figures(
     doc: &mut Pandoc,
     format: &str,
@@ -174,6 +180,8 @@ pub(super) fn expand_target_figures(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn render_epub(
     doc: &Pandoc,
     target: &TargetConfig,

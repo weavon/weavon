@@ -108,6 +108,8 @@ pub(super) struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn open(
         input: &'a [u8],
         options: &'a EditOptions,
@@ -169,6 +171,8 @@ impl<'a> Session<'a> {
         });
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn finish(
         self,
         read: ReadDocument,

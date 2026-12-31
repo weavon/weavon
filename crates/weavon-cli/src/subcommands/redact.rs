@@ -41,9 +41,9 @@ use super::document::{
 use super::docx_parts::{decode_xml_bytes, is_wml_element};
 pub use docx::deep_scrub_docx;
 use docx::{
-    DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature, is_app_metadata,
-    is_core_metadata, is_ns_element, open_package, part_names, read_part,
+    OmittedKind, OmittedParts, dc_ns, harvest_input_sensitive_artifacts,
+    has_jpeg_png_or_gif_signature, is_app_metadata, is_core_metadata, is_ns_element, open_package,
+    part_names, read_part, wml_forbidden_comments, wml_forbidden_revisions,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -331,6 +331,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     Ok(i32::from(!passed))
 }
 
+#[cold]
+#[inline(never)]
 fn prepare_report(
     report: &mut RedactReport,
     omitted: Option<&OmittedParts>,
@@ -352,6 +354,8 @@ fn prepare_report(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn terms_of_file(path: &str, context: &mut Context) -> Result<Vec<String>> {
     if path == "-" {
         return Err(opt_err!("Specify a file path for --terms-file."));
@@ -372,6 +376,8 @@ fn terms_of_file(path: &str, context: &mut Context) -> Result<Vec<String>> {
 
 /// Removes the matches from a PDF in its pages, so the layout, the images and
 /// the form fields stay. A placeholder text would change the layout.
+#[cold]
+#[inline(never)]
 fn pdf_in_place(
     input: Vec<u8>,
     rule: &RedactOptions,
@@ -396,6 +402,8 @@ fn pdf_in_place(
 
 /// Writes the redacted document in the output format. A DOCX output gets a
 /// deep scrub, and a Markdown output keeps the metadata as front matter.
+#[cold]
+#[inline(never)]
 fn redacted_bytes(
     doc: &mut Pandoc,
     spec: &FormatSpec,
@@ -478,6 +486,8 @@ fn redacted_bytes(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn write_metadata(
     out: &mut JsonWriter,
     value: &MetaValue,
@@ -542,6 +552,8 @@ fn input_folder(input: &str) -> Option<&Path> {
         .or(Some(Path::new(".")))
 }
 
+#[cold]
+#[inline(never)]
 fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
     let base = input_folder(input).and_then(|folder| folder.canonicalize().ok());
     let mut total: u64 = context
@@ -616,6 +628,8 @@ fn image_extension(mime: &str) -> Option<&'static str> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn read_local_image(
     base: &Path,
     url: &str,
@@ -641,6 +655,8 @@ fn read_local_image(
     Some((mime.to_owned(), ext, bytes))
 }
 
+#[cold]
+#[inline(never)]
 fn embed_images(doc: &mut Pandoc, context: &Context) {
     walk::walk_inlines_mut(doc, |inline| {
         if let Inline::Image(image) = inline

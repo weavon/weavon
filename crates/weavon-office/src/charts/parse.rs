@@ -48,6 +48,8 @@ impl ChartSpec {
     /// type, `E_INVALID_VALUE` for a value that a chart cannot show or a
     /// feature that the block does not support, and `E_LIMIT` for input
     /// larger than `limits.max_input_size` or nested too deeply.
+    #[cold]
+    #[inline(never)]
     pub fn parse_block(input: &str, limits: &Limits) -> Result<ChartSpec, ChartError> {
         if input.len() as u64 > limits.max_input_size {
             return Err(chart_err!(
@@ -136,6 +138,8 @@ fn seq<'v>(value: &'v Val, what: &str) -> Result<&'v [Val], ChartError> {
         .ok_or_else(|| chart_err!(InvalidValue, "The {} is not a list", what))
 }
 
+#[cold]
+#[inline(never)]
 fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
     let Some(value) = value.filter(|value| **value != Val::Null) else {
         return Ok(None);
@@ -172,6 +176,8 @@ fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
     .ok_or_else(bad)
 }
 
+#[cold]
+#[inline(never)]
 fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
     let raw = root
         .get_any("type|chart|kind")
@@ -190,6 +196,8 @@ fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn block_legend(value: Option<&Val>) -> Result<LegendPosition, ChartError> {
     let Some(value) = value else {
         return Ok(LegendPosition::Right);
@@ -207,6 +215,8 @@ fn block_legend(value: Option<&Val>) -> Result<LegendPosition, ChartError> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartError> {
     let unstacked = match kind {
         ChartKind::Bar | ChartKind::Column => ChartGrouping::Clustered,
@@ -239,6 +249,8 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
     })
 }
 
+#[cold]
+#[inline(never)]
 fn block(root: &Val) -> Result<ChartSpec, ChartError> {
     let kind = block_kind(root)?;
     if root.get_any("source|file").is_some() {
@@ -291,6 +303,8 @@ struct Points {
     labels: Vec<String>,
 }
 
+#[cold]
+#[inline(never)]
 fn points(value: &Val, kind: ChartKind, series: &str) -> Result<Points, ChartError> {
     let mut out = Points {
         values: Vec::new(),
@@ -368,6 +382,8 @@ fn series_of(name: String, points: Points, kind: ChartKind) -> ChartSeries {
     series
 }
 
+#[cold]
+#[inline(never)]
 fn x_y_series(
     name: String,
     xs: &Val,
@@ -399,6 +415,8 @@ fn x_y_series(
     Ok((series, Vec::new()))
 }
 
+#[cold]
+#[inline(never)]
 fn join_labels(
     known: &mut Option<Vec<String>>,
     labels: Vec<String>,
@@ -419,6 +437,8 @@ fn join_labels(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn block_data(
     root: &Val,
     kind: ChartKind,
@@ -535,6 +555,8 @@ fn block_data(
     Ok(vec![one])
 }
 
+#[cold]
+#[inline(never)]
 fn row_objects(
     root: &Val,
     rows: &[Val],

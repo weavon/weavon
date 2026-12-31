@@ -97,6 +97,8 @@ impl RichText<'_> {
     /// list item. A paragraph without its own bullet inherits one from
     /// `bullets`. In compat mode a plain paragraph that is deeper than the
     /// open list belongs to the last item of that list.
+    #[cold]
+    #[inline(never)]
     pub(super) fn body(&self, body: &XmlElement, bullets: &Bullets<'_>, output: &mut Vec<Block>) {
         let mut open: Vec<OpenList> = Vec::new();
         for para in body.children_ns(A, "p") {
@@ -139,6 +141,8 @@ impl RichText<'_> {
 
     /// Returns the blocks of a table cell: one `Plain` for one paragraph,
     /// else one `Para` for each paragraph with content.
+    #[cold]
+    #[inline(never)]
     pub(super) fn cell(&self, body: &XmlElement) -> Vec<Block> {
         if self.native {
             let mut blocks = Vec::new();
@@ -165,6 +169,8 @@ impl RichText<'_> {
 
     /// Returns the inlines of all the paragraphs of `body`, separated by
     /// spaces (for a slide title).
+    #[cold]
+    #[inline(never)]
     pub(super) fn line(&self, body: &XmlElement) -> Vec<Inline> {
         let mut inlines = Vec::new();
         for para in body.children_ns(A, "p") {
@@ -188,6 +194,8 @@ impl RichText<'_> {
     }
 
     /// Returns the inlines of the paragraph `para`.
+    #[cold]
+    #[inline(never)]
     fn paragraph(&self, para: &XmlElement) -> Vec<Inline> {
         let mut pieces: Vec<(Option<Link>, Piece)> = Vec::new();
         let mut stack = vec![para.elements()];
@@ -234,6 +242,8 @@ impl RichText<'_> {
         build_inlines(pieces, self.native)
     }
 
+    #[cold]
+    #[inline(never)]
     fn math(&self, element: &XmlElement, pieces: &mut Vec<(Option<Link>, Piece<'_>)>) {
         if element.name.ns.as_deref() != Some(MATH) {
             return;
@@ -256,6 +266,8 @@ impl RichText<'_> {
     }
 
     /// Returns the link of the `a:hlinkClick` of a run or a shape.
+    #[cold]
+    #[inline(never)]
     fn link(&self, props: &XmlElement) -> Option<Link> {
         let click = props.child(A, "hlinkClick")?;
         let id = rel_attr(click, "id")?;
@@ -291,6 +303,8 @@ impl RichText<'_> {
 }
 
 /// Returns the list kind and level of a paragraph.
+#[cold]
+#[inline(never)]
 fn paragraph_kind(para: &XmlElement, bullets: &Bullets<'_>, native: bool) -> (Kind, i64) {
     let props = para.child(A, "pPr");
     let level = props
@@ -328,6 +342,8 @@ fn own_bullet(props: &XmlElement) -> Option<Kind> {
 }
 
 /// Returns the list attributes of an `a:buAutoNum` element.
+#[cold]
+#[inline(never)]
 fn number_attributes(number: &XmlElement) -> ListAttributes {
     let kind = number.attr_unqualified("type").unwrap_or("arabicPeriod");
     let style = if kind.starts_with("romanLc") {
@@ -361,6 +377,8 @@ fn number_attributes(number: &XmlElement) -> ListAttributes {
 
 /// Closes each open list at `level` or deeper. A closed list goes into the
 /// last item of its parent list, else into `output`.
+#[cold]
+#[inline(never)]
 fn close_lists(open: &mut Vec<OpenList>, level: i64, output: &mut Vec<Block>) {
     while open.last().is_some_and(|list| list.level >= level) {
         let Some(list) = open.pop() else { break };
@@ -402,6 +420,8 @@ pub(super) fn chosen_shapes(element: &XmlElement) -> Option<&XmlElement> {
         .flatten()
 }
 
+#[cold]
+#[inline(never)]
 fn style(props: &XmlElement, native: bool) -> Style<'_> {
     let on = |name| matches!(props.attr_unqualified(name), Some("1" | "true"));
     let typeface = props
@@ -440,6 +460,8 @@ fn is_monospace(typeface: &str) -> bool {
 
 /// Groups the pieces of a paragraph into inlines: runs with one link become
 /// one `Link`, and adjacent runs with one style become one formatted span.
+#[cold]
+#[inline(never)]
 fn build_inlines(mut pieces: Vec<(Option<Link>, Piece<'_>)>, native: bool) -> Vec<Inline> {
     if native {
         // Keep explicit changes, but do not wrap every default language run.
@@ -495,6 +517,8 @@ fn build_inlines(mut pieces: Vec<(Option<Link>, Piece<'_>)>, native: bool) -> Ve
     normalize_spaces(output, native)
 }
 
+#[cold]
+#[inline(never)]
 fn styled_inlines(pieces: Vec<Piece<'_>>) -> Vec<Inline> {
     let mut output = Vec::new();
     let mut pieces = pieces.into_iter().peekable();
@@ -517,6 +541,8 @@ fn styled_inlines(pieces: Vec<Piece<'_>>) -> Vec<Inline> {
 
 /// Returns the inlines of the text of one run with its formatting. The
 /// spaces at the two ends stay outside the formatting.
+#[cold]
+#[inline(never)]
 fn format_text(style: &Style<'_>, text: &str) -> Vec<Inline> {
     if *style == Style::default() {
         return words(text);
@@ -604,6 +630,8 @@ fn without_end_space(mut inlines: Vec<Inline>) -> Vec<Inline> {
 
 /// Removes repeated spaces. Native mode also removes the spaces at the two
 /// ends of a paragraph. Compat mode keeps one space at each end.
+#[cold]
+#[inline(never)]
 fn normalize_spaces(inlines: Vec<Inline>, native: bool) -> Vec<Inline> {
     let mut output: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in inlines {

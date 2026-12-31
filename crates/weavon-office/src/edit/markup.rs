@@ -68,6 +68,8 @@ pub(super) enum Item {
     New(Vec<u8>),
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn rewrite_list(
     tree: &Tree,
     parent: usize,
@@ -125,6 +127,8 @@ pub(super) fn insert(at: usize, bytes: Vec<u8>) -> Splice {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn set_attr(tree: &Tree, idx: usize, name: &str, value: &str) -> Splice {
     if let Some(range) = tree.raw_attr_range(idx, name) {
         return Splice {
@@ -145,6 +149,8 @@ pub(super) fn set_attr(tree: &Tree, idx: usize, name: &str, value: &str) -> Spli
     )
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn append_child(tree: &Tree, idx: usize, content: &[u8]) -> Splice {
     match tree.inner(idx) {
         Some(inner) => Splice {
@@ -161,6 +167,8 @@ pub(super) fn append_child(tree: &Tree, idx: usize, content: &[u8]) -> Splice {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn extend(
     tree: &Tree,
     idx: usize,
@@ -204,6 +212,8 @@ pub(super) fn element_with(
     apply_within(tree, tree.outer(idx), edits)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply_within(
     tree: &Tree,
     range: Range<usize>,
@@ -221,6 +231,8 @@ pub(super) fn apply_within(
     apply(tree.slice(range), shifted)
 }
 
+#[cold]
+#[inline(never)]
 fn opened(tree: &Tree, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {
     let name = tree.el(idx).map_or_else(String::new, |el| {
         super::tree::qualified(el.name.prefix.as_deref(), el.name.local.as_str())
@@ -238,6 +250,8 @@ fn opened(tree: &Tree, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {
     bytes
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn open_tag_without(tree: &Tree, idx: usize, names: &str) -> Vec<u8> {
     let tag = tree.start_tag(idx);
     let mut out = Vec::new();

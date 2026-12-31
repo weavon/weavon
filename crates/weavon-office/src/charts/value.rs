@@ -53,6 +53,8 @@ impl Val {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn as_f64(&self) -> Option<f64> {
         let Val::Plain(text) = self else {
             return None;
@@ -128,6 +130,8 @@ pub(crate) fn from_json(text: &str, max_values: usize) -> Result<Val, ChartError
     json_value(tape.root(), 1)
 }
 
+#[cold]
+#[inline(never)]
 fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
     Ok(match value.kind() {
         JsonKind::Null => Val::Null,
@@ -151,6 +155,8 @@ fn json_value(value: JsonValue<'_>, depth: usize) -> Result<Val, ChartError> {
     })
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn from_yaml(text: &str, max_values: usize) -> Result<Val, ChartError> {
     let mut budget = Budget {
         left: max_values,
@@ -331,6 +337,8 @@ fn lines(text: &str, budget: &mut Budget) -> Result<Vec<Line>, ChartError> {
     Ok(out)
 }
 
+#[cold]
+#[inline(never)]
 fn split_key(text: &str) -> Option<(&str, &str)> {
     if text.starts_with(['[', '{']) {
         return None;
@@ -389,6 +397,8 @@ impl Parser {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn map(&mut self, indent: usize, depth: usize) -> Result<Val, ChartError> {
         self.budget.take()?;
         let mut entries = Entries::default();
@@ -430,6 +440,8 @@ impl Parser {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn seq(&mut self, indent: usize, depth: usize) -> Result<Val, ChartError> {
         if depth > MAX_DEPTH {
             return Err(too_deep());
@@ -522,6 +534,8 @@ impl<'t> Cursor<'t> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn expect(&mut self, wanted: char) -> Result<(), ChartError> {
         self.skip_space();
         match self.peek() {
@@ -538,6 +552,8 @@ impl<'t> Cursor<'t> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn flow(&mut self, depth: usize, stop: Stop, budget: &mut Budget) -> Result<Val, ChartError> {
         budget.take()?;
         self.skip_space();
@@ -620,6 +636,8 @@ impl<'t> Cursor<'t> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn quoted(&mut self) -> Result<String, ChartError> {
         let unclosed = || chart_err!(Parse, "A quoted text of the chart block does not end");
         let quote = self.peek().ok_or_else(unclosed)?;
@@ -682,6 +700,8 @@ fn hex4(chars: &mut std::str::CharIndices<'_>) -> Result<u32, ChartError> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn unicode_escape(chars: &mut std::str::CharIndices<'_>) -> Result<char, ChartError> {
     let bad = || chart_err!(Parse, "A \\u escape of the chart block is not a character");
     let first = hex4(chars)?;

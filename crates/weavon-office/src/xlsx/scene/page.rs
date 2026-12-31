@@ -93,6 +93,8 @@ fn measure(text: &str) -> Option<PositiveLength> {
     PositiveLength::new(points(weavon_data::parse_f64(number)? * scale))
 }
 
+#[cold]
+#[inline(never)]
 fn page_setup(setup: Option<&XmlElement>, margins: PageMargins) -> PageSetup {
     let attr = |name| setup.and_then(|setup| setup.attr_unqualified(name));
     let mut size = PageSetup::default().size();
@@ -113,6 +115,8 @@ fn page_setup(setup: Option<&XmlElement>, margins: PageMargins) -> PageSetup {
     PageSetup::new(size, margins, orientation)
 }
 
+#[cold]
+#[inline(never)]
 fn scaling(setup: Option<&XmlElement>, fits: bool) -> SheetScaling {
     let pages = |name| {
         let count = setup.and_then(|setup| attr_u32(setup, name)).unwrap_or(1);
@@ -134,6 +138,8 @@ fn scaling(setup: Option<&XmlElement>, fits: bool) -> SheetScaling {
 }
 
 impl SceneFill {
+    #[cold]
+    #[inline(never)]
     pub(super) fn page(&mut self, sheet: &Sheet<'_>, section: &mut SheetSection) -> Result<()> {
         let ns = self.ns.clone();
         let child = |name| sheet.root.child(&ns, name);
@@ -200,6 +206,8 @@ impl SceneFill {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn headers(&mut self, from: &XmlElement, name: &str, top: bool) -> Result<SheetHeaders> {
         let mut headers = SheetHeaders::default();
         for (page, needs) in [
@@ -253,6 +261,8 @@ impl SceneFill {
 
     /// Reads the left, the centre and the right part of a header
     /// (ECMA-376 18.3.1.46).
+    #[cold]
+    #[inline(never)]
     fn header_parts(&mut self, code: &str, name: &str) -> Result<[Vec<Run>; 3]> {
         let mut parts = HeaderParts {
             runs: Default::default(),
@@ -348,6 +358,8 @@ impl HeaderParts {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn switch<'c>(&mut self, fill: &mut SceneFill, code: char, rest: &'c str) -> Result<&'c str> {
         let after = rest.at(code.len_utf8()..);
         let format = &mut self.format;

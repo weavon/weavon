@@ -131,6 +131,8 @@ pub fn fill_xlsx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
+#[cold]
+#[inline(never)]
 fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
     let target = match edit {
         XlsxEdit::SetCells {
@@ -199,6 +201,8 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
     })
 }
 
+#[cold]
+#[inline(never)]
 fn fill(
     bytes: &[u8],
     values: &BTreeMap<String, CellValue>,
@@ -230,6 +234,8 @@ fn fill(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn resolve<'b>(
     session: &Session<'_>,
     book: &'b Book,
@@ -256,6 +262,8 @@ fn resolve<'b>(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn set_cells(
     session: &mut Session<'_>,
     book: &Book,
@@ -332,6 +340,8 @@ pub(super) struct CellChange {
     after: Shown,
 }
 
+#[cold]
+#[inline(never)]
 fn write_cells(
     session: &mut Session<'_>,
     book: &Book,
@@ -374,6 +384,8 @@ fn write_cells(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
     let rels = super::opc::Rels::load(parts, path)?;
     let mut headers = Vec::new();
@@ -397,6 +409,8 @@ fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
     Ok(headers)
 }
 
+#[cold]
+#[inline(never)]
 fn check_cells(output: &[u8], limits: &weavon_core::Limits, written: &[Written]) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
     let mut strings = None;

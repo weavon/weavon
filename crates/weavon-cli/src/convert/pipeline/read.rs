@@ -46,6 +46,8 @@ pub(super) struct ReadKey {
     east_asian_line_breaks: bool,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn read_key(
     format: &FormatPlan<'_>,
     reader: &InputReader,
@@ -128,6 +130,8 @@ impl SharedRead {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn reuse(
         &mut self,
         key: Option<&ReadKey>,
@@ -155,6 +159,8 @@ impl SharedRead {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn keep(
         &mut self,
         key: Option<ReadKey>,
@@ -276,6 +282,8 @@ pub(super) struct ReadHooks<'a, 'b, 'c> {
 
 /// Reuses a shared read or reads, resolves, and caches the document for one
 /// output target.
+#[cold]
+#[inline(never)]
 pub(super) fn load_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -425,6 +433,8 @@ pub(super) fn load_document(
 
 /// Reads the document from the clipped page, the persistent cache or the
 /// inputs. Canonical Pandoc JSON can go to the output unchanged.
+#[cold]
+#[inline(never)]
 fn read_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -622,6 +632,8 @@ fn read_document(
     }))
 }
 
+#[cold]
+#[inline(never)]
 fn finish_joined_read(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -649,6 +661,8 @@ fn finish_joined_read(
     Ok(doc)
 }
 
+#[cold]
+#[inline(never)]
 fn read_joined_parts(
     join: &mut join::JoinReader,
     job: &Job<'_>,
@@ -672,6 +686,8 @@ fn read_joined_parts(
     Ok(joined)
 }
 
+#[cold]
+#[inline(never)]
 fn try_passthrough_json(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -707,6 +723,8 @@ fn try_passthrough_json(
     Ok(Some(Converted::Bytes(bytes)))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn binary_signature(path: &str, context: &mut Context) -> Option<&'static str> {
     use weavon_archive::zip::{KernelSource, SourceArchive};
     let limit = context.limits.max_input_size;
@@ -733,6 +751,8 @@ pub(super) fn binary_signature(path: &str, context: &mut Context) -> Option<&'st
     Some(weavon::sniff_zip_entries(&names).format)
 }
 
+#[cold]
+#[inline(never)]
 fn read_binary_file(
     reader: &dyn weavon::BinaryReader,
     name: &str,
@@ -787,6 +807,8 @@ fn read_scanned(
     Ok(doc)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn resolve_document(
     job: &Job<'_>,
     doc: &mut Pandoc,
@@ -816,6 +838,8 @@ pub(super) fn resolve_document(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn expand_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,

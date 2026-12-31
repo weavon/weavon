@@ -15,6 +15,8 @@ pub(super) fn output_limits(limits: &Limits) -> Limits {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn package(
     input: &[u8],
     written: &OverlayOutput,

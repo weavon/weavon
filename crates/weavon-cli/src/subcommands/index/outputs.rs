@@ -18,6 +18,8 @@ const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
 const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
 const NEEDS: &str = "The vault needs";
 
+#[cold]
+#[inline(never)]
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("build", arguments);
     let (mut dir, mut output, mut options) = (None, None, VaultOptions::default());
@@ -70,6 +72,8 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
 fn check_vault_folder(folder: &Path) -> Result<()> {
     if folder.as_os_str().is_empty() {
         return Err(opt_err!("weavon build: --output-dir needs a folder name."));
@@ -112,6 +116,8 @@ fn is_vault(folder: &Path) -> bool {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
     let mut kept = files.iter().map(|file| file.path.as_str()).collect_vec();
     kept.sort_cold();
@@ -138,6 +144,8 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("inspect", arguments);
     let (mut dir, mut output, mut dot) = (None, None, false);
@@ -174,6 +182,8 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn schema(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("extract", arguments);
     let (mut input, mut schema, mut output) = (None, None, None);

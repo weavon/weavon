@@ -8,6 +8,8 @@ use crate::gather::Gather as _;
 /// Adds the document properties as Pandoc does: new `core.xml` and
 /// `custom.xml` parts, the `app.xml` part of the reference when it has one,
 /// and new package relationships.
+#[cold]
+#[inline(never)]
 pub(super) fn add(reference: &mut Reference, doc: &Pandoc, stamp: i64, count: usize) {
     if !reference.parts.contains_key("docProps/app.xml") {
         let app = filled!(
@@ -58,6 +60,8 @@ pub(super) fn add(reference: &mut Reference, doc: &Pandoc, stamp: i64, count: us
     reference.root_rels = rels;
 }
 
+#[cold]
+#[inline(never)]
 fn core(doc: &Pandoc, stamp: i64) -> String {
     let mut out = filled!(
         r#"{}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#,
@@ -92,6 +96,8 @@ fn core(doc: &Pandoc, stamp: i64) -> String {
 
 /// Writes each metadata field that `core.xml` does not hold as a custom
 /// property, as Pandoc does.
+#[cold]
+#[inline(never)]
 fn custom(doc: &Pandoc) -> String {
     let mut out = filled!(
         r#"{}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes""#,

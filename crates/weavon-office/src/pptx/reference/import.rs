@@ -5,6 +5,8 @@ use crate::package::internal_target;
 use super::*;
 
 impl Reference {
+    #[cold]
+    #[inline(never)]
     pub(super) fn import(
         package: &mut Package<'_>,
         context: &mut Context,
@@ -130,6 +132,8 @@ impl Reference {
         Ok(reference)
     }
 
+    #[cold]
+    #[inline(never)]
     fn add_missing_layouts(
         &mut self,
         layouts: &mut Vec<(String, LayoutPart)>,
@@ -160,6 +164,8 @@ impl Reference {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn register_master(&mut self, master: &str, budget: &XmlBudget) -> Result<()> {
         let root = &mut self.main.root;
         let mut ids: HashSet<u32> = HashSet::new();
@@ -220,6 +226,8 @@ impl Reference {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn add_master(
         &mut self,
         master: &str,
@@ -340,6 +348,8 @@ impl Reference {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn push_placeholder(
     shapes: &mut String,
     id: usize,
@@ -360,6 +370,8 @@ fn push_placeholder(
     );
 }
 
+#[cold]
+#[inline(never)]
 fn content_types(
     package: &mut Package<'_>,
 ) -> Result<(HashMap<String, String>, HashMap<String, String>)> {
@@ -393,6 +405,8 @@ struct PartWalk {
     other_style_mar_l: [Option<i64>; 9],
 }
 
+#[cold]
+#[inline(never)]
 fn collect_parts(
     package: &mut Package<'_>,
     from_shadow: bool,
@@ -505,6 +519,8 @@ fn collect_parts(
 
 const DEFAULT_OTHER_STYLE_MAR_L: i64 = 347_663;
 
+#[cold]
+#[inline(never)]
 fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     let mut margins = [None; 9];
     let Some(other) = root
@@ -531,6 +547,8 @@ fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     margins
 }
 
+#[cold]
+#[inline(never)]
 fn unreached_entries(
     package: &mut Package<'_>,
     names: Vec<String>,
@@ -569,6 +587,8 @@ fn unreached_entries(
 
 pub(super) const APP_PART: &str = "docProps/app.xml";
 
+#[cold]
+#[inline(never)]
 fn kept_unreached(name: &str) -> bool {
     name == APP_PART
         || xml!(
@@ -590,6 +610,8 @@ fn kept_unreached(name: &str) -> bool {
 /// Gives a kept entry the content type that Pandoc gives its name: a theme or
 /// a layout gets its part type, a media file gets the type of its extension,
 /// and a font gets a type only for the extension `fntdata`.
+#[cold]
+#[inline(never)]
 fn add_content_type(
     name: &str,
     overrides: &mut HashMap<String, String>,

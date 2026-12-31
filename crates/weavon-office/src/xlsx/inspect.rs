@@ -342,7 +342,7 @@ struct RangeFormula {
     defined_names: Vec<(String, String)>,
 }
 
-fn parse_range_coords(text: &str) -> Option<(usize, usize, usize, usize)> {
+pub(super) fn parse_range_coords(text: &str) -> Option<(usize, usize, usize, usize)> {
     let text = text.trim();
     let (a, b) = text.split_once(':').unwrap_or((text, text));
     let (r1, c1) = coordinate(a.trim())?;
@@ -379,6 +379,33 @@ fn resolve_defined_names(
     defs: &[DefinedNameDef],
 ) -> Vec<(String, String)> {
     expand_defined_names(formula, sheet_idx, sheet_names, defs, true).2
+}
+
+#[cold]
+#[inline(never)]
+fn data_table_formula(f: &CellFormula<'_>) -> String {
+    let r1 = f.r1.as_deref().map_or("", str::trim);
+    let r2 = f.r2.as_deref().map_or("", str::trim);
+    let mut out = String::from("=TABLE(");
+    if f.dt2d || f.dtr {
+        out.push_str(r1);
+        out.push(',');
+        if f.dt2d {
+            out.push_str(r2);
+        }
+    } else {
+        out.push(',');
+        out.push_str(r1);
+    }
+    if !f.dt2d && !r2.is_empty() {
+        out.push_str(";r2=");
+        out.push_str(r2);
+    }
+    out.push(')');
+    if f.dt2d && (r2.is_empty() || f.dtr) {
+        out.push_str(if f.dtr { "[dt2D,dtr]" } else { "[dt2D]" });
+    }
+    out
 }
 
 fn normalize_formula_text(raw: &str) -> String {
@@ -437,13 +464,18 @@ fn inspect_workbook(bytes: &[u8], context: &Context) -> Result<BookSnapshot> {
                     continue;
                 };
                 let raw = f.text.as_ref();
+                let formula = if f.kind == FormulaKind::DataTable {
+                    data_table_formula(f)
+                } else {
+                    normalize_formula_text(raw)
+                };
                 range_formulas.push(RangeFormula {
                     r1,
                     c1,
                     r2,
                     c2,
                     range_ref: range_ref.to_owned(),
-                    formula: normalize_formula_text(raw),
+                    formula,
                     defined_names: resolve_defined_names(raw, sheet_idx, &sheet_names, &defs),
                 });
             }
@@ -487,6 +519,8 @@ pub(super) fn collect_shared_masters(cells: &[SheetCell<'_>]) -> SharedMasters {
     masters
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn resolve_formula_text(
     cell: &SheetCell<'_>,
     formula: &CellFormula<'_>,
@@ -507,6 +541,8 @@ pub(super) fn resolve_formula_text(
     None
 }
 
+#[cold]
+#[inline(never)]
 fn cell_state(
     book: &Book<'_>,
     cell: &SheetCell<'_>,
@@ -538,8 +574,13 @@ fn cell_state(
             .flatten();
         let defined_names = resolve_defined_names(&raw, sheet_idx, sheet_names, defs);
         let cached = cached_of();
+        let display = if formula.kind == FormulaKind::DataTable {
+            data_table_formula(formula)
+        } else {
+            normalize_formula_text(&raw)
+        };
         return XlsxCellState {
-            formula: Some(normalize_formula_text(&raw)),
+            formula: Some(display),
             formula_ref,
             defined_names,
             value: SheetValue::Empty,
@@ -570,6 +611,8 @@ fn cell_state(
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn decode_typed_value(book: &Book<'_>, cell: &SheetCell<'_>) -> SheetValue {
     let value = &*cell.value;
     match cell.kind {
@@ -751,5 +794,31 @@ mod tests {
         assert_eq!(imp_diffs.len(), 1, "{imp_diffs:?}");
         assert_eq!(imp_diffs[0].cell, "B1");
         assert!(imp_diffs[0].formula_changed());
+    }
+
+    #[test]
+    fn diff_xlsx_detects_data_table_input_and_orientation_changes() {
+        let make = |attrs: &str| {
+            sheet(&format!(
+                concat!(
+                    r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>D1*2+E1*3</f><v>10</v></c><c r="D1"><v>2</v></c><c r="E1"><v>2</v></c></row>"#,
+                    r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="dataTable" ref="B2:B3" {attrs}/><v>10</v></c></row>"#,
+                    r#"<row r="3"><c r="A3"><v>2</v></c><c r="B3"><v>10</v></c></row>"#,
+                ),
+                attrs = attrs,
+            ))
+        };
+        for (old_attrs, new_attrs) in [
+            (r#"r1="D1""#, r#"r1="E1""#),
+            (r#"dt2D="1" r1="D1" r2="E1""#, r#"dt2D="1" r1="E1" r2="D1""#),
+            (r#"r1="D1""#, r#"r1="D1" dtr="1""#),
+        ] {
+            let diffs = diff_xlsx(&make(old_attrs), &make(new_attrs), &Context::pure()).unwrap();
+            assert_eq!(diffs.len(), 2, "{old_attrs} vs {new_attrs}: {diffs:?}");
+            assert_eq!(diffs[0].cell, "B2");
+            assert!(diffs[0].formula_changed(), "{diffs:?}");
+            assert_eq!(diffs[1].cell, "B3");
+            assert!(diffs[1].formula_changed(), "{diffs:?}");
+        }
     }
 }

@@ -149,6 +149,8 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
+    #[cold]
+    #[inline(never)]
     pub(super) fn transform(self, prefix: &str) -> String {
         let Self { x, y, w, h } = self;
         weavon_data::concat_slices(&[
@@ -209,6 +211,8 @@ pub(super) struct Reference {
 }
 
 impl Reference {
+    #[cold]
+    #[inline(never)]
     pub(super) fn load(options: &WriterOptions, context: &mut Context) -> Result<Self> {
         if let Some(shadow) = super::writer::source_shadow(options, context) {
             let source = Arc::clone(shadow.package());
@@ -261,6 +265,8 @@ impl Reference {
     /// default deck: a part of the reference replaces the default part with
     /// the same path. The reference has no layouts, so each layout comes
     /// from the default deck with a warning.
+    #[cold]
+    #[inline(never)]
     fn join_with_default(reference: &mut Package<'_>, context: &mut Context) -> Result<Self> {
         let parts = reference.entries()?;
         let joined = match data_dir_reference(context) {
@@ -332,6 +338,8 @@ impl Reference {
         if group.is_empty() { tree_xml() } else { group }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn slide_namespaces(&self, layout: Layout, shapes: &str) -> String {
         let mut result = filled!("xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\"", A, R, P);
         let mut used = HashSet::new();
@@ -364,6 +372,8 @@ impl Reference {
     /// and relationship types, then each other extension once, first for
     /// the document images and then for the media and fonts that the
     /// reference keeps.
+    #[cold]
+    #[inline(never)]
     pub(super) fn pandoc_defaults(&self) -> Vec<(&str, &str)> {
         let mut defaults = vec![
             ("xml", "application/xml"),
@@ -381,6 +391,8 @@ impl Reference {
         defaults
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn manifest_order(&self, path: &str, mime: &str) -> (u8, usize) {
         let kind = mime
             .strip_prefix(mime_prefix())
@@ -442,6 +454,8 @@ impl Reference {
         );
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn add_notes_master(&mut self) {
         self.notes_master_used = true;
         if !self.notes_master.is_empty() {
@@ -487,6 +501,8 @@ impl Reference {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn replay_part(
         &mut self,
         package: &weavon_core::SourcePackage,
@@ -519,6 +535,8 @@ impl Reference {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn unused_path(&mut self, prefix: &str, ext: &str) -> String {
         let idx = if let Some(idx) = self
             .next_part_number
@@ -542,6 +560,8 @@ impl Reference {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn relative_target(owner: &str, target: &str) -> String {
     let mut from = owner
         .rsplit_once('/')
@@ -589,6 +609,8 @@ pub(super) fn with_declaration(xml: String) -> String {
 
 pub(super) const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 
+#[cold]
+#[inline(never)]
 pub(super) fn relationship_xml(relationships: &[Relationship]) -> String {
     let mut xml = weavon_data::concat4(DECLARATION, "<Relationships xmlns=\"", RELS, "\"");
     if relationships.is_empty() {
@@ -618,6 +640,8 @@ fn canonical_xml(document: &PartXml) -> Vec<u8> {
     xml.into_bytes()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) {
     const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
     fn elem_match<'a>(node: &'a mut XmlNode, ns: &str, local: &str) -> Option<&'a mut XmlElement> {
@@ -661,6 +685,8 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) 
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn append_main_children(
     reference: &mut Reference,
     slides: &str,

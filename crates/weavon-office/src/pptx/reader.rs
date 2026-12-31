@@ -42,6 +42,8 @@ impl BinaryReader for PptxReader {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let native = context.compat_mode().is_native();
     let mut original = Package::open(bytes, context, "PPTX")?;
@@ -142,6 +144,8 @@ struct SlideReader<'a, 'b> {
 
 impl SlideReader<'_, '_> {
     /// Returns the native-mode text reader for the slide part `path`.
+    #[cold]
+    #[inline(never)]
     fn rich<'r>(
         &self,
         path: &'r str,
@@ -169,6 +173,8 @@ impl SlideReader<'_, '_> {
             .emit_diagnostic(weavon_core::Diagnostic::info("I_OMITTED_BY_OPTION", msg));
     }
 
+    #[cold]
+    #[inline(never)]
     fn slide(
         &mut self,
         path: &str,
@@ -317,6 +323,8 @@ impl SlideReader<'_, '_> {
     }
 
     /// Reads a layout and its master once for all slides that use them.
+    #[cold]
+    #[inline(never)]
     fn design(&mut self, path: &str) -> Result<Option<Rc<Design>>> {
         if let Some((_, design)) = self.designs.iter().find(|(known, _)| known == path) {
             return Ok(design.clone());
@@ -344,6 +352,8 @@ impl SlideReader<'_, '_> {
     /// each level of nesting. Compat mode ignores group shapes, as Pandoc
     /// does. A stack of open groups replaces recursion, so that deep nesting
     /// cannot overflow a small thread stack. The XML limits bound the depth.
+    #[cold]
+    #[inline(never)]
     fn shapes(
         &mut self,
         path: &str,
@@ -498,6 +508,8 @@ impl SlideReader<'_, '_> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn image(&mut self, path: &str, rels: &RelIndex, shape: &XmlElement) -> Result<Option<Inline>> {
         let Some(rel) = shape
             .child(P, "blipFill")
@@ -550,6 +562,8 @@ impl SlideReader<'_, '_> {
         )))
     }
 
+    #[cold]
+    #[inline(never)]
     fn read_table(&mut self, element: &XmlElement, rich: &RichText<'_>) -> Result<Block> {
         let grid_width = element
             .child(A, "tblGrid")
@@ -652,6 +666,8 @@ impl SlideReader<'_, '_> {
         Ok(block)
     }
 
+    #[cold]
+    #[inline(never)]
     fn chart(&mut self, path: &str, rels: &RelIndex, data: &XmlElement) -> Result<Option<Block>> {
         let part = data
             .child(CHART, "chart")
@@ -674,6 +690,8 @@ impl SlideReader<'_, '_> {
 
     /// Finds a part of a diagram by the attribute `name` of its `relIds`. The
     /// error is the note that Pandoc puts in place of the diagram.
+    #[cold]
+    #[inline(never)]
     fn diagram_part(
         &self,
         path: &str,
@@ -682,22 +700,24 @@ impl SlideReader<'_, '_> {
         name: &str,
     ) -> std::result::Result<String, String> {
         let Some(id) = rel_attr(ids, name) else {
-            return Err("Graphic: diagram-missing-rels".to_owned());
+            return Err(xml!("Graphic: diagram-missing-rels").to_owned());
         };
         let part = (rels.get(id).and_then(|rel| internal_target(path, rel))).ok_or_else(|| {
-            weavon_ast::join_text!("Diagram parse error: Relationship not found: ", id)
+            weavon_ast::join_text!(xml!("Diagram parse error: Relationship not found: "), id)
         })?;
         if self.package.contains(&part) {
             Ok(part)
         } else {
             Err(weavon_ast::join_text!(
-                "Diagram parse error: File not found in archive: ",
+                xml!("Diagram parse error: File not found in archive: "),
                 part
             ))
         }
     }
 
     /// Reads a SmartArt diagram, or returns the note that Pandoc puts in its place.
+    #[cold]
+    #[inline(never)]
     fn diagram(
         &mut self,
         path: &str,
@@ -705,7 +725,7 @@ impl SlideReader<'_, '_> {
         frame: &XmlElement,
     ) -> Result<std::result::Result<Block, String>> {
         let Some(ids) = frame.child(DGM, "relIds") else {
-            return Ok(Err("Graphic: diagram-no-relIds".to_owned()));
+            return Ok(Err(xml!("Graphic: diagram-no-relIds").to_owned()));
         };
         let data = match self.diagram_part(path, rels, ids, "dm") {
             Ok(data) => data,
@@ -729,7 +749,9 @@ impl SlideReader<'_, '_> {
             None => String::new(),
         };
         if doc.root.child(DGM, "ptLst").is_none() {
-            return Ok(Err("Diagram parse error: Missing dgm:ptLst".to_owned()));
+            return Ok(Err(
+                xml!("Diagram parse error: Missing dgm:ptLst").to_owned()
+            ));
         }
         let mut text: Vec<(&str, Vec<Inline>)> = Vec::new();
         let mut root = None;
@@ -755,7 +777,9 @@ impl SlideReader<'_, '_> {
             }
         }
         let Some(root) = root else {
-            return Ok(Err("Diagram parse error: No document node found".to_owned()));
+            return Ok(Err(
+                xml!("Diagram parse error: No document node found").to_owned()
+            ));
         };
         let mut children: Vec<(&str, Vec<&str>)> = Vec::new();
         if let Some(list) = doc.root.child(DGM, "cxnLst") {
@@ -845,6 +869,8 @@ fn body_words(body: &XmlElement) -> Vec<Inline> {
     weavon_core::shared::ascii_words_to_inlines(&text)
 }
 
+#[cold]
+#[inline(never)]
 fn cell_alignment(body: &XmlElement) -> Alignment {
     let alignment = |paragraph: &XmlElement| match paragraph
         .child(A, "pPr")

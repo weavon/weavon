@@ -9,6 +9,8 @@ pub(super) struct Placeholder<'t> {
     pub(super) key: &'t str,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
     let mut found = Vec::new();
     let mut from = 0;
@@ -36,6 +38,8 @@ pub(super) fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
     found
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn substitute<'v>(
     text: &str,
     values: &dyn Fn(&str) -> Option<&'v str>,
@@ -87,6 +91,8 @@ impl<'v, V> Tally<'v, V> {
         value
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn finish(mut self, mode: FillMode) -> EditResult<FillReport> {
         if mode == FillMode::Strict && !self.report.missing.is_empty() {
             let keys: Vec<&str> = self.report.missing.iter().map(String::as_str).gather();

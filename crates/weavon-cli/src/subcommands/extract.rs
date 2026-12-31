@@ -529,6 +529,8 @@ impl Ocr<'_> {
         context
     }
 
+    #[cold]
+    #[inline(never)]
     fn batch_pages(&mut self, pages: &[usize], context: &Context) -> Option<Vec<String>> {
         let mut input = Vec::new();
         for &number in pages {
@@ -568,6 +570,8 @@ impl Ocr<'_> {
         (lines.len() == pages.len()).then_some(lines)
     }
 
+    #[cold]
+    #[inline(never)]
     fn single_page(&mut self, page: &PdfPageInfo, context: &Context) -> Option<String> {
         let (program, arguments) = self.argv.split_first()?;
         let number = page.page_number;
@@ -691,6 +695,8 @@ fn ocr_blocks(text: &str, context: &mut Context) -> Result<Vec<Block>> {
     Ok(doc.blocks)
 }
 
+#[cold]
+#[inline(never)]
 fn command_words(command: &str) -> Result<Vec<Text>> {
     if std::path::Path::new(command).is_file() {
         return Ok(vec![command.into_text()]);
@@ -726,6 +732,8 @@ fn command_words(command: &str) -> Result<Vec<Text>> {
     Ok(words)
 }
 
+#[cold]
+#[inline(never)]
 fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context) -> Result<String> {
     let mut copy;
     let doc = if clean {
@@ -746,6 +754,8 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
     String::from_utf8(bytes).map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))
 }
 
+#[cold]
+#[inline(never)]
 fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {
     let coverage = super::document::ExtractionCoverage::from_context(context);
     let empty_source = doc.blocks.is_empty() && markdown.trim().is_empty();
@@ -860,6 +870,8 @@ fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context
     result
 }
 
+#[cold]
+#[inline(never)]
 fn tables_csv(doc: &Pandoc) -> String {
     let mut csv = String::new();
     walk::query_blocks(&doc.blocks, |b| {

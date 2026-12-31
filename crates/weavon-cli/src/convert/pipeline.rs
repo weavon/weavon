@@ -125,6 +125,8 @@ fn maybe_standalone_pdf_check(
     clippy::too_many_arguments,
     reason = "conversion pipeline receives settings, inputs, context, capture hooks, and optional build cache"
 )]
+#[cold]
+#[inline(never)]
 pub(super) fn convert_with_cache(
     settings: &Settings,
     inputs: &[String],

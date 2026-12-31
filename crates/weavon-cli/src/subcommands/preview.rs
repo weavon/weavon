@@ -138,6 +138,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
 /// Accepts clients, and starts a worker thread for each complete request head.
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn serve(
     listener: &std::net::TcpListener,
     state: &std::sync::Arc<ProxyState>,
@@ -182,6 +184,8 @@ fn serve(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn start_worker(
     mut client: std::net::TcpStream,
     head: std::result::Result<ParsedHead, BadHead>,
@@ -226,6 +230,8 @@ struct ThreadSlot {
 
 #[cfg(feature = "server")]
 impl ThreadSlot {
+    #[cold]
+    #[inline(never)]
     fn try_acquire(active: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
         use std::sync::atomic::Ordering;
 
@@ -327,6 +333,8 @@ impl PendingClient {
 
     /// Reads the bytes that arrived. Gives `None` for a client that closed, that
     /// passed the deadline or that sent too many bytes.
+    #[cold]
+    #[inline(never)]
     fn poll_head(&mut self) -> std::task::Poll<Option<std::result::Result<ParsedHead, BadHead>>> {
         use std::io::{ErrorKind, Read as _};
         use std::task::Poll;
@@ -360,6 +368,8 @@ impl PendingClient {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn parse_head(buf: &[u8], head_end: usize) -> std::result::Result<ParsedHead, BadHead> {
     let head_str = String::from_utf8_lossy(buf.at(..head_end)).into_owned();
     let extra = buf.at(head_end + 4..).to_vec();
@@ -390,6 +400,8 @@ fn parse_head(buf: &[u8], head_end: usize) -> std::result::Result<ParsedHead, Ba
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn is_local_request(headers: &[(String, String)], port: u16) -> bool {
     let mut hosts = headers
         .iter()
@@ -456,6 +468,8 @@ fn write_http_response(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn handle_connection(
     mut client: std::net::TcpStream,
     head: &std::result::Result<ParsedHead, BadHead>,
@@ -493,6 +507,8 @@ fn handle_connection(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &ProxyState) {
     use std::io::Write as _;
     use std::time::Duration;
@@ -562,6 +578,8 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn inject_content_css(html: &str) -> String {
     let css = default_content_css();
     let trimmed = html.trim_start();
@@ -589,6 +607,8 @@ fn inject_content_css(html: &str) -> String {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn proxy_passthrough(
     mut client: std::net::TcpStream,
     req: &ParsedHead,
@@ -714,6 +734,8 @@ fn proxy_passthrough(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn percent_decode_path(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -744,6 +766,8 @@ fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn asset_mime(path: &std::path::Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     weavon::ast::match_name! { ext.as_str(),
@@ -776,6 +800,8 @@ fn open_doc_dir_fd(canonical_doc_dir: &std::path::Path) -> std::io::Result<std::
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn parse_confined_segments(raw_path: &str) -> std::result::Result<(String, Vec<String>), u16> {
     let decoded = percent_decode_path(raw_path).ok_or(400u16)?;
     let rel = decoded.strip_prefix('/').unwrap_or(&decoded);
@@ -794,6 +820,8 @@ fn parse_confined_segments(raw_path: &str) -> std::result::Result<(String, Vec<S
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn read_verified_asset_file(
     mut file: std::fs::File,
     last: &str,
@@ -841,6 +869,8 @@ fn open_and_read_confined_asset_fd(
 /// symlink-swap TOCTOU, blocking `..`, backslashes, NUL bytes, drive prefixes,
 /// symlinks, non-regular files (directories, FIFOs, devices), and oversized files.
 #[cfg(all(feature = "server", any(not(unix), test)))]
+#[cold]
+#[inline(never)]
 fn open_and_read_confined_asset(
     raw_path: &str,
     canonical_doc_dir: &std::path::Path,
@@ -881,6 +911,8 @@ fn open_and_read_confined_asset(
 }
 
 #[cfg(feature = "server")]
+#[cold]
+#[inline(never)]
 fn serve_local_asset(client: &mut std::net::TcpStream, raw_path: &str, state: &ProxyState) {
     #[cfg(unix)]
     let opened = {

@@ -366,6 +366,8 @@ fn stats_line(stats: &DiffStats) -> String {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn render(
     doc: &Pandoc,
     format: DiffFormat,

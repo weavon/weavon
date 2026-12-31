@@ -96,6 +96,8 @@ impl fmt::Display for Area {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn parse_cell(text: &str) -> Option<Cell> {
     let text = text.trim();
     let text = text.strip_prefix('$').unwrap_or(text);
@@ -141,6 +143,8 @@ pub(super) struct CellAt {
 }
 
 impl Grid {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(tree: &Tree) -> EditResult<Grid> {
         if !tree.is(0, Vocab::Spreadsheet, "worksheet") {
             return Err(edit_err!(
@@ -182,6 +186,8 @@ impl Grid {
         Ok(Grid { data, rows })
     }
 
+    #[cold]
+    #[inline(never)]
     fn cells(tree: &Tree, row: usize, number: u32) -> EditResult<Vec<CellAt>> {
         let mut cells = Vec::new();
         let mut last = 0_u16;
@@ -191,9 +197,12 @@ impl Grid {
             }
             let explicit = tree.attr(node, "r");
             let col = match explicit {
-                Some(r) => parse_cell(r)
-                    .filter(|cell| cell.row.get() == number && cell.col.get() > last)
-                    .map(|cell| cell.col.get()),
+                Some(r) => {
+                    let Some(cell) = parse_cell(r) else {
+                        continue;
+                    };
+                    (cell.row.get() == number && cell.col.get() > last).then_some(cell.col.get())
+                }
                 None => last.checked_add(1).filter(|&col| ColNo::new(col).is_some()),
             }
             .ok_or_else(|| edit_err!(Parse, "Row {} has a cell out of order", number))?;
@@ -258,6 +267,8 @@ impl Shown {
 
 /// A phonetic run `rPh` holds a reading guide, not cell text, so the text
 /// of an `si` or `is` item skips it.
+#[cold]
+#[inline(never)]
 pub(super) fn item_text(tree: &Tree, idx: usize) -> String {
     let mut out = String::new();
     for child in tree.children(idx) {
@@ -283,6 +294,8 @@ pub(super) fn show(tree: &Tree, node: Option<usize>, strings: &[String]) -> Edit
     cached_value(tree, node, strings)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn cached_value(
     tree: &Tree,
     node: Option<usize>,
@@ -328,6 +341,8 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
     Ok(markup::number(number))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     let formula = formula.strip_prefix('=').unwrap_or(formula);
     if formula.trim().is_empty() {
@@ -361,6 +376,8 @@ pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn content(
     tree: &Tree,
     like: usize,
@@ -408,6 +425,8 @@ fn content(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn cell_bytes(
     tree: &Tree,
     like: usize,
@@ -453,6 +472,8 @@ fn cell_bytes(
 struct ColStyles(Vec<(u16, u16, String)>);
 
 impl ColStyles {
+    #[cold]
+    #[inline(never)]
     fn read(tree: &Tree) -> Self {
         let mut styles = Vec::new();
         for cols in tree
@@ -487,6 +508,8 @@ impl ColStyles {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn plan(
     tree: &Tree,
     grid: &Grid,
@@ -552,6 +575,8 @@ pub(super) fn plan(
     Ok(splices)
 }
 
+#[cold]
+#[inline(never)]
 fn plan_row(
     tree: &Tree,
     row: &RowAt,
@@ -636,6 +661,8 @@ fn widen_dimension(tree: &Tree, added: &[Cell]) -> Option<Splice> {
 pub(super) struct Locks(Vec<(Area, &'static str)>);
 
 impl Locks {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(tree: &Tree, grid: &Grid, headers: Vec<Area>) -> Locks {
         let mut locks: Vec<(Area, &'static str)> = headers
             .into_iter()

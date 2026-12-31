@@ -8,6 +8,8 @@ use super::input::{append, extension_of, input_path};
 use crate::pack_loader::{Plugin, Wanted};
 use crate::settings::Settings;
 
+#[cold]
+#[inline(never)]
 pub(super) fn read_files_with_plugin(
     plugin: &Plugin,
     inputs: &[String],

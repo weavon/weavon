@@ -321,6 +321,8 @@ fn verify_structure(bytes: &[u8]) -> StructureOutcome {
     verify_structure_inner(bytes).unwrap_or(StructureOutcome::Invalid)
 }
 
+#[cold]
+#[inline(never)]
 fn verify_structure_inner(bytes: &[u8]) -> Option<StructureOutcome> {
     let mut entries = bytes;
     let (path, source) = member(&mut entries, MAX_SOURCE)?;
@@ -562,6 +564,8 @@ fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[cold]
+#[inline(never)]
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::hash::RandomState;
     use std::io::Write;

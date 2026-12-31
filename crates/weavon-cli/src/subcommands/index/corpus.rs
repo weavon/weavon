@@ -181,6 +181,8 @@ fn stamp(meta: &std::fs::Metadata) -> FileStamp {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn open_index(
     root: &Path,
     config: &IndexConfig,
@@ -207,6 +209,8 @@ pub(super) fn open_index(
     store.load(config, &none)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(CorpusIndex, Folder)> {
     let none = Interrupt::none();
     let mut folder = Folder::new(root);
@@ -242,6 +246,8 @@ enum Body {
 }
 
 impl Source {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(name: &str, bytes: &[u8]) -> Result<Self> {
         let mut context = native_context();
         context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
@@ -339,6 +345,8 @@ fn about(format: &str) -> DocumentText {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn text_of(about: DocumentText, texts: Vec<PartText>) -> Result<DocumentText> {
     let block = |text: PartText| -> Result<_> {
         Ok(TextBlock {

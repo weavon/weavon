@@ -71,6 +71,8 @@ pub(crate) struct ClippedPage {
 }
 
 /// Fetches a single `http://` or `https://` URL and sniffs its format.
+#[cold]
+#[inline(never)]
 pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage> {
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
         return Err(Error::Http {
@@ -143,6 +145,8 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
 /// Parses a fetched HTML page with readability (`--main-content`), merges
 /// OpenGraph and JSON-LD metadata, resolves relative URLs against the final
 /// URL, and populates `context.media` with safely fetched images.
+#[cold]
+#[inline(never)]
 pub(crate) fn clip_html_article(
     page: ClippedPage,
     settings: &Settings,
@@ -181,6 +185,8 @@ fn parse_media_type(header: &str) -> String {
         .to_ascii_lowercase()
 }
 
+#[cold]
+#[inline(never)]
 fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
     weavon::ast::match_name! { media_type,
         "text/markdown" | "text/x-markdown" => "markdown".to_owned(),
@@ -215,6 +221,8 @@ fn format_from_media_type(media_type: &str, url: &str, body: &[u8]) -> String {
 /// host connects only to an address that [`address_policy`] permits. When
 /// `bytes_left` is given, every received hop body (including redirects and
 /// error responses) is charged against the shared byte budget.
+#[cold]
+#[inline(never)]
 fn guarded_fetch(
     request: &FetchRequest<'_>,
     idle_timeout: Option<std::time::Duration>,
@@ -326,6 +334,8 @@ impl ImageBudget {
 /// redirect). Then each image that `context.media` does not hold becomes its
 /// alt text, and remote-URL attributes are stripped so downstream writers and
 /// `--embed-resources` never bypass the checks.
+#[cold]
+#[inline(never)]
 fn fetch_article_images(
     doc: &mut Pandoc,
     original_url: &str,
@@ -413,6 +423,8 @@ fn is_data_uri(url: &str) -> bool {
 
 /// Fetches one image within the budget, and gives its bytes and its media
 /// type, or the reason of the failure.
+#[cold]
+#[inline(never)]
 fn fetch_image(
     url: &str,
     page_url: &str,
@@ -452,6 +464,8 @@ fn fetch_image(
     Ok((response.body, mime))
 }
 
+#[cold]
+#[inline(never)]
 fn detect_image_mime(header: Option<&str>, url: &str, bytes: &[u8]) -> String {
     if let Some(raw) = header {
         let media = parse_media_type(raw);
@@ -489,6 +503,8 @@ fn detect_image_mime(header: Option<&str>, url: &str, bytes: &[u8]) -> String {
 
 /// Removes resource-fetching attributes from clipped AST elements so
 /// downstream `--embed-resources` passes cannot bypass clipper SSRF checks.
+#[cold]
+#[inline(never)]
 fn strip_remote_attrs(attr: &mut weavon::ast::Attr) {
     attr.attributes.retain(|(key, value)| {
         let lower = key.to_ascii_lowercase();
@@ -517,6 +533,8 @@ fn strip_remote_attrs(attr: &mut weavon::ast::Attr) {
 /// `data:` URI, with its alt text, and strips secondary resource-fetching
 /// attributes across the document so downstream writers and
 /// `--embed-resources` never bypass clipper SSRF checks.
+#[cold]
+#[inline(never)]
 fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
     struct StripUnstored<'a> {
         context: &'a Context,
@@ -617,6 +635,8 @@ fn is_html_raw_format(format: &str) -> bool {
 /// URL itself shares the exact same loopback authority (`host[:port]`), so
 /// local servers and tests work without allowing cross-port loopback
 /// probing. The host checks the resolved address of a host name again.
+#[cold]
+#[inline(never)]
 pub(crate) fn validate_url(url: &str, page_url: &str) -> std::result::Result<(), String> {
     if url.contains(|c: char| c.is_ascii_control() || c.is_whitespace()) {
         return Err(cold!("URL contains invalid whitespace or control characters").to_owned());
@@ -738,6 +758,8 @@ fn check_ip(ip: IpAddr, host: &str, same_authority: bool) -> std::result::Result
     }
 }
 
+#[cold]
+#[inline(never)]
 fn check_ipv4(ip: Ipv4Addr, host: &str, same_authority: bool) -> std::result::Result<(), String> {
     let [a, b, _, _] = ip.octets();
     if ip.is_loopback() {
@@ -765,6 +787,8 @@ fn check_ipv4(ip: Ipv4Addr, host: &str, same_authority: bool) -> std::result::Re
     }
 }
 
+#[cold]
+#[inline(never)]
 fn check_ipv6(ip: Ipv6Addr, host: &str, same_authority: bool) -> std::result::Result<(), String> {
     if ip.is_loopback() {
         return if same_authority {

@@ -5,6 +5,8 @@ use super::runs::escape_content;
 use super::*;
 
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         xml: &mut String,
@@ -64,6 +66,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn table_open_xml(
         &mut self,
         xml: &mut String,
@@ -141,6 +145,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         (area, frame)
     }
 
+    #[cold]
+    #[inline(never)]
     fn table_row(
         &mut self,
         grid: &mut TableGrid<'_, 'c>,
@@ -183,6 +189,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn table_cell(
         &mut self,
         grid: &mut TableGrid<'_, 'c>,
@@ -257,6 +265,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(span)
     }
 
+    #[cold]
+    #[inline(never)]
     fn table_caption(
         &mut self,
         xml: &mut String,
@@ -326,6 +336,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn merge_cell(
         &mut self,
         xml: &mut String,
@@ -394,6 +406,8 @@ impl Merge {
 type SectionRow<'a> = (&'a Row, usize);
 type TableExtent<'a> = (Vec<SectionRow<'a>>, usize, usize);
 
+#[cold]
+#[inline(never)]
 fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
     let mut rows: Vec<SectionRow<'_>> = Vec::new();
     for section in std::iter::once(table.head.rows.as_slice())
@@ -427,6 +441,8 @@ fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
     Ok((rows, width, real_cells))
 }
 
+#[cold]
+#[inline(never)]
 fn caption_paragraphs<'c>(
     blocks: &'c [Block],
     depth: usize,
@@ -479,6 +495,8 @@ struct RowPos {
     col: usize,
 }
 
+#[cold]
+#[inline(never)]
 fn allowed_row_span(
     grid: &TableGrid<'_, '_>,
     pos: RowPos,
@@ -513,6 +531,8 @@ fn allowed_row_span(
     allowed
 }
 
+#[cold]
+#[inline(never)]
 fn span_fits(
     rows: &[(&Row, usize)],
     pos: RowPos,
@@ -555,6 +575,8 @@ fn span_fits(
     true
 }
 
+#[cold]
+#[inline(never)]
 fn place_cells(
     ends: &mut [usize],
     max_end: &mut usize,
