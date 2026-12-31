@@ -13,6 +13,7 @@ use weavon_core::FormatId;
 use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
+use weavon_markdown_core::block::html_tag_name;
 use weavon_markdown_core::block::lists::example_label_len;
 
 use crate::block::{SPACE, escape_uri};
@@ -279,11 +280,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
     /// Whether the text after any white space starts with an `</a>` tag.
     fn starts_closing_anchor(&self) -> bool {
         let rest = self.s.slice(self.i..self.s.hi).unwrap_or("").trim_start();
-        let Some((tag, after)) = rest.split_at_checked(3) else {
-            return false;
-        };
-        tag.eq_ignore_ascii_case("</a")
-            && !is_alnum(after.chars().next())
+        html_tag_name(rest).is_some_and(|(name, closing)| closing && name == "a")
             && (self.p.cold.html_tag_len)(rest).is_some()
     }
 

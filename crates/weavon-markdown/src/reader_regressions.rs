@@ -314,6 +314,7 @@ fn a_bare_uri_before_a_closing_anchor_tag_is_text() {
     for (uri, close) in [
         ("https://example.org/x", "</a>"),
         ("https://example.org/x", "</A >"),
+        ("https://example.org/x", "</a/>"),
         ("me@example.org", "</a>"),
     ] {
         assert_eq!(
@@ -330,6 +331,27 @@ fn a_bare_uri_before_a_closing_anchor_tag_is_text() {
             "{input} gave {inlines:?}"
         );
     }
+}
+
+#[test]
+fn only_a_complete_closing_anchor_suppresses_a_bare_link() {
+    for name in ["a-link", "a:x", "a_x"] {
+        for uri in ["https://x", "me@example.org"] {
+            let input = format!("<{name}>{uri}</{name}>");
+            let inlines = bare_uri_paragraph(&input);
+            assert!(
+                matches!(
+                    inlines.as_slice(),
+                    [Inline::RawInline(_), Inline::Link(_), Inline::RawInline(_)]
+                ),
+                "{input} gave {inlines:?}"
+            );
+        }
+    }
+    assert!(matches!(
+        bare_uri_paragraph("https://x</a").first(),
+        Some(Inline::Link(_))
+    ));
 }
 
 #[test]
