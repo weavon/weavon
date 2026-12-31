@@ -702,3 +702,77 @@ fn stream_keeps_empty_cells_scripts_and_layout_warnings_separate() {
     assert_eq!(fields(0), ["Blue", "15", "", "Unknown"]);
     assert_eq!(fields(1), ["Red", "40", "4", "CRITICAL"]);
 }
+
+fn read_both(content: &str) -> (Vec<Value>, Vec<Value>) {
+    let work = Work::new();
+    let mut book = objects(1);
+    book[0] = "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R >>".into();
+    book[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into();
+    book[5] = book[5].replace("/MediaBox", "/StructParents 0 /MediaBox");
+    book[6] = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    book.push("<< /Type /StructTreeRoot /K 9 0 R >>".into());
+    book.push("<< /Type /StructElem /S /P /K 0 /Pg 6 0 R >>".into());
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(["book.pdf", "-t", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stream = of_page(&work.records(&[]), 1)
+        .iter()
+        .map(|r| r["block"].clone())
+        .collect();
+    (doc["blocks"].as_array().unwrap().clone(), stream)
+}
+
+#[test]
+fn short_headings_stay_above_their_own_columns() {
+    let mut content =
+        String::from("BT /F2 11 Tf 72 700 Td (1. Intro) Tj 248 0 Td (2. Method) Tj ET\n");
+    for y in [678, 665, 652, 639] {
+        content.push_str(&format!(
+            "BT /F1 10 Tf 72 {y} Td (Left column line with plenty of prose here.) Tj
+           248 0 Td (Right column line with plenty of prose here.) Tj ET\n"
+        ));
+    }
+    let (default, stream) = read_both(&content);
+    for blocks in [stream, default] {
+        let words = blocks.iter().map(text).collect::<Vec<_>>().join(" ");
+        assert!(
+            words.rfind("Left").unwrap() < words.find("Method").unwrap(),
+            "{words}"
+        );
+        assert!(
+            words.find("Intro").unwrap() < words.find("Left").unwrap(),
+            "{words}"
+        );
+        assert!(!blocks.iter().any(|b| b["t"] == "Table"));
+    }
+}
+
+#[test]
+fn same_size_exponents_keep_their_rise() {
+    let (default, stream) =
+        read_both("BT /F1 12 Tf 72 700 Td (x) Tj ET BT /F1 12 Tf 4 Ts 80 700 Td (2) Tj ET");
+    for blocks in [default, stream] {
+        assert_eq!(blocks[0]["c"][1]["t"], "Superscript", "{blocks:?}");
+        assert_eq!(text(&blocks[0]["c"][1]), "2");
+    }
+}
+
+#[test]
+fn tagged_scripts_stay_together_across_changes_of_font() {
+    for (rise, tag) in [(4, "Superscript"), (-3, "Subscript")] {
+        let (default, stream) = read_both(&format!("/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (a) Tj
+          /F1 8 Tf {rise} Ts (x) Tj /F2 8 Tf (+) Tj /F1 8 Tf (y) Tj 0 Ts /F1 12 Tf ( = z) Tj ET EMC"));
+        for blocks in [default, stream] {
+            assert_eq!(blocks[0]["c"][1]["t"], tag, "{blocks:?}");
+            assert_eq!(text(&blocks[0]["c"][1]), "x+y", "{blocks:?}");
+        }
+    }
+}

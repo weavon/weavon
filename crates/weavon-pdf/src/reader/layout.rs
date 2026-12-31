@@ -704,6 +704,35 @@ mod tests {
     }
 
     #[test]
+    fn an_out_of_range_box_does_not_mix_the_other_columns() {
+        let mut runs = vec![run("bad", 0., 740., f64::MAX, 10., false)];
+        for y in [700., 686., 672.] {
+            runs.push(run(
+                "Left prose spreads across a full column",
+                72.,
+                y,
+                210.,
+                10.,
+                false,
+            ));
+            runs.push(run(
+                "Right prose spreads across a full column",
+                320.,
+                y,
+                210.,
+                10.,
+                false,
+            ));
+        }
+        let blocks = page_blocks(&runs, 10., &mut 1000, &Context::pure()).unwrap();
+        let text = flatten_block_texts(&blocks).join(" ");
+        assert!(
+            text.rfind("Left").unwrap() < text.find("Right").unwrap(),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn two_column_academic_paper_reads_title_left_column_then_right_column() {
         let ctx = Context::pure();
         let mut runs = Vec::new();
