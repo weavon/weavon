@@ -139,12 +139,11 @@ pub(super) fn convert_with_cache(
     let Captures {
         preloaded,
         doc: capture,
-        loss,
+        mut loss,
         mut shared,
         mut envelope_facts,
         pure_scan,
     } = captures;
-    let mut loss = loss;
     let mode = settings.native.mode;
     if settings.native.current_folder_only {
         context.state.data_dirs.clear();
@@ -217,10 +216,8 @@ pub(super) fn convert_with_cache(
             loss: &loss,
             post_process: &post_process,
         };
-        let is_later_output = shared
-            .as_deref()
-            .is_some_and(|shared| shared.from.is_some());
-        let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
+        let is_later_output = shared.as_deref().is_some_and(|s| s.from.is_some());
+        let has_later_output = shared.as_deref().is_some_and(|s| !s.last);
         // `load_document` refuses a second read of `-`, and a pipe is the same.
         let stream_names = is_later_output.then(|| {
             inputs
@@ -279,10 +276,7 @@ pub(super) fn convert_with_cache(
         context,
     )?;
     tracks::select(&mut doc, &settings.native.map)?;
-    let has_lua_filter = settings
-        .filters
-        .iter()
-        .any(|filter| matches!(filter, Filter::Lua(_)));
+    let has_lua_filter = settings.filters.iter().any(|f| matches!(f, Filter::Lua(_)));
     set_writer_options(&job, &format, &mut setup, has_lua_filter, context)?;
     let mut doc = run_filters(
         &job,

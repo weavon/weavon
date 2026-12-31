@@ -650,18 +650,9 @@ impl FileScope<'_> {
 impl VisitorMut for FileScope<'_> {
     fn block(&mut self, block: &mut Block) {
         match block {
-            Block::Header(b) => {
-                let (_, attr, _) = &mut **b;
-                self.prefix_id(attr);
-            }
-            Block::Div(b) => {
-                let (attr, _) = &mut **b;
-                self.prefix_id(attr);
-            }
-            Block::CodeBlock(b) => {
-                let (attr, _) = &mut **b;
-                self.prefix_id(attr);
-            }
+            Block::Header(b) => self.prefix_id(&mut b.1),
+            Block::Div(b) => self.prefix_id(&mut b.0),
+            Block::CodeBlock(b) => self.prefix_id(&mut b.0),
             Block::Table(table) => self.prefix_id(&mut table.attr),
             _ => {}
         }
@@ -669,18 +660,11 @@ impl VisitorMut for FileScope<'_> {
 
     fn inline(&mut self, inline: &mut Inline) {
         match inline {
-            Inline::Span(b) => {
-                let (attr, _) = &mut **b;
-                self.prefix_id(attr)
-            }
-            Inline::Code(b) => {
-                let (attr, _) = &mut **b;
-                self.prefix_id(attr)
-            }
+            Inline::Span(b) => self.prefix_id(&mut b.0),
+            Inline::Code(b) => self.prefix_id(&mut b.0),
             Inline::Link(b) | Inline::Image(b) => {
-                let (attr, _, target) = &mut **b;
-                self.prefix_id(attr);
-                self.rewrite_target(&mut target.url);
+                self.prefix_id(&mut b.0);
+                self.rewrite_target(&mut b.2.url);
             }
             _ => {}
         }
