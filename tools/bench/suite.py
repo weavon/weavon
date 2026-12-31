@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import dataclasses
 import datetime
@@ -32,6 +33,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from collections.abc import Iterator
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parents[1]
@@ -49,6 +51,37 @@ SCHEMA_VERSION = 2
 RESULT_KIND = "weavon-benchmark-result"
 
 ALL_SUITES = ("cold-start", "conversion", "pdf", "release-assets", "wasm")
+CONVERSION_MODES = ("compat", "native", "both")
+ARENA_ELIGIBLE_STEMS = frozenset({"weavon", "pandoc"})
+TARGET_100X_WORKLOAD = "md-html"
+TARGET_100X_RATIO = 100.0
+
+PRESETS: dict[str, dict[str, object]] = {
+    "default": {
+        "suites": "all",
+        "mode": "compat",
+        "workloads": None,
+        "conversion_runs": 15,
+        "conversion_warmup": 2,
+        "runner_class": None,
+    },
+    "desktop": {
+        "suites": "cold-start,conversion",
+        "mode": "both",
+        "workloads": None,
+        "conversion_runs": 15,
+        "conversion_warmup": 3,
+        "runner_class": "desktop",
+    },
+    "target-100x": {
+        "suites": "conversion",
+        "mode": "both",
+        "workloads": TARGET_100X_WORKLOAD,
+        "conversion_runs": 15,
+        "conversion_warmup": 3,
+        "runner_class": "desktop",
+    },
+}
 
 # 11 conversion workloads from docs/BENCHMARKS.md (plus cold-start = 12 Weavon vs Pandoc workloads).
 CONVERSION_WORKLOADS: tuple[dict, ...] = (
@@ -579,10 +612,57 @@ def binary_tool_record(name: str, binary: pathlib.Path) -> dict:
     }
 
 
-def clean_env(extra_dirs: list[pathlib.Path] | None = None) -> dict[str, str]:
-    """Build a child process environment with GHCRTS unset and tool dirs on PATH."""
+def is_arena_eligible_name(path: pathlib.Path) -> bool:
+    """Return True when argv[0] stem enables Weavon's single-document bump arena."""
+    return path.stem.lower() in ARENA_ELIGIBLE_STEMS
+
+
+def is_busy_host(load_start: list[float], load_end: list[float], core_count: int) -> bool:
+    """Return True when 1-minute host load exceeds half the logical core count."""
+    threshold = max(1.0, float(max(core_count, 1)) * 0.5)
+    samples = [vals[0] for vals in (load_start, load_end) if vals]
+    return any(val > threshold for val in samples)
+
+
+@contextlib.contextmanager
+def staged_weavon_binary(
+    weavon_path: pathlib.Path,
+    *,
+    keep_binary_name: bool = False,
+) -> Iterator[tuple[pathlib.Path, dict[str, object]]]:
+    """Ensure the invoked binary uses the name `weavon` so the fast arena stays active."""
+    resolved = weavon_path.resolve()
+    if is_arena_eligible_name(weavon_path) or keep_binary_name:
+        yield weavon_path, {
+            "executable_name": weavon_path.name,
+            "arena_eligible_name": is_arena_eligible_name(weavon_path),
+            "staged_symlink": False,
+        }
+        return
+
+    with tempfile.TemporaryDirectory(prefix="weavon-argv0-") as tmp_str:
+        suffix = weavon_path.suffix if os.name == "nt" else ""
+        staged = pathlib.Path(tmp_str) / f"weavon{suffix}"
+        try:
+            staged.symlink_to(resolved)
+        except OSError:
+            shutil.copy2(resolved, staged)
+        yield staged, {
+            "executable_name": staged.name,
+            "arena_eligible_name": True,
+            "staged_symlink": True,
+        }
+
+
+def clean_env(
+    extra_dirs: list[pathlib.Path] | None = None,
+    *,
+    keep_ghcrts: bool = False,
+) -> dict[str, str]:
+    """Build a child process environment with GHCRTS unset by default and tool dirs on PATH."""
     env = dict(os.environ)
-    env.pop("GHCRTS", None)
+    if not keep_ghcrts:
+        env.pop("GHCRTS", None)
     if extra_dirs:
         dirs = [str(d) for d in dict.fromkeys(extra_dirs)]
         env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
@@ -814,6 +894,62 @@ def run_cold_start_suite(
     }
 
 
+def parse_workloads(raw: str | None) -> tuple[str, ...] | None:
+    if raw is None or not raw.strip():
+        return None
+    valid = {w["id"] for w in CONVERSION_WORKLOADS}
+    chosen = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    unknown = set(chosen) - valid
+    if unknown:
+        raise ValueError(f"Unknown workloads: {', '.join(sorted(unknown))}. Valid: {', '.join(sorted(valid))}")
+    return chosen
+
+
+def summarize_target_100x(
+    workloads: list[dict],
+    machine: dict,
+    settings: dict,
+) -> dict | None:
+    """Summarize the suite-1m.md Markdown-to-HTML target across compat and native modes."""
+    wl = next((w for w in workloads if w.get("id") == TARGET_100X_WORKLOAD), None)
+    if wl is None:
+        return None
+    mode = str(settings.get("mode", "compat"))
+    tools = wl.get("tools") or {}
+    compat_speedup = None
+    native_speedup = None
+    if mode == "native":
+        comp = wl.get("comparison") or {}
+        if isinstance(comp.get("speedup_median"), (int, float)):
+            native_speedup = float(comp["speedup_median"])
+    elif mode == "both":
+        comp = wl.get("comparison") or {}
+        ncomp = wl.get("native_comparison") or {}
+        if isinstance(comp.get("speedup_median"), (int, float)):
+            compat_speedup = float(comp["speedup_median"])
+        if isinstance(ncomp.get("speedup_median"), (int, float)):
+            native_speedup = float(ncomp["speedup_median"])
+    else:
+        comp = wl.get("comparison") or {}
+        if isinstance(comp.get("speedup_median"), (int, float)):
+            compat_speedup = float(comp["speedup_median"])
+    return {
+        "workload_id": TARGET_100X_WORKLOAD,
+        "target_x": TARGET_100X_RATIO,
+        "mode": mode,
+        "compat_speedup": compat_speedup,
+        "native_speedup": native_speedup,
+        "meets_target_compat": compat_speedup is not None and compat_speedup >= TARGET_100X_RATIO,
+        "meets_target_native": native_speedup is not None and native_speedup >= TARGET_100X_RATIO,
+        "ghcrts_unset": bool(settings.get("ghcrts_unset", True)),
+        "arena_eligible_name": bool(settings.get("arena_eligible_name", True)),
+        "busy_host": bool(machine.get("busy_host", False)),
+        "core_count": machine.get("core_count"),
+        "cpu_model": machine.get("cpu_model"),
+        "tools_present": sorted(tools),
+    }
+
+
 def run_conversion_suite(
     weavon: pathlib.Path,
     pandoc: pathlib.Path,
@@ -825,59 +961,85 @@ def run_conversion_suite(
     timeout: float,
     env: dict[str, str],
     expect_equal: bool,
+    mode: str = "compat",
+    workload_ids: tuple[str, ...] | None = None,
     root: pathlib.Path = ROOT,
     progress=None,
 ) -> list[dict]:
-    """Run all 11 conversion workloads interleaved (Weavon --compat=pandoc-3.15 vs Pandoc 3.15)."""
+    """Run conversion workloads interleaved in compat, native, or both modes against Pandoc 3.15."""
+    if mode not in CONVERSION_MODES:
+        raise ValueError(f"Unsupported conversion mode: {mode!r}")
+    selected_specs = (
+        tuple(spec for spec in CONVERSION_WORKLOADS if spec["id"] in set(workload_ids))
+        if workload_ids is not None
+        else CONVERSION_WORKLOADS
+    )
     workloads_out: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="weavon-conv-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
-        for spec in CONVERSION_WORKLOADS:
+        for spec in selected_specs:
             wl_id = spec["id"]
             if progress:
-                progress(f"conversion: {wl_id}")
+                progress(f"conversion ({mode}): {wl_id}")
             inp_rel = spec["input"]
             inp_meta = input_metadata(inp_rel, root)
             inp_abs = str(root / inp_rel)
 
-            weavon_argv = [str(weavon), "--compat=pandoc-3.15", *spec["args"], inp_abs]
+            compat_argv = [str(weavon), "--compat=pandoc-3.15", *spec["args"], inp_abs]
+            compat_display = ["weavon", "--compat=pandoc-3.15", *spec["args"], inp_rel]
+            native_argv = [str(weavon), *spec["args"], inp_abs]
+            native_display = ["weavon", *spec["args"], inp_rel]
             pandoc_argv = [str(pandoc), *spec["args"], inp_abs]
-            weavon_display = ["weavon", "--compat=pandoc-3.15", *spec["args"], inp_rel]
             pandoc_display = ["pandoc", *spec["args"], inp_rel]
 
-            tools_spec = [
-                ("weavon", weavon_argv, weavon_display, weavon_info["version"]),
-                ("pandoc", pandoc_argv, pandoc_display, pandoc_info["version"]),
-            ]
+            if mode == "compat":
+                tools_spec = [
+                    ("weavon", compat_argv, compat_display, weavon_info["version"], "compat"),
+                    ("pandoc", pandoc_argv, pandoc_display, pandoc_info["version"], "pandoc"),
+                ]
+            elif mode == "native":
+                tools_spec = [
+                    ("weavon", native_argv, native_display, weavon_info["version"], "native"),
+                    ("pandoc", pandoc_argv, pandoc_display, pandoc_info["version"], "pandoc"),
+                ]
+            else:
+                tools_spec = [
+                    ("weavon", compat_argv, compat_display, weavon_info["version"], "compat"),
+                    ("weavon-native", native_argv, native_display, weavon_info["version"], "native"),
+                    ("pandoc", pandoc_argv, pandoc_display, pandoc_info["version"], "pandoc"),
+                ]
 
             probe_meta: dict[str, tuple[int, str]] = {}
-            for key, argv, _, _ in tools_spec:
+            for key, argv, _, _, _ in tools_spec:
                 out_file = tmp / f"{wl_id}-{key}.out"
                 err_file = tmp / f"{wl_id}-{key}.err"
                 _run_checked(argv, env=env, stdout_path=out_file, stderr_path=err_file, timeout=timeout)
-                probe_meta[key] = (out_file.stat().st_size, bench_run.file_sha256(out_file))
+                out_size = out_file.stat().st_size
+                if out_size == 0:
+                    raise RuntimeError(f"Empty output for {key} on {wl_id}")
+                probe_meta[key] = (out_size, bench_run.file_sha256(out_file))
 
-            if expect_equal and probe_meta["weavon"][1] != probe_meta["pandoc"][1]:
+            if expect_equal and mode in ("compat", "both") and probe_meta["weavon"][1] != probe_meta["pandoc"][1]:
                 raise RuntimeError(
                     f"Output mismatch on {wl_id}: "
                     f"weavon={probe_meta['weavon'][0]} B ({probe_meta['weavon'][1][:12]}) vs "
                     f"pandoc={probe_meta['pandoc'][0]} B ({probe_meta['pandoc'][1][:12]})"
                 )
 
-            # Warm-up rounds (primes OS page cache for input file and binaries)
+            n_tools = len(tools_spec)
             for r in range(warmup):
-                order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
-                for _, argv, _, _ in order:
+                order = tools_spec[r % n_tools :] + tools_spec[: r % n_tools]
+                for _, argv, _, _, _ in order:
                     _run_checked(argv, env=env, timeout=timeout)
 
-            wall_ms: dict[str, list[float]] = {"weavon": [], "pandoc": []}
-            cpu_ms: dict[str, list[float]] = {"weavon": [], "pandoc": []}
-            rss_b: dict[str, list[int]] = {"weavon": [], "pandoc": []}
+            wall_ms: dict[str, list[float]] = {k: [] for k, *_ in tools_spec}
+            cpu_ms: dict[str, list[float]] = {k: [] for k, *_ in tools_spec}
+            rss_b: dict[str, list[int]] = {k: [] for k, *_ in tools_spec}
             use_linux_time = _use_linux_time_rss()
             rss_method = "gnu-time" if use_linux_time else ("win32-working-set" if os.name == "nt" else "wait4")
             for r in range(runs):
-                order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
-                for key, argv, _, _ in order:
+                order = tools_spec[r % n_tools :] + tools_spec[: r % n_tools]
+                for key, argv, _, _, _ in order:
                     sample = _run_checked(argv, env=env, timeout=timeout)
                     wall_ms[key].append(sample.wall * 1000.0)
                     cpu_ms[key].append(sample.cpu * 1000.0)
@@ -886,15 +1048,18 @@ def run_conversion_suite(
 
             if use_linux_time:
                 for r in range(min(runs, 3)):
-                    order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
-                    for key, argv, _, _ in order:
+                    order = tools_spec[r % n_tools :] + tools_spec[: r % n_tools]
+                    for key, argv, _, _, _ in order:
                         measured = _measure_linux_rss_bytes(argv, env, timeout)
                         if measured is not None:
                             rss_b[key].append(measured)
 
             tool_entries = {}
-            for key, _, display_cmd, ver in tools_spec:
+            for key, _, display_cmd, ver, tool_mode in tools_spec:
                 out_bytes, out_sha = probe_meta[key]
+                extra: dict[str, object] = {"peak_memory_method": rss_method}
+                if mode != "compat" or tool_mode != "pandoc":
+                    extra["mode"] = tool_mode
                 tool_entries[key] = build_tool_metrics(
                     tool=key,
                     version=ver,
@@ -906,26 +1071,40 @@ def run_conversion_suite(
                     peak_memory_samples_bytes=rss_b[key],
                     output_bytes=out_bytes,
                     output_sha256=out_sha,
-                    extra={"peak_memory_method": rss_method},
+                    extra=extra,
                 )
 
-            workloads_out.append(
-                {
-                    "id": wl_id,
-                    "suite": "conversion",
-                    "label": spec["label"],
-                    "interleaved": True,
-                    "input": dict(inp_meta),
-                    "tools": tool_entries,
-                    "comparison": compute_pair_comparison(
-                        tool_entries["weavon"],
-                        tool_entries["pandoc"],
-                        candidate_key="weavon",
-                        baseline_key="pandoc",
-                        check_output_equal=True,
-                    ),
-                }
-            )
+            wl_entry: dict[str, object] = {
+                "id": wl_id,
+                "suite": "conversion",
+                "label": spec["label"],
+                "interleaved": True,
+                "input": dict(inp_meta),
+                "tools": tool_entries,
+                "comparison": compute_pair_comparison(
+                    tool_entries["weavon"],
+                    tool_entries["pandoc"],
+                    candidate_key="weavon",
+                    baseline_key="pandoc",
+                    check_output_equal=True,
+                ),
+            }
+            if mode == "both":
+                wl_entry["native_comparison"] = compute_pair_comparison(
+                    tool_entries["weavon-native"],
+                    tool_entries["pandoc"],
+                    candidate_key="weavon-native",
+                    baseline_key="pandoc",
+                    check_output_equal=True,
+                )
+                wl_entry["mode_comparison"] = compute_pair_comparison(
+                    tool_entries["weavon-native"],
+                    tool_entries["weavon"],
+                    candidate_key="weavon-native",
+                    baseline_key="weavon",
+                    check_output_equal=True,
+                )
+            workloads_out.append(wl_entry)
     return workloads_out
 
 
@@ -1515,6 +1694,41 @@ def parse_suites(raw: str) -> tuple[str, ...]:
     return chosen
 
 
+def resolve_run_config(args: argparse.Namespace) -> dict[str, object]:
+    """Resolve preset defaults and explicit CLI overrides into one validated config."""
+    preset_name = args.preset
+    preset = PRESETS[preset_name]
+    raw_suites = args.suites if args.suites is not None else str(preset["suites"])
+    selected_suites = parse_suites(raw_suites)
+    mode = args.mode if args.mode is not None else str(preset["mode"])
+    if mode not in CONVERSION_MODES:
+        raise ValueError(f"Unknown mode: {mode!r}. Valid: {', '.join(CONVERSION_MODES)}")
+    raw_workloads = args.workloads if args.workloads is not None else preset["workloads"]
+    selected_workloads = parse_workloads(str(raw_workloads)) if raw_workloads is not None else None
+    conversion_runs = args.conversion_runs if args.conversion_runs is not None else int(preset["conversion_runs"])
+    conversion_warmup = (
+        args.conversion_warmup if args.conversion_warmup is not None else int(preset["conversion_warmup"])
+    )
+    for flag, val in (
+        ("--conversion-runs", conversion_runs),
+        ("--pdf-runs", args.pdf_runs),
+        ("--wasm-runs", args.wasm_runs),
+    ):
+        if val < 1:
+            raise ValueError(f"{flag} must be >= 1")
+    if conversion_warmup < 0:
+        raise ValueError("--conversion-warmup must be >= 0")
+    return {
+        "preset": preset_name,
+        "suites": selected_suites,
+        "mode": mode,
+        "workloads": selected_workloads,
+        "conversion_runs": conversion_runs,
+        "conversion_warmup": conversion_warmup,
+        "runner_class": preset["runner_class"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="output JSON result file")
@@ -1529,9 +1743,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--release-tag", help="GitHub release tag for release asset sizes (default: v<Cargo.toml version>)")
     parser.add_argument("--release-assets-dir", type=pathlib.Path, help="local directory with release archives and SHA256SUMS.txt")
     parser.add_argument("--repo", default="weavon/weavon", help="GitHub repository for release assets")
-    parser.add_argument("--suites", default="all", help="comma-separated suites or 'all'")
-    parser.add_argument("--conversion-runs", type=int, default=15, help="timed interleaved runs for cold-start and conversion")
-    parser.add_argument("--conversion-warmup", type=int, default=2, help="warm-up runs for cold-start and conversion")
+    parser.add_argument(
+        "--preset",
+        choices=tuple(PRESETS),
+        default="default",
+        help="runner preset: default (CI full suite), desktop (both modes on a local machine), or target-100x (suite-1m.md to HTML in both modes)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=CONVERSION_MODES,
+        default=None,
+        help="conversion mode: compat (--compat=pandoc-3.15), native (normal mode), or both interleaved",
+    )
+    parser.add_argument("--suites", default=None, help="comma-separated suites or 'all'")
+    parser.add_argument("--workloads", default=None, help="comma-separated conversion workload ids to run")
+    parser.add_argument("--conversion-runs", type=int, default=None, help="timed interleaved runs for cold-start and conversion")
+    parser.add_argument("--conversion-warmup", type=int, default=None, help="warm-up runs for cold-start and conversion")
     parser.add_argument("--pdf-runs", type=int, default=11, help="timed interleaved runs for PDF engines")
     parser.add_argument("--pdf-warmup", type=int, default=2, help="warm-up runs for PDF engines")
     parser.add_argument("--wasm-runs", type=int, default=20, help="timed interleaved runs for WASM speed")
@@ -1540,20 +1767,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", help="Weavon build profile label (default: inferred from binary path)")
     parser.add_argument("--allow-diff", action="store_true", help="do not abort if a conversion output differs from Pandoc")
     parser.add_argument("--allow-missing-pdf-engines", action="store_true", help="allow running PDF suite with fewer than 5 engines")
+    parser.add_argument(
+        "--keep-ghcrts",
+        action="store_true",
+        help="keep GHCRTS from the parent environment instead of unsetting it (default: unset GHCRTS)",
+    )
+    parser.add_argument(
+        "--keep-binary-name",
+        action="store_true",
+        help="invoke renamed Weavon binaries directly without staging a symlink named 'weavon'",
+    )
     args = parser.parse_args(argv)
 
     try:
-        selected_suites = parse_suites(args.suites)
+        cfg = resolve_run_config(args)
     except ValueError as err:
         parser.error(str(err))
 
-    for flag, val in (
-        ("--conversion-runs", args.conversion_runs),
-        ("--pdf-runs", args.pdf_runs),
-        ("--wasm-runs", args.wasm_runs),
-    ):
-        if val < 1:
-            parser.error(f"{flag} must be >= 1")
+    selected_suites = cfg["suites"]
+    assert isinstance(selected_suites, tuple)
+    mode = str(cfg["mode"])
+    selected_workloads = cfg["workloads"]
+    conversion_runs = int(cfg["conversion_runs"])
+    conversion_warmup = int(cfg["conversion_warmup"])
 
     def progress(msg: str) -> None:
         print(f"[suite] {msg}", file=sys.stderr, flush=True)
@@ -1568,7 +1804,7 @@ def main(argv: list[str] | None = None) -> int:
         "weavon",
     )
     if weavon_path is None:
-        parser.error("weavon binary not found; build target/dist/weavon or pass --weavon PATH")
+        parser.error("weavon binary not found; build dist or release weavon or pass --weavon PATH")
 
     weavon_info = binary_tool_record("weavon", weavon_path)
     repo_git = git_info(ROOT)
@@ -1587,102 +1823,153 @@ def main(argv: list[str] | None = None) -> int:
     typst_path = pdf_engines.find_executable(args.typst, ["typst"], "typst") if "pdf" in selected_suites else None
     tectonic_path = pdf_engines.find_executable(args.tectonic, ["tectonic"], "tectonic") if "pdf" in selected_suites else None
 
-    extra_dirs = [p.parent for p in (weavon_path, pandoc_path, typst_path, tectonic_path) if p is not None]
-    env = clean_env(extra_dirs)
-
-    tools_map: dict[str, dict] = {"weavon": weavon_info}
-    if pandoc_info is not None:
-        tools_map["pandoc"] = pandoc_info
-
-    workloads: list[dict] = []
-
-    if "cold-start" in selected_suites:
-        progress("cold-start")
-        assert pandoc_path is not None and pandoc_info is not None
-        workloads.append(
-            run_cold_start_suite(
-                weavon_path,
-                pandoc_path,
-                weavon_info,
-                pandoc_info,
-                runs=args.conversion_runs,
-                warmup=args.conversion_warmup,
-                timeout=args.timeout,
-                env=env,
+    with staged_weavon_binary(weavon_path, keep_binary_name=args.keep_binary_name) as (exec_weavon, staging_meta):
+        if staging_meta["staged_symlink"]:
+            progress(f"staged symlink named '{staging_meta['executable_name']}' for renamed binary")
+        elif not staging_meta["arena_eligible_name"]:
+            progress(
+                f"warning: executable name '{staging_meta['executable_name']}' does not open the fast single-document arena"
             )
-        )
 
-    if "conversion" in selected_suites:
-        assert pandoc_path is not None and pandoc_info is not None
-        workloads.extend(
-            run_conversion_suite(
-                weavon_path,
+        extra_dirs = [p.parent for p in (exec_weavon, weavon_path, pandoc_path, typst_path, tectonic_path) if p is not None]
+        env = clean_env(extra_dirs, keep_ghcrts=args.keep_ghcrts)
+
+        tools_map: dict[str, dict] = {"weavon": weavon_info}
+        if pandoc_info is not None:
+            tools_map["pandoc"] = pandoc_info
+
+        workloads: list[dict] = []
+
+        if "cold-start" in selected_suites:
+            progress("cold-start")
+            assert pandoc_path is not None and pandoc_info is not None
+            workloads.append(
+                run_cold_start_suite(
+                    exec_weavon,
+                    pandoc_path,
+                    weavon_info,
+                    pandoc_info,
+                    runs=conversion_runs,
+                    warmup=conversion_warmup,
+                    timeout=args.timeout,
+                    env=env,
+                )
+            )
+
+        if "conversion" in selected_suites:
+            assert pandoc_path is not None and pandoc_info is not None
+            workloads.extend(
+                run_conversion_suite(
+                    exec_weavon,
+                    pandoc_path,
+                    weavon_info,
+                    pandoc_info,
+                    runs=conversion_runs,
+                    warmup=conversion_warmup,
+                    timeout=args.timeout,
+                    env=env,
+                    expect_equal=not args.allow_diff,
+                    mode=mode,
+                    workload_ids=selected_workloads if isinstance(selected_workloads, tuple) else None,
+                    root=ROOT,
+                    progress=progress,
+                )
+            )
+
+        if "pdf" in selected_suites:
+            assert pandoc_path is not None
+            pdf_workloads, pdf_engine_recs = run_pdf_suite(
+                exec_weavon,
                 pandoc_path,
-                weavon_info,
-                pandoc_info,
-                runs=args.conversion_runs,
-                warmup=args.conversion_warmup,
+                typst_path,
+                tectonic_path,
+                runs=args.pdf_runs,
+                warmup=args.pdf_warmup,
                 timeout=args.timeout,
                 env=env,
-                expect_equal=not args.allow_diff,
+                allow_missing=args.allow_missing_pdf_engines,
                 root=ROOT,
                 progress=progress,
             )
-        )
+            workloads.extend(pdf_workloads)
+            for k, rec in pdf_engine_recs.items():
+                if k not in tools_map:
+                    tools_map[k] = rec
 
-    if "pdf" in selected_suites:
-        assert pandoc_path is not None
-        pdf_workloads, pdf_engine_recs = run_pdf_suite(
-            weavon_path,
-            pandoc_path,
-            typst_path,
-            tectonic_path,
-            runs=args.pdf_runs,
-            warmup=args.pdf_warmup,
-            timeout=args.timeout,
-            env=env,
-            allow_missing=args.allow_missing_pdf_engines,
-            root=ROOT,
-            progress=progress,
-        )
-        workloads.extend(pdf_workloads)
-        for k, rec in pdf_engine_recs.items():
-            if k not in tools_map:
-                tools_map[k] = rec
+        release_assets = None
+        if "release-assets" in selected_suites:
+            tag = args.release_tag or f"v{workspace_version(ROOT)}"
+            release_assets = collect_release_assets(
+                tag=tag,
+                repo=args.repo,
+                local_dir=args.release_assets_dir,
+                progress=progress,
+            )
 
-    release_assets = None
-    if "release-assets" in selected_suites:
-        tag = args.release_tag or f"v{workspace_version(ROOT)}"
-        release_assets = collect_release_assets(
-            tag=tag,
-            repo=args.repo,
-            local_dir=args.release_assets_dir,
-            progress=progress,
-        )
-
-    wasm_bundles: list[dict] = []
-    if "wasm" in selected_suites:
-        node_path = pdf_engines.find_executable(args.node, ["node"], "node")
-        if node_path is None:
-            parser.error("node binary not found; install Node.js or pass --node PATH")
-        core_dist = args.wasm_core_dist or (ROOT / "target" / "wasm32-unknown-unknown" / "dist" / "weavon_wasm.wasm")
-        wasm_wls, wasm_bundles, node_rec = run_wasm_suite(
-            node=node_path,
-            core_dist=core_dist,
-            pdf_dist_wasm=args.wasm_pdf_dist_wasm,
-            core_dist_wasm=args.wasm_core_dist_wasm,
-            runs=args.wasm_runs,
-            warmup=args.wasm_warmup,
-            timeout=args.timeout,
-            root=ROOT,
-            progress=progress,
-        )
-        workloads.extend(wasm_wls)
-        tools_map["node"] = node_rec
+        wasm_bundles: list[dict] = []
+        if "wasm" in selected_suites:
+            node_path = pdf_engines.find_executable(args.node, ["node"], "node")
+            if node_path is None:
+                parser.error("node binary not found; install Node.js or pass --node PATH")
+            core_dist = args.wasm_core_dist or (ROOT / "target" / "wasm32-unknown-unknown" / "dist" / "weavon_wasm.wasm")
+            wasm_wls, wasm_bundles, node_rec = run_wasm_suite(
+                node=node_path,
+                core_dist=core_dist,
+                pdf_dist_wasm=args.wasm_pdf_dist_wasm,
+                core_dist_wasm=args.wasm_core_dist_wasm,
+                runs=args.wasm_runs,
+                warmup=args.wasm_warmup,
+                timeout=args.timeout,
+                root=ROOT,
+                progress=progress,
+            )
+            workloads.extend(wasm_wls)
+            tools_map["node"] = node_rec
 
     machine["load_avg_end"] = [round(x, 3) for x in os.getloadavg()] if hasattr(os, "getloadavg") else []
+    machine["runner_class"] = "ci" if machine.get("ci_runner") else (cfg["runner_class"] or "desktop")
+    machine["busy_host"] = is_busy_host(
+        machine.get("load_avg_start", []),
+        machine.get("load_avg_end", []),
+        int(machine.get("core_count") or 1),
+    )
 
-    record: dict = {
+    cmd_parts = ["python3", "tools/bench/suite.py"]
+    if cfg["preset"] != "default":
+        cmd_parts.extend(["--preset", str(cfg["preset"])])
+    if mode != "compat":
+        cmd_parts.extend(["--mode", mode])
+    cmd_parts.extend(["--suites", ",".join(selected_suites)])
+    if isinstance(selected_workloads, tuple):
+        cmd_parts.extend(["--workloads", ",".join(selected_workloads)])
+    if args.keep_ghcrts:
+        cmd_parts.append("--keep-ghcrts")
+
+    settings_dict: dict[str, object] = {
+        "preset": cfg["preset"],
+        "mode": mode,
+        "suites": list(selected_suites),
+        "conversion_runs": conversion_runs,
+        "conversion_warmup": conversion_warmup,
+        "pdf_runs": args.pdf_runs,
+        "pdf_warmup": args.pdf_warmup,
+        "wasm_runs": args.wasm_runs,
+        "wasm_warmup": args.wasm_warmup,
+        "interleaved": True,
+        "timeout_seconds": args.timeout,
+        "expect_equal": not args.allow_diff,
+        "ghcrts_unset": not args.keep_ghcrts,
+        "executable_name": staging_meta["executable_name"],
+        "arena_eligible_name": staging_meta["arena_eligible_name"],
+        "staged_symlink": staging_meta["staged_symlink"],
+        "command": " ".join(cmd_parts),
+    }
+    if isinstance(selected_workloads, tuple):
+        settings_dict["workloads"] = list(selected_workloads)
+    if args.keep_ghcrts and "GHCRTS" in os.environ:
+        settings_dict["ghcrts_value"] = os.environ["GHCRTS"]
+
+    record: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": RESULT_KIND,
         "measured_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1699,23 +1986,14 @@ def main(argv: list[str] | None = None) -> int:
         },
         "machine": machine,
         "tools": tools_map,
-        "settings": {
-            "suites": list(selected_suites),
-            "conversion_runs": args.conversion_runs,
-            "conversion_warmup": args.conversion_warmup,
-            "pdf_runs": args.pdf_runs,
-            "pdf_warmup": args.pdf_warmup,
-            "wasm_runs": args.wasm_runs,
-            "wasm_warmup": args.wasm_warmup,
-            "interleaved": True,
-            "timeout_seconds": args.timeout,
-            "expect_equal": not args.allow_diff,
-            "command": f"python3 tools/bench/suite.py --suites {','.join(selected_suites)}",
-        },
+        "settings": settings_dict,
         "workloads": workloads,
         "release_assets": release_assets,
         "wasm_bundles": wasm_bundles,
     }
+    target_100x = summarize_target_100x(workloads, machine, settings_dict)
+    if target_100x is not None and (cfg["preset"] != "default" or mode != "compat"):
+        record["target_100x"] = target_100x
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

@@ -253,6 +253,8 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
     # 4. Settings
     settings = data.get("settings")
     suites_list: list[str] = []
+    conv_mode = "compat"
+    expected_conv_ids = EXPECTED_CONVERSION_IDS
     if not isinstance(settings, dict):
         errors.append("settings object is missing")
     else:
@@ -265,6 +267,19 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
             suites_list = [str(s) for s in raw_suites]
         if not _is_nonempty_str(settings.get("command")):
             errors.append("settings.command must be a non-empty string")
+        raw_mode = settings.get("mode", "compat")
+        if raw_mode not in bench_suite.CONVERSION_MODES:
+            errors.append(f"settings.mode must be one of {bench_suite.CONVERSION_MODES}, got {raw_mode!r}")
+        else:
+            conv_mode = str(raw_mode)
+        raw_workloads = settings.get("workloads")
+        if raw_workloads is not None:
+            if not isinstance(raw_workloads, list) or not raw_workloads or not all(
+                isinstance(w, str) and w in EXPECTED_CONVERSION_IDS for w in raw_workloads
+            ):
+                errors.append("settings.workloads must be a non-empty list of known conversion workload ids")
+            else:
+                expected_conv_ids = tuple(raw_workloads)
 
     # 5. Workloads
     workloads = data.get("workloads")
@@ -393,8 +408,29 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
             comp = wl.get("comparison")
             if wl.get("suite") in ("cold-start", "conversion") and "weavon" in wl_tools and "pandoc" in wl_tools:
                 _check_pair_comparison(comp, wl_tools["weavon"], wl_tools["pandoc"], f"{where}.comparison", errors)
-                if wl.get("suite") == "conversion" and isinstance(comp, dict) and comp.get("output_equal") is not True:
-                    errors.append(f"{where}: conversion output_equal must be true")
+                if wl.get("suite") == "conversion":
+                    if conv_mode in ("compat", "both") and isinstance(comp, dict) and comp.get("output_equal") is not True:
+                        errors.append(f"{where}: conversion output_equal must be true")
+                    if conv_mode == "native" and isinstance(comp, dict) and not isinstance(comp.get("output_equal"), bool):
+                        errors.append(f"{where}: native conversion output_equal must be a boolean")
+                    if conv_mode == "both":
+                        if "weavon-native" not in wl_tools:
+                            errors.append(f"{where}: mode 'both' requires tool 'weavon-native'")
+                        else:
+                            _check_pair_comparison(
+                                wl.get("native_comparison"),
+                                wl_tools["weavon-native"],
+                                wl_tools["pandoc"],
+                                f"{where}.native_comparison",
+                                errors,
+                            )
+                            _check_pair_comparison(
+                                wl.get("mode_comparison"),
+                                wl_tools["weavon-native"],
+                                wl_tools["weavon"],
+                                f"{where}.mode_comparison",
+                                errors,
+                            )
             elif wl.get("suite") == "pdf" and isinstance(comp, dict) and isinstance(comp.get("vs"), dict):
                 cand = wl_tools.get("weavon-embedded")
                 if isinstance(cand, dict):
@@ -413,11 +449,12 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                     errors.append(f"cold-start missing tool {req_t!r}")
 
     if "conversion" in suites_list:
-        for cid in EXPECTED_CONVERSION_IDS:
+        req_tools = ("weavon", "weavon-native", "pandoc") if conv_mode == "both" else ("weavon", "pandoc")
+        for cid in expected_conv_ids:
             if cid not in by_id:
                 errors.append(f"missing conversion workload {cid!r}")
             else:
-                for req_t in ("weavon", "pandoc"):
+                for req_t in req_tools:
                     if req_t not in by_id[cid].get("tools", {}):
                         errors.append(f"conversion workload {cid!r} missing tool {req_t!r}")
 
@@ -493,6 +530,25 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
 
     if "probe" in data:
         errors.extend(speed_probe.validate_probe(data))
+
+    if "target_100x" in data:
+        t100 = data["target_100x"]
+        if not isinstance(t100, dict):
+            errors.append("target_100x must be an object")
+        else:
+            expected_t100 = bench_suite.summarize_target_100x(
+                workloads if isinstance(workloads, list) else [],
+                machine if isinstance(machine, dict) else {},
+                settings if isinstance(settings, dict) else {},
+            )
+            if expected_t100 is None:
+                errors.append("target_100x present without md-html workload")
+            else:
+                for key in ("compat_speedup", "native_speedup", "meets_target_compat", "meets_target_native"):
+                    if t100.get(key) != expected_t100.get(key):
+                        errors.append(
+                            f"target_100x.{key} ({t100.get(key)!r}) != expected ({expected_t100.get(key)!r})"
+                        )
 
     return errors
 
