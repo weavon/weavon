@@ -1318,7 +1318,6 @@ TEST_BINARY_SECONDS: dict[str, int] = {
     "preflight": 21,
     "cos": 21,
     "limits": 20,
-    "weavon_tex": 20,
     "shield": 18,
     "terminal_art": 16,
     "config_trust": 15,

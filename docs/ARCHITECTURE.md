@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->74 of 75<!-- /fact -->).
+The <!-- fact:crates -->74<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->73 of 74<!-- /fact -->).
 
 ### Core and library
 
@@ -80,7 +80,6 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-pdf`](../crates/weavon-pdf/Cargo.toml) | PDF conversion through external engines, and the embedded AST-direct PDF 1.7 engine of ADR 31 (`--pdf-engine=embedded`). |
 | [`weavon-server`](../crates/weavon-server/Cargo.toml) | HTTP/1.1 document conversion service, with the Pandoc routes and the native `/healthz`, `/metrics`, and `/v1/` routes. |
 | [`weavon-tagsoup`](../crates/weavon-tagsoup/Cargo.toml) | HTML tag tokenizer and renderer. |
-| [`weavon-tex`](../crates/weavon-tex/Cargo.toml) | TeX and e-TeX engine that builds pages with the position of each character, rule and drawing. No other crate uses it yet. |
 | [`weavon-trust`](../crates/weavon-trust/Cargo.toml) | PDF signatures, with byte ranges, CMS verification, signing through key backends, and detection of changes after signing. |
 | [`weavon-typeset`](../crates/weavon-typeset/Cargo.toml) | Page layout of the document tree, with CSS paged media, line breaking, tables, math, and fonts. It gives each page as a typed display list. |
 | [`weavon-vector`](../crates/weavon-vector/Cargo.toml) | Pure-Rust SVG subset parser, vector scene IR, PDF operator emitter, anti-aliased rasterizer, and PNG encoder. |

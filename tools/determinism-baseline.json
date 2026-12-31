@@ -642,10 +642,6 @@
       1,
       "The editor rechecks recent files to account for coarse timestamps."
     ],
-    "crates/weavon-tex/src/engine.rs": [
-      1,
-      "The TeX engine exposes creation and elapsed time to its own commands."
-    ],
     "crates/weavon/src/cache/cached_host.rs": [
       1,
       "The cache forwards the inner clock."
@@ -873,14 +869,6 @@
     "crates/weavon-pdf/src/reader/content/text_ops.rs": [
       1,
       "The text transform determines the extracted font size."
-    ],
-    "crates/weavon-tex/src/pdf/random.rs": [
-      2,
-      "Only the standalone TeX engine uses this random distribution."
-    ],
-    "crates/weavon-tex/src/postscript.rs": [
-      1,
-      "Only the standalone TeX engine evaluates these PostScript functions."
     ],
     "crates/weavon-trust/src/diff/geometry.rs": [
       3,
