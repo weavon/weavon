@@ -36,6 +36,15 @@ import suite as bench_suite  # noqa: E402
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+LOCAL_PATH_RE = re.compile(
+    r"(?:"
+    r"file://[^\s'\"<>]+"
+    r"|(?:[A-Za-z]:)?/(?:Users|home|Volumes|root|tmp|private/var|var/folders)(?:/[^\s'\"<>]*)"
+    r"|(?:[A-Za-z]:)?\\Users\\[^\s'\"<>]*"
+    r")",
+    re.IGNORECASE,
+)
+VALID_TOOL_MODES = frozenset({"compat", "native", "pandoc"})
 # A commit on main stays on main. A commit of a pull-request branch can be an ancestor
 # of the pull-request merge commit and not of main after a squash merge.
 MAIN_REF = "refs/remotes/origin/main"
@@ -66,6 +75,71 @@ def _is_nonempty_str(val) -> bool:
 
 def _is_hex64(val) -> bool:
     return isinstance(val, str) and bool(HEX64_RE.fullmatch(val))
+
+
+def find_local_path_leaks(obj: object, prefix: str = "$") -> list[str]:
+    """Recursively scan a JSON-like record for local host or user filesystem paths."""
+    leaks: list[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            leaks.extend(find_local_path_leaks(value, f"{prefix}.{key}"))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            leaks.extend(find_local_path_leaks(item, f"{prefix}[{idx}]"))
+    elif isinstance(obj, str):
+        if LOCAL_PATH_RE.search(obj):
+            leaks.append(f"{prefix}: contains a local machine path")
+    return leaks
+
+
+def _has_compat_flag(cmd: list[str]) -> bool:
+    return any(arg == "--compat" or arg.startswith("--compat=") for arg in cmd)
+
+
+def _check_conversion_mode_integrity(
+    tkey: str,
+    trec: dict,
+    conv_mode: str,
+    where: str,
+    errors: list[str],
+) -> None:
+    cmd = trec.get("command")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
+        return
+    has_compat = _has_compat_flag(cmd)
+    declared_mode = trec.get("mode")
+
+    if declared_mode is not None:
+        if declared_mode not in VALID_TOOL_MODES:
+            errors.append(f"{where}.mode must be one of {sorted(VALID_TOOL_MODES)}, got {declared_mode!r}")
+        elif declared_mode == "compat" and not has_compat:
+            errors.append(f"{where}: mode 'compat' requires --compat flag in command")
+        elif declared_mode == "native":
+            if has_compat:
+                errors.append(f"{where}: mode 'native' must not include --compat flag in command")
+            if pathlib.PurePath(cmd[0]).stem.lower() == "pandoc":
+                errors.append(f"{where}: mode 'native' must not invoke executable named 'pandoc'")
+        elif declared_mode == "pandoc" and has_compat:
+            errors.append(f"{where}: mode 'pandoc' must not include --compat flag in command")
+
+    expected_mode: str | None = None
+    if tkey == "weavon":
+        expected_mode = "native" if conv_mode == "native" else "compat"
+    elif tkey == "weavon-native":
+        expected_mode = "native"
+    elif tkey == "pandoc":
+        expected_mode = "pandoc"
+
+    if expected_mode is None:
+        return
+    if declared_mode is not None and declared_mode != expected_mode:
+        errors.append(f"{where}: mode ({declared_mode!r}) must be {expected_mode!r} for {tkey} under settings.mode={conv_mode!r}")
+    if expected_mode == "compat" and not has_compat:
+        errors.append(f"{where}: expected --compat flag in command for {tkey} under settings.mode={conv_mode!r}")
+    elif expected_mode == "native" and has_compat:
+        errors.append(f"{where}: unexpected --compat flag in command for {tkey} under settings.mode={conv_mode!r}")
+    elif expected_mode == "pandoc" and has_compat:
+        errors.append(f"{where}: unexpected --compat flag in command for pandoc")
 
 
 def _file_sha256(path: pathlib.Path) -> str:
@@ -135,6 +209,8 @@ def _check_pair_comparison(
     baseline: dict,
     where: str,
     errors: list[str],
+    *,
+    check_output_equal: bool = False,
 ) -> None:
     if not isinstance(comp, dict):
         errors.append(f"{where}: comparison must be an object")
@@ -142,6 +218,23 @@ def _check_pair_comparison(
     for key in ("baseline_tool", "candidate_tool", "speedup_median", "ratio_median", "paired_ratio_median", "paired_ratio_spread"):
         if key not in comp:
             errors.append(f"{where}: missing comparison.{key}")
+    cand_sha = candidate.get("output_sha256")
+    base_sha = baseline.get("output_sha256")
+    actual_equal = comp.get("output_equal")
+    if check_output_equal or isinstance(actual_equal, bool):
+        if not (_is_hex64(cand_sha) and _is_hex64(base_sha)):
+            if check_output_equal:
+                errors.append(f"{where}: participating tools must include 64-char output_sha256 digests")
+            elif isinstance(actual_equal, bool):
+                errors.append(f"{where}: output_equal ({actual_equal}) cannot be claimed without participating output_sha256 digests")
+        else:
+            expected_equal = cand_sha == base_sha
+            if not isinstance(actual_equal, bool):
+                errors.append(f"{where}: output_equal must be a boolean, got {actual_equal!r}")
+            elif actual_equal != expected_equal:
+                errors.append(
+                    f"{where}: output_equal ({actual_equal}) disagrees with participating output_sha256 hashes (expected {expected_equal})"
+                )
     if not (_is_number(candidate.get("median_ms")) and _is_number(baseline.get("median_ms"))):
         return
     cand_med = max(float(candidate["median_ms"]), 1e-6)
@@ -280,6 +373,24 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                 errors.append("settings.workloads must be a non-empty list of known conversion workload ids")
             else:
                 expected_conv_ids = tuple(raw_workloads)
+        exec_name = settings.get("executable_name")
+        if isinstance(exec_name, str) and conv_mode in ("native", "both"):
+            if pathlib.PurePath(exec_name).stem.lower() == "pandoc":
+                errors.append(
+                    f"settings.executable_name ({exec_name!r}) must not be 'pandoc' when settings.mode={conv_mode!r}"
+                )
+
+    if "publishable" in data:
+        pub = data["publishable"]
+        if not isinstance(pub, bool):
+            errors.append(f"publishable must be a boolean, got {pub!r}")
+        else:
+            if isinstance(machine, dict) and machine.get("busy_host") is True and pub is not False:
+                errors.append("publishable must be false when machine.busy_host is true")
+            if isinstance(settings, dict) and settings.get("ghcrts_unset") is False and pub is not False:
+                errors.append("publishable must be false when settings.ghcrts_unset is false")
+            if isinstance(settings, dict) and settings.get("arena_eligible_name") is False and pub is not False:
+                errors.append("publishable must be false when settings.arena_eligible_name is false")
 
     # 5. Workloads
     workloads = data.get("workloads")
@@ -331,10 +442,8 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                 cmd = trec.get("command")
                 if not isinstance(cmd, list) or not cmd or not all(_is_nonempty_str(c) for c in cmd):
                     errors.append(f"{twhere}.command must be a non-empty list of strings")
-                else:
-                    for arg in cmd:
-                        if "/Users/" in arg or "/home/" in arg or "\\Users\\" in arg:
-                            errors.append(f"{twhere}.command contains a local machine path: {arg!r}")
+                if wl.get("suite") == "conversion":
+                    _check_conversion_mode_integrity(tkey, trec, conv_mode, twhere, errors)
                 if "input" not in trec:
                     errors.append(f"{twhere} missing required 'input' field")
                 else:
@@ -407,7 +516,14 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
             # Check comparisons
             comp = wl.get("comparison")
             if wl.get("suite") in ("cold-start", "conversion") and "weavon" in wl_tools and "pandoc" in wl_tools:
-                _check_pair_comparison(comp, wl_tools["weavon"], wl_tools["pandoc"], f"{where}.comparison", errors)
+                _check_pair_comparison(
+                    comp,
+                    wl_tools["weavon"],
+                    wl_tools["pandoc"],
+                    f"{where}.comparison",
+                    errors,
+                    check_output_equal=(wl.get("suite") == "conversion"),
+                )
                 if wl.get("suite") == "conversion":
                     if conv_mode in ("compat", "both") and isinstance(comp, dict) and comp.get("output_equal") is not True:
                         errors.append(f"{where}: conversion output_equal must be true")
@@ -423,6 +539,7 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                                 wl_tools["pandoc"],
                                 f"{where}.native_comparison",
                                 errors,
+                                check_output_equal=True,
                             )
                             _check_pair_comparison(
                                 wl.get("mode_comparison"),
@@ -430,7 +547,17 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                                 wl_tools["weavon"],
                                 f"{where}.mode_comparison",
                                 errors,
+                                check_output_equal=True,
                             )
+            elif wl.get("suite") == "wasm" and isinstance(comp, dict) and "weavon-wasm-dist" in wl_tools and "weavon-wasm-dist-wasm" in wl_tools:
+                _check_pair_comparison(
+                    comp,
+                    wl_tools["weavon-wasm-dist"],
+                    wl_tools["weavon-wasm-dist-wasm"],
+                    f"{where}.comparison",
+                    errors,
+                    check_output_equal=isinstance(comp.get("output_equal"), bool),
+                )
             elif wl.get("suite") == "pdf" and isinstance(comp, dict) and isinstance(comp.get("vs"), dict):
                 cand = wl_tools.get("weavon-embedded")
                 if isinstance(cand, dict):
@@ -549,7 +676,12 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                         errors.append(
                             f"target_100x.{key} ({t100.get(key)!r}) != expected ({expected_t100.get(key)!r})"
                         )
+                if "publishable" in t100 and t100.get("publishable") != expected_t100.get("publishable"):
+                    errors.append(
+                        f"target_100x.publishable ({t100.get('publishable')!r}) != expected ({expected_t100.get('publishable')!r})"
+                    )
 
+    errors.extend(find_local_path_leaks(data))
     return errors
 
 

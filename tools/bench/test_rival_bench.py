@@ -17,6 +17,7 @@ if str(BENCH_DIR) not in sys.path:
 
 import rival_bench  # noqa: E402
 import suite as bench_suite  # noqa: E402
+import verify_results  # noqa: E402
 
 
 class DeterministicPdfFixtureTests(unittest.TestCase):
@@ -267,6 +268,343 @@ class EndToEndFakeRivalTests(unittest.TestCase):
             self.assertGreaterEqual(wl["tools"]["weavon-native"]["error_count"], 1)
             self.assertEqual(wl["comparisons"]["pandoc"]["overall_verdict"], "error")
             self.assertFalse(record["summary"]["publishable"])
+
+    def test_timed_output_divergence_fails_verification_and_blocks_publishable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            fake_weavon = self._make_fake_script(
+                tmp / "candidate",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'case "$1" in --compat*) mode=compat;; *) mode=native;; esac\n'
+                f'if [ -e "{tmp}/$mode" ]; then printf x; else touch "{tmp}/$mode"; printf "<h1>ok</h1><table></table>"; fi\n',
+            )
+            fake_pandoc = self._make_fake_script(
+                tmp / "oracle",
+                'if [ "$1" = "--version" ]; then echo "upstream-pandoc 0.0"; exit 0; fi\n'
+                'printf "<h1>ok</h1><table></table>"\n',
+            )
+            out_json = tmp / "ctrl-a.json"
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                rc = rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(fake_weavon),
+                        "--pandoc",
+                        str(fake_pandoc),
+                        "--workloads",
+                        "md-to-html-1m",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(out_json),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+            self.assertEqual(rc, 0)
+            record = json.loads(out_json.read_text(encoding="utf-8"))
+            wl = record["workloads"][0]
+            self.assertFalse(record["summary"]["publishable"])
+            for key in ("weavon-native", "weavon-compat"):
+                self.assertFalse(wl["tools"][key]["verified"], wl["tools"][key])
+                self.assertEqual(wl["tools"][key]["runs"], 0, wl["tools"][key])
+                self.assertEqual(wl["tools"][key]["error_count"], 5, wl["tools"][key])
+            for comp in wl["comparisons"].values():
+                self.assertNotEqual(comp["output_equal"], True, comp)
+
+    def test_pdf_timed_equivalence_allows_trailer_jitter_and_rejects_corrupt_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            pdf_a = rival_bench.build_two_column_pdf(pages=1)
+            pdf_b = pdf_a.replace(b"%%EOF\n", b"%id=2\n%%EOF\n")
+            (tmp / "a.pdf").write_bytes(pdf_a)
+            (tmp / "b.pdf").write_bytes(pdf_b)
+            nondet_weavon = self._make_fake_script(
+                tmp / "weavon",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'out=""\n'
+                'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi; done\n'
+                f'if [ -e "{tmp}/seen" ]; then cp "{tmp}/b.pdf" "$out"; else touch "{tmp}/seen"; cp "{tmp}/a.pdf" "$out"; fi\n',
+            )
+            corrupt_weavon = self._make_fake_script(
+                tmp / "weavon-corrupt",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'out=""\n'
+                'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi; done\n'
+                f'if [ -e "{tmp}/corrupt.seen" ]; then printf x > "$out"; else touch "{tmp}/corrupt.seen"; cp "{tmp}/a.pdf" "$out"; fi\n',
+            )
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                ok_out = tmp / "pdf-ok.json"
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(nondet_weavon),
+                        "--workloads",
+                        "docx-to-pdf",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(ok_out),
+                    ]
+                )
+                bad_out = tmp / "pdf-bad.json"
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(corrupt_weavon),
+                        "--workloads",
+                        "docx-to-pdf",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(bad_out),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+            ok_rec = json.loads(ok_out.read_text(encoding="utf-8"))
+            self.assertTrue(ok_rec["workloads"][0]["tools"]["weavon-native"]["verified"])
+            self.assertEqual(ok_rec["workloads"][0]["tools"]["weavon-native"]["runs"], 5)
+
+            bad_rec = json.loads(bad_out.read_text(encoding="utf-8"))
+            bad_entry = bad_rec["workloads"][0]["tools"]["weavon-native"]
+            self.assertFalse(bad_entry["verified"])
+            self.assertEqual(bad_entry["runs"], 0)
+            self.assertEqual(bad_entry["error_count"], 5)
+
+    def test_end_to_end_scanned_arbitrary_failure_is_not_verified_or_publishable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            bad_scan = self._make_fake_script(
+                tmp / "candidate",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'echo "conversion failed at /Users/NAME/doc.pdf" >&2; exit 42\n',
+            )
+            out_json = tmp / "scan.json"
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(bad_scan),
+                        "--workloads",
+                        "pdf-extract-scanned",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(out_json),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+            record = json.loads(out_json.read_text(encoding="utf-8"))
+            entry = record["workloads"][0]["tools"]["weavon-native"]
+            self.assertFalse(entry["verified"])
+            self.assertGreaterEqual(entry["error_count"], 1)
+            self.assertEqual(entry["runs"], 0)
+            self.assertFalse(record["summary"]["publishable"])
+            self.assertEqual(verify_results.find_local_path_leaks(record), [])
+
+    def test_end_to_end_scanned_documented_refusal_passes_and_timed_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            ok_scan = self._make_fake_script(
+                tmp / "weavon-ok",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'echo "E_OCR_PACK_MISSING: The scan needs an OCR model." >&2; exit 4\n',
+            )
+            drifting_scan = self._make_fake_script(
+                tmp / "weavon-drift",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                f'if [ -e "{tmp}/drift.seen" ]; then echo "conversion failed" >&2; exit 42; '
+                f'else touch "{tmp}/drift.seen"; echo "E_OCR_PACK_MISSING: The scan needs an OCR model." >&2; exit 4; fi\n',
+            )
+            fake_pdftotext = self._make_fake_script(
+                tmp / "pdftotext-bad",
+                'if [ "$1" = "-v" ]; then echo "pdftotext 25.0"; exit 0; fi\n'
+                'echo "The scan needs an OCR model." >&2; exit 4\n',
+            )
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                ok_out = tmp / "scan-ok.json"
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(ok_scan),
+                        "--pdftotext",
+                        str(fake_pdftotext),
+                        "--workloads",
+                        "pdf-extract-scanned",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(ok_out),
+                    ]
+                )
+                drift_out = tmp / "scan-drift.json"
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(drifting_scan),
+                        "--workloads",
+                        "pdf-extract-scanned",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(drift_out),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+            ok_rec = json.loads(ok_out.read_text(encoding="utf-8"))
+            self.assertTrue(ok_rec["workloads"][0]["tools"]["weavon-native"]["verified"])
+            self.assertEqual(ok_rec["workloads"][0]["tools"]["weavon-native"]["runs"], 5)
+            self.assertFalse(ok_rec["workloads"][0]["tools"]["pdftotext"]["verified"])
+            self.assertEqual(ok_rec["workloads"][0]["tools"]["pdftotext"]["runs"], 0)
+
+            drift_rec = json.loads(drift_out.read_text(encoding="utf-8"))
+            drift_entry = drift_rec["workloads"][0]["tools"]["weavon-native"]
+            self.assertFalse(drift_entry["verified"])
+            self.assertEqual(drift_entry["runs"], 0)
+            self.assertEqual(drift_entry["error_count"], 5)
+
+    def test_missing_rss_records_unavailable_none_and_omits_ratio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            w = self._make_fake_script(
+                tmp / "weavon",
+                'if [ "$1" = "--version" ]; then echo "weavon-test 0.0"; exit 0; fi\n'
+                'printf "<h1>Hi</h1><table></table>"\n',
+            )
+            p = self._make_fake_script(
+                tmp / "oracle",
+                'if [ "$1" = "--version" ]; then echo "upstream-pandoc 0.0"; exit 0; fi\n'
+                'printf "<h1>Hi</h1><table></table>"\n',
+            )
+            out_json = tmp / "rss.json"
+            orig_loadavg = getattr(os, "getloadavg", None)
+            orig_use = bench_suite._use_linux_time_rss
+            orig_measure = bench_suite._measure_linux_rss_bytes
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                bench_suite._use_linux_time_rss = lambda: True
+                bench_suite._measure_linux_rss_bytes = lambda *a: None
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(w),
+                        "--pandoc",
+                        str(p),
+                        "--workloads",
+                        "md-to-html-1m",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(out_json),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+                bench_suite._use_linux_time_rss = orig_use
+                bench_suite._measure_linux_rss_bytes = orig_measure
+
+            record = json.loads(out_json.read_text(encoding="utf-8"))
+            entry = record["workloads"][0]["tools"]["weavon-native"]
+            self.assertIsNone(entry["peak_memory_bytes"])
+            self.assertIsNone(entry["peak_memory_mib"])
+            self.assertEqual(entry["peak_memory_samples_bytes"], [])
+            self.assertEqual(entry["peak_memory_method"], "unavailable")
+            self.assertIsNone(record["workloads"][0]["comparisons"]["pandoc"]["rss_ratio"])
+            self.assertFalse(record["summary"]["publishable"])
+
+    def test_pandoc_named_candidate_stages_as_weavon_no_rival_not_publishable_and_no_path_leaks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            trace = tmp / "trace"
+            w = self._make_fake_script(
+                tmp / "pandoc",
+                'if [ "$1" = "--version" ]; then\n'
+                '  if [ "${0##*/}" = "pandoc" ]; then echo "upstream-pandoc 0.0"; else echo "weavon-test 0.0"; fi\n'
+                "  exit 0\n"
+                "fi\n"
+                f'echo "${{0##*/}} ${{GHCRTS-unset}} $1" >> "{trace}"\n'
+                'printf "<h1>Hi</h1><table></table>"\n',
+            )
+            out_json = tmp / "absent.json"
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                rival_bench.main(
+                    [
+                        "run",
+                        "--weavon",
+                        str(w),
+                        "--pandoc",
+                        "/Users/NAME/missing/pandoc",
+                        "--workloads",
+                        "md-to-html-1m",
+                        "--runs",
+                        "5",
+                        "--warmup",
+                        "0",
+                        "--out",
+                        str(out_json),
+                    ]
+                )
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+            record = json.loads(out_json.read_text(encoding="utf-8"))
+            traced = sorted(set(trace.read_text(encoding="utf-8").splitlines()))
+            expected_compat = f"weavon unset --compat=pandoc-{rival_bench.repo_oracle.declared_number()}"
+            self.assertEqual(traced, [expected_compat, "weavon unset -f"])
+            self.assertEqual(record["settings"]["executable_name"], "weavon")
+            self.assertTrue(record["settings"]["staged_symlink"])
+            self.assertEqual(record["rivals"]["weavon"]["version"], "weavon-test 0.0")
+            self.assertFalse(record["summary"]["publishable"])
+            self.assertEqual(record["summary"]["external_comparisons"], 0)
+            skipped = record["workloads"][0]["skipped_rivals"]
+            self.assertEqual(len(skipped), 1)
+            self.assertEqual(skipped[0]["rival"], "pandoc")
+            self.assertNotIn("/Users/", skipped[0]["reason"])
+            self.assertEqual(verify_results.find_local_path_leaks(record), [])
 
 
 if __name__ == "__main__":

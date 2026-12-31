@@ -44,6 +44,7 @@ import paths as repo_paths  # noqa: E402
 import pdf_engines  # noqa: E402
 import run as bench_run  # noqa: E402
 import suite as bench_suite  # noqa: E402
+import verify_results  # noqa: E402
 
 SCHEMA_VERSION = 1
 RESULT_KIND = "weavon-rival-benchmark"
@@ -52,6 +53,25 @@ DEFAULT_RUNS = 7
 DEFAULT_WARMUP = 2
 
 MACOS_SOFFICE = pathlib.Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+WEAVON_SCAN_REFUSAL_MARKERS: tuple[str, ...] = (
+    "the scan needs an ocr model",
+    "e_ocr_pack_missing",
+    "w_pdf_scanned_page_needs_ocr",
+    "scannedpageneedsocr",
+)
+PDF_WORKLOAD_IDS = frozenset({"docx-to-pdf", "md-to-pdf-report"})
+WEAVON_TOOL_KEYS = frozenset({"weavon", "weavon-native", "weavon-compat"})
+
+
+def sanitize_diagnostic_text(text: str) -> str:
+    """Strip local host, repository, home, and temp filesystem paths from public diagnostics."""
+    cleaned = text.replace(str(ROOT), "<repo>")
+    try:
+        cleaned = cleaned.replace(str(pathlib.Path.home()), "<home>")
+    except RuntimeError:
+        pass
+    cleaned = verify_results.LOCAL_PATH_RE.sub("<path>", cleaned)
+    return " ".join(cleaned.split())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -273,9 +293,9 @@ def verify_markdown_docx(raw: bytes) -> VerificationResult:
 
 
 def verify_pdf_output(raw: bytes) -> VerificationResult:
-    if not raw.startswith(b"%PDF-"):
-        return VerificationResult(False, ("output does not start with %PDF-",), {"valid_pdf": False, "pdf_pages": 0})
-    pages = pdf_engines.count_pdf_pages(raw)
+    if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw:
+        return VerificationResult(False, ("output is not a valid PDF",), {"valid_pdf": False, "pdf_pages": 0})
+    pages = pdf_engines.count_pdf_pages(raw) or 0
     ok = pages >= 1
     notes = () if ok else ("PDF contains 0 detectable pages",)
     return VerificationResult(ok, notes, {"valid_pdf": True, "pdf_pages": pages})
@@ -308,24 +328,68 @@ def verify_two_column_extraction(raw: bytes) -> VerificationResult:
     )
 
 
-def verify_scanned_extraction(raw: bytes, stderr_text: str, exit_code: int) -> VerificationResult:
+def verify_scanned_extraction(
+    raw: bytes,
+    stderr_text: str,
+    exit_code: int,
+    *,
+    rival_id: str = "weavon",
+) -> VerificationResult:
     text = raw.decode("utf-8", errors="replace").strip()
     is_empty = len(text) == 0
-    warned = any(word in stderr_text.lower() for word in ("scan", "empty", "ocr", "no text", "incomplete", "warning"))
-    notes: list[str] = []
-    if is_empty and not warned and exit_code == 0:
-        notes.append("returned empty text with exit 0 and no scan/OCR warning")
-    elif is_empty and (warned or exit_code != 0):
-        notes.append("reported empty or scan condition cleanly without OCR")
-    else:
-        notes.append(f"extracted {len(text)} chars from image-only page")
+    lower_err = stderr_text.lower()
+    weavon_ocr_refusal = (
+        rival_id == "weavon"
+        and exit_code == 4
+        and is_empty
+        and any(marker in lower_err for marker in WEAVON_SCAN_REFUSAL_MARKERS)
+    )
+
+    if exit_code == 0:
+        warned = any(
+            marker in lower_err
+            for marker in (*WEAVON_SCAN_REFUSAL_MARKERS, "scanned", "no extractable text", "no text", "ocr")
+        )
+        if is_empty and not warned:
+            note = "returned empty text with exit 0 and no scan/OCR warning"
+        elif is_empty:
+            note = "reported empty or scan condition cleanly with exit 0"
+        else:
+            note = f"extracted {len(text)} chars from image-only page"
+        return VerificationResult(
+            True,
+            (note,),
+            {
+                "extracted_chars": len(text),
+                "empty_without_ocr": is_empty,
+                "warned_on_scan": warned,
+                "exit_code": exit_code,
+            },
+        )
+
+    if weavon_ocr_refusal:
+        return VerificationResult(
+            True,
+            ("reported missing OCR model cleanly (exit 4, E_OCR_PACK_MISSING)",),
+            {
+                "extracted_chars": 0,
+                "empty_without_ocr": True,
+                "warned_on_scan": True,
+                "exit_code": exit_code,
+            },
+        )
+
+    detail = sanitize_diagnostic_text(stderr_text)[:200]
+    fail_note = f"unexpected exit {exit_code} on scanned PDF"
+    if detail:
+        fail_note = f"{fail_note}: {detail}"
     return VerificationResult(
-        True,
-        tuple(notes),
+        False,
+        (fail_note,),
         {
             "extracted_chars": len(text),
             "empty_without_ocr": is_empty,
-            "warned_on_scan": warned,
+            "warned_on_scan": False,
             "exit_code": exit_code,
         },
     )
@@ -364,11 +428,19 @@ def compare_rival_entries(
     rss_ratio = None
     if candidate.get("samples_ms") and baseline.get("samples_ms"):
         speedup = round(max(baseline["median_ms"], eps) / max(candidate["median_ms"], eps), 3)
-        if candidate.get("peak_memory_bytes", 0) > 0 and baseline.get("peak_memory_bytes", 0) > 0:
-            rss_ratio = round(baseline["peak_memory_bytes"] / candidate["peak_memory_bytes"], 3)
+        c_rss = candidate.get("peak_memory_bytes")
+        b_rss = baseline.get("peak_memory_bytes")
+        if isinstance(c_rss, int) and isinstance(b_rss, int) and c_rss > 0 and b_rss > 0:
+            rss_ratio = round(b_rss / c_rss, 3)
 
+    both_verified = (
+        bool(candidate.get("verified", False))
+        and bool(baseline.get("verified", False))
+        and candidate.get("error_count", 0) == 0
+        and baseline.get("error_count", 0) == 0
+    )
     output_equal = None
-    if check_output_equal and candidate.get("output_sha256") and baseline.get("output_sha256"):
+    if check_output_equal and both_verified and candidate.get("output_sha256") and baseline.get("output_sha256"):
         output_equal = candidate["output_sha256"] == baseline["output_sha256"]
 
     notes: list[str] = []
@@ -424,7 +496,17 @@ def _read_version_line(argv: list[str], env: dict[str, str]) -> str:
     if not text:
         return "unknown"
     lines = bench_run.public_version(text)
-    return lines[0] if lines else text.splitlines()[0]
+    first = lines[0] if lines else text.splitlines()[0]
+    return sanitize_diagnostic_text(first)
+
+
+def _sanitized_explicit_reason(spec_id: str, err: BaseException) -> str:
+    msg = str(err)
+    if "reports Weavon in --version" in msg:
+        return f"explicit --{spec_id} path points to a Weavon binary, not upstream Pandoc"
+    if "not an executable file" in msg:
+        return f"explicit --{spec_id} path is not an executable file"
+    return sanitize_diagnostic_text(msg) or f"invalid --{spec_id} path"
 
 
 def discover_rival(
@@ -441,9 +523,21 @@ def discover_rival(
         try:
             path, reason = pdf_engines.find_upstream_pandoc(explicit)
         except SystemExit as err:
-            return DiscoveredRival(spec.id, spec.label, spec.category, "absent", reason=str(err))
+            return DiscoveredRival(
+                spec.id,
+                spec.label,
+                spec.category,
+                "absent",
+                reason=_sanitized_explicit_reason(spec.id, err),
+            )
         if path is None:
-            return DiscoveredRival(spec.id, spec.label, spec.category, "absent", reason=reason or "not installed")
+            return DiscoveredRival(
+                spec.id,
+                spec.label,
+                spec.category,
+                "absent",
+                reason=sanitize_diagnostic_text(reason or "not installed"),
+            )
         return DiscoveredRival(
             id=spec.id,
             label=spec.label,
@@ -475,7 +569,13 @@ def discover_rival(
         try:
             found = pdf_engines.find_executable(explicit, [], spec.id)
         except SystemExit as err:
-            return DiscoveredRival(spec.id, spec.label, spec.category, "absent", reason=str(err))
+            return DiscoveredRival(
+                spec.id,
+                spec.label,
+                spec.category,
+                "absent",
+                reason=_sanitized_explicit_reason(spec.id, err),
+            )
     else:
         found = pdf_engines.find_executable(None, candidates, spec.id)
 
@@ -912,6 +1012,8 @@ def _run_one_sample(
 ) -> tuple[int, bench_run.Sample | None, str]:
     if cmd.output_mode == "file" and cmd.output_path is not None and cmd.output_path.exists():
         cmd.output_path.unlink()
+    stdout_file.unlink(missing_ok=True)
+    stderr_file.unlink(missing_ok=True)
     try:
         if os.name == "nt":
             code, sample = bench_suite._run_once_windows(
@@ -933,7 +1035,7 @@ def _run_one_sample(
     except subprocess.TimeoutExpired:
         return 124, None, f"timed out after {timeout}s"
     except OSError as err:
-        return 127, None, str(err)
+        return 127, None, sanitize_diagnostic_text(str(err))
     err_text = stderr_file.read_text(encoding="utf-8", errors="replace")[:1000] if stderr_file.is_file() else ""
     return code, sample, err_text
 
@@ -943,18 +1045,69 @@ def _verify_workload_output(
     raw: bytes,
     stderr_text: str,
     exit_code: int,
+    *,
+    rival_id: str = "weavon",
 ) -> VerificationResult:
     if workload_id == "md-to-html-1m":
         return verify_html(raw)
     if workload_id == "docx-to-md":
         return verify_markdown_docx(raw)
-    if workload_id in ("docx-to-pdf", "md-to-pdf-report"):
+    if workload_id in PDF_WORKLOAD_IDS:
         return verify_pdf_output(raw)
     if workload_id == "pdf-extract-two-column":
         return verify_two_column_extraction(raw)
     if workload_id == "pdf-extract-scanned":
-        return verify_scanned_extraction(raw, stderr_text, exit_code)
+        return verify_scanned_extraction(raw, stderr_text, exit_code, rival_id=rival_id)
     raise ValueError(f"No verifier for workload {workload_id}")
+
+
+def _verify_timed_sample(
+    workload_id: str,
+    cmd: ParticipantCommand,
+    raw: bytes,
+    stderr_text: str,
+    exit_code: int,
+    probe: dict[str, object],
+) -> tuple[bool, str | None]:
+    """Verify a timed run's output outside the timer against format rules and the probe output."""
+    if workload_id != "pdf-extract-scanned" and exit_code != 0:
+        detail = sanitize_diagnostic_text(stderr_text)[:200]
+        msg = f"timed run exited with code {exit_code}"
+        return False, f"{msg}: {detail}" if detail else msg
+
+    ver = _verify_workload_output(workload_id, raw, stderr_text, exit_code, rival_id=cmd.rival_id)
+    if not ver.ok:
+        note = "; ".join(ver.notes) if ver.notes else "timed output failed verification"
+        return False, sanitize_diagnostic_text(note)
+
+    probe_bytes = int(probe["output_bytes"])
+    probe_sha = probe["output_sha256"]
+    actual_sha = hashlib.sha256(raw).hexdigest() if raw else None
+
+    if workload_id in PDF_WORKLOAD_IDS:
+        probe_pages = (probe.get("quality") or {}).get("pdf_pages")
+        actual_pages = ver.quality.get("pdf_pages")
+        if actual_pages != probe_pages:
+            return False, f"timed PDF page count differed from probe ({actual_pages} vs {probe_pages})"
+        size_tol = max(512, int(probe_bytes * 0.05))
+        if abs(len(raw) - probe_bytes) > size_tol:
+            return False, f"timed PDF size differed from probe ({len(raw)} B vs {probe_bytes} B)"
+        return True, None
+
+    if workload_id == "pdf-extract-scanned":
+        if exit_code != probe["exit_code"]:
+            return False, f"timed scan exit code differed from probe ({exit_code} vs {probe['exit_code']})"
+        if cmd.rival_id == "docling" and int((probe.get("quality") or {}).get("extracted_chars", 0)) > 0:
+            if int(ver.quality.get("extracted_chars", 0)) == 0:
+                return False, "timed OCR output became empty relative to probe"
+            return True, None
+        if len(raw) != probe_bytes or actual_sha != probe_sha:
+            return False, f"timed scan output differed from probe ({len(raw)} B vs {probe_bytes} B)"
+        return True, None
+
+    if len(raw) != probe_bytes or actual_sha != probe_sha:
+        return False, f"timed run output differed from probe ({len(raw)} B vs {probe_bytes} B)"
+    return True, None
 
 
 def run_workload(
@@ -996,22 +1149,23 @@ def run_workload(
             out_path = cmd.output_path if cmd.output_mode == "file" else stdout_file
             raw = out_path.read_bytes() if out_path is not None and out_path.is_file() else b""
             if code != 0 and wl.id != "pdf-extract-scanned":
+                detail = sanitize_diagnostic_text(err_text)[:200]
                 probe_results[cmd.key] = {
                     "exit_code": code,
                     "error_count": 1,
                     "verified": False,
-                    "verification_notes": [f"probe exited with code {code}: {err_text.strip()[:200]}"],
+                    "verification_notes": [f"probe exited with code {code}: {detail}" if detail else f"probe exited with code {code}"],
                     "output_bytes": len(raw),
                     "output_sha256": hashlib.sha256(raw).hexdigest() if raw else None,
                     "quality": {},
                 }
                 continue
-            ver = _verify_workload_output(wl.id, raw, err_text, code)
+            ver = _verify_workload_output(wl.id, raw, err_text, code, rival_id=cmd.rival_id)
             probe_results[cmd.key] = {
                 "exit_code": code,
                 "error_count": 0 if ver.ok else 1,
                 "verified": ver.ok,
-                "verification_notes": list(ver.notes),
+                "verification_notes": [sanitize_diagnostic_text(n) for n in ver.notes],
                 "output_bytes": len(raw),
                 "output_sha256": hashlib.sha256(raw).hexdigest() if raw else None,
                 "quality": ver.quality,
@@ -1036,6 +1190,8 @@ def run_workload(
         cpu_ms: dict[str, list[float]] = {cmd.key: [] for cmd in active}
         rss_b: dict[str, list[int]] = {cmd.key: [] for cmd in active}
         run_errors: dict[str, int] = {cmd.key: int(probe_results[cmd.key]["error_count"]) for cmd in active}
+        timed_notes: dict[str, list[str]] = {cmd.key: [] for cmd in active}
+        timed_mismatch_meta: dict[str, tuple[int, str | None] | None] = {cmd.key: None for cmd in active}
         use_linux_time = bench_suite._use_linux_time_rss()
         rss_method = "gnu-time" if use_linux_time else ("win32-working-set" if os.name == "nt" else "wait4")
 
@@ -1045,13 +1201,26 @@ def run_workload(
                 for cmd in order:
                     stdout_file = tmp / f"run-{cmd.key}.out"
                     stderr_file = tmp / f"run-{cmd.key}.err"
-                    code, sample, _ = _run_one_sample(cmd, env, stdout_file, stderr_file, timeout)
+                    code, sample, err_text = _run_one_sample(cmd, env, stdout_file, stderr_file, timeout)
                     out_path = cmd.output_path if cmd.output_mode == "file" else stdout_file
-                    out_size = out_path.stat().st_size if out_path is not None and out_path.is_file() else 0
-                    bad_exit = code != 0 and wl.id != "pdf-extract-scanned"
-                    bad_empty = (not wl.allow_empty_output) and out_size == 0
-                    if sample is None or bad_exit or bad_empty:
+                    raw = out_path.read_bytes() if out_path is not None and out_path.is_file() else b""
+                    if sample is None:
                         run_errors[cmd.key] += 1
+                        note = sanitize_diagnostic_text(err_text) or "timed run failed to execute"
+                        if note not in timed_notes[cmd.key]:
+                            timed_notes[cmd.key].append(note)
+                        continue
+                    ok_timed, mismatch_note = _verify_timed_sample(
+                        wl.id, cmd, raw, err_text, code, probe_results[cmd.key]
+                    )
+                    if not ok_timed:
+                        run_errors[cmd.key] += 1
+                        timed_mismatch_meta[cmd.key] = (
+                            len(raw),
+                            hashlib.sha256(raw).hexdigest() if raw else None,
+                        )
+                        if mismatch_note and mismatch_note not in timed_notes[cmd.key]:
+                            timed_notes[cmd.key].append(mismatch_note)
                         continue
                     wall_ms[cmd.key].append(sample.wall * 1000.0)
                     cpu_ms[cmd.key].append(sample.cpu * 1000.0)
@@ -1078,8 +1247,18 @@ def run_workload(
                 eng = cmd.key.split("-", 1)[1]
                 ver_str = f"{ver_str} + {rivals[eng].version or 'unknown'}"
 
+            notes = list(probe["verification_notes"])
+            for note in timed_notes[cmd.key]:
+                if note not in notes:
+                    notes.append(note)
+            mismatch = timed_mismatch_meta[cmd.key]
+            reported_bytes = mismatch[0] if mismatch is not None else int(probe["output_bytes"])
+            reported_sha = mismatch[1] if mismatch is not None else probe["output_sha256"]
+            verified = bool(probe["verified"]) and run_errors[cmd.key] == 0 and len(wall_ms[cmd.key]) == runs
+
             if wall_ms[cmd.key]:
-                rss_samples = rss_b[cmd.key] or [1]
+                rss_samples = rss_b[cmd.key]
+                entry_rss_method = rss_method if rss_samples else "unavailable"
                 entry = bench_suite.build_tool_metrics(
                     tool=cmd.key,
                     version=ver_str,
@@ -1089,17 +1268,17 @@ def run_workload(
                     samples_ms=wall_ms[cmd.key],
                     cpu_samples_ms=cpu_ms[cmd.key],
                     peak_memory_samples_bytes=rss_samples,
-                    output_bytes=int(probe["output_bytes"]),
-                    output_sha256=probe["output_sha256"],
+                    output_bytes=reported_bytes,
+                    output_sha256=reported_sha,
                     extra={
                         "rival": cmd.rival_id,
                         "mode": cmd.mode,
                         "exit_code": probe["exit_code"],
                         "error_count": run_errors[cmd.key],
-                        "verified": bool(probe["verified"]) and run_errors[cmd.key] == 0,
-                        "verification_notes": probe["verification_notes"],
+                        "verified": verified,
+                        "verification_notes": notes,
                         "quality": probe["quality"],
-                        "peak_memory_method": rss_method,
+                        "peak_memory_method": entry_rss_method,
                     },
                 )
             else:
@@ -1117,12 +1296,15 @@ def run_workload(
                     "spread_ms": None,
                     "peak_memory_bytes": None,
                     "peak_memory_mib": None,
+                    "peak_memory_max_bytes": None,
+                    "peak_memory_samples_bytes": [],
+                    "peak_memory_method": "unavailable",
                     "exit_code": probe["exit_code"],
                     "error_count": run_errors[cmd.key],
                     "verified": False,
-                    "verification_notes": probe["verification_notes"],
-                    "output_bytes": int(probe["output_bytes"]),
-                    "output_sha256": probe["output_sha256"],
+                    "verification_notes": notes,
+                    "output_bytes": reported_bytes,
+                    "output_sha256": reported_sha,
                     "quality": probe["quality"],
                 }
             tools_out[cmd.key] = entry
@@ -1190,13 +1372,31 @@ def summarize_results(record: dict[str, object]) -> dict[str, object]:
     speed_ties = 0
     quality_tradeoffs = 0
     errors = 0
+    external_comparisons = 0
+    rivals_compared: set[str] = set()
+    missing_rss = False
     for wl in workloads:
-        for entry in wl["tools"].values():
+        for tkey, entry in wl["tools"].items():
             if entry.get("error_count", 0) > 0 or not entry.get("verified", False):
                 errors += 1
+            if entry.get("runs", 0) > 0 and entry.get("peak_memory_bytes") is None:
+                missing_rss = True
         for key, comp in wl["comparisons"].items():
             if key == "weavon-compat":
                 continue
+            baseline_key = comp.get("baseline")
+            if baseline_key not in WEAVON_TOOL_KEYS:
+                base_entry = wl["tools"].get(baseline_key)
+                if (
+                    isinstance(base_entry, dict)
+                    and base_entry.get("runs", 0) > 0
+                    and base_entry.get("verified", False)
+                    and base_entry.get("error_count", 0) == 0
+                ):
+                    external_comparisons += 1
+                    rival_name = base_entry.get("rival") or baseline_key
+                    if isinstance(rival_name, str):
+                        rivals_compared.add(rival_name)
             sv = comp.get("speed_verdict")
             if sv == "win":
                 speed_wins += 1
@@ -1211,17 +1411,31 @@ def summarize_results(record: dict[str, object]) -> dict[str, object]:
     settings = record["settings"]
     busy = bool(machine.get("busy_host", False))
     ballpark = bool(settings.get("ballpark", False))
+    ghcrts_unset = bool(settings.get("ghcrts_unset", True))
+    arena_eligible = bool(settings.get("arena_eligible_name", True))
+    publishable = (
+        (not busy)
+        and (not ballpark)
+        and errors == 0
+        and external_comparisons > 0
+        and (not missing_rss)
+        and ghcrts_unset
+        and arena_eligible
+    )
     return {
         "installed_rivals": installed,
         "absent_rivals": absent,
+        "rivals_compared": sorted(rivals_compared),
+        "external_comparisons": external_comparisons,
         "workloads_run": len(workloads),
         "speed_wins": speed_wins,
         "speed_losses": speed_losses,
         "speed_ties": speed_ties,
         "quality_tradeoffs": quality_tradeoffs,
         "errors": errors,
+        "rss_complete": not missing_rss,
         "busy_host": busy,
-        "publishable": (not busy) and (not ballpark) and errors == 0,
+        "publishable": publishable,
     }
 
 
@@ -1238,7 +1452,7 @@ def render_markdown(record: dict[str, object]) -> str:
         "",
     ]
 
-    if summary["busy_host"] or settings.get("ballpark"):
+    if not summary.get("publishable", False):
         reasons = []
         if summary["busy_host"]:
             reasons.append(
@@ -1246,8 +1460,16 @@ def render_markdown(record: dict[str, object]) -> str:
             )
         if settings.get("ballpark"):
             reasons.append(f"short run count ({settings['runs']} < {MIN_RECOMMENDED_RUNS})")
+        if summary.get("errors", 0) > 0:
+            reasons.append(f"{summary['errors']} tool verification or runtime error(s)")
+        if summary.get("external_comparisons", 0) == 0:
+            reasons.append("no external rival completed verified runs")
+        if summary.get("rss_complete") is False:
+            reasons.append("peak RSS telemetry was unavailable")
+        if not reasons:
+            reasons.append("benchmark environment guards were disabled")
         lines.append(
-            f"> Smoke run only. Do not publish these timings as final release numbers because {'; '.join(reasons)}."
+            f"> Not publishable as final release numbers because {'; '.join(reasons)}."
         )
         lines.append("")
 
@@ -1422,6 +1644,11 @@ def main(argv: list[str] | None = None) -> int:
             for p in (exec_weavon, *(r.binary_path for r in rivals.values() if r.binary_path is not None))
         ]
         run_env = bench_suite.clean_env(extra_dirs, keep_ghcrts=args.keep_ghcrts)
+        if staging_meta["staged_symlink"]:
+            rivals["weavon"] = dataclasses.replace(
+                weavon_rival,
+                version=_read_version_line([str(exec_weavon), "--version"], run_env),
+            )
         workloads_out = [
             run_workload(
                 wl,

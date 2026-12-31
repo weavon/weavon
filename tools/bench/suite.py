@@ -52,7 +52,7 @@ RESULT_KIND = "weavon-benchmark-result"
 
 ALL_SUITES = ("cold-start", "conversion", "pdf", "release-assets", "wasm")
 CONVERSION_MODES = ("compat", "native", "both")
-ARENA_ELIGIBLE_STEMS = frozenset({"weavon", "pandoc"})
+ARENA_ELIGIBLE_STEMS = frozenset({"weavon"})
 TARGET_100X_WORKLOAD = "md-html"
 TARGET_100X_RATIO = 100.0
 
@@ -300,8 +300,10 @@ function benchConvert(fromFmt) {
       const t0 = performance.now();
       const out = instances[b.key].convert({ input: inputText, from: fromFmt, to: "html" });
       const dt = performance.now() - t0;
-      if (out.length === 0) {
-        throw new Error(`empty WASM output during timed run for ${b.key}`);
+      const buf = Buffer.from(out, "utf8");
+      const sha = createHash("sha256").update(buf).digest("hex");
+      if (buf.length !== outputs[b.key].output_bytes || sha !== outputs[b.key].output_sha256) {
+        throw new Error(`WASM timed output mismatch for ${b.key} (${fromFmt})`);
       }
       samples[b.key].push(Number(dt.toFixed(4)));
       rss[b.key].push(process.memoryUsage().rss);
@@ -369,7 +371,7 @@ def build_tool_metrics(
     input_record: dict | None,
     warmup: int,
     samples_ms: list[float],
-    peak_memory_samples_bytes: list[int],
+    peak_memory_samples_bytes: list[int] | None,
     cpu_samples_ms: list[float] | None = None,
     output_bytes: int | None = None,
     output_sha256: str | None = None,
@@ -377,8 +379,15 @@ def build_tool_metrics(
 ) -> dict:
     """Build one normalized workload tool entry whose summaries derive strictly from samples."""
     rounded_wall = [_round4(x) for x in samples_ms]
-    rss_ints = [int(x) for x in peak_memory_samples_bytes]
-    peak_med = compute_int_median(rss_ints)
+    rss_ints = [int(x) for x in (peak_memory_samples_bytes or []) if int(x) > 0]
+    if rss_ints:
+        peak_med: int | None = compute_int_median(rss_ints)
+        peak_mib: float | None = round(peak_med / (1024.0 * 1024.0), 2)
+        peak_max: int | None = max(rss_ints)
+    else:
+        peak_med = None
+        peak_mib = None
+        peak_max = None
     entry: dict = {
         "tool": tool,
         "version": version,
@@ -390,8 +399,8 @@ def build_tool_metrics(
         "median_ms": compute_median(rounded_wall),
         "spread_ms": compute_spread(rounded_wall),
         "peak_memory_bytes": peak_med,
-        "peak_memory_mib": round(peak_med / (1024.0 * 1024.0), 2),
-        "peak_memory_max_bytes": max(rss_ints),
+        "peak_memory_mib": peak_mib,
+        "peak_memory_max_bytes": peak_max,
         "peak_memory_samples_bytes": rss_ints,
     }
     if cpu_samples_ms is not None:
@@ -424,8 +433,13 @@ def compute_pair_comparison(
         _round4(max(c, eps) / max(b, eps))
         for c, b in zip(candidate["samples_ms"], baseline["samples_ms"])
     ]
-    cand_rss = candidate["peak_memory_bytes"]
-    base_rss = baseline["peak_memory_bytes"]
+    cand_rss = candidate.get("peak_memory_bytes")
+    base_rss = baseline.get("peak_memory_bytes")
+    rss_ratio = (
+        round(base_rss / cand_rss, 3)
+        if isinstance(cand_rss, int) and isinstance(base_rss, int) and cand_rss > 0 and base_rss > 0
+        else None
+    )
     comp: dict = {
         "baseline_tool": baseline_key,
         "candidate_tool": candidate_key,
@@ -433,7 +447,7 @@ def compute_pair_comparison(
         "ratio_median": round(max(cand_med, eps) / max(base_med, eps), 5),
         "paired_ratio_median": compute_median(paired),
         "paired_ratio_spread": compute_spread(paired),
-        "rss_ratio": round(base_rss / cand_rss, 3) if cand_rss > 0 else None,
+        "rss_ratio": rss_ratio,
     }
     if check_output_equal:
         comp["output_equal"] = (
@@ -597,9 +611,14 @@ def workspace_version(root: pathlib.Path = ROOT) -> str:
     return str(cargo["workspace"]["package"]["version"])
 
 
-def binary_tool_record(name: str, binary: pathlib.Path) -> dict:
+def binary_tool_record(
+    name: str,
+    binary: pathlib.Path,
+    *,
+    version_binary: pathlib.Path | None = None,
+) -> dict:
     """Return normalized metadata for one executable binary."""
-    raw_version = pdf_engines.version_text(binary)
+    raw_version = pdf_engines.version_text(version_binary or binary)
     version_lines = bench_run.public_version(raw_version) if raw_version else ["unknown"]
     version_first = version_lines[0] if version_lines else "unknown"
     return {
@@ -613,7 +632,7 @@ def binary_tool_record(name: str, binary: pathlib.Path) -> dict:
 
 
 def is_arena_eligible_name(path: pathlib.Path) -> bool:
-    """Return True when argv[0] stem enables Weavon's single-document bump arena."""
+    """Return True when argv[0] stem is `weavon` so native mode and the fast arena both apply."""
     return path.stem.lower() in ARENA_ELIGIBLE_STEMS
 
 
@@ -630,9 +649,10 @@ def staged_weavon_binary(
     *,
     keep_binary_name: bool = False,
 ) -> Iterator[tuple[pathlib.Path, dict[str, object]]]:
-    """Ensure the invoked binary uses the name `weavon` so the fast arena stays active."""
+    """Ensure the invoked binary uses the name `weavon` so native mode never triggers pandoc argv[0] compat."""
     resolved = weavon_path.resolve()
-    if is_arena_eligible_name(weavon_path) or keep_binary_name:
+    must_stage_pandoc_alias = weavon_path.stem.lower() == "pandoc"
+    if is_arena_eligible_name(weavon_path) or (keep_binary_name and not must_stage_pandoc_alias):
         yield weavon_path, {
             "executable_name": weavon_path.name,
             "arena_eligible_name": is_arena_eligible_name(weavon_path),
@@ -840,13 +860,24 @@ def run_cold_start_suite(
             for _, argv, _, _ in order:
                 _run_checked(argv, env=env, timeout=timeout)
 
-        # Interleaved timed rounds
         wall_ms: dict[str, list[float]] = {k: [] for k, _, _, _ in tools_spec}
         cpu_ms: dict[str, list[float]] = {k: [] for k, _, _, _ in tools_spec}
         for r in range(runs):
             order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
             for key, argv, _, _ in order:
-                sample = _run_checked(argv, env=env, timeout=timeout)
+                run_out = tmp / f"run-{key}.out"
+                run_err = tmp / f"run-{key}.err"
+                run_out.unlink(missing_ok=True)
+                run_err.unlink(missing_ok=True)
+                sample = _run_checked(argv, env=env, stdout_path=run_out, stderr_path=run_err, timeout=timeout)
+                actual_size = run_out.stat().st_size if run_out.is_file() else 0
+                actual_sha = bench_run.file_sha256(run_out) if run_out.is_file() else ""
+                if (actual_size, actual_sha) != probe_meta[key]:
+                    raise RuntimeError(
+                        f"Timed run {r + 1} output mismatch for {key} on cold-start: "
+                        f"expected {probe_meta[key][0]} B ({probe_meta[key][1][:12]}), "
+                        f"got {actual_size} B ({actual_sha[:12]})"
+                    )
                 wall_ms[key].append(sample.wall * 1000.0)
                 cpu_ms[key].append(sample.cpu * 1000.0)
                 if not use_linux_time:
@@ -874,7 +905,7 @@ def run_cold_start_suite(
             peak_memory_samples_bytes=rss_b[key],
             output_bytes=out_bytes,
             output_sha256=out_sha,
-            extra={"peak_memory_method": rss_method},
+            extra={"peak_memory_method": rss_method if rss_b[key] else "unavailable"},
         )
 
     return {
@@ -933,6 +964,13 @@ def summarize_target_100x(
         comp = wl.get("comparison") or {}
         if isinstance(comp.get("speedup_median"), (int, float)):
             compat_speedup = float(comp["speedup_median"])
+    busy = bool(machine.get("busy_host", False))
+    ghcrts_unset = bool(settings.get("ghcrts_unset", True))
+    arena_eligible_name = bool(settings.get("arena_eligible_name", True))
+    missing_rss = any(
+        isinstance(entry, dict) and entry.get("peak_memory_bytes") is None
+        for entry in tools.values()
+    )
     return {
         "workload_id": TARGET_100X_WORKLOAD,
         "target_x": TARGET_100X_RATIO,
@@ -941,9 +979,10 @@ def summarize_target_100x(
         "native_speedup": native_speedup,
         "meets_target_compat": compat_speedup is not None and compat_speedup >= TARGET_100X_RATIO,
         "meets_target_native": native_speedup is not None and native_speedup >= TARGET_100X_RATIO,
-        "ghcrts_unset": bool(settings.get("ghcrts_unset", True)),
-        "arena_eligible_name": bool(settings.get("arena_eligible_name", True)),
-        "busy_host": bool(machine.get("busy_host", False)),
+        "ghcrts_unset": ghcrts_unset,
+        "arena_eligible_name": arena_eligible_name,
+        "busy_host": busy,
+        "publishable": (not busy) and ghcrts_unset and arena_eligible_name and (not missing_rss),
         "core_count": machine.get("core_count"),
         "cpu_model": machine.get("cpu_model"),
         "tools_present": sorted(tools),
@@ -1040,7 +1079,19 @@ def run_conversion_suite(
             for r in range(runs):
                 order = tools_spec[r % n_tools :] + tools_spec[: r % n_tools]
                 for key, argv, _, _, _ in order:
-                    sample = _run_checked(argv, env=env, timeout=timeout)
+                    run_out = tmp / f"run-{wl_id}-{key}.out"
+                    run_err = tmp / f"run-{wl_id}-{key}.err"
+                    run_out.unlink(missing_ok=True)
+                    run_err.unlink(missing_ok=True)
+                    sample = _run_checked(argv, env=env, stdout_path=run_out, stderr_path=run_err, timeout=timeout)
+                    actual_size = run_out.stat().st_size if run_out.is_file() else 0
+                    actual_sha = bench_run.file_sha256(run_out) if run_out.is_file() else ""
+                    if (actual_size, actual_sha) != probe_meta[key]:
+                        raise RuntimeError(
+                            f"Timed run {r + 1} output mismatch for {key} on {wl_id}: "
+                            f"expected {probe_meta[key][0]} B ({probe_meta[key][1][:12]}), "
+                            f"got {actual_size} B ({actual_sha[:12]})"
+                        )
                     wall_ms[key].append(sample.wall * 1000.0)
                     cpu_ms[key].append(sample.cpu * 1000.0)
                     if not use_linux_time:
@@ -1057,7 +1108,7 @@ def run_conversion_suite(
             tool_entries = {}
             for key, _, display_cmd, ver, tool_mode in tools_spec:
                 out_bytes, out_sha = probe_meta[key]
-                extra: dict[str, object] = {"peak_memory_method": rss_method}
+                extra: dict[str, object] = {"peak_memory_method": rss_method if rss_b[key] else "unavailable"}
                 if mode != "compat" or tool_mode != "pandoc":
                     extra["mode"] = tool_mode
                 tool_entries[key] = build_tool_metrics(
@@ -1276,15 +1327,29 @@ def run_pdf_suite(
                 if not out_path.is_file():
                     raise RuntimeError(f"{eng_key} did not produce {out_path}")
                 raw = out_path.read_bytes()
-                if not raw.startswith(b"%PDF-"):
+                if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw:
                     raise RuntimeError(f"{eng_key} output is not a valid PDF: {out_path}")
+                pages = pdf_engines.count_pdf_pages(raw)
+                if not pages or pages < 1:
+                    raise RuntimeError(f"{eng_key} PDF contains 0 detectable pages: {out_path}")
                 if eng_key not in pdf_meta:
                     pdf_meta[eng_key] = {
                         "output_bytes": len(raw),
                         "output_sha256": hashlib.sha256(raw).hexdigest(),
                         "pdf_bytes": len(raw),
-                        "pdf_pages": pdf_engines.count_pdf_pages(raw),
+                        "pdf_pages": pages,
                     }
+                else:
+                    expected = pdf_meta[eng_key]
+                    if pages != expected["pdf_pages"]:
+                        raise RuntimeError(
+                            f"Timed PDF output mismatch for {eng_key}: expected {expected['pdf_pages']} pages, got {pages}"
+                        )
+                    size_tol = max(512, int(expected["pdf_bytes"] * 0.05))
+                    if abs(len(raw) - expected["pdf_bytes"]) > size_tol:
+                        raise RuntimeError(
+                            f"Timed PDF output mismatch for {eng_key}: expected ~{expected['pdf_bytes']} B, got {len(raw)} B"
+                        )
 
             # Warm-up rounds (primes Tectonic TeX bundle cache and filesystem cache)
             for r in range(warmup):
@@ -1333,7 +1398,7 @@ def run_pdf_suite(
             for eng in engines:
                 ekey = eng["key"]
                 _, display_cmd, inp_rec, _ = prepare_call(eng)
-                extra: dict = {"peak_memory_method": rss_method}
+                extra: dict = {"peak_memory_method": rss_method if rss_b[ekey] else "unavailable"}
                 out_bytes = None
                 out_sha = None
                 if ekey in pdf_meta:
@@ -1806,7 +1871,6 @@ def main(argv: list[str] | None = None) -> int:
     if weavon_path is None:
         parser.error("weavon binary not found; build dist or release weavon or pass --weavon PATH")
 
-    weavon_info = binary_tool_record("weavon", weavon_path)
     repo_git = git_info(ROOT)
     platform_id, _, _ = normalized_platform_id()
     machine = collect_machine_info()
@@ -1824,6 +1888,7 @@ def main(argv: list[str] | None = None) -> int:
     tectonic_path = pdf_engines.find_executable(args.tectonic, ["tectonic"], "tectonic") if "pdf" in selected_suites else None
 
     with staged_weavon_binary(weavon_path, keep_binary_name=args.keep_binary_name) as (exec_weavon, staging_meta):
+        weavon_info = binary_tool_record("weavon", weavon_path, version_binary=exec_weavon)
         if staging_meta["staged_symlink"]:
             progress(f"staged symlink named '{staging_meta['executable_name']}' for renamed binary")
         elif not staging_meta["arena_eligible_name"]:
@@ -1969,11 +2034,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.keep_ghcrts and "GHCRTS" in os.environ:
         settings_dict["ghcrts_value"] = os.environ["GHCRTS"]
 
+    has_missing_rss = any(
+        isinstance(entry, dict) and entry.get("peak_memory_bytes") is None
+        for wl in workloads
+        for entry in (wl.get("tools") or {}).values()
+    )
+    publishable = (
+        (not machine["busy_host"])
+        and bool(settings_dict["ghcrts_unset"])
+        and bool(settings_dict["arena_eligible_name"])
+        and (not has_missing_rss)
+    )
+
     record: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "kind": RESULT_KIND,
         "measured_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "platform_id": platform_id,
+        "publishable": publishable,
         "weavon": {
             "version": weavon_info["version"],
             "commit": repo_git["commit"],
