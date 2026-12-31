@@ -582,11 +582,18 @@ fn a_windows_link_that_everyone_can_change_stops_trust() {
     work.write("p/weavon.yaml", "filters: [bin/link.exe]\nto: plain\n");
     work.write("p/doc.md", "word\n");
     work.write("p/bin/filter.exe", "not run\n");
-    std::os::windows::fs::symlink_file(
+    let link = std::os::windows::fs::symlink_file(
         work.path("p").join("bin").join("filter.exe"),
         work.path("p").join("bin").join("link.exe"),
-    )
-    .expect("the link is made");
+    );
+    if link
+        .as_ref()
+        .is_err_and(|error| error.raw_os_error() == Some(1314))
+    {
+        eprintln!("Windows did not grant permission to create a symbolic link.");
+        return;
+    }
+    link.expect("the link is made");
     let trust = work.run("p", &["trust"]);
     assert_eq!(trust.code, 0, "{}", trust.stderr);
     let grant = std::process::Command::new("icacls")

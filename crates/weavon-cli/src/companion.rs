@@ -278,9 +278,14 @@ impl InstalledHost {
         let mut command = Command::new(folder.join(program));
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.current_dir(&folder).env_clear();
+        #[cfg(windows)]
+        for name in crate::filter::WINDOWS_BASE_ENV {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
         let mut child = command
-            .current_dir(&folder)
-            .env_clear()
             .env(CHILD, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

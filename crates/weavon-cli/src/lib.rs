@@ -375,10 +375,28 @@ pub fn default_user_data_dir() -> String {
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_data_dir(
+    roaming: Option<std::ffi::OsString>,
+    profile: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    roaming
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            profile
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| PathBuf::from(dir).join(".local").join("share"))
+        })
+        .map(|dir| dir.join("pandoc"))
+}
+
 /// Returns the user data directory as `--version` shows it:
 /// `$PANDOC_USER_DATA_DIR` as it is, also when it is empty or does not exist.
-/// Without that variable it is `$XDG_DATA_HOME/pandoc`, else
-/// `$HOME/.local/share/pandoc`, else `$HOME/.pandoc` when only that exists.
+/// Next comes `$XDG_DATA_HOME/pandoc`. Windows then checks the roaming data
+/// folder and the user profile. The home folder defaults to
+/// `$HOME/.local/share/pandoc` or `$HOME/.pandoc` when only that exists.
 pub fn user_data_dir_text() -> String {
     if let Some(dir) = std::env::var_os("PANDOC_USER_DATA_DIR") {
         return dir.to_string_lossy().into_owned();
@@ -390,6 +408,12 @@ pub fn user_data_dir_text() -> String {
         let mut dir = defaults::collapse_separators(&xdg);
         dir.push_str("/pandoc");
         return dir;
+    }
+    #[cfg(windows)]
+    if let Some(dir) =
+        windows_data_dir(std::env::var_os("APPDATA"), std::env::var_os("USERPROFILE"))
+    {
+        return dir.to_string_lossy().into_owned();
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let home = defaults::collapse_separators(&home);
@@ -982,6 +1006,23 @@ mod tests {
 
     pub(super) fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn windows_uses_roaming_data_then_the_user_profile_without_home() {
+        let roaming = std::path::Path::new("Roaming");
+        let profile = std::path::Path::new("Profile");
+        assert_eq!(
+            windows_data_dir(Some(roaming.into()), Some(profile.into())),
+            Some(roaming.join("pandoc"))
+        );
+        for empty in [None, Some(std::ffi::OsString::new())] {
+            assert_eq!(
+                windows_data_dir(empty, Some(profile.into())),
+                Some(profile.join(".local").join("share").join("pandoc"))
+            );
+        }
+        assert_eq!(windows_data_dir(None, None), None);
     }
 
     #[test]
