@@ -854,6 +854,19 @@ mod tests {
             Error::App("blocked in sandbox".into()),
             Error::App("exceeded 10-byte limit".into()),
             Error::Option("unknown flag".into()),
+            Error::Some(
+                "couldn't unpack docx container: Did not find end of central directory signature"
+                    .into(),
+            ),
+            Error::Parse("PDF: the file is encrypted".into()),
+            Error::Parse("PDF: the password does not open the encrypted file".into()),
+            Error::Parse("The DOCX file is encrypted with a password.".into()),
+            Error::Parse("DOCX XML nesting exceeded limit of 128 levels".into()),
+            Error::Parse("The DOCX file is cut off.".into()),
+            Error::Fatal(
+                "Cannot decode byte '\\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
+                    .into(),
+            ),
         ];
 
         for error in structured_and_plain {
@@ -885,7 +898,11 @@ mod tests {
             if !had_details {
                 assert!(!debug.contains("\\0"), "{debug}");
                 match &prefixed {
-                    Error::App(text) | Error::Option(text) => {
+                    Error::App(text)
+                    | Error::Option(text)
+                    | Error::Some(text)
+                    | Error::Parse(text)
+                    | Error::Fatal(text) => {
                         assert!(!text.contains('\0'), "{text:?}");
                     }
                     other => panic!("unexpected variant {other:?}"),
@@ -893,11 +910,17 @@ mod tests {
             }
         }
 
+        let sanitized = prefix_message(Error::Some("bad docx".into()), "Operation\0 2: ");
+        assert_eq!(sanitized, Error::Some("Operation 2: bad docx".into()));
+        assert_eq!(sanitized.to_string(), "Operation 2: bad docx");
+        assert_eq!(sanitized.native_code(), "E_SOME");
+        assert_eq!(sanitized.exit_code(), 63);
+        assert!(!format!("{sanitized:?}").contains("\\0"));
+
         let untouched = vec![
             Error::UnknownReader("pdf".into()),
             Error::UnknownWriter("xyz".into()),
             Error::Io("<stdout>: err".into()),
-            Error::Parse("PDF: the file is encrypted".into()),
             Error::Template("bad".into()),
             Error::PdfProgramNotFound("x".into()),
             Error::Filter {

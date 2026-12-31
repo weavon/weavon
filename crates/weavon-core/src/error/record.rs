@@ -159,7 +159,12 @@ pub fn prefix_message(mut error: Error, prefix: &str) -> Error {
         }
         return error;
     }
-    if let Error::App(text) | Error::Option(text) = &mut error {
+    if let Error::App(text)
+    | Error::Option(text)
+    | Error::Some(text)
+    | Error::Parse(text)
+    | Error::Fatal(text) = &mut error
+    {
         *text = weavon_data::concat2(prefix, text.as_str()).into();
     }
     error
@@ -287,8 +292,8 @@ impl Error {
             }
             Self::Io(text) if text.starts_with("<stdout>:") => "E_OUTPUT",
             Self::Parse(text)
-                if text.starts_with("PDF: the file is encrypted")
-                    || text.starts_with("PDF: the password does not open")
+                if text.contains("PDF: the file is encrypted")
+                    || text.contains("PDF: the password does not open")
                     || text.contains("is encrypted with a password") =>
             {
                 "E_PASSWORD"

@@ -575,4 +575,101 @@ mod tests {
             other => panic!("expected Error::App, got {other:?}"),
         }
     }
+
+    fn zip_with_document_xml(document_xml: &[u8]) -> Vec<u8> {
+        let mut zip = weavon_archive::zip::ArchiveWriter::new();
+        zip.write_stored(
+            "_rels/.rels",
+            br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        )
+        .unwrap();
+        zip.write_stored("word/document.xml", document_xml).unwrap();
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn multi_op_execute_numbers_malformed_docx_reader_errors_in_both_orders() {
+        let deep_xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}{}</w:body></w:document>"#,
+            "<a>".repeat(200),
+            "</a>".repeat(200)
+        );
+        let fixtures = [
+            (
+                "invalid-docx",
+                b"invalid docx".to_vec(),
+                "E_SOME",
+                63,
+                false,
+            ),
+            (
+                "malformed-xml",
+                zip_with_document_xml(b"<w:document><unclosed"),
+                "E_SOME",
+                63,
+                false,
+            ),
+            (
+                "deep-xml",
+                zip_with_document_xml(deep_xml.as_bytes()),
+                "E_LIMIT",
+                64,
+                true,
+            ),
+            (
+                "bad-utf8",
+                zip_with_document_xml(b"<w:document>\xff</w:document>"),
+                "E_FATAL",
+                1,
+                false,
+            ),
+        ];
+        let answers = BTreeMap::new();
+        let block_op = || {
+            replace(
+                DocxTarget::Paragraph(Paragraph::Block(NonZeroU32::new(1).unwrap())),
+                "Hello",
+                "Hi",
+            )
+        };
+        let body_op = || replace(DocxTarget::Body, "Absent", "New");
+
+        for (label, bytes, expected_code, expected_exit, expect_fix) in fixtures {
+            let single = execute(&bytes, "bad.docx", &[body_op()], &answers, "test")
+                .err()
+                .unwrap();
+            let single_msg = single.message();
+            let single_rec = single.record(&single_msg, None);
+            assert_eq!(single_rec.code, expected_code, "{label} single");
+            assert_eq!(single.exit_code(), expected_exit, "{label} single");
+            assert_eq!(single_rec.address, None, "{label} single");
+            assert_eq!(single_rec.fix.is_some(), expect_fix, "{label} single");
+            assert!(
+                !single_msg.starts_with("Operation 1: "),
+                "{label} single: {single_msg}"
+            );
+
+            for (ops, expected_prefix) in [
+                ([block_op(), body_op()], "Operation 2: "),
+                ([body_op(), block_op()], "Operation 1: "),
+            ] {
+                let err = execute(&bytes, "bad.docx", &ops, &answers, "test")
+                    .err()
+                    .unwrap();
+                let msg = err.message();
+                let rec = err.record(&msg, None);
+                assert_eq!(rec.code, expected_code, "{label} {expected_prefix}");
+                assert_eq!(err.exit_code(), expected_exit, "{label} {expected_prefix}");
+                assert_eq!(rec.address, None, "{label} {expected_prefix}");
+                assert_eq!(rec.fix.is_some(), expect_fix, "{label} {expected_prefix}");
+                assert_eq!(
+                    msg,
+                    format!("{expected_prefix}{single_msg}"),
+                    "{label} {expected_prefix}"
+                );
+                let debug = format!("{err:?}");
+                assert!(!debug.contains("\\0"), "{label} {expected_prefix}: {debug}");
+            }
+        }
+    }
 }

@@ -725,6 +725,152 @@ fn multi_operation_edit_apply_preserves_structured_error_codes() -> Result {
     Ok(())
 }
 
+fn zip_with_document_xml(document_xml: &[u8]) -> Result<Vec<u8>> {
+    let mut zip = weavon_archive::zip::ArchiveWriter::new();
+    zip.write_stored(
+        "_rels/.rels",
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+    )?;
+    zip.write_stored("word/document.xml", document_xml)?;
+    Ok(zip.finish()?)
+}
+
+#[test]
+fn multi_operation_edit_apply_numbers_malformed_docx_errors_in_json_and_plain_text() -> Result {
+    let work = Work::new("batch-edit-malformed-docx")?;
+    let deep_xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}{}</w:body></w:document>"#,
+        "<a>".repeat(200),
+        "</a>".repeat(200)
+    );
+    let fixtures: &[(&str, Vec<u8>, &str, i32)] = &[
+        ("invalid.docx", b"invalid docx".to_vec(), "E_SOME", 63),
+        (
+            "badxml.docx",
+            zip_with_document_xml(b"<w:document><unclosed")?,
+            "E_SOME",
+            63,
+        ),
+        (
+            "deepxml.docx",
+            zip_with_document_xml(deep_xml.as_bytes())?,
+            "E_LIMIT",
+            64,
+        ),
+        (
+            "badutf8.docx",
+            zip_with_document_xml(b"<w:document>\xff</w:document>")?,
+            "E_FATAL",
+            1,
+        ),
+    ];
+
+    let op_block = r#"{"op":"replace-text","at":"b1","find":"Hello","replace":"Hi"}"#;
+    let op_body = r#"{"op":"replace-text","find":"Absent","replace":"New"}"#;
+    std::fs::write(
+        work.0.join("order2.json"),
+        format!("[{op_block},{op_body}]"),
+    )?;
+    std::fs::write(
+        work.0.join("order1.json"),
+        format!("[{op_body},{op_block}]"),
+    )?;
+    std::fs::write(work.0.join("single.json"), format!("[{op_body}]"))?;
+
+    for (name, bytes, expected_code, expected_exit) in fixtures {
+        std::fs::write(work.0.join(name), bytes)?;
+        let out_path = work.0.join("new.docx");
+
+        let _ = std::fs::remove_file(&out_path);
+        let (single_json_out, single_json) = work.stderr_json(&[
+            "edit",
+            "apply",
+            name,
+            "--ops",
+            "single.json",
+            "-o",
+            "new.docx",
+            "--json",
+        ])?;
+        assert_eq!(
+            single_json_out.status.code(),
+            Some(*expected_exit),
+            "{name}"
+        );
+        assert!(single_json_out.stdout.is_empty(), "{name}");
+        assert!(!out_path.exists(), "{name}");
+        assert_eq!(single_json["schema"], "weavon.error", "{name}");
+        assert_eq!(single_json["schema_version"], 1, "{name}");
+        assert_eq!(single_json["code"], *expected_code, "{name}");
+        assert!(single_json["address"].is_null(), "{name}");
+        let base_message = single_json["message"]
+            .as_str()
+            .ok_or("missing error message")?
+            .to_owned();
+        assert!(
+            !base_message.starts_with("Operation 1: "),
+            "{name} single JSON: {base_message}"
+        );
+
+        let single_plain = work.run(&[
+            "edit",
+            "apply",
+            name,
+            "--ops",
+            "single.json",
+            "-o",
+            "new.docx",
+        ])?;
+        assert_eq!(single_plain.status.code(), Some(*expected_exit), "{name}");
+        assert!(single_plain.stdout.is_empty(), "{name}");
+        let single_plain_err = String::from_utf8(single_plain.stderr)?;
+        assert_eq!(single_plain_err.trim(), base_message, "{name} single plain");
+
+        for (ops_file, expected_prefix) in [
+            ("order2.json", "Operation 2: "),
+            ("order1.json", "Operation 1: "),
+        ] {
+            let _ = std::fs::remove_file(&out_path);
+            let (json_out, json_err) = work.stderr_json(&[
+                "edit", "apply", name, "--ops", ops_file, "-o", "new.docx", "--json",
+            ])?;
+            assert_eq!(
+                json_out.status.code(),
+                Some(*expected_exit),
+                "{name} {ops_file}: {json_err}"
+            );
+            assert!(json_out.stdout.is_empty(), "{name} {ops_file}");
+            assert!(!out_path.exists(), "{name} {ops_file}");
+            assert_eq!(json_err["schema"], "weavon.error", "{name} {ops_file}");
+            assert_eq!(json_err["schema_version"], 1, "{name} {ops_file}");
+            assert_eq!(json_err["code"], *expected_code, "{name} {ops_file}");
+            assert!(json_err["address"].is_null(), "{name} {ops_file}");
+            assert_eq!(
+                json_err["message"].as_str(),
+                Some(format!("{expected_prefix}{base_message}").as_str()),
+                "{name} {ops_file}: {json_err}"
+            );
+
+            let plain_out =
+                work.run(&["edit", "apply", name, "--ops", ops_file, "-o", "new.docx"])?;
+            assert_eq!(
+                plain_out.status.code(),
+                Some(*expected_exit),
+                "{name} {ops_file} plain"
+            );
+            assert!(plain_out.stdout.is_empty(), "{name} {ops_file} plain");
+            assert!(!out_path.exists(), "{name} {ops_file} plain");
+            let plain_err = String::from_utf8(plain_out.stderr)?;
+            assert_eq!(
+                plain_err.trim(),
+                format!("{expected_prefix}{base_message}"),
+                "{name} {ops_file} plain"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn filename_substrings_do_not_misclassify_missing_addresses_as_ambiguous() -> Result {
     let work = Work::new("filename-address-code")?;
