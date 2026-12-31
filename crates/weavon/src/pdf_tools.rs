@@ -44,16 +44,29 @@ pub fn require_terms(
     doc: &weavon_cos::CosDoc<'_>,
     targets: &[weavon_cos::RedactTarget],
 ) -> crate::WeavonResult<()> {
-    for term in targets {
+    if !unmatched_terms(doc, targets)?.is_empty() {
+        return Err(crate::error::no_match().into());
+    }
+    Ok(())
+}
+
+/// Returns the indices of text targets that do not occur in the original PDF.
+#[cfg(feature = "pdf-edit")]
+pub fn unmatched_terms(
+    doc: &weavon_cos::CosDoc<'_>,
+    targets: &[weavon_cos::RedactTarget],
+) -> crate::WeavonResult<Vec<usize>> {
+    let mut unmatched = Vec::new();
+    for (index, term) in targets.iter().enumerate() {
         if matches!(term, weavon_cos::RedactTarget::Text { .. })
             && weavon_cos::count_text_matches(doc, std::slice::from_ref(term))
                 .map_err(|e| crate::Error::App(e.to_string().into()))?
                 == 0
         {
-            return Err(crate::error::no_match().into());
+            unmatched.push(index);
         }
     }
-    Ok(())
+    Ok(unmatched)
 }
 
 /// Field assignments and verified form output.

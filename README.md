@@ -588,7 +588,8 @@ gives the design.
   `--pdf-watermark` adds a watermark, and `--pdf-bates` adds Bates numbers.
   `--pdf-check` runs built-in structural compliance checks for PDF/A-2u and
   PDF/UA-1 (not an external veraPDF certification). `weavon redact --verify`
-  reads the output again and checks for matches. Review the result before sharing it.
+  reads the output again and checks for matches. Every literal term must
+  match the input. Review the result before sharing it.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
   source ranges, `weavon preview` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context

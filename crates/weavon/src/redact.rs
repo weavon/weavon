@@ -142,6 +142,19 @@ pub fn redact_checked(
     options: &RedactOptions,
     require_all: bool,
 ) -> Result<RedactOutcome> {
+    let (outcome, unmatched) = redact_with_unmatched(doc, media, options)?;
+    if require_all && !unmatched.is_empty() {
+        return Err(crate::error::no_match());
+    }
+    Ok(outcome)
+}
+
+/// Returns the redaction result and the indices of unmatched literal terms.
+pub fn redact_with_unmatched(
+    doc: &mut Pandoc,
+    media: &mut MediaBag,
+    options: &RedactOptions,
+) -> Result<(RedactOutcome, Vec<usize>)> {
     let mut scrub = Scrubber::new(options)?;
     for term in &options.terms {
         scrub.redacted_tokens.insert(term.clone());
@@ -166,9 +179,6 @@ pub fn redact_checked(
             "The redaction patterns exceed the work limit.".into_text(),
         ));
     }
-    if require_all && !scrub.terms.complete() {
-        return Err(crate::error::no_match());
-    }
     let mut counts = BTreeMap::new();
     for (name, count) in CATEGORY_NAMES.split(' ').zip(scrub.counts) {
         if count != 0 {
@@ -181,11 +191,12 @@ pub fn redact_checked(
         values.sort_cold();
         values
     };
-    Ok(RedactOutcome {
+    let outcome = RedactOutcome {
         report: scrub.report,
         redacted_tokens: sorted(scrub.redacted_tokens),
         removed_metadata_values: sorted(scrub.removed_metadata_values),
-    })
+    };
+    Ok((outcome, scrub.terms.unmatched()))
 }
 
 struct Scrubber {
@@ -1427,7 +1438,6 @@ mod tests {
                 "verifier missed {expected_leak_cat} in {source}: {leaks:?}"
             );
 
-            // Redacted output must pass verification with zero leaks.
             let mut clean_leaks = Vec::new();
             verifier.scan_text("doc", expected, &mut clean_leaks);
             assert!(

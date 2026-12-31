@@ -123,13 +123,17 @@ impl Terms {
         longest
     }
 
-    pub(super) fn complete(&self) -> bool {
+    pub(super) fn unmatched(&self) -> Vec<usize> {
         let matched = |at: usize| {
             self.visited
                 .get(at)
                 .is_some_and(|seen| seen.load(std::sync::atomic::Ordering::Relaxed))
         };
-        self.required.iter().all(|&(a, b)| matched(a) || matched(b))
+        self.required
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &(a, b))| (!matched(a) && !matched(b)).then_some(index))
+            .collect()
     }
 
     fn compile(mut self) -> Self {

@@ -587,7 +587,6 @@ fn cli_redact_verify_markdown_docx_and_pdf_and_catches_injected_leaks() {
     assert!(cats.contains(&"DOCX_METADATA"), "cats={cats:?}");
     assert!(cats.contains(&"IMAGE_METADATA"), "cats={cats:?}");
 
-    // 4. PDF redaction with --verify passes cleanly (zero leaks in text, streams, /ActualText, /Alt, /Info, XMP, URIs, images)
     let r_pdf = w.run(&[
         "redact",
         "memo.md",
@@ -1310,5 +1309,39 @@ fn pptx_pdf_includes_only_requested_slide_content() {
         for word in ["Private", "Confidential"] {
             assert_eq!(text.stdout.contains(word), hidden, "{}", text.stdout);
         }
+    }
+}
+
+#[test]
+fn verification_names_only_unmatched_command_line_terms() {
+    let w = Work::new("unmatched");
+    w.write("in.md", b"Alice has a book.");
+    w.write("terms.txt", b"PrivateTerm\n");
+    assert_eq!(w.run(&["in.md", "-o", "in.pdf"]).code, 0);
+    for (input, output) in [("in.md", "out.md"), ("in.pdf", "out.pdf")] {
+        let out = w.run(&[
+            "redact",
+            input,
+            "--verify",
+            "--term",
+            "Alice",
+            "--term",
+            "Alcie",
+            "--terms-file",
+            "terms.txt",
+            "--term",
+            "Bob",
+            "-o",
+            output,
+        ]);
+        assert_eq!(out.code, 4, "{}", out.stderr);
+        assert!(!w.path(output).exists());
+        assert!(
+            out.stderr.contains("Alcie") && out.stderr.contains("Bob"),
+            "{}",
+            out.stderr
+        );
+        assert!(!out.stderr.contains("Alice") && !out.stderr.contains("PrivateTerm"));
+        assert!(!out.stderr.to_lowercase().contains("zero leaks"));
     }
 }

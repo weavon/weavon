@@ -19,7 +19,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
 use weavon::cache::BatchCache;
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
-    image_metadata_leaks, redact_checked, scrub_image_metadata,
+    image_metadata_leaks, redact_with_unmatched, scrub_image_metadata,
 };
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
@@ -108,10 +108,24 @@ fn destination<'a>(
     Ok(file)
 }
 
+fn require_matches(named: &[String], unmatched: &[usize]) -> Result<()> {
+    if unmatched.is_empty() {
+        return Ok(());
+    }
+    let mut error = weavon::error::no_match();
+    if let Error::App(message) = &mut error {
+        for term in unmatched.iter().filter_map(|&i| named.get(i)) {
+            let _ = write!(message, " --term {term:?}");
+        }
+    }
+    Err(error.into())
+}
+
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut args = Args::new("redact", arguments);
     let mut rule = RedactOptions::default();
+    let mut file_terms = Vec::new();
     let mut read = LoadOptions::default();
     let (mut input, mut output, mut to) = (None, None, None);
     let mut report_format = (json == crate::JsonMode::Output).then_some(true);
@@ -147,7 +161,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 },
                 "--terms-file" => {
                     let mut terms = terms_of_file(args.text()?, &mut context)?;
-                    rule.terms.append(&mut terms);
+                    file_terms.append(&mut terms);
                 },
                 "--pattern" => rule.patterns.push(args.text()?.to_owned()),
                 "--replacement" => rule.replacement = Some(args.text()?.to_owned()),
@@ -177,6 +191,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             },
         }
     }
+    let named = if json.enabled() || report_format == Some(true) {
+        0
+    } else {
+        rule.terms.len()
+    };
+    rule.terms.append(&mut file_terms);
     if dry_run && verify {
         return Err(opt_err!(
             "--verify cannot be combined with --dry-run because no output is written."
@@ -210,16 +230,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
     let is_pdf_edit =
         spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
-    let mut outcome = redact_checked(
-        &mut doc,
-        &mut context.media,
-        &rule,
-        !is_pdf_edit || !cfg!(feature = "pdf-edit"),
-    )?;
+    let (mut outcome, unmatched) = redact_with_unmatched(&mut doc, &mut context.media, &rule)?;
     #[cfg(feature = "pdf-edit")]
-    if is_pdf_edit {
-        super::pdf::redact::add_hidden_matches(&input_bytes, &rule, &mut outcome)?;
-    }
+    let unmatched = if is_pdf_edit {
+        super::pdf::redact::add_hidden_matches(&input_bytes, &rule, &mut outcome)?
+    } else {
+        unmatched
+    };
+    require_matches(&rule.terms[..named], &unmatched)?;
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
     let unchecked = unchecked_images(&context.media);
