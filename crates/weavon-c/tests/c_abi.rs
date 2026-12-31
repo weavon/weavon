@@ -772,6 +772,12 @@ fn progress_observes_timeout_and_cross_thread_cancel() {
         done: Receiver<()>,
     }
 
+    struct SendToken(*mut weavon_c::WeavonCancelToken);
+
+    // SAFETY: cancellation only sets the token's atomic flag. The scope joins
+    // the thread before the caller frees the token with weavon_cancel_token_free.
+    unsafe impl Send for SendToken {}
+
     unsafe extern "C" fn stop(
         _: *const weavon_c::WeavonProgressEvent,
         data: *mut std::ffi::c_void,
@@ -831,15 +837,15 @@ fn progress_observes_timeout_and_cross_thread_cancel() {
     ] {
         let token = weavon_cancel_token_new();
         assert!(!token.is_null());
-        // SAFETY: the token stays live until both threads have returned.
-        let shared = unsafe { &*token };
+        let send_token = SendToken(token);
         let cancelled = std::thread::scope(|scope| {
             let (start, ready) = sync_channel(0);
             let (finished, done) = sync_channel(0);
             scope.spawn(move || {
                 if ready.recv().is_ok() {
-                    // SAFETY: cancellation only uses the shared token's atomic flag.
-                    unsafe { weavon_cancel_token_cancel(ptr::from_ref(shared).cast_mut()) };
+                    let raw = send_token;
+                    // SAFETY: the token stays live until the scoped thread returns.
+                    unsafe { weavon_cancel_token_cancel(raw.0) };
                     let _ = finished.send(());
                 }
             });
