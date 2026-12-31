@@ -224,6 +224,8 @@ struct Snapshot {
     notes: usize,
     headings: usize,
     meta: usize,
+    head_styles: usize,
+    head_style_bytes: usize,
     in_endnotes: bool,
     in_note_list: bool,
 }
@@ -288,6 +290,10 @@ pub(crate) struct Parser<'a> {
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
     pub(crate) meta: Vec<MetaField>,
+    /// Extracted `<style>` blocks from `<head>` in native mode, as `(media, css)`.
+    pub(crate) head_styles: Vec<(Option<Text>, Text)>,
+    /// Cumulative bytes captured in `head_styles`.
+    pub(crate) head_style_bytes: usize,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -372,6 +378,8 @@ impl<'a> Parser<'a> {
             note_ref_use_values: Vec::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
+            head_styles: Vec::new(),
+            head_style_bytes: 0,
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -659,6 +667,8 @@ impl<'a> Parser<'a> {
             notes: self.notes.len(),
             headings: self.headings.len(),
             meta: self.meta.len(),
+            head_styles: self.head_styles.len(),
+            head_style_bytes: self.head_style_bytes,
             in_endnotes: self.in_endnotes,
             in_note_list: self.in_note_list,
         }
@@ -675,6 +685,8 @@ impl<'a> Parser<'a> {
         self.notes.truncate(snapshot.notes);
         self.headings.truncate(snapshot.headings);
         self.meta.truncate(snapshot.meta);
+        self.head_styles.truncate(snapshot.head_styles);
+        self.head_style_bytes = snapshot.head_style_bytes;
         self.in_endnotes = snapshot.in_endnotes;
         self.in_note_list = snapshot.in_note_list;
     }

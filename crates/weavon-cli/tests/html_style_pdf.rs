@@ -1,0 +1,552 @@
+//! Integration tests for HTML inline `<style>` blocks rendered to embedded PDF
+//! across the CLI and library entry points.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration test failures stop on unexpected I/O or process errors"
+)]
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use flate2::read::ZlibDecoder;
+use serde_json::Value;
+
+const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
+
+struct Work(PathBuf);
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "weavon-html-style-pdf-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).expect("clean old work dir");
+        }
+        std::fs::create_dir_all(&dir).expect("create work dir");
+        Work(dir)
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.0.join(rel)
+    }
+
+    fn write(&self, rel: &str, contents: impl AsRef<[u8]>) {
+        let path = self.path(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        std::fs::write(&path, contents).expect("write fixture");
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(WEAVON)
+            .args(args)
+            .current_dir(&self.0)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG")
+            .env("WEAVON_NO_SYSTEM_FONTS", "1")
+            .output()
+            .expect("run weavon binary")
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Inflates every zlib stream in a PDF into one searchable UTF-8 string.
+fn inflate_pdf_streams(pdf: &[u8]) -> String {
+    let mut out = String::new();
+    let mut pos = 0usize;
+    while let Some(rel) = find_subslice(&pdf[pos..], b"stream") {
+        let after = pos + rel + b"stream".len();
+        let data_start = if pdf.get(after..after + 2) == Some(b"\r\n") {
+            after + 2
+        } else if pdf.get(after) == Some(&b'\n') {
+            after + 1
+        } else {
+            pos = after;
+            continue;
+        };
+        let Some(end_rel) = find_subslice(&pdf[data_start..], b"endstream") else {
+            break;
+        };
+        let raw = &pdf[data_start..data_start + end_rel];
+        let trimmed = raw
+            .strip_suffix(b"\r\n")
+            .or_else(|| raw.strip_suffix(b"\n"))
+            .unwrap_or(raw);
+        let mut decoder = ZlibDecoder::new(trimmed);
+        let mut inflated = Vec::new();
+        if decoder.read_to_end(&mut inflated).is_ok() {
+            out.push_str(&String::from_utf8_lossy(&inflated));
+            out.push('\n');
+        } else {
+            out.push_str(&String::from_utf8_lossy(trimmed));
+            out.push('\n');
+        }
+        pos = data_start + end_rel + b"endstream".len();
+    }
+    out
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn mcid_xy(stream: &str, tag: &str, mcid: usize) -> Option<(f64, f64)> {
+    let marker = format!("/{tag} <</MCID {mcid}>> BDC");
+    let mut active = false;
+    for line in stream.lines() {
+        if line.contains(&marker) {
+            active = true;
+            continue;
+        }
+        if active {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if let Some(pos) = tokens.iter().position(|&t| t == "Td")
+                && pos >= 2
+                && let (Ok(x), Ok(y)) = (
+                    tokens[pos - 2].parse::<f64>(),
+                    tokens[pos - 1].parse::<f64>(),
+                )
+            {
+                return Some((x, y));
+            }
+            if line.trim() == "EMC" {
+                active = false;
+            }
+        }
+    }
+    None
+}
+
+fn render_first_page_png(pdf_path: &Path, prefix: &Path) -> Option<Vec<u8>> {
+    let status = Command::new("pdftoppm")
+        .args(["-r", "100", "-png", "-f", "1", "-l", "1"])
+        .arg(pdf_path)
+        .arg(prefix)
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let png = PathBuf::from(format!("{}-1.png", prefix.display()));
+    std::fs::read(png).ok()
+}
+
+const INVOICE_BODY: &str = r#"<body>
+  <h1>Acme Corp Invoice 1042</h1>
+  <div class="summary">
+    <p>Bill to Northwind Traders</p>
+  </div>
+  <table>
+    <thead>
+      <tr><th>Description</th><th class="amount">Amount</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Design Audit</td><td class="amount">1200.00</td></tr>
+      <tr class="total"><td>Total Due</td><td class="amount">1200.00</td></tr>
+    </tbody>
+  </table>
+</body>"#;
+
+fn styled_invoice_html() -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Invoice 1042</title>
+  <style>
+    @page {{ size: A4; margin: 18mm; }}
+    body {{ font-size: 10pt; color: #1f2937; }}
+    h1 {{ color: #0f4c81; font-size: 22pt; margin-bottom: 6pt; }}
+    .summary {{ background: #eef4fb; border-left: 3pt solid #0f4c81; padding: 10pt 14pt; }}
+    th {{ background: #0f4c81; color: #ffffff; padding: 10pt 12pt; text-align: left; }}
+    td {{ padding: 10pt 12pt; border-bottom: 2pt solid #cc0000; }}
+    td.amount {{ text-align: right; }}
+    .total {{ background: #dbeafe; font-weight: bold; }}
+    @media screen {{ h1 {{ color: #ff0000; }} }}
+  </style>
+  <style media="screen">
+    h1 {{ color: #ff0000; }}
+    body {{ font-size: 40pt; }}
+  </style>
+  <style media="print">
+    h1 {{ font-size: 24pt; }}
+  </style>
+</head>
+{INVOICE_BODY}
+</html>
+"#
+    )
+}
+
+fn unstyled_invoice_html() -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Invoice 1042</title>
+</head>
+{INVOICE_BODY}
+</html>
+"#
+    )
+}
+
+#[test]
+fn html_head_style_invoice_renders_styled_pdf_without_css_flag() {
+    let work = Work::new("invoice");
+    work.write("styled.html", styled_invoice_html());
+    work.write("unstyled.html", unstyled_invoice_html());
+
+    let styled_out = work.run(&["styled.html", "-o", "styled.pdf"]);
+    let styled_stderr = String::from_utf8_lossy(&styled_out.stderr);
+    assert!(
+        styled_out.status.success(),
+        "styled conversion failed: {styled_stderr}"
+    );
+    assert!(
+        !styled_stderr.contains("W_PDF_CSS_IGNORED"),
+        "supported invoice CSS emitted unexpected warnings: {styled_stderr}"
+    );
+
+    let unstyled_out = work.run(&["unstyled.html", "-o", "unstyled.pdf"]);
+    assert!(
+        unstyled_out.status.success(),
+        "unstyled conversion failed: {}",
+        String::from_utf8_lossy(&unstyled_out.stderr)
+    );
+
+    let styled_pdf = std::fs::read(work.path("styled.pdf")).expect("read styled.pdf");
+    let unstyled_pdf = std::fs::read(work.path("unstyled.pdf")).expect("read unstyled.pdf");
+
+    let styled_raw = String::from_utf8_lossy(&styled_pdf);
+    let unstyled_raw = String::from_utf8_lossy(&unstyled_pdf);
+    assert!(
+        styled_raw.contains("/MediaBox [0 0 595."),
+        "expected A4 MediaBox from <head><style> @page rule"
+    );
+    assert!(
+        unstyled_raw.contains("/MediaBox [0 0 612 "),
+        "unstyled PDF should keep Letter MediaBox"
+    );
+
+    let styled_stream = inflate_pdf_streams(&styled_pdf);
+    let unstyled_stream = inflate_pdf_streams(&unstyled_pdf);
+
+    assert!(
+        styled_stream.contains("24 Tf"),
+        "expected 24pt heading from <style media=\"print\">:\n{styled_stream}"
+    );
+    assert!(
+        !styled_stream.contains("40 Tf"),
+        "screen-only <style media=\"screen\"> must not apply to PDF"
+    );
+    assert!(
+        !styled_stream.contains("1 0 0 rg"),
+        "screen-only red color must not apply to PDF"
+    );
+
+    assert!(
+        styled_stream.contains("0.06 0.3 0.51 rg"),
+        "missing #0f4c81 fill/text color in styled PDF"
+    );
+    assert!(
+        styled_stream.contains("0.06 0.3 0.51 RG 3 w"),
+        "missing #0f4c81 3pt left border on .summary"
+    );
+    assert!(
+        styled_stream.contains("0.86 0.92 1 rg"),
+        "missing #dbeafe background fill on .total row"
+    );
+    assert!(
+        styled_stream.contains("0.8 0 0 RG 2 w"),
+        "missing #cc0000 custom cell bottom border stroke in styled PDF"
+    );
+
+    let (_, styled_audit_y) = mcid_xy(&styled_stream, "TD", 5).expect("TD MCID 5 in styled PDF");
+    let (_, styled_total_y) = mcid_xy(&styled_stream, "TD", 7).expect("TD MCID 7 in styled PDF");
+    let (_, unstyled_audit_y) =
+        mcid_xy(&unstyled_stream, "TD", 5).expect("TD MCID 5 in unstyled PDF");
+    let (_, unstyled_total_y) =
+        mcid_xy(&unstyled_stream, "TD", 7).expect("TD MCID 7 in unstyled PDF");
+    let styled_row_gap = styled_audit_y - styled_total_y;
+    let unstyled_row_gap = unstyled_audit_y - unstyled_total_y;
+    assert!(
+        styled_row_gap > unstyled_row_gap + 6.0,
+        "10pt cell padding should increase row height: styled={styled_row_gap}, unstyled={unstyled_row_gap}"
+    );
+
+    let (styled_amt_x, _) = mcid_xy(&styled_stream, "TD", 6).expect("TD MCID 6 in styled PDF");
+    let (unstyled_amt_x, _) =
+        mcid_xy(&unstyled_stream, "TD", 6).expect("TD MCID 6 in unstyled PDF");
+    assert!(
+        styled_amt_x > unstyled_amt_x + 40.0,
+        "td.amount text-align:right should shift x right: styled={styled_amt_x}, unstyled={unstyled_amt_x}"
+    );
+
+    if let (Some(styled_png), Some(unstyled_png)) = (
+        render_first_page_png(&work.path("styled.pdf"), &work.path("styled-page")),
+        render_first_page_png(&work.path("unstyled.pdf"), &work.path("unstyled-page")),
+    ) {
+        assert_ne!(
+            styled_png, unstyled_png,
+            "rendered PNG of styled invoice must differ visibly from unstyled PDF"
+        );
+    }
+}
+
+#[test]
+fn explicit_css_flag_overrides_head_and_body_inline_styles() {
+    let work = Work::new("override");
+    work.write(
+        "doc.html",
+        r#"<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    @page { size: A4; }
+    h1 { color: #0f4c81; font-size: 22pt; }
+  </style>
+</head>
+<body>
+  <style>
+    h1 { color: #008000; }
+  </style>
+  <h1>Cascade Check</h1>
+  <p>Body paragraph.</p>
+</body>
+</html>
+"#,
+    );
+    work.write(
+        "override.css",
+        "@page { size: A5; }\nh1 { color: #cc0000; font-size: 30pt; }\n",
+    );
+
+    let base_out = work.run(&["doc.html", "-o", "base.pdf"]);
+    assert!(
+        base_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&base_out.stderr)
+    );
+    let base_pdf = std::fs::read(work.path("base.pdf")).expect("read base.pdf");
+    assert!(String::from_utf8_lossy(&base_pdf).contains("/MediaBox [0 0 595."));
+    let base_stream = inflate_pdf_streams(&base_pdf);
+    assert!(
+        base_stream.contains("0 0.5 0 rg"),
+        "body <style> green (#008000) should override head <style> blue"
+    );
+
+    let over_out = work.run(&["doc.html", "--css", "override.css", "-o", "override.pdf"]);
+    assert!(
+        over_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&over_out.stderr)
+    );
+    let over_pdf = std::fs::read(work.path("override.pdf")).expect("read override.pdf");
+    assert!(
+        String::from_utf8_lossy(&over_pdf).contains("/MediaBox [0 0 419."),
+        "explicit --css @page size: A5 must override inline <style> @page size: A4"
+    );
+    let over_stream = inflate_pdf_streams(&over_pdf);
+    assert!(
+        over_stream.contains("30 Tf"),
+        "explicit --css font-size: 30pt must override inline <style>:\n{over_stream}"
+    );
+    assert!(
+        over_stream.contains("0.8 0 0 rg"),
+        "explicit --css color #cc0000 must override both <head> and <body> <style>:\n{over_stream}"
+    );
+}
+
+#[test]
+fn unsupported_css_in_html_style_emits_structured_warnings_and_preserves_valid_styles() {
+    let work = Work::new("warnings");
+    work.write(
+        "warn.html",
+        r#"<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    h1 { color: #0f4c81; box-shadow: 0 2px 4px #000; }
+    .card { position: sticky; }
+    p::first-line { color: red; }
+  </style>
+  <style media="(max-width: 600px)">
+    h1 { color: #ff0000; }
+  </style>
+</head>
+<body>
+  <h1>Styled Heading</h1>
+  <div class="card"><p>Card content.</p></div>
+</body>
+</html>
+"#,
+    );
+
+    let out = work.run(&["warn.html", "--diagnostics=json", "-o", "warn.pdf"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "conversion should succeed: {stderr}");
+
+    let diagnostics: Vec<Value> = serde_json::from_str(&stderr)
+        .unwrap_or_else(|err| panic!("expected JSON diagnostics array ({err}): {stderr}"));
+    let css_warnings: Vec<&Value> = diagnostics
+        .iter()
+        .filter(|d| d["code"] == "W_PDF_CSS_IGNORED")
+        .collect();
+    assert!(
+        css_warnings.len() >= 4,
+        "expected >=4 W_PDF_CSS_IGNORED diagnostics, got {diagnostics:?}"
+    );
+    let joined: String = css_warnings
+        .iter()
+        .filter_map(|d| d["message"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for needle in [
+        "box-shadow",
+        "position",
+        "p::first-line",
+        "@media (max-width: 600px)",
+    ] {
+        assert!(
+            joined.contains(needle),
+            "missing '{needle}' in W_PDF_CSS_IGNORED messages:\n{joined}"
+        );
+    }
+
+    let pdf = std::fs::read(work.path("warn.pdf")).expect("read warn.pdf");
+    let stream = inflate_pdf_streams(&pdf);
+    assert!(
+        stream.contains("0.06 0.3 0.51 rg"),
+        "valid h1 color (#0f4c81) should still apply alongside unsupported properties"
+    );
+
+    let strict = work.run(&["warn.html", "-V", "pdf-css-strict=true", "-o", "strict.pdf"]);
+    assert!(
+        !strict.status.success(),
+        "pdf-css-strict=true should fail on unsupported inline <style> CSS"
+    );
+    let strict_stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(
+        strict_stderr.contains("E_PDF_CSS_IGNORED"),
+        "strict mode should emit E_PDF_CSS_IGNORED: {strict_stderr}"
+    );
+}
+
+#[test]
+fn compat_pandoc_html_to_other_formats_is_unchanged_by_head_style() {
+    let work = Work::new("compat");
+    work.write("styled.html", styled_invoice_html());
+    work.write("unstyled.html", unstyled_invoice_html());
+
+    for target in ["markdown", "json", "html"] {
+        let a = work.run(&["--compat=pandoc", "-f", "html", "-t", target, "styled.html"]);
+        let b = work.run(&[
+            "--compat=pandoc",
+            "-f",
+            "html",
+            "-t",
+            target,
+            "unstyled.html",
+        ]);
+        assert!(
+            a.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+        assert!(
+            b.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&b.stderr)
+        );
+        assert_eq!(
+            a.stdout, b.stdout,
+            "compat mode HTML -> {target} must not change due to <head><style>"
+        );
+    }
+}
+
+#[test]
+fn library_read_bytes_and_write_embedded_pdf_apply_html_head_styles() {
+    let html = styled_invoice_html();
+    let mut ctx = weavon::Context::pure().with_compat(weavon::CompatMode::Native);
+    let read = weavon::pipeline::read_bytes(
+        html.as_bytes(),
+        "invoice.html",
+        Some("html"),
+        false,
+        false,
+        &mut ctx,
+    )
+    .expect("read styled HTML");
+
+    let pdf = weavon_pdf::write_embedded_pdf(
+        &read.document,
+        &weavon_pdf::EmbeddedPdfOptions::default(),
+        &mut ctx,
+    )
+    .expect("write embedded PDF from library");
+    assert!(
+        String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+        "library path must apply <head><style> @page size: A4"
+    );
+    let stream = inflate_pdf_streams(&pdf);
+    assert!(
+        stream.contains("24 Tf"),
+        "library path must apply <style media=\"print\"> 24pt heading"
+    );
+
+    let override_pdf = weavon_pdf::write_embedded_pdf(
+        &read.document,
+        &weavon_pdf::EmbeddedPdfOptions {
+            css: Some("@page { size: A5; }\nh1 { font-size: 28pt; }\n".to_owned()),
+            ..weavon_pdf::EmbeddedPdfOptions::default()
+        },
+        &mut ctx,
+    )
+    .expect("write overridden embedded PDF");
+    assert!(
+        String::from_utf8_lossy(&override_pdf).contains("/MediaBox [0 0 419."),
+        "EmbeddedPdfOptions.css must override <head><style>"
+    );
+    assert!(
+        inflate_pdf_streams(&override_pdf).contains("28 Tf"),
+        "EmbeddedPdfOptions.css font-size must override <head><style>"
+    );
+
+    let md_read = weavon::pipeline::read_bytes(
+        b"# Plain Markdown\n\nBody.\n",
+        "plain.md",
+        Some("markdown"),
+        false,
+        false,
+        &mut ctx,
+    )
+    .expect("read markdown");
+    let md_pdf = weavon_pdf::write_embedded_pdf(
+        &md_read.document,
+        &weavon_pdf::EmbeddedPdfOptions::default(),
+        &mut ctx,
+    )
+    .expect("write markdown PDF");
+    assert!(
+        String::from_utf8_lossy(&md_pdf).contains("/MediaBox [0 0 612 "),
+        "subsequent Markdown read on same Context must not inherit HTML A4 @page style"
+    );
+}

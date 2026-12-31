@@ -83,10 +83,78 @@ impl CellLayout {
     }
 }
 
+fn resolve_cell_align(
+    table: &Table,
+    col: usize,
+    cell: &weavon_ast::Cell,
+    row_rule: &css::BoxRule,
+    cell_rule: &css::BoxRule,
+) -> Align {
+    let mut align = match cell.align {
+        Alignment::AlignDefault => table
+            .col_specs
+            .get(col)
+            .map_or(Align::Start, |spec| Align::from_alignment(&spec.align)),
+        ref other => Align::from_alignment(other),
+    };
+    if let Some(a) = row_rule.text_align {
+        align = a;
+    }
+    if let Some(a) = cell_rule.text_align {
+        align = a;
+    }
+    if let Some(inline_style) = cell
+        .attr
+        .attributes
+        .iter()
+        .find(|(k, _)| k == "style")
+        .map(|(_, v)| css::inline_style(v))
+        && let Some(a) = inline_style.text_align
+    {
+        align = a;
+    }
+    align
+}
+
+fn resolve_cell_box(
+    word_edges: Edges,
+    cell_rule: &css::BoxRule,
+    cell_color: Rgb,
+    default_pad: f64,
+) -> (Edges, Option<Pad>) {
+    if word_edges.is_some() {
+        return (word_edges, None);
+    }
+    let edges = cell_rule.has_border().then(|| {
+        cell_rule.resolved_borders(cell_color).map(|border| {
+            border.map(|(color, width)| Edge {
+                width,
+                color,
+                space: 0.0,
+            })
+        })
+    });
+    let pad = cell_rule.pad.iter().any(Option::is_some).then(|| Pad {
+        top: cell_rule.pad[0].unwrap_or(default_pad),
+        end: cell_rule.pad[1].unwrap_or(default_pad),
+        bottom: cell_rule.pad[2].unwrap_or(default_pad),
+        start: cell_rule.pad[3].unwrap_or(default_pad),
+    });
+    (edges, pad)
+}
+
 impl<'d> Layout<'d, '_> {
     pub(super) fn table(&mut self, table: &'d Table, x: f64, w: f64, depth: usize) -> Result<()> {
+        let table_rule = self.resolve_element_box_rule("table", &table.attr);
+        if table_rule.display == Some(css::Display::None) {
+            return Ok(());
+        }
         let tbl_idx = self.table_counter;
         self.table_counter += 1;
+        if let Some(mt) = table_rule.margin_top {
+            let gap = mt.resolve(self.s.font_size, self.s.font_size);
+            self.gap(gap);
+        }
         self.flush_gap();
         let sx = self.shift_x(x);
         self.anchor_here(&table.attr.id, sx);
@@ -105,7 +173,9 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         let word = self.word_table(table);
-        let base_size = self.s.font_size * 0.9;
+        let base_size = table_rule.font_size.map_or(self.s.font_size * 0.9, |s| {
+            s.resolve(self.s.font_size).clamp(4.0, 96.0)
+        });
         let base_pad = 4.0;
 
         // For tables up to 24 columns, probe cell metrics side-effect-free so
@@ -265,7 +335,10 @@ impl<'d> Layout<'d, '_> {
             self.caption(&table.caption.long, x, w, depth)?;
         }
         if word.is_none() {
-            let gap = self.para_gap();
+            let gap = table_rule.margin_bottom.map_or_else(
+                || self.para_gap(),
+                |mb| mb.resolve(self.s.font_size, self.s.font_size),
+            );
             self.gap(gap);
         }
         Ok(())
@@ -335,7 +408,9 @@ impl<'d> Layout<'d, '_> {
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size)?;
+                let cell_pad = cell.pad.unwrap_or(pad);
+                let (cell_lines, boxes) =
+                    self.wrap_cell(cell, (width - cell_pad.x()).max(1.0), size)?;
                 cell_layouts.push(CellLayout {
                     col: local_col,
                     span: local_span,
@@ -343,6 +418,7 @@ impl<'d> Layout<'d, '_> {
                     align: cell.align,
                     fill: cell.fill,
                     edges: cell.edges,
+                    pad: cell.pad,
                     valign: cell.valign,
                     lines: cell_lines,
                     boxes,
@@ -451,23 +527,6 @@ impl<'d> Layout<'d, '_> {
                         natural.resize(columns, 0.0);
                         minimum.resize(columns, 0.0);
                     }
-                    let mut align = match cell.align {
-                        Alignment::AlignDefault => table
-                            .col_specs
-                            .get(col)
-                            .map_or(Align::Start, |spec| Align::from_alignment(&spec.align)),
-                        ref other => Align::from_alignment(other),
-                    };
-                    if let Some(inline_style) = cell
-                        .attr
-                        .attributes
-                        .iter()
-                        .find(|(k, _)| k == "style")
-                        .map(|(_, v)| css::inline_style(v))
-                        && let Some(a) = inline_style.text_align
-                    {
-                        align = a;
-                    }
                     let header = match self.s.html.cell_role(cell) {
                         Some(CellRole::Data) => None,
                         Some(CellRole::ColumnHeader) => Some(HeaderScope::Column),
@@ -476,6 +535,7 @@ impl<'d> Layout<'d, '_> {
                     };
                     let cell_tag = if header.is_some() { "th" } else { "td" };
                     let cell_rule = self.resolve_element_box_rule(cell_tag, &cell.attr);
+                    let align = resolve_cell_align(table, col, cell, &row_rule, &cell_rule);
                     let mut cell_style = base_style;
                     cell_style.bold = header.is_some() && source.is_none();
                     self.apply_text_classes(&row.attr, &mut cell_style);
@@ -490,7 +550,12 @@ impl<'d> Layout<'d, '_> {
                     };
                     let word = source.map(|source| source.cell(tree_row - 1, index));
                     let fill = word.map_or(fill, |cell| cell.fill);
-                    let edges = word.map(|cell| cell.edges);
+                    let (edges, cell_pad) = resolve_cell_box(
+                        word.map(|cell| cell.edges),
+                        &cell_rule,
+                        cell_style.color,
+                        pad,
+                    );
                     let valign = word.map_or(0.0, |cell| cell.valign);
                     let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
                     let (pieces, mut paras) =
@@ -499,8 +564,13 @@ impl<'d> Layout<'d, '_> {
                         last.line.after += word.tail;
                     }
                     let measure_cfg = self.table_cell_break_config(f64::INFINITY, size, align);
-                    let (cell_nat, cell_min) =
+                    let (mut cell_nat, mut cell_min) =
                         knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts)?;
+                    if let Some(cpad) = cell_pad {
+                        let extra_x = (cpad.x() - 2.0 * pad).max(0.0);
+                        cell_nat += extra_x;
+                        cell_min += extra_x;
+                    }
                     if col_span == 1 {
                         if let Some(slot) = natural.get_mut(col) {
                             *slot = slot.max(cell_nat);
@@ -528,6 +598,7 @@ impl<'d> Layout<'d, '_> {
                         header,
                         fill,
                         edges,
+                        pad: cell_pad,
                         valign,
                         pieces,
                         paras,

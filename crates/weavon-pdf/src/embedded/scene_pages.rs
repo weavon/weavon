@@ -14,12 +14,12 @@ pub(super) fn source_pages(
     context: &Context,
     doc: &Pandoc,
     options: &EmbeddedPdfOptions,
-    css: &str,
+    has_css: bool,
     lookup: &dyn Fn(&str) -> Vec<String>,
 ) -> Option<Arc<SceneDoc>> {
     let scene = context.scene()?;
     let flow = !context.compat_mode().is_native()
-        || !css.trim().is_empty()
+        || has_css
         || options.preset.is_some()
         || options.columns > 1
         || options.table_of_contents

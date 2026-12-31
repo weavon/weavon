@@ -140,6 +140,7 @@ pub fn convert_bytes(
     context: &mut Context,
 ) -> Result<PipelineResult> {
     context.set_office_shadow(None);
+    context.set_html_head_styles(Vec::new());
     let mode = options.compat;
     context.set_compat_mode(mode);
     let from_text = match &options.from {
@@ -162,6 +163,7 @@ pub fn convert_bytes(
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
     context.set_office_shadow(None);
+    context.set_html_head_styles(Vec::new());
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }
@@ -337,6 +339,7 @@ pub fn read_bytes(
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let mode = CompatMode::Native;
+    context.set_html_head_styles(Vec::new());
     weavon_core::set_language(context, None);
     let spec = match from {
         Some(from) => from,

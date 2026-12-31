@@ -196,6 +196,173 @@ pub fn visit_embedded_html(
     Ok(())
 }
 
+/// Extracts `<style>` elements from HTML raw blocks and raw inlines anywhere
+/// in `doc` in document order, returning `(media_attr, css_text)` pairs for
+/// CSS style blocks (`type` absent, empty, or `text/css`).
+pub fn extract_style_blocks(doc: &Pandoc) -> Vec<(Option<String>, String)> {
+    const MAX_STYLE_BYTES: usize = 1 << 20;
+    struct Collector {
+        out: Vec<(Option<String>, String)>,
+        bytes: usize,
+    }
+    impl Collector {
+        fn scan_raw_html(&mut self, format: &str, text: &str) {
+            if self.bytes >= MAX_STYLE_BYTES || !inline_html::is_html(format) {
+                return;
+            }
+            if !text.as_bytes().windows(6).any(|w| {
+                w[0] == b'<'
+                    && w[1].eq_ignore_ascii_case(&b's')
+                    && w[2].eq_ignore_ascii_case(&b't')
+                    && w[3].eq_ignore_ascii_case(&b'y')
+                    && w[4].eq_ignore_ascii_case(&b'l')
+                    && w[5].eq_ignore_ascii_case(&b'e')
+            }) {
+                return;
+            }
+            let tokens = tokenize(text);
+            let mut in_style = false;
+            let mut is_css = false;
+            let mut media: Option<String> = None;
+            let mut css = String::new();
+            for token in &tokens {
+                match &token.kind {
+                    TokenKind::Open(name, _) if name.eq_ignore_ascii_case("style") && !in_style => {
+                        in_style = true;
+                        is_css = attribute(token, "type")
+                            .map(str::trim)
+                            .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"));
+                        media = attribute(token, "media")
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty())
+                            .map(str::to_owned);
+                        css.clear();
+                    }
+                    TokenKind::Close(name) if name.eq_ignore_ascii_case("style") && in_style => {
+                        in_style = false;
+                        if is_css && !css.trim().is_empty() {
+                            self.out.push((media.take(), std::mem::take(&mut css)));
+                        } else {
+                            media = None;
+                            css.clear();
+                        }
+                    }
+                    TokenKind::Text(text) if in_style && is_css => {
+                        let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
+                        if remaining > 0 {
+                            let mut take = text.len().min(remaining);
+                            while take > 0 && !text.is_char_boundary(take) {
+                                take -= 1;
+                            }
+                            if let Some(slice) = text.get(..take) {
+                                css.push_str(slice);
+                                self.bytes += slice.len();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if in_style && is_css && !css.trim().is_empty() {
+                self.out.push((media, css));
+            }
+        }
+    }
+    let mut collector = Collector {
+        out: Vec::new(),
+        bytes: 0,
+    };
+    let mut blocks: Vec<&Block> = doc.blocks.iter().rev().collect();
+    let mut inlines: Vec<&Inline> = Vec::new();
+    while let Some(block) = blocks.pop() {
+        if collector.bytes >= MAX_STYLE_BYTES {
+            break;
+        }
+        match block {
+            Block::RawBlock(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+            Block::Plain(xs) | Block::Para(xs) => inlines.extend(xs.iter().rev()),
+            Block::LineBlock(lines) => {
+                for line in lines.iter().rev() {
+                    inlines.extend(line.iter().rev());
+                }
+            }
+            Block::Header(h) => inlines.extend(h.2.iter().rev()),
+            Block::BlockQuote(children) => blocks.extend(children.iter().rev()),
+            Block::Div(d) => blocks.extend(d.1.iter().rev()),
+            Block::BulletList(items) => {
+                for item in items.iter().rev() {
+                    blocks.extend(item.iter().rev());
+                }
+            }
+            Block::OrderedList(o) => {
+                for item in o.1.iter().rev() {
+                    blocks.extend(item.iter().rev());
+                }
+            }
+            Block::DefinitionList(items) => {
+                for (term, defs) in items.iter().rev() {
+                    for def in defs.iter().rev() {
+                        blocks.extend(def.iter().rev());
+                    }
+                    inlines.extend(term.iter().rev());
+                }
+            }
+            Block::Figure(f) => {
+                blocks.extend(f.2.iter().rev());
+                blocks.extend(f.1.long.iter().rev());
+            }
+            Block::Table(t) => {
+                for row in t.foot.rows.iter().rev() {
+                    for cell in row.cells.iter().rev() {
+                        blocks.extend(cell.content.iter().rev());
+                    }
+                }
+                for body in t.bodies.iter().rev() {
+                    for row in body.body.iter().rev().chain(body.head.iter().rev()) {
+                        for cell in row.cells.iter().rev() {
+                            blocks.extend(cell.content.iter().rev());
+                        }
+                    }
+                }
+                for row in t.head.rows.iter().rev() {
+                    for cell in row.cells.iter().rev() {
+                        blocks.extend(cell.content.iter().rev());
+                    }
+                }
+                blocks.extend(t.caption.long.iter().rev());
+            }
+            Block::CodeBlock(_) | Block::HorizontalRule => {}
+        }
+        while let Some(inline) = inlines.pop() {
+            if collector.bytes >= MAX_STYLE_BYTES {
+                break;
+            }
+            match inline {
+                Inline::RawInline(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+                Inline::Emph(xs)
+                | Inline::Underline(xs)
+                | Inline::Strong(xs)
+                | Inline::Strikeout(xs)
+                | Inline::Superscript(xs)
+                | Inline::Subscript(xs)
+                | Inline::SmallCaps(xs) => inlines.extend(xs.iter().rev()),
+                Inline::Quoted(_, xs) => inlines.extend(xs.iter().rev()),
+                Inline::Cite(c) => inlines.extend(c.1.iter().rev()),
+                Inline::Link(l) | Inline::Image(l) => inlines.extend(l.1.iter().rev()),
+                Inline::Span(s) => inlines.extend(s.1.iter().rev()),
+                Inline::Note(note_blocks) => blocks.extend(note_blocks.iter().rev()),
+                Inline::Str(_)
+                | Inline::Space
+                | Inline::SoftBreak
+                | Inline::LineBreak
+                | Inline::Code(_)
+                | Inline::Math(..) => {}
+            }
+        }
+    }
+    collector.out
+}
+
 fn has_raw_html(doc: &Pandoc) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {

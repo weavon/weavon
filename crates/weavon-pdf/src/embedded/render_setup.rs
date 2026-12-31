@@ -410,22 +410,44 @@ pub(super) fn apply_source_page(
     options.line_height = source.body_line_height();
 }
 
+/// One collected CSS block with an optional HTML `media` attribute.
+pub(super) struct OwnedStyleBlock {
+    pub(super) media: Option<String>,
+    pub(super) css: String,
+}
+
 #[inline(never)]
-pub(super) fn document_css(
+pub(super) fn document_css_blocks(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
     doc: &Pandoc,
     native: bool,
     context: &mut Context,
-) -> String {
-    let mut css = options
+) -> Vec<OwnedStyleBlock> {
+    let mut blocks = Vec::new();
+    if native {
+        for (media, css) in context.html_head_styles() {
+            if !css.trim().is_empty() {
+                blocks.push(OwnedStyleBlock {
+                    media: media.as_ref().map(|m| m.as_str().to_owned()),
+                    css: css.as_str().to_owned(),
+                });
+            }
+        }
+    }
+    for (media, css) in html::extract_style_blocks(doc) {
+        if !css.trim().is_empty() {
+            blocks.push(OwnedStyleBlock { media, css });
+        }
+    }
+    let mut explicit = options
         .css
         .clone()
         .or_else(|| lookup("pdf-css").into_iter().next())
         .unwrap_or_default();
-    if native && !css.contains('{') && css.trim().to_ascii_lowercase().ends_with(".css") {
-        let path = css.trim().to_owned();
-        css = match read_style_sheet(&path, context) {
+    if native && !explicit.contains('{') && explicit.trim().to_ascii_lowercase().ends_with(".css") {
+        let path = explicit.trim().to_owned();
+        explicit = match read_style_sheet(&path, context) {
             Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             None => {
                 context.emit_diagnostic(Diagnostic::warning(
@@ -439,19 +461,13 @@ pub(super) fn document_css(
             }
         };
     }
-    for block in &doc.blocks {
-        if let Block::RawBlock(b) = block
-            && inline_html::is_html(&b.0.0)
-            && let Some(start) = b.1.find("<style")
-            && let Some(open) = b.1.get(start..).and_then(|s| s.find('>'))
-            && let Some(end) = b.1.find("</style>")
-            && let Some(inner) = b.1.get(start + open + 1..end)
-        {
-            css.push('\n');
-            css.push_str(inner);
-        }
+    if !explicit.trim().is_empty() {
+        blocks.push(OwnedStyleBlock {
+            media: None,
+            css: explicit,
+        });
     }
-    css
+    blocks
 }
 
 #[inline(never)]
@@ -614,11 +630,18 @@ pub(super) fn apply_running_texts(
 }
 
 pub(super) fn parse_css_sheet(
-    css_text: &str,
+    blocks: &[OwnedStyleBlock],
     flag: &dyn Fn(&str) -> Option<String>,
     context: &mut Context,
 ) -> PdfResult<css::Sheet> {
-    let (sheet, warnings) = css::parse_sheet_with_warnings(css_text);
+    let borrowed: Vec<css::StyleBlock<'_>> = blocks
+        .iter()
+        .map(|block| css::StyleBlock {
+            media: block.media.as_deref(),
+            css: &block.css,
+        })
+        .collect();
+    let (sheet, warnings) = css::parse_sheets_with_warnings(&borrowed);
     let Some(first) = warnings.first() else {
         return Ok(sheet);
     };

@@ -78,7 +78,7 @@ pub fn read_fragment(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    read_tracked(input, SOURCE_NAME, options, context, false)
+    read_tracked(input, SOURCE_NAME, options, context, false, false)
 }
 
 /// Reads HTML text. `source` is the source name for the positions in messages.
@@ -89,7 +89,7 @@ fn read_html(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let track = context.track_source_spans();
-    read_tracked(input, source, options, context, track)
+    read_tracked(input, source, options, context, track, true)
 }
 
 fn read_tracked(
@@ -98,6 +98,7 @@ fn read_tracked(
     options: &ReaderOptions,
     context: &mut Context,
     track: bool,
+    capture_styles: bool,
 ) -> Result<Pandoc> {
     let limits = context.conversion_limits();
     let native = context.compat_mode().is_native();
@@ -114,7 +115,7 @@ fn read_tracked(
         page = Page::new(text);
     }
     let mut iframes = iframe::Iframes::new(context);
-    let (doc, logs, spans) = read_document(
+    let (doc, logs, spans, head_styles) = read_document(
         page,
         source,
         options,
@@ -125,6 +126,9 @@ fn read_tracked(
     )?;
     for message in logs {
         context.report(message);
+    }
+    if capture_styles && native {
+        context.set_html_head_styles(head_styles);
     }
     context.store_spans(spans, &doc.blocks);
     Ok(doc)
@@ -214,6 +218,13 @@ impl<'a> Page<'a> {
     }
 }
 
+type ReadDocumentOutput = (
+    Pandoc,
+    Vec<LogMessage>,
+    Option<weavon_core::SpanRecorder>,
+    Vec<(Option<Text>, Text)>,
+);
+
 fn read_document(
     page: Page<'_>,
     source: &str,
@@ -222,7 +233,7 @@ fn read_document(
     iframes: &mut iframe::Iframes<'_>,
     track: bool,
     native: bool,
-) -> Result<(Pandoc, Vec<LogMessage>, Option<weavon_core::SpanRecorder>)> {
+) -> Result<ReadDocumentOutput> {
     let Page {
         text: input,
         mut tokens,
@@ -243,7 +254,7 @@ fn read_document(
             SOURCE_NAME,
             |input, source, opts, lim, ifr| {
                 read_document(Page::new(input), source, opts, lim, ifr, false, false)
-                    .map(|(doc, msgs, _)| (doc, msgs))
+                    .map(|(doc, msgs, _, _)| (doc, msgs))
             },
         )
     };
@@ -324,6 +335,7 @@ fn read_document(
         },
         messages.collect(),
         parser.spans.take(),
+        parser.head_styles,
     ))
 }
 
@@ -1751,5 +1763,53 @@ mod gdocs_integration_tests {
         let json = weavon_ast::json::value_to_json(&doc.blocks);
         assert!(json.contains("\"Keep\""), "got: {json}");
         assert!(json.contains("\"After\""), "got: {json}");
+    }
+
+    #[test]
+    fn native_mode_captures_head_and_body_style_blocks_and_respects_compat_and_fragments() {
+        let html = concat!(
+            "<html><head>",
+            "<style>h1 { color: #0f4c81; }</style>",
+            "<style media=\"screen\">body { color: red; }</style>",
+            "<style type=\"text/plain\">ignored { color: green; }</style>",
+            "<style type=\"TEXT/CSS\" media=\"print\">h1 { font-size: 20pt; }</style>",
+            "</head><body>",
+            "<style>h1 { color: #008000; }</style>",
+            "<h1>Hello</h1>",
+            "</body></html>",
+        );
+        let options = ReaderOptions::default();
+
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
+        read_html(html, "", &options, &mut compat_ctx).expect("compat read");
+        assert!(compat_ctx.html_head_styles().is_empty());
+
+        let mut native_ctx = Context::pure().with_compat(CompatMode::Native);
+        read_html(html, "", &options, &mut native_ctx).expect("native read");
+        let styles: Vec<(Option<&str>, &str)> = native_ctx
+            .html_head_styles()
+            .iter()
+            .map(|(m, c)| (m.as_deref(), c.as_str()))
+            .collect();
+        assert_eq!(
+            styles,
+            vec![
+                (None, "h1 { color: #0f4c81; }"),
+                (Some("screen"), "body { color: red; }"),
+                (Some("print"), "h1 { font-size: 20pt; }"),
+                (None, "h1 { color: #008000; }"),
+            ]
+        );
+
+        read_fragment("<em>fragment</em>", &options, &mut native_ctx).expect("fragment read");
+        assert_eq!(native_ctx.html_head_styles().len(), 4);
+
+        let unclosed = "<html><head><style>p { color: #123456; }<body><p>Body</p></body></html>";
+        let doc = read_html(unclosed, "", &options, &mut native_ctx).expect("unclosed style");
+        assert_eq!(native_ctx.html_head_styles().len(), 1);
+        assert!(
+            weavon_ast::json::value_to_json(&doc.blocks).contains("\"Body\""),
+            "unclosed <style> must not swallow <body>"
+        );
     }
 }

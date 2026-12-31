@@ -357,6 +357,9 @@ struct ContextPrivate {
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
     allow_missing_pdf_glyphs: bool,
+    /// Extracted `<style>` blocks from an HTML `<head>` in native mode, in
+    /// document order as `(media_attr, css_text)`. Always empty in compat mode.
+    html_head_styles: Vec<(Option<Text>, Text)>,
 }
 
 impl Drop for ContextPrivate {
@@ -483,6 +486,7 @@ impl Context {
                 max_xml_memory: None,
                 trusted_pdf_fallback: None,
                 allow_missing_pdf_glyphs: false,
+                html_head_styles: Vec::new(),
             }),
         }
     }
@@ -543,6 +547,23 @@ impl Context {
             self.inner.trusted_pdf_fallback.as_deref()
         } else {
             None
+        }
+    }
+
+    /// Replaces the extracted HTML `<head>` `<style>` blocks for native PDF rendering.
+    #[doc(hidden)]
+    pub fn set_html_head_styles(&mut self, styles: Vec<(Option<Text>, Text)>) {
+        self.inner.html_head_styles = styles;
+    }
+
+    /// Returns the extracted HTML `<head>` `<style>` blocks in document order.
+    /// Always empty in compat mode.
+    #[doc(hidden)]
+    pub fn html_head_styles(&self) -> &[(Option<Text>, Text)] {
+        if self.inner.compat.is_native() {
+            &self.inner.html_head_styles
+        } else {
+            &[]
         }
     }
 

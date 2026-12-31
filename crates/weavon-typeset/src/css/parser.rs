@@ -8,11 +8,11 @@ struct SheetParser {
     rule_count: usize,
 }
 
-pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
-    if css.len() > MAX_CSS_BYTES {
-        notes.limit("style sheet byte");
-    }
-    let css = strip_comments(truncate_utf8(css, MAX_CSS_BYTES));
+pub(super) fn parse(css: &str, notes: Notes) -> (Sheet, Vec<CssWarning>) {
+    parse_blocks(&[StyleBlock { media: None, css }], notes)
+}
+
+pub(super) fn parse_blocks(blocks: &[StyleBlock<'_>], notes: Notes) -> (Sheet, Vec<CssWarning>) {
     let mut parser = SheetParser {
         sheet: Sheet::default(),
         notes,
@@ -20,7 +20,35 @@ pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
         box_rule_count: 0,
         rule_count: 0,
     };
-    parser.parse_rules(&css, 0);
+    let mut remaining_bytes = MAX_CSS_BYTES;
+    for block in blocks {
+        if let Some(media) = block.media.map(str::trim).filter(|m| !m.is_empty()) {
+            match evaluate_media_query_list(media) {
+                MediaEval::Applies => {}
+                MediaEval::Skipped => continue,
+                MediaEval::Unsupported => {
+                    let mut label = String::with_capacity(7 + media.len());
+                    label.push_str("@media ");
+                    label.push_str(media);
+                    parser.notes.rule(&label, block.css);
+                    continue;
+                }
+            }
+        }
+        if block.css.trim().is_empty() {
+            continue;
+        }
+        if block.css.len() > remaining_bytes {
+            parser.notes.limit("style sheet byte");
+        }
+        let slice = truncate_utf8(block.css, remaining_bytes);
+        remaining_bytes = remaining_bytes.saturating_sub(slice.len());
+        let cleaned = strip_comments(slice);
+        parser.parse_rules(&cleaned, 0);
+        if remaining_bytes == 0 {
+            break;
+        }
+    }
     let mut sheet = parser.sheet;
     sheet.page_size = sheet.page.default.size;
     sheet.margin = sheet.page.default.margin_top;

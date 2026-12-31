@@ -173,6 +173,9 @@ impl<'a> Parser<'a> {
             Tag::Iframe => self.iframe(attr_range, out),
             Tag::Script | Tag::Style | Tag::Textarea => {
                 let end = self.raw_element_end();
+                if tag == Tag::Style && self.native && !self.has(Extension::RawHtml) {
+                    self.capture_style_tokens(attr_range, self.pos + 1, end);
+                }
                 if let Some(raw) = self.skip_raw_escaped(end, tag == Tag::Textarea) {
                     out.push(Block::raw_block(Format::new("html"), raw));
                 }
@@ -651,6 +654,9 @@ impl<'a> Parser<'a> {
                                 self.base = uri_parts(href).map(|parts| BaseUri::new(&parts));
                             }
                         }
+                        Tag::Style if self.native => {
+                            self.head_style(attr_range)?;
+                        }
                         _ => {}
                     }
                 }
@@ -658,6 +664,65 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Reads one `<style>` element inside `<head>` in native mode.
+    fn head_style(&mut self, attr_range: AttrRange) -> Parse<()> {
+        let start = self.pos;
+        let end = loop {
+            self.check_deadline_at_token(self.pos)?;
+            match self.peek() {
+                Some(Node::Close(Tag::Style)) => {
+                    let close = self.pos;
+                    self.pos += 1;
+                    break close;
+                }
+                Some(Node::Close(Tag::Head)) | Some(Node::Open(Tag::Body, _)) | None => {
+                    break self.pos;
+                }
+                _ => {
+                    self.pos += 1;
+                }
+            }
+        };
+        self.capture_style_tokens(attr_range, start, end);
+        Ok(())
+    }
+
+    /// Captures CSS text from tokens `start..end` of a `<style>` element when
+    /// its `type` is absent, empty, or `text/css`.
+    pub(super) fn capture_style_tokens(&mut self, attr_range: AttrRange, start: usize, end: usize) {
+        const MAX_HEAD_STYLE_BYTES: usize = 1 << 20;
+        let clean = self.clean_attrs(attr_range);
+        let is_css = attribute(&clean, "type")
+            .map(str::trim)
+            .is_none_or(|kind| kind.is_empty() || kind.eq_ignore_ascii_case("text/css"));
+        if !is_css {
+            return;
+        }
+        let media = attribute(&clean, "media")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(text_from);
+        let mut css = String::new();
+        for index in start..end {
+            if let Some(Node::Text(text)) = self.node(index)
+                && self.head_style_bytes < MAX_HEAD_STYLE_BYTES
+            {
+                let remaining = MAX_HEAD_STYLE_BYTES - self.head_style_bytes;
+                let mut take = text.len().min(remaining);
+                while take > 0 && !text.is_char_boundary(take) {
+                    take -= 1;
+                }
+                if let Some(slice) = text.get(..take) {
+                    css.push_str(slice);
+                    self.head_style_bytes += slice.len();
+                }
+            }
+        }
+        if !css.trim().is_empty() {
+            self.head_styles.push((media, Text::new(css)));
+        }
     }
 }
 

@@ -53,7 +53,10 @@ pub(super) fn read_key(
     east_asian_line_breaks: bool,
 ) -> Option<ReadKey> {
     let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
+    if format.needs_source_layout
+        || format.preserves_office_shadow()
+        || from == Some(FormatId::T2t)
+        || (format.embedded_pdf && format.mode.is_native() && from == Some(FormatId::Html))
     {
         return None;
     }
@@ -507,6 +510,9 @@ fn read_document(
         preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
+            && !(format.embedded_pdf
+                && mode.is_native()
+                && FormatId::from_name(&from_spec.name) == Some(FormatId::Html))
             && !inputs.iter().any(|p| is_http_url(p))
             && envelope_facts.is_none()
             && reader_options.password.as_bytes().is_empty()
