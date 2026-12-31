@@ -71,7 +71,12 @@ pub(super) fn render_rich_modified_paragraph(
         .tree
         .word_prefix(old_meta.range.start, "w");
 
-    let ppr_out = if old_meta.ppr_digest == new_meta.ppr_digest {
+    let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest
+        || numbering.num_id_changes(
+            old_meta.style.num_id.as_deref(),
+            new_meta.style.num_id.as_deref(),
+        );
+    let ppr_out = if !ppr_changed {
         old_ppr_xml.to_owned()
     } else {
         build_ppr_with_change(

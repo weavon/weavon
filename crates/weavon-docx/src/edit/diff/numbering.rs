@@ -270,6 +270,7 @@ pub(super) struct NumberingBinder {
     old_index: NumberingIndex,
     new_index: NumberingIndex,
     bound: BTreeMap<String, String>,
+    claimed_old: BTreeSet<String>,
     added_abstracts: Vec<String>,
     added_nums: Vec<String>,
     next_abstract_id: i64,
@@ -284,6 +285,7 @@ impl NumberingBinder {
             old_index,
             new_index,
             bound: BTreeMap::new(),
+            claimed_old: BTreeSet::new(),
             added_abstracts: Vec::new(),
             added_nums: Vec::new(),
             next_abstract_id,
@@ -301,6 +303,76 @@ impl NumberingBinder {
 
     pub(super) fn is_identical(&self) -> bool {
         self.old_index.raw_bytes == self.new_index.raw_bytes
+    }
+
+    pub(super) fn plan_bindings(
+        &mut self,
+        retained_votes: &BTreeMap<(String, String), usize>,
+        modify_votes: &BTreeMap<(String, String), usize>,
+        active_new_ids: &BTreeSet<String>,
+    ) {
+        let mut pair_keys: BTreeSet<(&str, &str)> = BTreeSet::new();
+        for (new_id, old_id) in retained_votes.keys().chain(modify_votes.keys()) {
+            if new_id != "0" && old_id != "0" {
+                pair_keys.insert((new_id.as_str(), old_id.as_str()));
+            }
+        }
+        let mut candidates: Vec<(&str, &str, usize, usize)> = Vec::new();
+        for (new_id, old_id) in pair_keys {
+            let EffectiveNum::Defined(new_digest) = self.new_index.effective(Some(new_id)) else {
+                continue;
+            };
+            if self.old_index.effective(Some(old_id)) != EffectiveNum::Defined(new_digest) {
+                continue;
+            }
+            let key = (new_id.to_owned(), old_id.to_owned());
+            let retained_count = retained_votes.get(&key).copied().unwrap_or(0);
+            let modify_count = modify_votes.get(&key).copied().unwrap_or(0);
+            candidates.push((new_id, old_id, retained_count, modify_count));
+        }
+        candidates.sort_cold_by(|a, b| {
+            b.2.cmp(&a.2)
+                .then_with(|| b.3.cmp(&a.3))
+                .then_with(|| (b.0 == b.1).cmp(&(a.0 == a.1)))
+                .then_with(|| a.0.cmp(b.0))
+                .then_with(|| a.1.cmp(b.1))
+        });
+        for (new_id, old_id, _, _) in candidates {
+            if !self.bound.contains_key(new_id) && !self.claimed_old.contains(old_id) {
+                self.bound.insert(new_id.to_owned(), old_id.to_owned());
+                self.claimed_old.insert(old_id.to_owned());
+            }
+        }
+        for new_id in active_new_ids {
+            if new_id == "0" || self.bound.contains_key(new_id) {
+                continue;
+            }
+            let EffectiveNum::Defined(new_digest) = self.new_index.effective(Some(new_id)) else {
+                continue;
+            };
+            if !self.claimed_old.contains(new_id)
+                && self.old_index.effective(Some(new_id)) == EffectiveNum::Defined(new_digest)
+            {
+                self.bound.insert(new_id.clone(), new_id.clone());
+                self.claimed_old.insert(new_id.clone());
+            }
+        }
+    }
+
+    pub(super) fn num_id_changes(&self, old_id: Option<&str>, new_id: Option<&str>) -> bool {
+        let (Some(old_id), Some(new_id)) = (old_id, new_id) else {
+            return old_id != new_id;
+        };
+        if old_id == "0" || new_id == "0" {
+            return old_id != new_id;
+        }
+        if !matches!(
+            self.new_index.effective(Some(new_id)),
+            EffectiveNum::Defined(_)
+        ) {
+            return old_id != new_id;
+        }
+        self.bound.get(new_id).map(String::as_str) != Some(old_id)
     }
 
     pub(super) fn bind_num(&mut self, new_num_id: &str, part_path: &str) -> EditResult<String> {
@@ -321,9 +393,12 @@ impl NumberingBinder {
                 ]),
             ));
         };
-        if self.old_index.effective(Some(new_num_id)) == EffectiveNum::Defined(new_digest) {
+        if !self.claimed_old.contains(new_num_id)
+            && self.old_index.effective(Some(new_num_id)) == EffectiveNum::Defined(new_digest)
+        {
             self.bound
                 .insert(new_num_id.to_owned(), new_num_id.to_owned());
+            self.claimed_old.insert(new_num_id.to_owned());
             return Ok(new_num_id.to_owned());
         }
         let entry =

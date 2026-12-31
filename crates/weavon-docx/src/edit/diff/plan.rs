@@ -23,8 +23,12 @@ pub(super) fn verify_plain_modifiable_pair(
     path: &str,
     old_meta: &ParaMeta,
     new_meta: &ParaMeta,
+    num_id_changed: bool,
 ) -> EditResult<()> {
-    if old_meta.style != new_meta.style || old_meta.ppr_digest != new_meta.ppr_digest {
+    if old_meta.style != new_meta.style
+        || old_meta.ppr_digest != new_meta.ppr_digest
+        || num_id_changed
+    {
         return Err(DocxEditError::verify_owned(
             Some(path),
             "Cannot patch Word comparison: paragraph style or numbering changed".to_owned(),
@@ -136,6 +140,7 @@ pub(super) fn plan_container(
     new_texts: &[String],
     old_nested: &BTreeMap<usize, Vec<usize>>,
     new_nested: &BTreeMap<usize, Vec<usize>>,
+    retained: &mut Vec<(usize, usize)>,
     actions: &mut BTreeMap<usize, ParaAction>,
     inserts: &mut Vec<PendingInsert>,
 ) -> EditResult<()> {
@@ -198,7 +203,7 @@ pub(super) fn plan_container(
                     let new_idx = new_hunk[j];
                     plan_nested_pair(
                         part_path, old_idx, new_idx, old_nested, new_nested, old_metas, new_metas,
-                        old_texts, new_texts, actions,
+                        old_texts, new_texts, retained, actions,
                     )?;
                     actions.insert(old_idx, ParaAction::Modify { old_idx, new_idx });
                 }
@@ -210,6 +215,16 @@ pub(super) fn plan_container(
                         anchor_byte,
                         new_idx,
                     });
+                }
+            }
+        }
+        if o_anchor < old_ids.len() {
+            let old_idx = old_ids[o_anchor];
+            let new_idx = new_ids[n_anchor];
+            retained.push((old_idx, new_idx));
+            if let (Some(ok), Some(nk)) = (old_nested.get(&old_idx), new_nested.get(&new_idx)) {
+                for (&o, &n) in ok.iter().zip(nk) {
+                    retained.push((o, n));
                 }
             }
         }
@@ -260,6 +275,7 @@ fn plan_nested_pair(
     new_metas: &[ParaMeta],
     old_texts: &[String],
     new_texts: &[String],
+    retained: &mut Vec<(usize, usize)>,
     actions: &mut BTreeMap<usize, ParaAction>,
 ) -> EditResult<()> {
     let o_kids = old_nested.get(&old_parent).map_or(&[][..], Vec::as_slice);
@@ -283,6 +299,8 @@ fn plan_nested_pair(
                     new_idx: n,
                 },
             );
+        } else {
+            retained.push((o, n));
         }
     }
     Ok(())

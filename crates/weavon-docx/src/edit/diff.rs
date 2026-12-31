@@ -9,7 +9,7 @@ mod rich;
 mod rich_atoms;
 mod scan_para;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use weavon_archive::opc::rels_part_for;
@@ -206,23 +206,30 @@ fn diff_docx_inner(
     let mut para_ids = old_pkg.index.fresh_para_ids();
     let mut media = MediaBinder::new(&mut old_pkg, limits)?;
 
+    let mut part_plans: Vec<PartPlan> = Vec::new();
+    for ((old_idx, new_idx), insp) in pairs.into_iter().zip(inspections) {
+        let Some((old_insp, new_insp)) = insp else {
+            continue;
+        };
+        part_plans.push(plan_part(
+            &old_pkg, &new_pkg, old_idx, new_idx, old_insp, new_insp,
+        )?);
+    }
+
+    resolve_numbering_across_parts(&mut part_plans, &mut numbering);
+
     struct PlannedPart {
         old_idx: usize,
         bytes: Vec<u8>,
         origins: Vec<Origin>,
     }
     let mut planned_parts: Vec<PlannedPart> = Vec::new();
-    for ((old_idx, new_idx), insp) in pairs.into_iter().zip(inspections) {
-        let Some((old_insp, new_insp)) = insp else {
-            continue;
-        };
-        if let Some((bytes, origins)) = patch_part(
+    for plan in part_plans {
+        let old_idx = plan.old_idx;
+        if let Some((bytes, origins)) = render_part(
             &mut old_pkg,
             &mut new_pkg,
-            old_idx,
-            new_idx,
-            &old_insp,
-            &new_insp,
+            plan,
             options,
             &mut ids,
             &mut para_ids,
@@ -266,32 +273,37 @@ fn diff_docx_inner(
     publish(old_pkg.source, &old_pkg.index.revision, edits, limits)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "patches one OOXML part across old and new packages using shared binders"
-)]
-fn patch_part(
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
-    old_part_idx: usize,
-    new_part_idx: usize,
-    old_insp: &PartInspection,
-    new_insp: &PartInspection,
-    options: &DocxDiffOptions,
-    ids: &mut FreshIds,
-    para_ids: &mut FreshParaIds,
-    media: &mut MediaBinder,
-    numbering: &mut NumberingBinder,
-    comments: &mut CommentBinder,
-) -> EditResult<Option<(Vec<u8>, Vec<Origin>)>> {
-    let old_part_path = old_pkg.parts[old_part_idx].path.clone();
+struct PartPlan {
+    old_idx: usize,
+    new_idx: usize,
+    old_part_path: String,
+    old_insp: PartInspection,
+    new_insp: PartInspection,
+    old_texts: Vec<String>,
+    new_texts: Vec<String>,
+    old_nested: BTreeMap<usize, Vec<usize>>,
+    new_nested: BTreeMap<usize, Vec<usize>>,
+    retained: Vec<(usize, usize)>,
+    actions: BTreeMap<usize, ParaAction>,
+    inserts: Vec<PendingInsert>,
+}
+
+fn plan_part(
+    old_pkg: &Package<'_>,
+    new_pkg: &Package<'_>,
+    old_idx: usize,
+    new_idx: usize,
+    old_insp: PartInspection,
+    new_insp: PartInspection,
+) -> EditResult<PartPlan> {
+    let old_part_path = old_pkg.parts[old_idx].path.clone();
     let old_texts: Vec<String> = old_pkg
-        .paragraphs(&old_pkg.parts[old_part_idx])
+        .paragraphs(&old_pkg.parts[old_idx])
         .iter()
         .map(|p| p.text.clone())
         .collect();
     let new_texts: Vec<String> = new_pkg
-        .paragraphs(&new_pkg.parts[new_part_idx])
+        .paragraphs(&new_pkg.parts[new_idx])
         .iter()
         .map(|p| p.text.clone())
         .collect();
@@ -309,6 +321,7 @@ fn patch_part(
         }
     }
 
+    let mut retained: Vec<(usize, usize)> = Vec::new();
     let mut actions: BTreeMap<usize, ParaAction> = BTreeMap::new();
     let mut inserts: Vec<PendingInsert> = Vec::new();
 
@@ -323,25 +336,106 @@ fn patch_part(
             &new_texts,
             &old_nested,
             &new_nested,
+            &mut retained,
             &mut actions,
             &mut inserts,
         )?;
     }
 
-    if actions.is_empty() && inserts.is_empty() {
+    Ok(PartPlan {
+        old_idx,
+        new_idx,
+        old_part_path,
+        old_insp,
+        new_insp,
+        old_texts,
+        new_texts,
+        old_nested,
+        new_nested,
+        retained,
+        actions,
+        inserts,
+    })
+}
+
+fn resolve_numbering_across_parts(plans: &mut [PartPlan], numbering: &mut NumberingBinder) {
+    let mut retained_votes: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut modify_votes: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut active_new_ids: BTreeSet<String> = BTreeSet::new();
+
+    for plan in plans.iter() {
+        for &(old_idx, new_idx) in &plan.retained {
+            if let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id {
+                active_new_ids.insert(new_id.clone());
+                if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
+                    *retained_votes
+                        .entry((new_id.clone(), old_id.clone()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+        for action in plan.actions.values() {
+            if let ParaAction::Modify { old_idx, new_idx } = *action
+                && let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id
+            {
+                active_new_ids.insert(new_id.clone());
+                if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
+                    *modify_votes
+                        .entry((new_id.clone(), old_id.clone()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+        for ins in &plan.inserts {
+            if let Some(ref new_id) = plan.new_insp.paragraphs[ins.new_idx].style.num_id {
+                active_new_ids.insert(new_id.clone());
+            }
+        }
+    }
+
+    numbering.plan_bindings(&retained_votes, &modify_votes, &active_new_ids);
+
+    for plan in plans.iter_mut() {
+        for &(old_idx, new_idx) in &plan.retained {
+            let old_num = plan.old_insp.paragraphs[old_idx].style.num_id.as_deref();
+            let new_num = plan.new_insp.paragraphs[new_idx].style.num_id.as_deref();
+            if numbering.num_id_changes(old_num, new_num) {
+                plan.actions
+                    .insert(old_idx, ParaAction::Modify { old_idx, new_idx });
+            }
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "renders one planned OOXML part across old and new packages using shared binders"
+)]
+fn render_part(
+    old_pkg: &mut Package<'_>,
+    new_pkg: &mut Package<'_>,
+    plan: PartPlan,
+    options: &DocxDiffOptions,
+    ids: &mut FreshIds,
+    para_ids: &mut FreshParaIds,
+    media: &mut MediaBinder,
+    numbering: &mut NumberingBinder,
+    comments: &mut CommentBinder,
+) -> EditResult<Option<(Vec<u8>, Vec<Origin>)>> {
+    if plan.actions.is_empty() && plan.inserts.is_empty() {
         return Ok(None);
     }
 
     let rendered_inserts = render_pending_inserts(
         old_pkg,
         new_pkg,
-        old_part_idx,
-        new_part_idx,
-        &old_part_path,
-        &new_insp.paragraphs,
-        &new_texts,
-        &new_nested,
-        inserts,
+        plan.old_idx,
+        plan.new_idx,
+        &plan.old_part_path,
+        &plan.new_insp.paragraphs,
+        &plan.new_texts,
+        &plan.new_nested,
+        plan.inserts,
         &options.attribution,
         ids,
         para_ids,
@@ -351,7 +445,7 @@ fn patch_part(
     )?;
 
     let (ranges, mut base_origins): (Vec<Range<usize>>, Vec<Origin>) = {
-        let old_part = &old_pkg.parts[old_part_idx];
+        let old_part = &old_pkg.parts[plan.old_idx];
         let old_paras = old_pkg.paragraphs(old_part);
         (
             old_paras.iter().map(|p| p.xml_range.clone()).collect(),
@@ -370,15 +464,15 @@ fn patch_part(
     apply_group_edits(
         old_pkg,
         new_pkg,
-        old_part_idx,
-        new_part_idx,
+        plan.old_idx,
+        plan.new_idx,
         &ranges,
-        &old_insp.paragraphs,
-        &new_insp.paragraphs,
-        &old_texts,
-        &new_texts,
-        &old_nested,
-        &actions,
+        &plan.old_insp.paragraphs,
+        &plan.new_insp.paragraphs,
+        &plan.old_texts,
+        &plan.new_texts,
+        &plan.old_nested,
+        &plan.actions,
         options,
         ids,
         media,
@@ -388,7 +482,7 @@ fn patch_part(
         &mut base_origins,
     )?;
 
-    let old_part = &old_pkg.parts[old_part_idx];
+    let old_part = &old_pkg.parts[plan.old_idx];
     assemble_patched_part(old_part, &ranges, splices, base_origins, rendered_inserts).map(Some)
 }
 
@@ -522,7 +616,11 @@ fn apply_group_edits(
                 ParaAction::Modify { old_idx, new_idx } => {
                     let old_meta = &old_metas[*old_idx];
                     let new_meta = &new_metas[*new_idx];
-                    verify_plain_modifiable_pair(&old_part.path, old_meta, new_meta)?;
+                    let num_changed = numbering.num_id_changes(
+                        old_meta.style.num_id.as_deref(),
+                        new_meta.style.num_id.as_deref(),
+                    );
+                    verify_plain_modifiable_pair(&old_part.path, old_meta, new_meta, num_changed)?;
                     let old_t = &old_texts[*old_idx];
                     let new_t = &new_texts[*new_idx];
                     if old_t == new_t {
@@ -649,7 +747,11 @@ fn apply_single_para_action(
         ParaAction::Modify { old_idx, new_idx } => {
             let old_meta = &old_metas[*old_idx];
             let new_meta = &new_metas[*new_idx];
-            let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest;
+            let num_changed = numbering.num_id_changes(
+                old_meta.style.num_id.as_deref(),
+                new_meta.style.num_id.as_deref(),
+            );
+            let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest || num_changed;
             let inline_changed = old_meta.inline_digest != new_meta.inline_digest;
             let struct_changed =
                 old_meta.inline_structure_digest != new_meta.inline_structure_digest;
@@ -699,7 +801,7 @@ fn apply_single_para_action(
             }
 
             if old_texts[*old_idx].is_empty() && !new_texts[*new_idx].is_empty() {
-                verify_plain_modifiable_pair(&old_part_path, old_meta, new_meta)?;
+                verify_plain_modifiable_pair(&old_part_path, old_meta, new_meta, num_changed)?;
                 if !old_meta.field_ranges.is_empty() {
                     return Err(DocxEditError::verify_owned(
                         Some(&old_part_path),

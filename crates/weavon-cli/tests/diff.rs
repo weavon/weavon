@@ -567,6 +567,242 @@ fn docx_diff_reconciles_inserted_and_restarted_lists() {
     }
 }
 
+fn strip_tag_blocks(xml: &str, open_prefix: &str, close_tag: &str) -> String {
+    let mut stripped = xml.to_owned();
+    while let Some(s) = stripped.find(open_prefix) {
+        let Some(rel_e) = stripped[s..].find(close_tag) else {
+            break;
+        };
+        stripped.replace_range(s..s + rel_e + close_tag.len(), "");
+    }
+    stripped
+}
+
+#[test]
+fn docx_diff_keeps_retained_list_counters_and_separates_distinct_lists() {
+    let work = Work::new("lists-retained-counters");
+    let cases = [
+        (
+            "split-restart-append",
+            "1. First\n2. Second\n3. Red\n4. Blue\n",
+            "4. First\n5. Second\n6. Third\n\nBreak\n\n1. Red\n2. Blue\n3. Black\n",
+            Some((3usize, 3usize)),
+        ),
+        (
+            "prepend-and-append",
+            "1. Red\n2. Blue\n",
+            "1. Alpha\n2. Beta\n\nBreak\n\n1. Red\n2. Blue\n3. Black\n",
+            Some((2usize, 3usize)),
+        ),
+        (
+            "split-identical-defs",
+            "1. First\n2. Second\n3. Red\n4. Blue\n",
+            "1. First\n2. Second\n\nBreak\n\n1. Red\n2. Blue\n3. Black\n",
+            Some((2usize, 3usize)),
+        ),
+        (
+            "merge-identical-defs",
+            "1. First\n2. Second\n\nBreak\n\n1. Red\n2. Blue\n",
+            "1. First\n2. Second\n3. Red\n4. Blue\n",
+            None,
+        ),
+    ];
+
+    for (label, old_md, new_md, expected_split) in cases {
+        let a = format!("{label}-a.docx");
+        let b = format!("{label}-b.docx");
+        let out = format!("{label}-out.docx");
+        build_md_docx(&work, old_md, &a);
+        build_md_docx(&work, new_md, &b);
+        let (code, _, stderr) = work.run(&["diff", &a, &b, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+
+        let bytes = work.read(&out);
+        let doc_xml = String::from_utf8(read_part(&bytes, "word/document.xml")).unwrap();
+        let num_xml = String::from_utf8(read_part(&bytes, "word/numbering.xml")).unwrap();
+        let used = attr_values(&doc_xml, "w:numId", "w:val");
+        let defined = attr_values(&num_xml, "w:num", "w:numId");
+        for id in &used {
+            assert!(
+                id == "0" || defined.contains(id),
+                "{label}: unresolved w:numId={id}; defined={defined:?}"
+            );
+        }
+
+        let active_xml = strip_tag_blocks(&doc_xml, "<w:pPrChange", "</w:pPrChange>");
+        let active_nums = attr_values(&active_xml, "w:numId", "w:val");
+        if let Some((first_len, second_len)) = expected_split {
+            assert_eq!(
+                active_nums.len(),
+                first_len + second_len,
+                "{label}: {active_nums:?}"
+            );
+            let first_id = &active_nums[0];
+            let second_id = &active_nums[first_len];
+            assert_ne!(
+                first_id, second_id,
+                "{label}: distinct lists must not share one w:numId: {active_nums:?}"
+            );
+            assert!(
+                active_nums[..first_len].iter().all(|id| id == first_id),
+                "{label}: first list split across w:numIds: {active_nums:?}"
+            );
+            assert!(
+                active_nums[first_len..].iter().all(|id| id == second_id),
+                "{label}: second list split across w:numIds: {active_nums:?}"
+            );
+        } else {
+            assert_eq!(active_nums.len(), 4, "{label}: {active_nums:?}");
+            assert!(
+                active_nums.iter().all(|id| id == &active_nums[0]),
+                "{label}: merged list must share one w:numId: {active_nums:?}"
+            );
+        }
+
+        assert_eq!(
+            read_md(&work, &out, "accept"),
+            read_md(&work, &b, "accept"),
+            "{label}: accept"
+        );
+        assert_eq!(
+            read_md(&work, &out, "reject"),
+            read_md(&work, &a, "reject"),
+            "{label}: reject"
+        );
+    }
+}
+
+#[test]
+fn docx_diff_places_simple_field_data_inside_begin_fld_char() {
+    let work = Work::new("field-data");
+    build_md_docx(&work, "1\n", "literal.docx");
+    let literal = work.read("literal.docx");
+
+    let make_inline = |field: &str| {
+        replace_doc_xml(&literal, |xml| {
+            let start = xml.find("<w:r>").expect("run start");
+            let end = xml[start..].find("</w:r>").expect("run end") + start + "</w:r>".len();
+            format!("{}{field}{}", &xml[..start], &xml[end..])
+        })
+    };
+    let make_para = |field: &str| {
+        replace_doc_xml(&literal, |xml| {
+            xml.replacen("<w:sectPr>", &format!("<w:p>{field}</w:p><w:sectPr>"), 1)
+        })
+    };
+
+    let field_a = r#"<w:fldSimple w:instr="SEQ Figure"><w:fldData>YQ==</w:fldData><w:r><w:t>1</w:t></w:r></w:fldSimple>"#;
+    let field_b = r#"<w:fldSimple w:instr="SEQ Figure"><w:fldData>Yg==</w:fldData><w:r><w:t>1</w:t></w:r></w:fldSimple>"#;
+    let field_empty =
+        r#"<w:fldSimple w:instr="SEQ Figure"><w:fldData>YQ==</w:fldData></w:fldSimple>"#;
+
+    work.write("data.docx", &make_inline(field_a));
+    work.write("data-b.docx", &make_inline(field_b));
+    work.write("data-empty.docx", &make_inline(field_empty));
+    work.write("datapara.docx", &make_para(field_a));
+
+    let want_literal = read_md(&work, "literal.docx", "accept");
+    let want_data = read_md(&work, "data.docx", "accept");
+    let want_data_b = read_md(&work, "data-b.docx", "accept");
+    let want_datapara = read_md(&work, "datapara.docx", "accept");
+
+    for (label, old_f, new_f, want_accept, want_reject, expected_data) in [
+        (
+            "add",
+            "literal.docx",
+            "data.docx",
+            &want_data,
+            &want_literal,
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData>YQ==</w:fldData></w:fldChar>",
+        ),
+        (
+            "remove",
+            "data.docx",
+            "literal.docx",
+            &want_literal,
+            &want_data,
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData>YQ==</w:fldData></w:fldChar>",
+        ),
+        (
+            "data-change",
+            "data.docx",
+            "data-b.docx",
+            &want_data_b,
+            &want_data,
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData>Yg==</w:fldData></w:fldChar>",
+        ),
+        (
+            "insert-para",
+            "literal.docx",
+            "datapara.docx",
+            &want_datapara,
+            &want_literal,
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData>YQ==</w:fldData></w:fldChar>",
+        ),
+        (
+            "delete-para",
+            "datapara.docx",
+            "literal.docx",
+            &want_literal,
+            &want_datapara,
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData>YQ==</w:fldData></w:fldChar>",
+        ),
+    ] {
+        let out = format!("data-{label}-out.docx");
+        let (code, _, stderr) = work.run(&["diff", old_f, new_f, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+
+        let doc_xml = String::from_utf8(read_part(&work.read(&out), "word/document.xml")).unwrap();
+        assert!(
+            doc_xml.contains(expected_data),
+            "{label}: expected fldData inside opening w:fldChar: {doc_xml}"
+        );
+        assert!(
+            !doc_xml.contains("<w:fldSimple"),
+            "{label}: tracked simple field must expand to complex field runs: {doc_xml}"
+        );
+        assert!(
+            !doc_xml.contains("</w:r><w:fldData"),
+            "{label}: w:fldData must not appear directly under w:ins or w:del: {doc_xml}"
+        );
+        assert_eq!(
+            &read_md(&work, &out, "accept"),
+            want_accept,
+            "{label}: accept"
+        );
+        assert_eq!(
+            &read_md(&work, &out, "reject"),
+            want_reject,
+            "{label}: reject"
+        );
+    }
+
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "literal.docx",
+        "data-empty.docx",
+        "-t",
+        "docx",
+        "-o",
+        "data-empty-out.docx",
+    ]);
+    assert_eq!(code, 0, "empty-with-data: {stderr}");
+    let empty_doc = String::from_utf8(read_part(
+        &work.read("data-empty-out.docx"),
+        "word/document.xml",
+    ))
+    .unwrap();
+    assert!(
+        empty_doc
+            .contains("<w:fldChar w:fldCharType=\"begin\"><w:fldData>YQ==</w:fldData></w:fldChar>"),
+        "empty-with-data: {empty_doc}"
+    );
+    assert!(
+        !empty_doc.contains(r#"fldCharType="separate""#),
+        "empty-with-data must not emit empty separator: {empty_doc}"
+    );
+}
+
 #[test]
 fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
     let work = Work::new("rich-inline");

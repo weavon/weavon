@@ -563,6 +563,59 @@ fn deleted_run_local(loc: &str) -> Option<&'static str> {
     }
 }
 
+fn split_leading_fld_data<'a>(
+    path: &str,
+    inner_xml: &'a str,
+) -> EditResult<(Option<&'a str>, &'a str)> {
+    let mut scanner = Scanner::new(inner_xml.as_bytes());
+    let mut depth = 0usize;
+    let mut data_start: Option<usize> = None;
+    loop {
+        let start = scanner.position();
+        let token = scanner
+            .read()
+            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let end = scanner.position();
+        let body = inner_xml.get(token.body).unwrap_or_default();
+        match token.kind {
+            Kind::Eof => return Ok((None, inner_xml)),
+            Kind::Comment => {}
+            Kind::Text if data_start.is_none() => {
+                if !body.trim().is_empty() {
+                    return Ok((None, inner_xml));
+                }
+            }
+            Kind::Empty if data_start.is_none() => {
+                let (qname, _) = xml_scan::split_name(body);
+                if local(qname) == "fldData" {
+                    return Ok((Some(&inner_xml[start..end]), &inner_xml[end..]));
+                }
+                return Ok((None, inner_xml));
+            }
+            Kind::Start => {
+                if data_start.is_none() {
+                    let (qname, _) = xml_scan::split_name(body);
+                    if local(qname) != "fldData" {
+                        return Ok((None, inner_xml));
+                    }
+                    data_start = Some(start);
+                }
+                depth += 1;
+            }
+            Kind::End if data_start.is_some() => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    let Some(ds) = data_start else {
+                        return Ok((None, inner_xml));
+                    };
+                    return Ok((Some(&inner_xml[ds..end]), &inner_xml[end..]));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "converts a simple field into complex field runs inside a tracked revision"
@@ -589,6 +642,7 @@ pub(super) fn append_tracked_simple_field(
     let fld_lock = find_attr(body, tok.body.start, qname.len(), "fldLock").map(|(v, _)| v);
     let dirty = find_attr(body, tok.body.start, qname.len(), "dirty").map(|(v, _)| v);
     let p = word.prefix.as_str();
+    let (fld_data, result_xml) = split_leading_fld_data(path, inner_xml)?;
 
     push_parts(
         run_batch,
@@ -600,7 +654,12 @@ pub(super) fn append_tracked_simple_field(
     if let Some(d) = dirty {
         push_parts(run_batch, &[" ", p, "dirty=\"", d, "\""]);
     }
-    push_parts(run_batch, &["/><", "/", p, "r>"]);
+    if let Some(data_xml) = fld_data {
+        let carried = carry_missing_namespaces(path, data_xml, new_bindings, old_bindings)?;
+        push_parts(run_batch, &[">", &carried, "</", p, "fldChar></", p, "r>"]);
+    } else {
+        push_parts(run_batch, &["/><", "/", p, "r>"]);
+    }
 
     let instr_elem = if convert_to_del_text {
         "delInstrText"
@@ -618,7 +677,7 @@ pub(super) fn append_tracked_simple_field(
     }
     push_parts(run_batch, &["</", p, instr_elem, "></", p, "r>"]);
 
-    if !inner_xml.is_empty() {
+    if !result_xml.trim().is_empty() {
         push_parts(
             run_batch,
             &[
@@ -635,7 +694,7 @@ pub(super) fn append_tracked_simple_field(
         );
         append_tracked_field_inner(
             path,
-            inner_xml,
+            result_xml,
             convert_to_del_text,
             word,
             new_bindings,
@@ -715,6 +774,11 @@ fn append_tracked_field_inner(
                             Some(path),
                             "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
                         ));
+                    } else if loc == "fldData" {
+                        return Err(DocxEditError::verify_owned(
+                            Some(path),
+                            "Cannot patch Word comparison: simple field contains misplaced or duplicate field data".to_owned(),
+                        ));
                     } else {
                         let carried =
                             carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
@@ -740,6 +804,11 @@ fn append_tracked_field_inner(
                         return Err(DocxEditError::verify_owned(
                             Some(path),
                             "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
+                        ));
+                    } else if elem_local == "fldData" {
+                        return Err(DocxEditError::verify_owned(
+                            Some(path),
+                            "Cannot patch Word comparison: simple field contains misplaced or duplicate field data".to_owned(),
                         ));
                     } else {
                         let raw = &inner_xml[elem_start..end];

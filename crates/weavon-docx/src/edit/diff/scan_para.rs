@@ -36,6 +36,7 @@ struct ParaScanState {
     numpr_depth: Option<usize>,
     nested_p_depth: Option<usize>,
     math_depth: usize,
+    fld_data_depth: usize,
     t_depth: usize,
     style: StyleSig,
     has_sect_pr: bool,
@@ -73,6 +74,7 @@ impl ParaScanState {
             numpr_depth: None,
             nested_p_depth: None,
             math_depth: 0,
+            fld_data_depth: 0,
             t_depth: 0,
             style: StyleSig {
                 style: None,
@@ -504,6 +506,14 @@ impl ParaScanState {
                 append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
                 self.push_both(&tag);
             }
+            "fldData" => {
+                if is_start {
+                    self.fld_data_depth += 1;
+                }
+                let mut tag = String::new();
+                append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
+                self.push_both(&tag);
+            }
             "bookmarkStart" | "bookmarkEnd" | "proofErr" => {}
             _ => {
                 let mut tag = String::new();
@@ -532,7 +542,7 @@ impl ParaScanState {
             }
             return;
         }
-        if self.math_depth > 0 {
+        if self.math_depth > 0 || self.fld_data_depth > 0 {
             self.push_both(text);
         }
     }
@@ -574,6 +584,9 @@ impl ParaScanState {
 
         if matches!(loc, "oMath" | "oMathPara") {
             self.math_depth = self.math_depth.saturating_sub(1);
+        }
+        if loc == "fldData" {
+            self.fld_data_depth = self.fld_data_depth.saturating_sub(1);
         }
         if loc == "t" && self.t_depth > 0 {
             self.t_depth -= 1;
