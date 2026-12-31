@@ -1,4 +1,4 @@
-//! SHA-256 and SHA-512 against the NIST examples, in one call and in parts.
+//! SHA-256, SHA-384, and SHA-512 against the NIST examples, in one call and in parts.
 
 use weavon_base::hash::{Digest32, Digest48, Digest64, HexError, Sha256, Sha384, Sha512};
 

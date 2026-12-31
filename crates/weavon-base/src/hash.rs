@@ -1,4 +1,4 @@
-//! SHA-256 and SHA-512 (FIPS 180-4) with typed digests.
+//! SHA-256, SHA-384, and SHA-512 (FIPS 180-4) with typed digests.
 //!
 //! ```
 //! use weavon_base::hash::Sha256;

@@ -127,7 +127,6 @@ def public_page(rel: str) -> bool:
             "plugins/",
             "docker/",
             "devcontainer-feature/",
-            "packs/",
         ))
     )
 

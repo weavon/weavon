@@ -329,7 +329,9 @@ pub fn decode_scanlines<E>(
     let filter_step = (header.channels() * usize::from(header.depth) / 8).max(1);
     for pass in header.passes() {
         (row.first, row.step) = (pass.first, pass.step);
-        let stride = header.row_stride(pass.width).unwrap_or(0);
+        let Some(stride) = header.row_stride(pass.width) else {
+            return Err(PngScanError::Corrupt);
+        };
         let mut scanline = vec![0u8; stride + 1];
         let mut previous = vec![0u8; stride];
         for y in 0..pass.height {
