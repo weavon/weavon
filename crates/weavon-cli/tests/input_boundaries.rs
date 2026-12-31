@@ -685,6 +685,7 @@ fn default_image_extension_is_independent_of_the_resource_path() -> io::Result<(
         for (file, [a, b, c]) in [("mwe.md", ["a", "b", "c"]), ("mwe.tex", ["image"; 3])] {
             let out = work.run(&[
                 mode,
+                "--eol=lf",
                 file,
                 "--default-image-extension=png",
                 resources,
