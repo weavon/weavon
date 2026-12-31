@@ -1372,6 +1372,484 @@ fn docx_diff_carries_inherited_document_namespaces_on_inserted_paragraphs() {
 }
 
 #[test]
+fn docx_diff_preserves_unchanged_part_num_id_when_changed_part_has_more_items() {
+    let work = Work::new("cross-part-unequal-lists");
+    let md =
+        "1. One\n2. Two\n3. Three\n\nSee note.[^1]\n\n[^1]: Items\n\n    1. Red\n    2. Blue\n";
+    build_md_docx(&work, md, "base.docx");
+    let base = work.read("base.docx");
+    let ft_1002 = String::from_utf8(read_part(&base, "word/footnotes.xml")).unwrap();
+    let ft_1001 = ft_1002.replace(r#"w:val="1002""#, r#"w:val="1001""#);
+    let notes_a = replace_parts(&base, &[("word/footnotes.xml", ft_1001.as_bytes())]);
+
+    let doc_1001 = String::from_utf8(read_part(&notes_a, "word/document.xml")).unwrap();
+    let doc_1002 = doc_1001.replace(r#"w:val="1001""#, r#"w:val="1002""#);
+    let body_foot_b = replace_parts(&notes_a, &[("word/document.xml", doc_1002.as_bytes())]);
+    let mut ft_1001_nl = ft_1001.as_bytes().to_vec();
+    ft_1001_nl.push(b'\n');
+    let body_foot_space = replace_parts(&body_foot_b, &[("word/footnotes.xml", &ft_1001_nl)]);
+
+    work.write("body-foot-a.docx", &notes_a);
+    work.write("body-foot-b.docx", &body_foot_b);
+    work.write("body-foot-space.docx", &body_foot_space);
+
+    for (label, target) in [
+        ("bare", "body-foot-b.docx"),
+        ("space", "body-foot-space.docx"),
+    ] {
+        let out = format!("body-foot-{label}-out.docx");
+        let (code, _, stderr) = work.run(&[
+            "diff",
+            "body-foot-a.docx",
+            target,
+            "--date",
+            "2026-12-31T00:00:00Z",
+            "-t",
+            "docx",
+            "-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "body-foot {label}: {stderr}");
+        let out_bytes = work.read(&out);
+        assert_eq!(
+            read_part(&out_bytes, "word/footnotes.xml"),
+            read_part(&notes_a, "word/footnotes.xml"),
+            "body-foot {label}: unchanged footnotes must stay byte-identical"
+        );
+        assert_eq!(
+            read_part(&out_bytes, "word/numbering.xml"),
+            read_part(&notes_a, "word/numbering.xml"),
+            "body-foot {label}: numbering part must stay byte-identical"
+        );
+        let out_doc = String::from_utf8(read_part(&out_bytes, "word/document.xml")).unwrap();
+        assert_eq!(
+            out_doc.matches("<w:pPrChange ").count(),
+            3,
+            "body-foot {label}: expected three body pPrChange entries: {out_doc}"
+        );
+        let active_doc = strip_tag_blocks(&out_doc, "<w:pPrChange", "</w:pPrChange>");
+        assert_eq!(
+            attr_values(&active_doc, "w:numId", "w:val"),
+            vec!["1002", "1002", "1002"],
+            "body-foot {label}: active body list must use 1002: {out_doc}"
+        );
+        assert_eq!(
+            attr_values(&out_doc, "w:numId", "w:val"),
+            vec!["1002", "1001", "1002", "1001", "1002", "1001"],
+            "body-foot {label}: body must record prior 1001 beside active 1002: {out_doc}"
+        );
+    }
+
+    let first_item = ft_1001.find("<w:p><w:pPr><w:pStyle").expect("note item");
+    let end_note = ft_1001
+        .find("</w:footnote></w:footnotes>")
+        .expect("end note");
+    let extra_rows = ft_1001[first_item..end_note]
+        .replace("Red", "Green")
+        .replace("Blue", "Black");
+    let long_ft_1001 = ft_1001.replacen(
+        "</w:footnote></w:footnotes>",
+        &format!("{extra_rows}</w:footnote></w:footnotes>"),
+        1,
+    );
+    let long_ft_1002 = long_ft_1001.replace(r#"w:val="1001""#, r#"w:val="1002""#);
+    let long_a = replace_parts(&notes_a, &[("word/footnotes.xml", long_ft_1001.as_bytes())]);
+    let long_b = replace_parts(&long_a, &[("word/footnotes.xml", long_ft_1002.as_bytes())]);
+    let mut doc_1001_nl = doc_1001.as_bytes().to_vec();
+    doc_1001_nl.push(b'\n');
+    let long_space = replace_parts(&long_b, &[("word/document.xml", &doc_1001_nl)]);
+
+    work.write("long-note-a.docx", &long_a);
+    work.write("long-note-b.docx", &long_b);
+    work.write("long-note-space.docx", &long_space);
+
+    for (label, target) in [
+        ("bare", "long-note-b.docx"),
+        ("space", "long-note-space.docx"),
+    ] {
+        let out = format!("long-note-{label}-out.docx");
+        let (code, _, stderr) = work.run(&[
+            "diff",
+            "long-note-a.docx",
+            target,
+            "--date",
+            "2026-12-31T00:00:00Z",
+            "-t",
+            "docx",
+            "-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "long-note {label}: {stderr}");
+        let out_bytes = work.read(&out);
+        assert_eq!(
+            read_part(&out_bytes, "word/document.xml"),
+            read_part(&long_a, "word/document.xml"),
+            "long-note {label}: unchanged body must stay byte-identical"
+        );
+        assert_eq!(
+            read_part(&out_bytes, "word/numbering.xml"),
+            read_part(&long_a, "word/numbering.xml"),
+            "long-note {label}: numbering part must stay byte-identical"
+        );
+        let out_ft = String::from_utf8(read_part(&out_bytes, "word/footnotes.xml")).unwrap();
+        assert_eq!(
+            out_ft.matches("<w:pPrChange ").count(),
+            4,
+            "long-note {label}: expected four footnote pPrChange entries: {out_ft}"
+        );
+        let active_ft = strip_tag_blocks(&out_ft, "<w:pPrChange", "</w:pPrChange>");
+        assert_eq!(
+            attr_values(&active_ft, "w:numId", "w:val"),
+            vec!["1002", "1002", "1002", "1002"],
+            "long-note {label}: active footnote list must use 1002: {out_ft}"
+        );
+    }
+
+    let ct_base = String::from_utf8(read_part(&notes_a, "[Content_Types].xml")).unwrap();
+    let rels_base = String::from_utf8(read_part(&notes_a, "word/_rels/document.xml.rels")).unwrap();
+    let doc_plain = doc_1001.replace(r#"<w:footnoteReference w:id="1" />"#, "<w:t>Anchor</w:t>");
+    let ft_empty = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="{W_NS}"/>"#
+    );
+
+    for (kind, part_path, root_tag, rel_kind, mime) in [
+        (
+            "header",
+            "word/header1.xml",
+            "w:hdr",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+        ),
+        (
+            "footer",
+            "word/footer1.xml",
+            "w:ftr",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+        ),
+        (
+            "endnotes",
+            "word/endnotes.xml",
+            "w:endnotes",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+        ),
+    ] {
+        let story_xml = if kind == "endnotes" {
+            ft_1001
+                .replace("footnote", "endnote")
+                .replace("Footnote", "Endnote")
+        } else {
+            format!(
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                    r#"<{root} xmlns:w="{W_NS}">"#,
+                    r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1001"/></w:numPr></w:pPr><w:r><w:t>S1</w:t></w:r></w:p>"#,
+                    r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1001"/></w:numPr></w:pPr><w:r><w:t>S2</w:t></w:r></w:p>"#,
+                    r#"</{root}>"#
+                ),
+                root = root_tag,
+                W_NS = W_NS,
+            )
+        };
+        let story_doc = if kind == "endnotes" {
+            doc_plain.replace("<w:t>Anchor</w:t>", r#"<w:endnoteReference w:id="1" />"#)
+        } else {
+            doc_plain.replacen(
+                "<w:sectPr>",
+                &format!(r#"<w:sectPr><w:{kind}Reference w:type="default" r:id="rId77"/>"#),
+                1,
+            )
+        };
+        let ct = ct_base.replacen(
+            "</Types>",
+            &format!(r#"<Override PartName="/{part_path}" ContentType="{mime}"/></Types>"#),
+            1,
+        );
+        let rels = rels_base.replacen(
+            "</Relationships>",
+            &format!(
+                r#"<Relationship Id="rId77" Type="{rel_kind}" Target="{}"/></Relationships>"#,
+                &part_path["word/".len()..]
+            ),
+            1,
+        );
+        let story_a = replace_parts(
+            &notes_a,
+            &[
+                ("word/document.xml", story_doc.as_bytes()),
+                ("word/footnotes.xml", ft_empty.as_bytes()),
+                (part_path, story_xml.as_bytes()),
+                ("[Content_Types].xml", ct.as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ],
+        );
+        let story_doc_b = story_doc.replace(r#"w:val="1001""#, r#"w:val="1002""#);
+        let story_b = replace_parts(&story_a, &[("word/document.xml", story_doc_b.as_bytes())]);
+        let mut story_xml_nl = story_xml.as_bytes().to_vec();
+        story_xml_nl.push(b'\n');
+        let story_space = replace_parts(&story_b, &[(part_path, &story_xml_nl)]);
+
+        let a_name = format!("body-{kind}-a.docx");
+        let b_name = format!("body-{kind}-b.docx");
+        let s_name = format!("body-{kind}-space.docx");
+        work.write(&a_name, &story_a);
+        work.write(&b_name, &story_b);
+        work.write(&s_name, &story_space);
+
+        for (label, target) in [("bare", b_name.as_str()), ("space", s_name.as_str())] {
+            let out = format!("body-{kind}-{label}-out.docx");
+            let (code, _, stderr) = work.run(&[
+                "diff",
+                &a_name,
+                target,
+                "--date",
+                "2026-12-31T00:00:00Z",
+                "-t",
+                "docx",
+                "-o",
+                &out,
+            ]);
+            assert_eq!(code, 0, "body-{kind} {label}: {stderr}");
+            let out_bytes = work.read(&out);
+            assert_eq!(
+                read_part(&out_bytes, part_path),
+                read_part(&story_a, part_path),
+                "body-{kind} {label}: untouched {part_path} must stay byte-identical"
+            );
+            let out_doc = String::from_utf8(read_part(&out_bytes, "word/document.xml")).unwrap();
+            assert_eq!(
+                out_doc.matches("<w:pPrChange ").count(),
+                3,
+                "body-{kind} {label}: expected three body pPrChange entries: {out_doc}"
+            );
+        }
+    }
+}
+
+#[test]
+fn docx_diff_decodes_xml_references_in_field_data_and_numbering() {
+    let work = Work::new("xml-ref-decoding");
+    build_md_docx(&work, "1\n", "literal.docx");
+    let literal = work.read("literal.docx");
+
+    let make_field = |raw_data: &str| {
+        let field = format!(
+            r#"<w:fldSimple w:instr="SEQ Figure"><w:fldData>{raw_data}</w:fldData><w:r><w:t>1</w:t></w:r></w:fldSimple>"#
+        );
+        replace_doc_xml(&literal, |xml| {
+            let start = xml.find("<w:r>").expect("run start");
+            let end = xml[start..].find("</w:r>").expect("run end") + start + "</w:r>".len();
+            format!("{}{field}{}", &xml[..start], &xml[end..])
+        })
+    };
+
+    for (label, old_data, new_data, expect_change) in [
+        ("amp-change", "<![CDATA[amp]]>", "&amp;", true),
+        ("reverse-amp", "&amp;", "<![CDATA[amp]]>", true),
+        ("lt-name", "<![CDATA[lt]]>", "&lt;", true),
+        ("ref-same", "<![CDATA[YQ==]]>", "Y&#81;==", false),
+        ("both-ref", "<![CDATA[YQ==]]>", "Y&#x51;==", false),
+        ("literal-ref", "YQ==", "Y&#81;==", false),
+        ("real-plus", "<![CDATA[+w==]]>", "&#43;w==", false),
+        ("amp-same", "<![CDATA[&]]>", "&amp;", false),
+    ] {
+        let a = format!("{label}-a.docx");
+        let b = format!("{label}-b.docx");
+        let out = format!("{label}-out.docx");
+        work.write(&a, &make_field(old_data));
+        work.write(&b, &make_field(new_data));
+        let (code, _, stderr) = work.run(&["diff", &a, &b, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+
+        let doc_xml = String::from_utf8(read_part(&work.read(&out), "word/document.xml")).unwrap();
+        if expect_change {
+            assert!(
+                !doc_xml.contains("<w:fldSimple"),
+                "{label}: changed field data must expand to complex field runs: {doc_xml}"
+            );
+            assert!(
+                doc_xml.contains("<w:del ") && doc_xml.contains("<w:ins "),
+                "{label}: expected tracked del and ins revisions: {doc_xml}"
+            );
+            assert!(
+                doc_xml.contains(&format!("<w:fldData>{old_data}</w:fldData>")),
+                "{label}: deleted field data must preserve original XML {old_data}: {doc_xml}"
+            );
+            assert!(
+                doc_xml.contains(&format!("<w:fldData>{new_data}</w:fldData>")),
+                "{label}: inserted field data must preserve original XML {new_data}: {doc_xml}"
+            );
+        } else {
+            assert!(
+                doc_xml.contains("<w:fldSimple"),
+                "{label}: equivalent field data must keep fldSimple unchanged: {doc_xml}"
+            );
+            assert!(
+                !doc_xml.contains("<w:del ") && !doc_xml.contains("<w:ins "),
+                "{label}: equivalent field data must emit zero revisions: {doc_xml}"
+            );
+        }
+    }
+
+    let md =
+        "1. One\n2. Two\n3. Three\n\nSee note.[^1]\n\n[^1]: Items\n\n    1. Red\n    2. Blue\n";
+    build_md_docx(&work, md, "num-base.docx");
+    let num_base = work.read("num-base.docx");
+    let ft_1001 = String::from_utf8(read_part(&num_base, "word/footnotes.xml"))
+        .unwrap()
+        .replace(r#"w:val="1002""#, r#"w:val="1001""#);
+    let num_a = replace_parts(&num_base, &[("word/footnotes.xml", ft_1001.as_bytes())]);
+    let num_xml = String::from_utf8(read_part(&num_a, "word/numbering.xml")).unwrap();
+    work.write("num-a.docx", &num_a);
+
+    for (label, ws_ref) in [("number-ref", "&#32;"), ("num-hex", "&#x20;")] {
+        let updated_num = num_xml.replacen(
+            r#"w:abstractNumId="99411">"#,
+            &format!(r#"w:abstractNumId="99411">{ws_ref}"#),
+            1,
+        );
+        assert_ne!(updated_num, num_xml, "{label}: fixture abstractNumId 99411");
+        let b = format!("{label}.docx");
+        let out = format!("{label}-out.docx");
+        work.write(
+            &b,
+            &replace_parts(&num_a, &[("word/numbering.xml", updated_num.as_bytes())]),
+        );
+        let (code, _, stderr) = work.run(&["diff", "num-a.docx", &b, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        let out_bytes = work.read(&out);
+        assert_eq!(
+            read_part(&out_bytes, "word/document.xml"),
+            read_part(&num_a, "word/document.xml"),
+            "{label}: whitespace char ref in abstractNum must not rewrite body list items"
+        );
+        assert_eq!(
+            read_part(&out_bytes, "word/footnotes.xml"),
+            read_part(&num_a, "word/footnotes.xml"),
+            "{label}: whitespace char ref in abstractNum must not rewrite footnote list items"
+        );
+        assert_eq!(
+            read_part(&out_bytes, "word/numbering.xml"),
+            read_part(&num_a, "word/numbering.xml"),
+            "{label}: whitespace char ref in abstractNum must not allocate split numbering"
+        );
+    }
+}
+
+#[test]
+fn docx_diff_keeps_comment_anchors_unchanged_during_in_place_comment_edits() {
+    let work = Work::new("comment-in-place");
+    build_md_docx(&work, "1\n", "literal.docx");
+    let literal = work.read("literal.docx");
+    let base_doc = String::from_utf8(read_part(&literal, "word/document.xml")).unwrap();
+    let anchored_doc = base_doc
+        .replacen("</w:pPr>", r#"</w:pPr><w:commentRangeStart w:id="5"/>"#, 1)
+        .replacen(
+            "</w:p>",
+            r#"<w:commentRangeEnd w:id="5"/><w:r><w:commentReference w:id="5"/></w:r></w:p>"#,
+            1,
+        );
+    let base_comments = String::from_utf8(read_part(&literal, "word/comments.xml")).unwrap();
+    let comments_open = base_comments
+        .split(" />")
+        .next()
+        .expect("empty comments root");
+
+    let make_comment_docx = |raw_text: &str, trailing_newline: bool| {
+        let cmt = format!(
+            r#"{comments_open}><w:comment w:id="5" w:author="Test"><w:p><w:r><w:t>{raw_text}</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        let mut doc_bytes = anchored_doc.as_bytes().to_vec();
+        if trailing_newline {
+            doc_bytes.push(b'\n');
+        }
+        replace_parts(
+            &literal,
+            &[
+                ("word/document.xml", &doc_bytes),
+                ("word/comments.xml", cmt.as_bytes()),
+            ],
+        )
+    };
+
+    for (label, old_raw, new_raw, expect_comment_edit) in [
+        ("cdata-edit", "<![CDATA[red]]>", "<![CDATA[blue]]>", true),
+        (
+            "mixed-edit",
+            "A<![CDATA[red]]>B",
+            "A<![CDATA[blue]]>B",
+            true,
+        ),
+        ("amp-edit", "<![CDATA[amp]]>", "&amp;", true),
+        ("ref-same", "<![CDATA[red]]>", "r&#101;d", false),
+    ] {
+        let a_bytes = make_comment_docx(old_raw, false);
+        let b_bare = make_comment_docx(new_raw, false);
+        let b_space = make_comment_docx(new_raw, true);
+        let a_name = format!("{label}-a.docx");
+        let b_bare_name = format!("{label}-bare-b.docx");
+        let b_space_name = format!("{label}-space-b.docx");
+        work.write(&a_name, &a_bytes);
+        work.write(&b_bare_name, &b_bare);
+        work.write(&b_space_name, &b_space);
+
+        for (variant, target) in [
+            ("bare", b_bare_name.as_str()),
+            ("space", b_space_name.as_str()),
+        ] {
+            let out = format!("{label}-{variant}-out.docx");
+            let (code, _, stderr) = work.run(&[
+                "diff",
+                &a_name,
+                target,
+                "--date",
+                "2026-12-31T00:00:00Z",
+                "-t",
+                "docx",
+                "-o",
+                &out,
+            ]);
+            assert_eq!(code, 0, "{label} {variant}: {stderr}");
+            let out_bytes = work.read(&out);
+            assert_eq!(
+                read_part(&out_bytes, "word/document.xml"),
+                read_part(&a_bytes, "word/document.xml"),
+                "{label} {variant}: body comment anchor must stay byte-identical without revisions"
+            );
+            let out_cmt = String::from_utf8(read_part(&out_bytes, "word/comments.xml")).unwrap();
+            assert_eq!(
+                out_cmt.matches("<w:comment ").count(),
+                1,
+                "{label} {variant}: must keep exactly one comment without duplicating: {out_cmt}"
+            );
+            if expect_comment_edit {
+                assert!(
+                    out_cmt.contains("<w:del ") && out_cmt.contains("<w:ins "),
+                    "{label} {variant}: expected in-place tracked edit inside comment 5: {out_cmt}"
+                );
+            } else {
+                assert!(
+                    !out_cmt.contains("<w:del ") && !out_cmt.contains("<w:ins "),
+                    "{label} {variant}: equivalent comment text must emit zero revisions: {out_cmt}"
+                );
+            }
+        }
+        assert_eq!(
+            read_part(
+                &work.read(&format!("{label}-bare-out.docx")),
+                "word/comments.xml"
+            ),
+            read_part(
+                &work.read(&format!("{label}-space-out.docx")),
+                "word/comments.xml"
+            ),
+            "{label}: trailing newline on document.xml must not change comments output"
+        );
+    }
+}
+
+#[test]
 fn redact_deep_scrub_refuses_unchecked_custom_xml_parts() {
     let mut zip = ArchiveWriter::new();
     zip.write_deflated(
