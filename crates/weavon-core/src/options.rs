@@ -151,7 +151,7 @@ pub struct ReaderOptions {
     /// The strings that the reader treats as abbreviations. The default is
     /// the list of [`crate::shared::default_abbreviations`], as in Pandoc.
     pub abbreviations: Abbreviations,
-    /// The extension for an image path that has no extension.
+    /// The extension for an image path without one in Pandoc Markdown or LaTeX.
     pub default_image_extension: Text,
     /// The treatment of tracked changes.
     pub track_changes: TrackChanges,
@@ -174,6 +174,18 @@ pub struct ReaderOptions {
     /// The password of an encrypted PDF input. The empty password, the
     /// default, opens a file that has only an owner password.
     pub password: Password,
+}
+
+impl ReaderOptions {
+    /// The suffix to append to an image path, including the leading dot.
+    pub fn image_suffix(&self) -> Text {
+        let ext = &self.default_image_extension;
+        if ext.is_empty() || ext.starts_with('.') {
+            ext.clone()
+        } else {
+            weavon_ast::join_text!(".", ext).into()
+        }
+    }
 }
 
 impl Clone for ReaderOptions {

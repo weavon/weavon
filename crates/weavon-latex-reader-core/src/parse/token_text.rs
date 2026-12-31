@@ -148,3 +148,14 @@ pub fn parameter_count(text: &str) -> Option<usize> {
     }
     Some(text.parse().unwrap_or(usize::MAX))
 }
+
+impl Parser<'_, '_> {
+    pub fn tokenize(&mut self, text: &str, literate_haskell: bool) -> R<Vec<Tok>> {
+        crate::tokens::tokenize_into_arena(text, &mut self.pool, literate_haskell, self.context)
+    }
+
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn pool_arena_len(&self) -> usize {
+        self.pool.arena_len()
+    }
+}

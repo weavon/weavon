@@ -96,6 +96,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         Err(stop) => return Err(parse_error(stop, context)),
     };
     parser.native_features = native;
+    parser.image_suffix = options.image_suffix();
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
     }

@@ -161,6 +161,7 @@ pub struct Parser {
     pub columns: usize,
     pub tab_stop: usize,
     pub indented_code_classes: Vec<Text>,
+    pub(crate) image_suffix: Text,
     /// The resolution of YAML metadata scalars (`--preserve-yaml-types`).
     pub source: Text,
     pub source_lines: Vec<(u32, Text)>,
@@ -411,6 +412,7 @@ impl Parser {
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
             indented_code_classes: options.indented_code_classes.clone(),
+            image_suffix: options.image_suffix(),
             source: text_from(source),
             source_lines: Vec::new(),
             source_line: 1,

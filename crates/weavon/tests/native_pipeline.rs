@@ -486,3 +486,169 @@ fn first_image_url(document: &Pandoc) -> String {
     let (_, _, target) = &**b;
     target.url.to_string()
 }
+
+fn image_urls(from: &str, input: &str, extension: &str, context: &mut Context) -> Vec<String> {
+    let mut options = PipelineOptions::new(CompatMode::Pandoc, "json");
+    options.from = Some(from.into());
+    options.reader_options.default_image_extension = extension.into();
+    let result = convert_bytes(input.as_bytes(), None, &options, context).unwrap();
+    let mut urls = Vec::new();
+    weavon::ast::walk::query_inlines(&result.document, |inline| {
+        if let Inline::Image(image) = inline {
+            urls.push(image.2.url.to_string());
+        }
+    });
+    urls
+}
+
+#[test]
+fn default_image_extension_uses_the_last_path_component() {
+    let cases = [
+        ("foo", "foo.png"),
+        ("sub/foo", "sub/foo.png"),
+        ("foo.jpg", "foo.jpg"),
+        ("sub/foo.svg", "sub/foo.svg"),
+        ("dir.v1/foo", "dir.v1/foo.png"),
+        ("./foo", "./foo.png"),
+        ("../foo", "../foo.png"),
+        ("foo.", "foo."),
+        (".foo", ".foo"),
+        ("foo/", "foo/.png"),
+        ("", ".png"),
+        ("https://example.com/img", "https://example.com/img.png"),
+        ("https://example.com/img.png", "https://example.com/img.png"),
+        (
+            "https://example.com/img?a=1#frag",
+            "https://example.com/img?a=1#frag.png",
+        ),
+        (
+            "https://example.com/path.v1/img",
+            "https://example.com/path.v1/img.png",
+        ),
+        ("image?b=1.2", "image?b=1.2"),
+        ("mailto:abc", "mailto:abc.png"),
+        ("mailto:x@example.com", "mailto:x@example.com"),
+    ];
+    for (from, sample) in [
+        ("markdown", "![](foo)"),
+        ("latex", r"\includegraphics{foo}"),
+    ] {
+        let input = cases
+            .iter()
+            .map(|(path, _)| sample.replace("foo", path))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            image_urls(from, &input, "png", &mut context(&[])),
+            cases.map(|(_, expected)| expected),
+            "{from}"
+        );
+        for (ext, expected) in [
+            ("", "foo"),
+            (".png", "foo.png"),
+            ("..png", "foo..png"),
+            (" ", "foo. "),
+            (" png ", "foo. png "),
+            (".", "foo."),
+            ("x/y", "foo.x/y"),
+        ] {
+            assert_eq!(
+                image_urls(from, sample, ext, &mut context(&[])),
+                [expected],
+                "{from} {ext:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_image_extension_depends_on_the_reader_and_image_syntax() {
+    for from in [
+        "markdown",
+        "markdown_strict",
+        "markdown_mmd",
+        "markdown_phpextra",
+        "markdown_github",
+    ] {
+        assert_eq!(
+            image_urls(
+                from,
+                "![x][ref] [link][ref] ![](data:image/png;base64,abc)\n\n[ref]: pic",
+                "png",
+                &mut context(&[])
+            ),
+            ["pic.png", "data:image/png;base64,abc"],
+            "{from}"
+        );
+    }
+    assert_eq!(
+        image_urls(
+            "markdown+wikilinks_title_after_pipe",
+            "![[foo]] ![](DATA:abc)",
+            "png",
+            &mut context(&[])
+        ),
+        ["foo", "DATA:abc.png"]
+    );
+    assert_eq!(
+        image_urls(
+            "latex",
+            r"\includegraphics{data:image/png;base64,abc}",
+            "png",
+            &mut context(&[])
+        ),
+        ["data:image/png;base64,abc.png"]
+    );
+    for (from, input) in [
+        ("commonmark", "![](foo)"),
+        ("commonmark_x", "![](foo)"),
+        ("gfm", "![](foo)"),
+        ("rst", ".. image:: foo\n"),
+        ("html", "<img src=\"foo\">"),
+        ("typst", "#image(\"foo\")"),
+        ("mediawiki", "[[File:foo]]"),
+        ("jira", "!foo!"),
+        ("creole", "{{foo}}"),
+        ("textile", "!foo!"),
+        ("dokuwiki", "{{foo}}"),
+        ("tikiwiki", "{img src=\"foo\"}"),
+        (
+            "docbook",
+            "<article><para><inlinemediaobject><imageobject><imagedata fileref=\"foo\"/></imageobject></inlinemediaobject></para></article>",
+        ),
+        (
+            "jats",
+            "<article><body><p><graphic xlink:href=\"foo\"/></p></body></article>",
+        ),
+    ] {
+        assert_eq!(
+            image_urls(from, input, "png", &mut context(&[])),
+            ["foo"],
+            "{from}"
+        );
+    }
+    assert!(image_urls("org", "[[file:foo]]", "png", &mut context(&[])).is_empty());
+}
+
+#[test]
+fn latex_probes_local_files_only_without_a_default_image_extension() {
+    let mut cx = context(&[
+        ("a", ""),
+        ("a.pdf", ""),
+        ("a.png", ""),
+        ("b.mps", ""),
+        ("b.jpeg", ""),
+        ("c.svg", ""),
+        ("d.eps", ""),
+        (".e.png", ""),
+    ]);
+    let input = r"\includegraphics{a} \includegraphics{b} \includegraphics{c} \includegraphics{d} \includegraphics{.e}";
+    assert_eq!(
+        image_urls("latex", input, "", &mut cx),
+        ["a.pdf", "b.mps", "c", "d", ".e"]
+    );
+    assert_eq!(
+        image_urls("latex", input, "jpg", &mut cx),
+        ["a.jpg", "b.jpg", "c.jpg", "d.jpg", ".e"]
+    );
+}

@@ -596,7 +596,7 @@ fn markdown_indentation_and_fragment_line_endings() {
 }
 
 #[test]
-fn image_extension_applies_to_markdown_images() {
+fn image_extension_applies_to_markdown_and_latex_images() {
     let server = server();
     let reply = post(
         &server,
@@ -610,6 +610,13 @@ fn image_extension_applies_to_markdown_images() {
         reply.body(),
         "<p><img src=\"dir.name/x.png\" alt=\"a\" /> <img src=\"y.png\" alt=\"b\" /></p>"
     );
+    let reply = post(
+        &server,
+        "/",
+        "*/*",
+        json!({"from":"latex", "text":r"\includegraphics{pic}", "default-image-extension":".svg"}),
+    );
+    assert_eq!(reply.body(), r#"<p><img src="pic.svg" alt="image" /></p>"#);
 }
 
 #[test]

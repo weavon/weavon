@@ -5,8 +5,8 @@ use weavon_core::shared::IntoText as _;
 use weavon::formats;
 use weavon::templates::{CompileError, Template, Val};
 use weavon_archive::media::base64_encode;
+use weavon_ast::Pandoc;
 use weavon_ast::json::{JsonKind, JsonValue, JsonWriter};
-use weavon_ast::{Inline, Pandoc};
 use weavon_core::{
     CancelToken, Context, ConversionLimits, Error, Extension, FormatId, FormatSpec, Limits,
     LoadedFile, LogMessage, Output, PureHost, Reader, Result, Sources,
@@ -178,9 +178,6 @@ pub(crate) fn convert(
         }
     };
     context.check_deadline()?;
-    if markdown_reader(&from.name) {
-        image_extension(&mut doc, &params.reader.default_image_extension);
-    }
     doc.meta.0.extend(params.metadata.0);
     if params.citeproc {
         crate::citations::apply(&mut doc, &params.reader, &mut context)?;
@@ -506,29 +503,6 @@ fn fragment_has_final_line(format: &str) -> bool {
                 | FormatId::Haddock
         )
     )
-}
-
-fn image_extension(doc: &mut Pandoc, extension: &str) {
-    if extension.is_empty() {
-        return;
-    }
-    weavon_ast::walk::walk_inlines_mut(doc, |inline| {
-        if let Inline::Image(b) = inline
-            && !b.2.url.starts_with("data:")
-            && !b
-                .2
-                .url
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.contains('.'))
-        {
-            let (_, _, target) = &mut **b;
-            if !extension.starts_with('.') {
-                target.url.push('.');
-            }
-            target.url.push_str(extension);
-        }
-    });
 }
 
 fn prepare_text(

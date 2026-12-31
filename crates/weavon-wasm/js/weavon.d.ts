@@ -351,7 +351,7 @@ export interface ConvertOptions extends HostOptions {
   listings?: boolean;
   /** Resolution in dots per inch used for image sizing (defaults to 96). */
   dpi?: number;
-  /** Fallback file extension appended to extensionless image paths. */
+  /** Default extension for image paths without one in Pandoc Markdown or LaTeX. */
   defaultImageExtension?: string;
   /** Group HTML sections inside `<section>` containers (defaults to `false`). */
   sectionDivs?: boolean;
