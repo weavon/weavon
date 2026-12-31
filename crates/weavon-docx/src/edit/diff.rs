@@ -1,13 +1,20 @@
+mod comments;
+mod containers;
 mod inspect;
 mod media;
+mod numbering;
+mod plan;
 mod render;
+mod rich;
+mod rich_atoms;
+mod scan_para;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use weavon_archive::ooxml::changed_span;
 use weavon_archive::opc::rels_part_for;
 use weavon_archive::zip::ArchiveLimits;
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 
 use super::attribution::Attribution;
@@ -16,14 +23,19 @@ use super::index::{FreshIds, FreshParaIds, Package};
 use super::output::{Budget, Sink, concat_parts};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::runs::{Cuts, Markup, Runs, groups};
-use inspect::{Container, ParaMeta, PartInspection, inspect_part};
+use comments::CommentBinder;
+use inspect::{ParaMeta, PartInspection, inspect_part};
 use media::MediaBinder;
+use numbering::{NumberingBinder, NumberingIndex};
+use plan::{
+    ParaAction, PendingInsert, check_fields_and_hyperlinks, diff_text, plan_container,
+    verify_plain_modifiable_pair, verify_rich_modifiable_pair,
+};
 use render::{
     VecSink, render_deleted_paragraph, render_filled_empty_paragraph, render_inserted_paragraph,
+    render_ppr_only_change,
 };
-
-const MAX_LCS_CELLS: usize = 65_536;
-const MAX_TOKEN_LCS_CELLS: usize = 16_384;
+use rich::render_rich_modified_paragraph;
 
 /// Options for [`diff_docx`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +73,7 @@ impl DocxDiffOptions {
 /// Returns an error without writing output when either package is invalid,
 /// when a text part is added or removed, when table or container structure
 /// changes, or when a change overlaps an existing tracked revision, comment
-/// range, Word field, or hyperlink boundary.
+/// range, or complex Word field.
 pub fn diff_docx(
     old_bytes: &[u8],
     new_bytes: &[u8],
@@ -134,8 +146,8 @@ fn diff_docx_inner(
             .into_iter()
             .filter(|n| n.to_ascii_lowercase().starts_with("word/media/"))
             .collect();
-        old_media.sort();
-        new_media.sort();
+        old_media.sort_cold();
+        new_media.sort_cold();
         if old_media != new_media {
             false
         } else {
@@ -149,6 +161,12 @@ fn diff_docx_inner(
             same
         }
     };
+
+    let old_num_idx = NumberingIndex::load(&mut old_pkg)?;
+    let new_num_idx = NumberingIndex::load(&mut new_pkg)?;
+    let mut numbering = NumberingBinder::new(old_num_idx, new_num_idx);
+    let numbering_identical = numbering.is_identical();
+    let mut comments = CommentBinder::load(&mut old_pkg, &mut new_pkg)?;
 
     let mut inspections = Vec::with_capacity(pairs.len());
     for &(old_idx, new_idx) in &pairs {
@@ -164,12 +182,12 @@ fn diff_docx_inner(
             .is_some_and(|(a, b)| a.bytes == b.bytes);
         let rels_path = rels_part_for(&part_path);
         let same_rels = old_pkg.read_entry(&rels_path)? == new_pkg.read_entry(&rels_path)?;
-        if same_bytes && same_rels && media_identical {
+        if same_bytes && same_rels && media_identical && numbering_identical {
             inspections.push(None);
             continue;
         }
-        let old_insp = inspect_part(&mut old_pkg, old_idx)?;
-        let new_insp = inspect_part(&mut new_pkg, new_idx)?;
+        let old_insp = inspect_part(&mut old_pkg, old_idx, numbering.old(), &comments, true)?;
+        let new_insp = inspect_part(&mut new_pkg, new_idx, numbering.new_idx(), &comments, false)?;
         if old_insp.skeleton != new_insp.skeleton
             || old_insp.containers.len() != new_insp.containers.len()
         {
@@ -209,6 +227,8 @@ fn diff_docx_inner(
             &mut ids,
             &mut para_ids,
             &mut media,
+            &mut numbering,
+            &mut comments,
         )? {
             planned_parts.push(PlannedPart {
                 old_idx,
@@ -218,8 +238,11 @@ fn diff_docx_inner(
         }
     }
 
+    numbering.prepare_rels(&mut old_pkg, &mut media)?;
+    comments.prepare_rels(&mut old_pkg, &mut media)?;
+
     let mut budget = Budget::new(limits);
-    let mut edits = Vec::with_capacity(planned_parts.len());
+    let mut edits = Vec::with_capacity(planned_parts.len() + 4);
     for planned in planned_parts {
         let part = old_pkg
             .parts
@@ -237,25 +260,15 @@ fn diff_docx_inner(
             origins: planned.origins,
         });
     }
+    edits.extend(numbering.into_edits(&old_pkg, &mut budget)?);
+    comments.apply_to_edits(&old_pkg, &mut edits, &mut budget)?;
     edits.extend(media.into_edits(&mut budget)?);
     publish(old_pkg.source, &old_pkg.index.revision, edits, limits)
 }
 
-#[derive(Debug)]
-enum ParaAction {
-    Modify { old_idx: usize, new_idx: usize },
-    Delete { old_idx: usize },
-}
-
-#[derive(Debug)]
-struct PendingInsert {
-    anchor_byte: usize,
-    new_idx: usize,
-}
-
 #[allow(
     clippy::too_many_arguments,
-    reason = "internal Word diff planner passes read-only part slices and mutable collectors"
+    reason = "patches one OOXML part across old and new packages using shared binders"
 )]
 fn patch_part(
     old_pkg: &mut Package<'_>,
@@ -268,6 +281,8 @@ fn patch_part(
     ids: &mut FreshIds,
     para_ids: &mut FreshParaIds,
     media: &mut MediaBinder,
+    numbering: &mut NumberingBinder,
+    comments: &mut CommentBinder,
 ) -> EditResult<Option<(Vec<u8>, Vec<Origin>)>> {
     let old_part_path = old_pkg.parts[old_part_idx].path.clone();
     let old_texts: Vec<String> = old_pkg
@@ -331,23 +346,32 @@ fn patch_part(
         ids,
         para_ids,
         media,
+        numbering,
+        comments,
     )?;
 
-    let old_part = &old_pkg.parts[old_part_idx];
-    let old_paras = old_pkg.paragraphs(old_part);
-    let ranges: Vec<Range<usize>> = old_paras.iter().map(|p| p.xml_range.clone()).collect();
+    let (ranges, mut base_origins): (Vec<Range<usize>>, Vec<Origin>) = {
+        let old_part = &old_pkg.parts[old_part_idx];
+        let old_paras = old_pkg.paragraphs(old_part);
+        (
+            old_paras.iter().map(|p| p.xml_range.clone()).collect(),
+            old_paras
+                .iter()
+                .enumerate()
+                .map(|(at, p)| Origin {
+                    source_paragraph: Some(at),
+                    text_sha256: p.text_sha256,
+                })
+                .collect(),
+        )
+    };
     let mut splices: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
-    let mut base_origins: Vec<Origin> = old_paras
-        .iter()
-        .enumerate()
-        .map(|(at, p)| Origin {
-            source_paragraph: Some(at),
-            text_sha256: p.text_sha256,
-        })
-        .collect();
 
     apply_group_edits(
-        old_part,
+        old_pkg,
+        new_pkg,
+        old_part_idx,
+        new_part_idx,
         &ranges,
         &old_insp.paragraphs,
         &new_insp.paragraphs,
@@ -357,16 +381,20 @@ fn patch_part(
         &actions,
         options,
         ids,
+        media,
+        numbering,
+        comments,
         &mut splices,
         &mut base_origins,
     )?;
 
+    let old_part = &old_pkg.parts[old_part_idx];
     assemble_patched_part(old_part, &ranges, splices, base_origins, rendered_inserts).map(Some)
 }
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "renders validated paragraph insertions using both packages and media binder"
+    reason = "renders validated paragraph insertions using both packages and resource binders"
 )]
 fn render_pending_inserts(
     old_pkg: &mut Package<'_>,
@@ -382,22 +410,23 @@ fn render_pending_inserts(
     ids: &mut FreshIds,
     para_ids: &mut FreshParaIds,
     media: &mut MediaBinder,
+    numbering: &mut NumberingBinder,
+    comments: &mut CommentBinder,
 ) -> EditResult<Vec<(usize, String, Sha256Digest)>> {
     let mut rendered = Vec::with_capacity(inserts.len());
     for ins in inserts {
         let new_meta = &new_metas[ins.new_idx];
         let new_text = &new_texts[ins.new_idx];
         if new_meta.has_sect_pr
-            || new_meta.has_revision_or_comment
-            || !new_meta.field_ranges.is_empty()
-            || !new_meta.hyperlinks.is_empty()
+            || new_meta.has_existing_revision
+            || new_meta.has_complex_field
             || new_meta.has_complex_drawing
             || new_meta.has_ref_or_object
             || new_nested.contains_key(&ins.new_idx)
         {
             return Err(DocxEditError::verify_owned(
                 Some(old_part_path),
-                "Cannot patch Word comparison: inserted paragraph contains unsupported fields, hyperlinks, sections, or review markup".to_owned(),
+                "Cannot patch Word comparison: inserted paragraph contains unsupported fields, sections, or review markup".to_owned(),
             ));
         }
         let xml = render_inserted_paragraph(
@@ -405,11 +434,14 @@ fn render_pending_inserts(
             new_pkg,
             old_part_idx,
             new_part_idx,
+            ins.anchor_byte,
             new_meta,
             attribution,
             ids,
             para_ids,
             media,
+            numbering,
+            comments,
         )?;
         rendered.push((ins.anchor_byte, xml, Sha256Digest::of(new_text.as_bytes())));
     }
@@ -421,7 +453,10 @@ fn render_pending_inserts(
     reason = "applies paragraph-group edits while updating XML splices and text origins"
 )]
 fn apply_group_edits(
-    old_part: &super::index::PackagePart,
+    old_pkg: &mut Package<'_>,
+    new_pkg: &mut Package<'_>,
+    old_part_idx: usize,
+    new_part_idx: usize,
     ranges: &[Range<usize>],
     old_metas: &[ParaMeta],
     new_metas: &[ParaMeta],
@@ -431,6 +466,9 @@ fn apply_group_edits(
     actions: &BTreeMap<usize, ParaAction>,
     options: &DocxDiffOptions,
     ids: &mut FreshIds,
+    media: &mut MediaBinder,
+    numbering: &mut NumberingBinder,
+    comments: &mut CommentBinder,
     splices: &mut Vec<(Range<usize>, Vec<u8>)>,
     base_origins: &mut [Origin],
 ) -> EditResult<()> {
@@ -442,68 +480,32 @@ fn apply_group_edits(
         let outer_range = ranges[group_start].clone();
         if group.paragraphs.len() == 1
             && let Some(action) = actions.get(&group_start)
+            && apply_single_para_action(
+                old_pkg,
+                new_pkg,
+                old_part_idx,
+                new_part_idx,
+                &group,
+                &outer_range,
+                action,
+                old_metas,
+                new_metas,
+                old_texts,
+                new_texts,
+                old_nested,
+                options,
+                ids,
+                media,
+                numbering,
+                comments,
+                splices,
+                base_origins,
+            )?
         {
-            match action {
-                ParaAction::Delete { old_idx } => {
-                    let meta = &old_metas[*old_idx];
-                    if meta.has_sect_pr
-                        || meta.has_revision_or_comment
-                        || !meta.field_ranges.is_empty()
-                        || meta.has_complex_drawing
-                        || meta.has_ref_or_object
-                        || old_nested.contains_key(old_idx)
-                    {
-                        return Err(DocxEditError::verify_owned(
-                            Some(&old_part.path),
-                            "Cannot patch Word comparison: deleted paragraph contains unsupported fields, sections, drawings, or review markup".to_owned(),
-                        ));
-                    }
-                    old_part
-                        .tree
-                        .check_review(meta.range.clone(), &old_part.path)?;
-                    let deleted = render_deleted_paragraph(
-                        old_part,
-                        meta,
-                        &group,
-                        &old_texts[*old_idx],
-                        &options.attribution,
-                        ids,
-                    )?;
-                    splices.push((outer_range, deleted.into_bytes()));
-                    base_origins[*old_idx].text_sha256 = Sha256Digest::of(b"");
-                    continue;
-                }
-                ParaAction::Modify { old_idx, new_idx }
-                    if old_texts[*old_idx].is_empty() && !new_texts[*new_idx].is_empty() =>
-                {
-                    let old_meta = &old_metas[*old_idx];
-                    let new_meta = &new_metas[*new_idx];
-                    verify_modifiable_pair(&old_part.path, old_meta, new_meta)?;
-                    if !old_meta.field_ranges.is_empty() {
-                        return Err(DocxEditError::verify_owned(
-                            Some(&old_part.path),
-                            "Cannot patch Word comparison: edit overlaps a Word field".to_owned(),
-                        ));
-                    }
-                    old_part
-                        .tree
-                        .check_review(old_meta.content.end..old_meta.content.end, &old_part.path)?;
-                    let updated = render_filled_empty_paragraph(
-                        old_part,
-                        old_meta,
-                        &new_texts[*new_idx],
-                        &options.attribution,
-                        ids,
-                    )?;
-                    splices.push((outer_range, updated.into_bytes()));
-                    base_origins[*old_idx].text_sha256 =
-                        Sha256Digest::of(new_texts[*new_idx].as_bytes());
-                    continue;
-                }
-                _ => {}
-            }
+            continue;
         }
 
+        let old_part = &old_pkg.parts[old_part_idx];
         let runs = Runs::read(&old_part.bytes, &old_part.path, &old_part.tree, &group)?;
         let mut owned_cuts: Vec<(usize, Range<usize>, String)> = Vec::new();
         for at in group.paragraphs.clone() {
@@ -520,7 +522,7 @@ fn apply_group_edits(
                 ParaAction::Modify { old_idx, new_idx } => {
                     let old_meta = &old_metas[*old_idx];
                     let new_meta = &new_metas[*new_idx];
-                    verify_modifiable_pair(&old_part.path, old_meta, new_meta)?;
+                    verify_plain_modifiable_pair(&old_part.path, old_meta, new_meta)?;
                     let old_t = &old_texts[*old_idx];
                     let new_t = &new_texts[*new_idx];
                     if old_t == new_t {
@@ -586,6 +588,145 @@ fn apply_group_edits(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "handles standalone delete, pPrChange, rich inline, or empty-fill actions for one paragraph"
+)]
+fn apply_single_para_action(
+    old_pkg: &mut Package<'_>,
+    new_pkg: &mut Package<'_>,
+    old_part_idx: usize,
+    new_part_idx: usize,
+    group: &super::runs::Group,
+    outer_range: &Range<usize>,
+    action: &ParaAction,
+    old_metas: &[ParaMeta],
+    new_metas: &[ParaMeta],
+    old_texts: &[String],
+    new_texts: &[String],
+    old_nested: &BTreeMap<usize, Vec<usize>>,
+    options: &DocxDiffOptions,
+    ids: &mut FreshIds,
+    media: &mut MediaBinder,
+    numbering: &mut NumberingBinder,
+    comments: &mut CommentBinder,
+    splices: &mut Vec<(Range<usize>, Vec<u8>)>,
+    base_origins: &mut [Origin],
+) -> EditResult<bool> {
+    let old_part_path = old_pkg.parts[old_part_idx].path.clone();
+    match action {
+        ParaAction::Delete { old_idx } => {
+            let meta = &old_metas[*old_idx];
+            if meta.has_sect_pr
+                || meta.has_existing_revision
+                || meta.has_comment_range
+                || meta.has_complex_field
+                || meta.has_complex_drawing
+                || meta.has_ref_or_object
+                || old_nested.contains_key(old_idx)
+            {
+                return Err(DocxEditError::verify_owned(
+                    Some(&old_part_path),
+                    "Cannot patch Word comparison: deleted paragraph contains unsupported fields, sections, drawings, or review markup".to_owned(),
+                ));
+            }
+            let old_part = &old_pkg.parts[old_part_idx];
+            old_part
+                .tree
+                .check_review(meta.range.clone(), &old_part.path)?;
+            let deleted = render_deleted_paragraph(
+                old_part,
+                meta,
+                group,
+                &old_texts[*old_idx],
+                &options.attribution,
+                ids,
+            )?;
+            splices.push((outer_range.clone(), deleted.into_bytes()));
+            base_origins[*old_idx].text_sha256 = Sha256Digest::of(b"");
+            Ok(true)
+        }
+        ParaAction::Modify { old_idx, new_idx } => {
+            let old_meta = &old_metas[*old_idx];
+            let new_meta = &new_metas[*new_idx];
+            let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest;
+            let inline_changed = old_meta.inline_digest != new_meta.inline_digest;
+            let struct_changed =
+                old_meta.inline_structure_digest != new_meta.inline_structure_digest;
+
+            if ppr_changed && !inline_changed {
+                let updated = render_ppr_only_change(
+                    old_pkg,
+                    new_pkg,
+                    old_part_idx,
+                    new_part_idx,
+                    old_meta,
+                    new_meta,
+                    &options.attribution,
+                    ids,
+                    numbering,
+                )?;
+                splices.push((outer_range.clone(), updated.into_bytes()));
+                return Ok(true);
+            }
+
+            if ppr_changed || struct_changed {
+                verify_rich_modifiable_pair(
+                    &old_part_path,
+                    old_meta,
+                    new_meta,
+                    &old_texts[*old_idx],
+                    &new_texts[*new_idx],
+                )?;
+                let updated = render_rich_modified_paragraph(
+                    old_pkg,
+                    new_pkg,
+                    old_part_idx,
+                    new_part_idx,
+                    old_meta,
+                    new_meta,
+                    options.word_level,
+                    &options.attribution,
+                    ids,
+                    media,
+                    numbering,
+                    comments,
+                )?;
+                splices.push((outer_range.clone(), updated.into_bytes()));
+                base_origins[*old_idx].text_sha256 =
+                    Sha256Digest::of(new_texts[*new_idx].as_bytes());
+                return Ok(true);
+            }
+
+            if old_texts[*old_idx].is_empty() && !new_texts[*new_idx].is_empty() {
+                verify_plain_modifiable_pair(&old_part_path, old_meta, new_meta)?;
+                if !old_meta.field_ranges.is_empty() {
+                    return Err(DocxEditError::verify_owned(
+                        Some(&old_part_path),
+                        "Cannot patch Word comparison: edit overlaps a Word field".to_owned(),
+                    ));
+                }
+                let old_part = &old_pkg.parts[old_part_idx];
+                old_part
+                    .tree
+                    .check_review(old_meta.content.end..old_meta.content.end, &old_part.path)?;
+                let updated = render_filled_empty_paragraph(
+                    old_part,
+                    old_meta,
+                    &new_texts[*new_idx],
+                    &options.attribution,
+                    ids,
+                )?;
+                splices.push((outer_range.clone(), updated.into_bytes()));
+                base_origins[*old_idx].text_sha256 =
+                    Sha256Digest::of(new_texts[*new_idx].as_bytes());
+                return Ok(true);
+            }
+            Ok(false)
+        }
+    }
+}
+
 fn assemble_patched_part(
     old_part: &super::index::PackagePart,
     ranges: &[Range<usize>],
@@ -604,7 +745,7 @@ fn assemble_patched_part(
             .push((anchor_byte, digest));
     }
 
-    splices.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
+    splices.sort_cold_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
     let mut final_bytes = Vec::with_capacity(old_part.bytes.len() + 512);
     let mut cursor = 0usize;
     for (range, replacement) in splices {
@@ -633,7 +774,7 @@ fn assemble_patched_part(
         final_origins.push(origin);
     }
     if let Some(mut trailing) = inserts_by_before.remove(&None) {
-        trailing.sort_by_key(|(anchor, _)| *anchor);
+        trailing.sort_cold_by_key(|(anchor, _)| *anchor);
         for (_, digest) in trailing {
             final_origins.push(Origin {
                 source_paragraph: None,
@@ -643,352 +784,4 @@ fn assemble_patched_part(
     }
 
     Ok((final_bytes, final_origins))
-}
-
-fn verify_modifiable_pair(path: &str, old_meta: &ParaMeta, new_meta: &ParaMeta) -> EditResult<()> {
-    if old_meta.style != new_meta.style {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: paragraph style or numbering changed".to_owned(),
-        ));
-    }
-    if old_meta.hyperlink_targets() != new_meta.hyperlink_targets() {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: hyperlink target changed".to_owned(),
-        ));
-    }
-    if old_meta.image_digests() != new_meta.image_digests()
-        || old_meta.has_complex_drawing
-        || new_meta.has_complex_drawing
-    {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: inline drawing or image changed".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-fn check_fields_and_hyperlinks(
-    path: &str,
-    meta: &ParaMeta,
-    xml_range: &Range<usize>,
-) -> EditResult<()> {
-    for field in &meta.field_ranges {
-        if xml_range.start < field.end && field.start < xml_range.end {
-            return Err(DocxEditError::verify_owned(
-                Some(path),
-                "Cannot patch Word comparison: edit overlaps a Word field".to_owned(),
-            ));
-        }
-    }
-    for link in &meta.hyperlinks {
-        let overlaps = xml_range.start < link.range.end && link.range.start < xml_range.end;
-        let inside = link.range.start <= xml_range.start && xml_range.end <= link.range.end;
-        if overlaps && !inside {
-            return Err(DocxEditError::verify_owned(
-                Some(path),
-                "Cannot patch Word comparison: edit crosses a hyperlink boundary".to_owned(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal Word diff planner passes read-only part slices and mutable collectors"
-)]
-fn plan_container(
-    part_path: &str,
-    old_c: &Container,
-    new_c: &Container,
-    old_metas: &[ParaMeta],
-    new_metas: &[ParaMeta],
-    old_texts: &[String],
-    new_texts: &[String],
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
-    actions: &mut BTreeMap<usize, ParaAction>,
-    inserts: &mut Vec<PendingInsert>,
-) -> EditResult<()> {
-    let old_ids = &old_c.paragraphs;
-    let new_ids = &new_c.paragraphs;
-
-    let same_para = |o: usize, n: usize| -> bool {
-        let om = &old_metas[o];
-        let nm = &new_metas[n];
-        old_texts[o] == new_texts[n]
-            && om.style == nm.style
-            && om.hyperlink_targets() == nm.hyperlink_targets()
-            && om.image_digests() == nm.image_digests()
-            && om.has_complex_drawing == nm.has_complex_drawing
-            && nested_equal(
-                o, n, old_nested, new_nested, old_texts, new_texts, old_metas, new_metas,
-            )
-    };
-
-    let anchors = lcs_pairs(old_ids.len(), new_ids.len(), |i, j| {
-        same_para(old_ids[i], new_ids[j])
-    });
-
-    let mut o_pos = 0usize;
-    let mut n_pos = 0usize;
-    for (o_anchor, n_anchor) in anchors
-        .into_iter()
-        .chain(std::iter::once((old_ids.len(), new_ids.len())))
-    {
-        let old_hunk = &old_ids[o_pos..o_anchor];
-        let new_hunk = &new_ids[n_pos..n_anchor];
-        let anchor_byte = if o_anchor < old_ids.len() {
-            old_metas[old_ids[o_anchor]].range.start
-        } else {
-            old_c.insert_before
-        };
-
-        if !old_hunk.is_empty() || !new_hunk.is_empty() {
-            let has_image_only = old_hunk
-                .iter()
-                .any(|&idx| old_texts[idx].is_empty() && !old_metas[idx].images.is_empty())
-                || new_hunk
-                    .iter()
-                    .any(|&idx| new_texts[idx].is_empty() && !new_metas[idx].images.is_empty());
-            if has_image_only {
-                for &old_idx in old_hunk {
-                    actions.insert(old_idx, ParaAction::Delete { old_idx });
-                }
-                for &new_idx in new_hunk {
-                    inserts.push(PendingInsert {
-                        anchor_byte,
-                        new_idx,
-                    });
-                }
-            } else {
-                let paired = old_hunk.len().min(new_hunk.len());
-                for j in 0..paired {
-                    let old_idx = old_hunk[j];
-                    let new_idx = new_hunk[j];
-                    plan_nested_pair(
-                        part_path, old_idx, new_idx, old_nested, new_nested, old_metas, new_metas,
-                        old_texts, new_texts, actions,
-                    )?;
-                    actions.insert(old_idx, ParaAction::Modify { old_idx, new_idx });
-                }
-                for &old_idx in &old_hunk[paired..] {
-                    actions.insert(old_idx, ParaAction::Delete { old_idx });
-                }
-                for &new_idx in &new_hunk[paired..] {
-                    inserts.push(PendingInsert {
-                        anchor_byte,
-                        new_idx,
-                    });
-                }
-            }
-        }
-        o_pos = o_anchor + 1;
-        n_pos = n_anchor + 1;
-    }
-    Ok(())
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal Word diff planner passes read-only part slices and mutable collectors"
-)]
-fn nested_equal(
-    old_parent: usize,
-    new_parent: usize,
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
-    old_texts: &[String],
-    new_texts: &[String],
-    old_metas: &[ParaMeta],
-    new_metas: &[ParaMeta],
-) -> bool {
-    let o_kids = old_nested.get(&old_parent).map_or(&[][..], Vec::as_slice);
-    let n_kids = new_nested.get(&new_parent).map_or(&[][..], Vec::as_slice);
-    if o_kids.len() != n_kids.len() {
-        return false;
-    }
-    o_kids.iter().zip(n_kids).all(|(&o, &n)| {
-        old_texts[o] == new_texts[n]
-            && old_metas[o].style == new_metas[n].style
-            && old_metas[o].hyperlink_targets() == new_metas[n].hyperlink_targets()
-    })
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal Word diff planner passes read-only part slices and mutable collectors"
-)]
-fn plan_nested_pair(
-    part_path: &str,
-    old_parent: usize,
-    new_parent: usize,
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
-    old_metas: &[ParaMeta],
-    new_metas: &[ParaMeta],
-    old_texts: &[String],
-    new_texts: &[String],
-    actions: &mut BTreeMap<usize, ParaAction>,
-) -> EditResult<()> {
-    let o_kids = old_nested.get(&old_parent).map_or(&[][..], Vec::as_slice);
-    let n_kids = new_nested.get(&new_parent).map_or(&[][..], Vec::as_slice);
-    if o_kids.len() != n_kids.len() {
-        return Err(DocxEditError::verify_owned(
-            Some(part_path),
-            "Cannot patch Word comparison: nested text box paragraph structure changed".to_owned(),
-        ));
-    }
-    for (&o, &n) in o_kids.iter().zip(n_kids) {
-        if old_texts[o] != new_texts[n]
-            || old_metas[o].style != new_metas[n].style
-            || old_metas[o].hyperlink_targets() != new_metas[n].hyperlink_targets()
-        {
-            actions.insert(
-                o,
-                ParaAction::Modify {
-                    old_idx: o,
-                    new_idx: n,
-                },
-            );
-        }
-    }
-    Ok(())
-}
-
-fn lcs_pairs(n: usize, m: usize, eq: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
-    let mut prefix = 0usize;
-    while prefix < n && prefix < m && eq(prefix, prefix) {
-        prefix += 1;
-    }
-    let mut suffix = 0usize;
-    while prefix + suffix < n && prefix + suffix < m && eq(n - 1 - suffix, m - 1 - suffix) {
-        suffix += 1;
-    }
-    let mut out = Vec::with_capacity(prefix + suffix + 8);
-    for i in 0..prefix {
-        out.push((i, i));
-    }
-    let rn = n - prefix - suffix;
-    let rm = m - prefix - suffix;
-    if rn > 0 && rm > 0 && rn.saturating_mul(rm) <= MAX_LCS_CELLS {
-        let cols = rm + 1;
-        let mut dp = vec![0u32; (rn + 1) * cols];
-        for i in (0..rn).rev() {
-            for j in (0..rm).rev() {
-                dp[i * cols + j] = if eq(prefix + i, prefix + j) {
-                    dp[(i + 1) * cols + (j + 1)] + 1
-                } else {
-                    dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
-                };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < rn && j < rm {
-            if eq(prefix + i, prefix + j) {
-                out.push((prefix + i, prefix + j));
-                i += 1;
-                j += 1;
-            } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
-                i += 1;
-            } else {
-                j += 1;
-            }
-        }
-    }
-    for k in 0..suffix {
-        let oi = n - suffix + k;
-        let ni = m - suffix + k;
-        out.push((oi, ni));
-    }
-    out
-}
-
-fn tokenize(text: &str) -> Vec<Range<usize>> {
-    let mut tokens = Vec::new();
-    let mut chars = text.char_indices().peekable();
-    while let Some((start, ch)) = chars.next() {
-        let kind = if ch.is_whitespace() {
-            0u8
-        } else if ch.is_alphanumeric() || ch == '_' {
-            1u8
-        } else {
-            2u8
-        };
-        let mut end = start + ch.len_utf8();
-        if kind != 2 {
-            while let Some(&(next_at, next_ch)) = chars.peek() {
-                let next_kind = if next_ch.is_whitespace() {
-                    0u8
-                } else if next_ch.is_alphanumeric() || next_ch == '_' {
-                    1u8
-                } else {
-                    2u8
-                };
-                if next_kind != kind {
-                    break;
-                }
-                end = next_at + next_ch.len_utf8();
-                chars.next();
-            }
-        }
-        tokens.push(start..end);
-    }
-    tokens
-}
-
-fn diff_text(old: &str, new: &str, word_level: bool) -> Vec<(Range<usize>, String)> {
-    if old == new {
-        return Vec::new();
-    }
-    if !word_level {
-        let (span, repl) = changed_span(old, new);
-        return vec![(span, repl.to_owned())];
-    }
-    let old_toks = tokenize(old);
-    let new_toks = tokenize(new);
-    if old_toks.len().saturating_mul(new_toks.len()) > MAX_TOKEN_LCS_CELLS {
-        let (span, repl) = changed_span(old, new);
-        return vec![(span, repl.to_owned())];
-    }
-    let matches = lcs_pairs(old_toks.len(), new_toks.len(), |i, j| {
-        old[old_toks[i].clone()] == new[new_toks[j].clone()]
-    });
-    let mut cuts = Vec::new();
-    let mut oi = 0usize;
-    let mut ni = 0usize;
-    for (om, nm) in matches
-        .into_iter()
-        .chain(std::iter::once((old_toks.len(), new_toks.len())))
-    {
-        if oi < om || ni < nm {
-            let old_start = if oi < old_toks.len() {
-                old_toks[oi].start
-            } else {
-                old.len()
-            };
-            let old_end = if om > oi {
-                old_toks[om - 1].end
-            } else {
-                old_start
-            };
-            let new_start = if ni < new_toks.len() {
-                new_toks[ni].start
-            } else {
-                new.len()
-            };
-            let new_end = if nm > ni {
-                new_toks[nm - 1].end
-            } else {
-                new_start
-            };
-            cuts.push((old_start..old_end, new[new_start..new_end].to_owned()));
-        }
-        oi = om + 1;
-        ni = nm + 1;
-    }
-    cuts
 }

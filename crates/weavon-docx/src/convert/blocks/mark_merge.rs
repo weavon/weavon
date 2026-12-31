@@ -119,6 +119,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     }
                 }
                 other => {
+                    pop_removed_empty(&mut out, &mut origins, mode == MergeMode::WithSpace);
                     mode = MergeMode::None;
                     out.push(other);
                     if let Some(origins) = &mut origins {
@@ -127,6 +128,29 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
             }
         }
+        pop_removed_empty(&mut out, &mut origins, mode == MergeMode::WithSpace);
         out
+    }
+}
+
+fn pop_removed_empty(
+    out: &mut Vec<BodyItem>,
+    origins: &mut Option<&mut Vec<Option<std::ops::Range<usize>>>>,
+    removed_mark: bool,
+) {
+    if removed_mark
+        && matches!(
+            out.last(),
+            Some(BodyItem::Para(prev))
+                if !has_surviving_text(&prev.inlines)
+                    && prev.extra.is_none()
+                    && !prev.rule
+                    && !prev.holds_moved_text
+        )
+    {
+        out.pop();
+        if let Some(origins) = origins.as_deref_mut() {
+            origins.pop();
+        }
     }
 }

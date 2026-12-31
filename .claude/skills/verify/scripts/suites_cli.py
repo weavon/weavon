@@ -396,17 +396,23 @@ def suite_docx(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path
         with zipfile.ZipFile(redline) as zf:
             doc_xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
     ev_xml = rec.save_text("redline-document.xml", doc_xml)
+    acc = run_cmd([str(bin_path), str(redline), "--track-changes=accept", "-t", "plain"])
+    rej = run_cmd([str(bin_path), str(redline), "--track-changes=reject", "-t", "plain"])
+    accept_ok = "99.99%" in acc.stdout
+    reject_ok = "98.50%" in rej.stdout
     ok = (
         rd.returncode == 0
         and "<w:ins" in doc_xml
         and "<w:del" in doc_xml
-        and "99.99%" in doc_xml
-        and "98.50%" in doc_xml
+        and acc.returncode == 0
+        and accept_ok
+        and rej.returncode == 0
+        and reject_ok
     )
     rec.check(
         "docx-semantic-redline",
         ok,
-        f"exit={rd.returncode}, has_ins={'<w:ins' in doc_xml}, has_del={'<w:del' in doc_xml}",
+        f"exit={rd.returncode}, has_ins={'<w:ins' in doc_xml}, has_del={'<w:del' in doc_xml}, accept_ok={accept_ok}, reject_ok={reject_ok}",
         command="weavon diff v1.docx v2.docx --author QA -o redline.docx",
         evidence=[ev_xml],
     )

@@ -761,7 +761,16 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<ParsedPara> {
         self.context.check_deadline()?;
         let p_pr_el = ns.w_child_tag(el, KnownTag::PPr);
-        let (mut props, style_names, p_pr_extras) = self.styles.resolve_para_el(p_pr_el, ns);
+        let native = self.context.compat_mode().is_native();
+        let rejected_p_pr = if native && self.options.track_changes == TrackChanges::RejectChanges {
+            p_pr_el
+                .and_then(|p_pr| ns.w_child(p_pr, "pPrChange"))
+                .and_then(|chg| ns.w_child_tag(chg, KnownTag::PPr))
+        } else {
+            None
+        };
+        let (mut props, style_names, p_pr_extras) =
+            self.styles.resolve_para_el(rejected_p_pr.or(p_pr_el), ns);
 
         if props.num_pr.is_none()
             && let Some(sid) = p_pr_extras.style_id.or(props.style_id.as_deref())
@@ -773,8 +782,12 @@ impl<'a, 'b> Converter<'a, 'b> {
             });
         }
 
-        let mark_change = p_pr_extras
-            .r_pr
+        let mark_r_pr = if rejected_p_pr.is_some() {
+            p_pr_el.and_then(|p_pr| ns.w_child_tag(p_pr, KnownTag::RPr))
+        } else {
+            p_pr_extras.r_pr
+        };
+        let mark_change = mark_r_pr
             .map(|rpr| {
                 if let Some(ins) = ns.w_child_tag(rpr, KnownTag::Ins) {
                     ParaMarkChange::Inserted(Box::new(parse_change_info(ins, ns)))
@@ -791,7 +804,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             (TrackChanges::RejectChanges, ParaMarkChange::Inserted(_))
                 | (TrackChanges::AcceptChanges, ParaMarkChange::Deleted(_))
         );
-        let native = self.context.compat_mode().is_native();
         if props.drop_cap || (mark_removed && native) {
             self.has_mergeable_para = true;
         }

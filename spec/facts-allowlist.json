@@ -62,13 +62,13 @@
     },
     {
       "path": ".claude/skills/verify/scripts/suites_cli.py",
-      "text": "and \"98.50%\" in doc_xml",
+      "text": "reject_ok = \"98.50%\" in rej.stdout",
       "class": "not-a-fact",
       "reason": "verification skill script constant or timeout"
     },
     {
       "path": ".claude/skills/verify/scripts/suites_cli.py",
-      "text": "and \"99.99%\" in doc_xml",
+      "text": "accept_ok = \"99.99%\" in acc.stdout",
       "class": "not-a-fact",
       "reason": "verification skill script constant or timeout"
     },

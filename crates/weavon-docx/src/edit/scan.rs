@@ -186,6 +186,19 @@ impl PartTree {
         result
     }
 
+    pub(super) fn root_bindings(&self) -> Vec<(&str, &str)> {
+        self.scopes
+            .first()
+            .map(|scope| {
+                scope
+                    .declarations
+                    .iter()
+                    .map(|(p, uri)| (p.as_str(), uri.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn paragraphs(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()

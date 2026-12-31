@@ -403,13 +403,6 @@ fn docx_diff_fails_closed_on_unsupported_structural_mutations() {
             },
         ),
         (
-            "hyperlink-target",
-            RichDocxSpec {
-                link_url: "https://example.org/changed",
-                ..RichDocxSpec::default()
-            },
-        ),
-        (
             "inside-comment",
             RichDocxSpec {
                 edit_inside_comment: true,
@@ -451,6 +444,278 @@ fn docx_diff_fails_closed_on_unsupported_structural_mutations() {
         assert!(
             !work.exists("diff.docx"),
             "{name}: must not write partial output"
+        );
+    }
+}
+
+fn build_md_docx(work: &Work, md: &str, name: &str) {
+    let md_name = format!("{name}.md");
+    work.write(&md_name, md.as_bytes());
+    let (code, _, stderr) = work.run(&[&md_name, "-f", "markdown", "-o", name]);
+    assert_eq!(code, 0, "{name}: {stderr}");
+}
+
+fn read_md(work: &Work, docx: &str, mode: &str) -> String {
+    let (code, stdout, stderr) =
+        work.run(&[docx, &format!("--track-changes={mode}"), "-t", "markdown"]);
+    assert_eq!(code, 0, "{docx} {mode}: {stderr}");
+    stdout.trim().to_owned()
+}
+
+fn replace_doc_xml(bytes: &[u8], transform: impl Fn(&str) -> String) -> Vec<u8> {
+    let mut arc = Archive::open(bytes, ArchiveLimits::default()).unwrap();
+    let names: Vec<String> = arc.entry_names().into_iter().map(str::to_owned).collect();
+    let mut zip = ArchiveWriter::new();
+    for name in names {
+        let data = arc.read(&name).unwrap().unwrap();
+        if name == "word/document.xml" {
+            let updated = transform(&String::from_utf8(data).unwrap());
+            zip.write_deflated(&name, updated.as_bytes()).unwrap();
+        } else {
+            zip.write_deflated(&name, &data).unwrap();
+        }
+    }
+    zip.finish().unwrap()
+}
+
+fn attr_values(xml: &str, elem: &str, attr: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let needle = format!("<{elem}");
+    let mut rest = xml;
+    while let Some(pos) = rest.find(&needle) {
+        let after = &rest[pos + needle.len()..];
+        let Some(end) = after.find('>') else { break };
+        let tag = &after[..end];
+        let attr_pat = format!(r#"{attr}=""#);
+        if let Some(ap) = tag.find(&attr_pat) {
+            let val_rest = &tag[ap + attr_pat.len()..];
+            if let Some(q) = val_rest.find('"') {
+                out.push(val_rest[..q].to_owned());
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+#[test]
+fn docx_diff_reconciles_inserted_and_restarted_lists() {
+    let work = Work::new("lists");
+    for (label, old_md, new_md) in [
+        (
+            "insert-ordered",
+            "Heading\n",
+            "Heading\n\n4. Intro\n5. Exit\n",
+        ),
+        ("insert-bullet", "Heading\n", "Heading\n\n- Intro\n- Exit\n"),
+        (
+            "restart-ordered",
+            "1. First\n2. Second\n",
+            "4. First\n5. Second\n",
+        ),
+    ] {
+        let a = format!("{label}-a.docx");
+        let b = format!("{label}-b.docx");
+        let out = format!("{label}-out.docx");
+        build_md_docx(&work, old_md, &a);
+        build_md_docx(&work, new_md, &b);
+        let (code, _, stderr) = work.run(&["diff", &a, &b, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        let bytes = work.read(&out);
+        assert_ne!(
+            bytes,
+            work.read(&a),
+            "{label}: output must not equal old bytes"
+        );
+
+        let doc_xml = String::from_utf8(read_part(&bytes, "word/document.xml")).unwrap();
+        let num_xml = String::from_utf8(read_part(&bytes, "word/numbering.xml")).unwrap();
+        let used = attr_values(&doc_xml, "w:numId", "w:val");
+        let defined = attr_values(&num_xml, "w:num", "w:numId");
+        for id in &used {
+            assert!(
+                id == "0" || defined.contains(id),
+                "{label}: unresolved w:numId={id}; defined={defined:?}"
+            );
+        }
+
+        let want_new = read_md(&work, &b, "accept");
+        let want_old = read_md(&work, &a, "reject");
+        assert_eq!(read_md(&work, &out, "accept"), want_new, "{label}: accept");
+        assert_eq!(read_md(&work, &out, "reject"), want_old, "{label}: reject");
+    }
+}
+
+#[test]
+fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
+    let work = Work::new("rich-inline");
+    for (label, old_md, new_md) in [
+        ("math", "Pay $x+1$ now\n", "Pay $x+2$ now\n"),
+        (
+            "link-move",
+            "[x](https://example.org) tail\n",
+            "x [tail](https://example.org)\n",
+        ),
+        ("bold", "Keep the draft.\n", "Keep the **draft**.\n"),
+        ("word-and-bold", "Text one\n", "Text **two**\n"),
+    ] {
+        let a = format!("{label}-a.docx");
+        let b = format!("{label}-b.docx");
+        let out = format!("{label}-out.docx");
+        build_md_docx(&work, old_md, &a);
+        build_md_docx(&work, new_md, &b);
+        let (code, _, stderr) = work.run(&["diff", &a, &b, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        assert_eq!(
+            read_md(&work, &out, "accept"),
+            read_md(&work, &b, "accept"),
+            "{label}: accept"
+        );
+        assert_eq!(
+            read_md(&work, &out, "reject"),
+            read_md(&work, &a, "reject"),
+            "{label}: reject"
+        );
+    }
+
+    let old_rich = build_rich_docx(&RichDocxSpec::default());
+    let new_rich = build_rich_docx(&RichDocxSpec {
+        link_url: "https://example.org/changed",
+        ..RichDocxSpec::default()
+    });
+    work.write("link-target-a.docx", &old_rich);
+    work.write("link-target-b.docx", &new_rich);
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "link-target-a.docx",
+        "link-target-b.docx",
+        "-o",
+        "link-target-out.docx",
+    ]);
+    assert_eq!(code, 0, "hyperlink-target: {stderr}");
+    let link_out = work.read("link-target-out.docx");
+    let link_rels =
+        String::from_utf8(read_part(&link_out, "word/_rels/document.xml.rels")).unwrap();
+    assert!(
+        link_rels.contains("https://example.org/changed"),
+        "{link_rels}"
+    );
+    assert!(
+        read_md(&work, "link-target-out.docx", "accept").contains("https://example.org/changed")
+    );
+    assert!(read_md(&work, "link-target-out.docx", "reject").contains("https://example.org/spec"));
+
+    build_md_docx(&work, "Keep the draft.\n", "base.docx");
+    for (term, out_name) in [("draft", "cmt-old.docx"), ("Keep", "cmt-new.docx")] {
+        let (code, _, stderr) = work.run(&[
+            "edit",
+            "comment",
+            "base.docx",
+            "--find",
+            term,
+            "--text",
+            "Review",
+            "--author",
+            "QA",
+            "--date",
+            "2026-01-01T00:00:00Z",
+            "-o",
+            out_name,
+        ]);
+        assert_eq!(code, 0, "comment {term}: {stderr}");
+    }
+    let (code, _, stderr) =
+        work.run(&["diff", "cmt-old.docx", "cmt-new.docx", "-o", "cmt-out.docx"]);
+    assert_eq!(code, 0, "comment move: {stderr}");
+    let cmt_bytes = work.read("cmt-out.docx");
+    let cmt_doc = String::from_utf8(read_part(&cmt_bytes, "word/document.xml")).unwrap();
+    let cmt_part = String::from_utf8(read_part(&cmt_bytes, "word/comments.xml")).unwrap();
+    let ref_ids = attr_values(&cmt_doc, "w:commentReference", "w:id");
+    let def_ids = attr_values(&cmt_part, "w:comment", "w:id");
+    assert!(!ref_ids.is_empty());
+    for id in &ref_ids {
+        assert!(
+            def_ids.contains(id),
+            "missing comment id {id} in {cmt_part}"
+        );
+    }
+    assert!(
+        cmt_doc.contains("<w:t>Keep</w:t></w:r><w:commentRangeEnd"),
+        "{cmt_doc}"
+    );
+    assert_eq!(read_md(&work, "cmt-out.docx", "accept"), "Keep the draft.");
+    assert_eq!(read_md(&work, "cmt-out.docx", "reject"), "Keep the draft.");
+
+    let base_bytes = work.read("base.docx");
+    let field_bytes = replace_doc_xml(&base_bytes, |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:fldSimple w:instr="DOCPROPERTY Title"><w:r>"#,
+            1,
+        )
+        .replacen("</w:r>", "</w:r></w:fldSimple>", 1)
+    });
+    work.write("field-new.docx", &field_bytes);
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "base.docx",
+        "field-new.docx",
+        "-o",
+        "field-out.docx",
+    ]);
+    assert_eq!(code, 0, "field add: {stderr}");
+    let field_doc =
+        String::from_utf8(read_part(&work.read("field-out.docx"), "word/document.xml")).unwrap();
+    assert!(
+        field_doc.contains(r#"<w:fldSimple w:instr="DOCPROPERTY Title">"#),
+        "{field_doc}"
+    );
+    assert_eq!(
+        read_md(&work, "field-out.docx", "accept"),
+        "Keep the draft."
+    );
+    assert_eq!(
+        read_md(&work, "field-out.docx", "reject"),
+        "Keep the draft."
+    );
+}
+
+#[test]
+fn docx_diff_carries_inherited_document_namespaces_on_inserted_paragraphs() {
+    let work = Work::new("w14-ns");
+    build_md_docx(&work, "Keep the draft.\n", "old.docx");
+    let base = work.read("old.docx");
+    let ns = r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#;
+    let para = r#"<w:p w14:paraId="1A2B3C4D"><w:r><w:t>Extra</w:t></w:r></w:p>"#;
+
+    for (label, on_root) in [("document", true), ("paragraph", false)] {
+        let updated = replace_doc_xml(&base, |xml| {
+            let xml = if on_root {
+                xml.replacen("<w:document ", &format!("<w:document {ns} "), 1)
+            } else {
+                xml.to_owned()
+            };
+            let p = if on_root {
+                para.to_owned()
+            } else {
+                para.replacen("<w:p ", &format!("<w:p {ns} "), 1)
+            };
+            xml.replacen("<w:sectPr>", &format!("{p}<w:sectPr>"), 1)
+        });
+        let new_name = format!("{label}.docx");
+        let out_name = format!("{label}-out.docx");
+        work.write(&new_name, &updated);
+        let (code, _, stderr) = work.run(&["diff", "old.docx", &new_name, "-o", &out_name]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        assert_eq!(
+            read_md(&work, &out_name, "accept"),
+            "Keep the draft.\n\nExtra",
+            "{label}: accept"
+        );
+        assert_eq!(
+            read_md(&work, &out_name, "reject"),
+            "Keep the draft.",
+            "{label}: reject"
         );
     }
 }

@@ -2,20 +2,23 @@ use std::collections::{BTreeMap, HashMap};
 
 use weavon_archive::media::{hashed_media_path, mime_from_extension};
 use weavon_archive::opc::{parse_relationships, rels_part_for, resolve_target};
-use weavon_archive::xml::{XmlOptions, parse};
+use weavon_archive::xml::{XmlOptions, escape_xml_attr, parse};
 use weavon_archive::zip::ArchiveLimits;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{Package, PartKind, xml_limits};
-use super::super::output::{Budget, Sink, concat_parts, push_u64};
+use super::super::output::{Budget, Sink, concat_parts, push_parts, push_u64};
 use super::super::publish::PartEdit;
+use super::inspect::HyperlinkTarget;
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
 const RELATIONSHIPS_URI: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const IMAGE_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const HYPERLINK_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
 pub(super) struct MediaBinder {
     limits: ArchiveLimits,
@@ -23,6 +26,7 @@ pub(super) struct MediaBinder {
     added_media: Vec<(String, Vec<u8>)>,
     part_rels: BTreeMap<String, PartRelsState>,
     added_extensions: Vec<(String, String)>,
+    added_overrides: Vec<(String, String)>,
     existing_content_types: Option<Vec<u8>>,
 }
 
@@ -32,6 +36,7 @@ struct PartRelsState {
     source_bytes: Option<Vec<u8>>,
     used_ids: Vec<String>,
     by_target: HashMap<String, String>,
+    by_hyperlink: HashMap<(bool, String), String>,
     added_xml: Vec<String>,
     next_id: u64,
 }
@@ -54,8 +59,143 @@ impl MediaBinder {
             added_media: Vec::new(),
             part_rels: BTreeMap::new(),
             added_extensions: Vec::new(),
+            added_overrides: Vec::new(),
             existing_content_types,
         })
+    }
+
+    fn ensure_rels(
+        &mut self,
+        old_pkg: &mut Package<'_>,
+        part_path: &str,
+    ) -> EditResult<&mut PartRelsState> {
+        if !self.part_rels.contains_key(part_path) {
+            let rels_path = rels_part_for(part_path);
+            let source_bytes = old_pkg.read_entry(&rels_path)?;
+            let mut used_ids = Vec::new();
+            let mut by_target = HashMap::new();
+            let mut by_hyperlink = HashMap::new();
+            if let Some(bytes) = &source_bytes {
+                let text = std::str::from_utf8(bytes).map_err(|e| {
+                    DocxEditError::malformed(&rels_path, e.valid_up_to(), "not UTF-8")
+                })?;
+                let doc = parse(text, &xml_limits(self.limits), XmlOptions::default())
+                    .map_err(|e| DocxEditError::malformed(&rels_path, 0, &e.to_string()))?;
+                for rel in parse_relationships(&doc) {
+                    used_ids.push(rel.id.to_string());
+                    if !rel.external
+                        && rel.kind.ends_with("/image")
+                        && let Some(resolved) = resolve_target(part_path, &rel.target)
+                    {
+                        by_target.insert(resolved, rel.id.to_string());
+                    } else if rel.kind.ends_with("/hyperlink") {
+                        let key_target = if rel.external {
+                            rel.target.to_string()
+                        } else {
+                            resolve_target(part_path, &rel.target)
+                                .unwrap_or_else(|| rel.target.to_string())
+                        };
+                        by_hyperlink.insert((rel.external, key_target), rel.id.to_string());
+                    }
+                }
+            }
+            let part_dir = part_path
+                .rsplit_once('/')
+                .map_or("", |(dir, _)| dir)
+                .to_owned();
+            self.part_rels.insert(
+                part_path.to_owned(),
+                PartRelsState {
+                    rels_path,
+                    part_dir,
+                    source_bytes,
+                    used_ids,
+                    by_target,
+                    by_hyperlink,
+                    added_xml: Vec::new(),
+                    next_id: 1,
+                },
+            );
+        }
+        self.part_rels
+            .get_mut(part_path)
+            .ok_or_else(|| DocxEditError::verify_box(Some(part_path), "missing rels state"))
+    }
+
+    pub(super) fn bind_hyperlink(
+        &mut self,
+        old_pkg: &mut Package<'_>,
+        part_path: &str,
+        target: &HyperlinkTarget,
+    ) -> EditResult<Option<String>> {
+        let Some(ref target_str) = target.target else {
+            return Ok(None);
+        };
+        let state = self.ensure_rels(old_pkg, part_path)?;
+        let key = (target.external, target_str.clone());
+        if let Some(existing) = state.by_hyperlink.get(&key) {
+            return Ok(Some(existing.clone()));
+        }
+        let rid = next_rel_id(state);
+        let written_target = if target.external {
+            target_str.clone()
+        } else {
+            relative_target(&state.part_dir, target_str)
+        };
+        let mut entry = String::new();
+        push_parts(
+            &mut entry,
+            &[
+                "<Relationship Id=\"",
+                &rid,
+                "\" Type=\"",
+                HYPERLINK_REL_TYPE,
+                "\" Target=\"",
+            ],
+        );
+        escape_xml_attr(&written_target, &mut entry);
+        if target.external {
+            entry.push_str("\" TargetMode=\"External\"/>");
+        } else {
+            entry.push_str("\"/>");
+        }
+        state.by_hyperlink.insert(key, rid.clone());
+        state.added_xml.push(entry);
+        Ok(Some(rid))
+    }
+
+    pub(super) fn bind_part_rel(
+        &mut self,
+        old_pkg: &mut Package<'_>,
+        part_path: &str,
+        rel_type: &str,
+        dest_part: &str,
+    ) -> EditResult<String> {
+        let state = self.ensure_rels(old_pkg, part_path)?;
+        let rid = next_rel_id(state);
+        let relative = relative_target(&state.part_dir, dest_part);
+        let entry = concat_parts(&[
+            "<Relationship Id=\"",
+            &rid,
+            "\" Type=\"",
+            rel_type,
+            "\" Target=\"",
+            &relative,
+            "\"/>",
+        ]);
+        state.added_xml.push(entry);
+        Ok(rid)
+    }
+
+    pub(super) fn add_content_type_override(&mut self, part_name: &str, content_type: &str) {
+        if !self
+            .added_overrides
+            .iter()
+            .any(|(p, _)| p.eq_ignore_ascii_case(part_name))
+        {
+            self.added_overrides
+                .push((part_name.to_owned(), content_type.to_owned()));
+        }
     }
 
     pub(super) fn bind_image(
@@ -99,61 +239,11 @@ impl MediaBinder {
             dest
         };
 
-        if !self.part_rels.contains_key(part_path) {
-            let rels_path = rels_part_for(part_path);
-            let source_bytes = old_pkg.read_entry(&rels_path)?;
-            let mut used_ids = Vec::new();
-            let mut by_target = HashMap::new();
-            if let Some(bytes) = &source_bytes {
-                let text = std::str::from_utf8(bytes).map_err(|e| {
-                    DocxEditError::malformed(&rels_path, e.valid_up_to(), "not UTF-8")
-                })?;
-                let doc = parse(text, &xml_limits(self.limits), XmlOptions::default())
-                    .map_err(|e| DocxEditError::malformed(&rels_path, 0, &e.to_string()))?;
-                for rel in parse_relationships(&doc) {
-                    used_ids.push(rel.id.to_string());
-                    if !rel.external
-                        && rel.kind.ends_with("/image")
-                        && let Some(resolved) = resolve_target(part_path, &rel.target)
-                    {
-                        by_target.insert(resolved, rel.id.to_string());
-                    }
-                }
-            }
-            let part_dir = part_path
-                .rsplit_once('/')
-                .map_or("", |(dir, _)| dir)
-                .to_owned();
-            self.part_rels.insert(
-                part_path.to_owned(),
-                PartRelsState {
-                    rels_path,
-                    part_dir,
-                    source_bytes,
-                    used_ids,
-                    by_target,
-                    added_xml: Vec::new(),
-                    next_id: 1,
-                },
-            );
-        }
-
-        let state = self
-            .part_rels
-            .get_mut(part_path)
-            .ok_or_else(|| DocxEditError::verify_box(Some(part_path), "missing rels state"))?;
+        let state = self.ensure_rels(old_pkg, part_path)?;
         if let Some(existing_rid) = state.by_target.get(&target_in_old) {
             return Ok(existing_rid.clone());
         }
-        let rid = loop {
-            let mut candidate = String::from("rIdDiff");
-            push_u64(&mut candidate, state.next_id);
-            state.next_id += 1;
-            if !state.used_ids.contains(&candidate) {
-                state.used_ids.push(candidate.clone());
-                break candidate;
-            }
-        };
+        let rid = next_rel_id(state);
         let relative = relative_target(&state.part_dir, &target_in_old);
         let entry = concat_parts(&[
             "<Relationship Id=\"",
@@ -221,7 +311,7 @@ impl MediaBinder {
                 origins: Vec::new(),
             });
         }
-        if !self.added_extensions.is_empty()
+        if (!self.added_extensions.is_empty() || !self.added_overrides.is_empty())
             && let Some(ct_bytes) = self.existing_content_types
         {
             let text = std::str::from_utf8(&ct_bytes).map_err(|e| {
@@ -236,6 +326,20 @@ impl MediaBinder {
                     inserts.push_str(&concat_parts(&[
                         "<Default Extension=\"",
                         ext,
+                        "\" ContentType=\"",
+                        mime,
+                        "\"/>",
+                    ]));
+                }
+            }
+            for (part_name, mime) in &self.added_overrides {
+                let part_lower = part_name.to_ascii_lowercase();
+                let needle1 = concat_parts(&["partname=\"", &part_lower, "\""]);
+                let needle2 = concat_parts(&["partname='", &part_lower, "'"]);
+                if !lower.contains(&needle1) && !lower.contains(&needle2) {
+                    inserts.push_str(&concat_parts(&[
+                        "<Override PartName=\"",
+                        part_name,
                         "\" ContentType=\"",
                         mime,
                         "\"/>",
@@ -260,6 +364,18 @@ impl MediaBinder {
     }
 }
 
+fn next_rel_id(state: &mut PartRelsState) -> String {
+    loop {
+        let mut candidate = String::from("rIdDiff");
+        push_u64(&mut candidate, state.next_id);
+        state.next_id += 1;
+        if !state.used_ids.contains(&candidate) {
+            state.used_ids.push(candidate.clone());
+            return candidate;
+        }
+    }
+}
+
 fn relative_target(part_dir: &str, dest: &str) -> String {
     if part_dir.is_empty() {
         return dest.to_owned();
@@ -272,7 +388,7 @@ fn relative_target(part_dir: &str, dest: &str) -> String {
     }
 }
 
-fn insert_before_root_close(path: &str, text: &str, insert: &str) -> EditResult<String> {
+pub(super) fn insert_before_root_close(path: &str, text: &str, insert: &str) -> EditResult<String> {
     let mut scanner = Scanner::new(text.as_bytes());
     let mut root_end_start = None;
     let mut root_empty_slash = None;
