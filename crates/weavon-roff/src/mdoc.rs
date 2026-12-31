@@ -6,8 +6,8 @@ use weavon_ast::{
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::escape::{
-    Arg, Line, args, attr, charge_cells, decode, depth, input_size, separate, source_lines,
-    strip_number_registers, words,
+    Arg, Line, args, attr, charge_cells, decode, depth, input_size, prepare_lines, separate,
+    source_lines, words,
 };
 
 mod function;
@@ -20,7 +20,7 @@ use synopsis::Before;
 pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
     input_size(sources, ctx)?;
     let mut lines = strip_ig(source_lines(sources));
-    strip_number_registers(&mut lines, false, ctx);
+    prepare_lines(&mut lines, false, ctx)?;
     let mut reader = Parser {
         lines: &lines,
         i: 0,

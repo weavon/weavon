@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::CrateResult as Result;
 use weavon_core::{Context, Error, LogMessage, SourcePos};
 
-use crate::escape::{Line, args, name, scan, strip_number_registers};
+use crate::escape::{Line, args, name, prepare_lines, scan};
 
 const MAX_BYTES: usize = 64 << 20;
 const MAX_OPERATIONS: usize = 1_000_000;
@@ -14,7 +14,7 @@ pub(super) fn expand<'a>(
     size: usize,
     ctx: &mut Context,
 ) -> Result<Vec<Line<'a>>> {
-    strip_number_registers(&mut lines, true, ctx);
+    prepare_lines(&mut lines, true, ctx)?;
     let input_limit = usize::try_from(ctx.limits.max_input_size).unwrap_or(usize::MAX);
     let expansion_limit = MAX_BYTES.min(input_limit);
     let mut expander = Expander {
@@ -460,7 +460,7 @@ impl<'a> Expander<'_, 'a> {
                 .into_iter()
                 .map(Line::into_owned)
                 .collect();
-            strip_number_registers(&mut lines, true, self.ctx);
+            prepare_lines(&mut lines, true, self.ctx)?;
             self.active_includes.push(path);
             let result = self.replay(lines, None, level + 1, false);
             self.active_includes.pop();
