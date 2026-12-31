@@ -809,3 +809,314 @@ fn file_scope_accumulates_html_styles_in_order_across_multi_file_inputs() {
         }
     }
 }
+
+#[test]
+fn multi_file_style_order_preserves_input_order_across_head_and_raw_styles() {
+    let work = Work::new("mixed-style-order");
+    work.write(
+        "early.html",
+        "<html><body><style>@page{size:A5}</style><p>First</p></body></html>",
+    );
+    work.write(
+        "late.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>",
+    );
+    work.write("early.md", "<style>@page{size:A5}</style>\n\nFirst\n");
+
+    struct OrderCase<'a> {
+        name: &'a str,
+        prefix: &'a [&'a str],
+        expected_box: &'a str,
+        first_text: &'a str,
+        second_text: &'a str,
+    }
+
+    let cases = [
+        OrderCase {
+            name: "file-scope-html-forward.pdf",
+            prefix: &["--file-scope", "-f", "html", "early.html", "late.html"],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "file-scope-html-raw-forward.pdf",
+            prefix: &[
+                "--file-scope",
+                "-f",
+                "html+raw_html",
+                "early.html",
+                "late.html",
+            ],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "build-html-forward.pdf",
+            prefix: &["build", "-f", "html", "early.html", "late.html"],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "build-html-raw-forward.pdf",
+            prefix: &["build", "-f", "html+raw_html", "early.html", "late.html"],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "direct-html-raw-forward.pdf",
+            prefix: &["-f", "html+raw_html", "early.html", "late.html"],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "file-scope-html-reverse.pdf",
+            prefix: &["--file-scope", "-f", "html", "late.html", "early.html"],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+        OrderCase {
+            name: "file-scope-html-raw-reverse.pdf",
+            prefix: &[
+                "--file-scope",
+                "-f",
+                "html+raw_html",
+                "late.html",
+                "early.html",
+            ],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+        OrderCase {
+            name: "build-html-reverse.pdf",
+            prefix: &["build", "-f", "html", "late.html", "early.html"],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+        OrderCase {
+            name: "build-html-raw-reverse.pdf",
+            prefix: &["build", "-f", "html+raw_html", "late.html", "early.html"],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+        OrderCase {
+            name: "direct-html-raw-reverse.pdf",
+            prefix: &["-f", "html+raw_html", "late.html", "early.html"],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+        OrderCase {
+            name: "build-md-then-html.pdf",
+            prefix: &["build", "early.md", "late.html"],
+            expected_box: "/MediaBox [0 0 595.",
+            first_text: "First",
+            second_text: "Last",
+        },
+        OrderCase {
+            name: "build-html-then-md.pdf",
+            prefix: &["build", "late.html", "early.md"],
+            expected_box: "/MediaBox [0 0 419.",
+            first_text: "Last",
+            second_text: "First",
+        },
+    ];
+
+    for OrderCase {
+        name,
+        prefix,
+        expected_box,
+        first_text,
+        second_text,
+    } in cases
+    {
+        let mut args = prefix.to_vec();
+        args.extend_from_slice(&["--diagnostics=json", "-o", name]);
+        let out = work.run(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {stderr}");
+        assert_eq!(
+            stderr.trim(),
+            "[]",
+            "{name}: unexpected diagnostics: {stderr}"
+        );
+        let pdf = std::fs::read(work.path(name)).expect("read output pdf");
+        let pdf_text = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf_text.contains(expected_box),
+            "{name}: expected {expected_box}"
+        );
+        let plain = work.run(&[name, "-t", "plain"]);
+        assert!(
+            plain.status.success(),
+            "{name} -t plain: {}",
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        let extracted = String::from_utf8_lossy(&plain.stdout);
+        let pos_first = extracted.find(first_text).unwrap_or_else(|| {
+            panic!("{name}: expected {first_text:?} in PDF plain text:\n{extracted}")
+        });
+        let pos_second = extracted.find(second_text).unwrap_or_else(|| {
+            panic!("{name}: expected {second_text:?} in PDF plain text:\n{extracted}")
+        });
+        assert!(
+            pos_first < pos_second,
+            "{name}: expected {first_text:?} before {second_text:?} in:\n{extracted}"
+        );
+    }
+}
+
+#[test]
+fn multi_file_shared_byte_cap_truncates_in_document_order_while_explicit_css_wins() {
+    let work = Work::new("mixed-byte-cap");
+    let full_comment = format!("/*{}*/", "x".repeat((1 << 20) - 4));
+    work.write(
+        "early-full.html",
+        format!("<html><body><style>{full_comment}</style><p>First</p></body></html>"),
+    );
+    work.write(
+        "late.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>",
+    );
+    work.write("override.css", "@page { size: A3; }\n");
+
+    for (label, op) in [("file-scope", "--file-scope"), ("build", "build")] {
+        let capped_name = format!("{label}-capped.pdf");
+        let capped = work.run(&[
+            op,
+            "-f",
+            "html+raw_html",
+            "early-full.html",
+            "late.html",
+            "--diagnostics=json",
+            "-o",
+            &capped_name,
+        ]);
+        let capped_stderr = String::from_utf8_lossy(&capped.stderr);
+        assert!(capped.status.success(), "{capped_name}: {capped_stderr}");
+        let diagnostics: Vec<Value> = serde_json::from_str(&capped_stderr)
+            .unwrap_or_else(|err| panic!("{capped_name}: expected JSON ({err}): {capped_stderr}"));
+        assert!(
+            diagnostics.iter().any(|d| {
+                d["code"] == "W_PDF_CSS_IGNORED"
+                    && d["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("style sheet byte"))
+            }),
+            "{capped_name}: expected W_PDF_CSS_IGNORED byte warning, got {diagnostics:?}"
+        );
+        let capped_pdf = std::fs::read(work.path(&capped_name)).expect("read capped pdf");
+        assert!(
+            String::from_utf8_lossy(&capped_pdf).contains("/MediaBox [0 0 612 "),
+            "{capped_name}: late head A4 after 1 MiB body CSS must be dropped (expected Letter)"
+        );
+
+        let strict_name = format!("{label}-strict.pdf");
+        let strict = work.run(&[
+            op,
+            "-f",
+            "html+raw_html",
+            "early-full.html",
+            "late.html",
+            "--diagnostics=json",
+            "-V",
+            "pdf-css-strict=true",
+            "-o",
+            &strict_name,
+        ]);
+        assert!(
+            !strict.status.success(),
+            "{strict_name}: strict mode must fail on byte-cap truncation"
+        );
+        assert_eq!(strict.status.code(), Some(43), "{strict_name}: exit code");
+        assert!(
+            !work.path(&strict_name).exists(),
+            "{strict_name}: strict failure must not write PDF"
+        );
+        let strict_stderr = String::from_utf8_lossy(&strict.stderr);
+        assert!(
+            strict_stderr.contains("E_PDF_CSS_IGNORED")
+                && strict_stderr.contains("style sheet byte"),
+            "{strict_name}: expected E_PDF_CSS_IGNORED byte error, got {strict_stderr}"
+        );
+
+        let override_name = format!("{label}-override.pdf");
+        let overridden = work.run(&[
+            op,
+            "-f",
+            "html+raw_html",
+            "early-full.html",
+            "late.html",
+            "--css",
+            "override.css",
+            "--diagnostics=json",
+            "-o",
+            &override_name,
+        ]);
+        let override_stderr = String::from_utf8_lossy(&overridden.stderr);
+        assert!(
+            overridden.status.success(),
+            "{override_name}: {override_stderr}"
+        );
+        let override_diags: Vec<Value> =
+            serde_json::from_str(&override_stderr).unwrap_or_else(|err| {
+                panic!("{override_name}: expected JSON ({err}): {override_stderr}")
+            });
+        assert!(
+            override_diags.iter().any(|d| {
+                d["code"] == "W_PDF_CSS_IGNORED"
+                    && d["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("style sheet byte"))
+            }),
+            "{override_name}: expected W_PDF_CSS_IGNORED byte warning, got {override_diags:?}"
+        );
+        let override_pdf = std::fs::read(work.path(&override_name)).expect("read override pdf");
+        assert!(
+            String::from_utf8_lossy(&override_pdf).contains("/MediaBox [0 0 841."),
+            "{override_name}: explicit --css must still produce A3"
+        );
+
+        let reversed_name = format!("{label}-reversed.pdf");
+        let reversed = work.run(&[
+            op,
+            "-f",
+            "html+raw_html",
+            "late.html",
+            "early-full.html",
+            "--diagnostics=json",
+            "-o",
+            &reversed_name,
+        ]);
+        let reversed_stderr = String::from_utf8_lossy(&reversed.stderr);
+        assert!(
+            reversed.status.success(),
+            "{reversed_name}: {reversed_stderr}"
+        );
+        let rev_diags: Vec<Value> = serde_json::from_str(&reversed_stderr).unwrap_or_else(|err| {
+            panic!("{reversed_name}: expected JSON ({err}): {reversed_stderr}")
+        });
+        assert!(
+            rev_diags.iter().any(|d| {
+                d["code"] == "W_PDF_CSS_IGNORED"
+                    && d["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("style sheet byte"))
+            }),
+            "{reversed_name}: expected W_PDF_CSS_IGNORED byte warning for truncated trailing body CSS, got {rev_diags:?}"
+        );
+        let reversed_pdf = std::fs::read(work.path(&reversed_name)).expect("read reversed pdf");
+        assert!(
+            String::from_utf8_lossy(&reversed_pdf).contains("/MediaBox [0 0 595."),
+            "{reversed_name}: earlier head A4 must survive when later 1 MiB body CSS exceeds budget"
+        );
+    }
+}
