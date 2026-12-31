@@ -96,3 +96,23 @@ raw bytes. The other results are JSON objects with `op`, `schema`,
 
 An operation in this table is available only when an installed peer signs
 and advertises its schema. The browser uses the frame codec alone.
+
+## Installed PDF and invoice checks
+
+The signed proof descriptor has a `glyphs` object with `policy_sha256` and
+`references_sha256`. A check expects one record in the result array with
+`certificate`, `inventory`, `evidence` and separate `findings`. The certificate
+uses `schema_version` set to `1.1`, claims `glyph_mapping_evidence` and binds the exact
+`weavon.glyph_evidence` artifact under `pdf.glyph-v1`. JSON whitespace and
+escapes inside the artifact and inventory are part of their digests.
+Certificates and artifacts cannot contain verdict fields.
+
+For an invoice check the signed `invoice` descriptor adds `edition`, `profile`,
+`syntax`, `published`, `applies_from`, `policy_date`, `engine_build` and `stages`
+to the three closure fields. The first stage names a schema member. Each
+following stage names a rule member and phase. The host passes that exact
+descriptor under `invoice` in `WEAVON_PRESS_CONFIG`. The job contains only XML
+and the record suffix. The single report in `findings` binds the edition,
+dates, XML, engine, closure and ordered stages. It separates `errors`,
+`warnings` and `info`. The host checks the container and XMP separately and
+reports their digests when the invoice came from a PDF.

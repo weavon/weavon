@@ -87,6 +87,12 @@ def command_options(root: Path) -> dict[str, set[str]]:
         if source.is_file():
             text = source.read_text(encoding="utf-8").partition("#[cfg(test)]")[0]
             flags.update(re.findall(r'^(?:\\x20)? +"?(--[a-z][a-z0-9-]*)\b', text, re.M))
+    native_opts = root / "crates/weavon-cli/src/native/options.tsv"
+    if "convert" in commands and native_opts.is_file():
+        for line in native_opts.read_text(encoding="utf-8").splitlines():
+            name = line.split("\t", 1)[0].strip()
+            if name and re.fullmatch(r"[a-z][a-z0-9-]*", name):
+                commands["convert"].add(f"--{name}")
     for alias, name in aliases.items():
         if name in commands:
             commands[alias] = commands[name]
@@ -102,9 +108,17 @@ def command_errors(example: str, commands: dict[str, set[str]], topics: set[str]
             return []
         name = words[1]
     if name == "verify":
+        if words[0] == "help":
+            return []
         if words[1:2] != ["evidence"]:
             return ["expected 'weavon verify evidence BUNDLE'"]
         allowed = {"--format", "--verify-key", "--json", "--error-format"}
+    elif name == "pack":
+        if words[0] == "help":
+            return []
+        if not words[1:2] or words[1] not in {"install", "import", "list", "verify", "--help", "-h"}:
+            return ["expected 'weavon pack install|import|list|verify'"]
+        allowed = {"--from", "--help", "-h", "--json", "--error-format", "--compat"}
     elif name in {"version", "selftest", "licenses", "licences", "lua"}:
         return []
     else:

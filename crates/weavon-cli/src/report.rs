@@ -51,6 +51,7 @@ impl JsonMode {
     pub(crate) fn run(self, program: &str, explicit: bool, args: &mut Vec<String>) -> Result<i32> {
         if self == Self::Output {
             let command = args.first().map(String::as_str).unwrap_or_default();
+            let second = args.get(1).map(String::as_str);
             let before_end = |check: fn(&str) -> bool| {
                 args.get(1..)
                     .unwrap_or_default()
@@ -58,37 +59,35 @@ impl JsonMode {
                     .take_while(|a| a.as_str() != "--")
                     .any(|a| check(a))
             };
-            let flag = match command {
-                "--help" | "-h" => return help::json(None),
-                "help"
-                    if !matches!(
-                        args.get(1).map(String::as_str),
-                        Some("licenses" | "licences")
-                    ) =>
-                {
+            let insert = match (command, second) {
+                ("--help" | "-h", _) => return help::json(None),
+                ("help", arg) if !matches!(arg, Some("licenses" | "licences")) => {
                     return help::json((args.len() > 1).then(|| args[1..].join(" ")).as_deref());
                 }
                 #[cfg(feature = "index")]
-                "index" | "grep" | "find" | "read" => Some("--json"),
-                "inspect" if before_end(|a| a == "--citations") => None,
-                "inspect" | "doctor" | "licenses" | "licences" => Some("--json"),
-                "help" => {
+                ("index" | "grep" | "find" | "read", _) => Some((1, "--json")),
+                ("inspect", _) if before_end(|a| a == "--citations") => None,
+                ("inspect" | "licenses" | "licences", _) => Some((1, "--json")),
+                ("doctor", arg) if arg != Some("pack") => Some((1, "--json")),
+                ("help", _) => {
                     args.push("--json".to_owned());
                     None
                 }
-                "extract"
+                ("extract", _)
                     if before_end(|a| {
                         a == "--format=tables" || a == "--schema" || a.starts_with("--schema=")
                     }) =>
                 {
                     None
                 }
-                "check" | "preflight" | "audit" | "extract" => Some("--format=json"),
-                "lint" => Some("--diagnostics=json"),
+                ("check", Some("invoice")) => Some((2, "--format=json")),
+                ("check", Some("injection")) if args.len() > 2 => Some((2, "--format=json")),
+                ("check" | "preflight" | "audit" | "extract", _) => Some((1, "--format=json")),
+                ("lint", _) => Some((1, "--diagnostics=json")),
                 _ => None,
             };
-            if let Some(flag) = flag {
-                args.insert(1, flag.to_owned());
+            if let Some((at, flag)) = insert {
+                args.insert(at, flag.to_owned());
             }
         }
         let status = crate::run_checked(program, weavon::CompatMode::Native, explicit, args, self)?;

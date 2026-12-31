@@ -420,6 +420,50 @@ weavon --pdf-check=all --diagnostics=json report.pdf
 
 `--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). For PDF/A-2, it also checks the graphics states, images and forms, and it compares each XMP property with its predefined schema or with the extension schema of the file. Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
 
+## Signed companions
+
+The native CLI runs a local companion after it verifies the signed pack, its
+generation and the installed executable. Set `WEAVON_PACK_ROOT_KEY` to the
+trusted public key and `WEAVON_PACK_PATH` to the installation folder. Each
+install reads a local index, its signature and the named pack from the
+directory given with `--from`, which defaults to the current directory.
+
+```sh
+weavon doctor pack
+weavon pack install press --from signed
+weavon pack install proof --from signed
+weavon pack list
+weavon pack verify press
+weavon file.pdf --strict -t plain
+weavon check file.pdf --checks injection,glyphs --evidence checks.zip
+weavon verify evidence checks.zip
+```
+
+For a Brotli filter, press receives the coded stage. Weavon applies the
+predictor and the remaining filters. A permissive read reports skipped
+stages. Strict reads, injection checks, redaction and verification require
+press for those stages. A missing companion gives exit 4. If the trust root
+is missing or invalid, run `weavon doctor pack` before installing a pack.
+
+Optical checks need proof. Request `--checks glyphs` explicitly, including
+when combining it with `all`. The report gives checked and total glyph
+occurrences. Evidence verification reruns the companions on the signed input
+and compares the new result with the signed digest.
+
+```sh
+weavon check invoice bill.xml --closure rules/closure.bin
+weavon pack import rules
+weavon check invoice bill.xml --for SCENARIO
+```
+
+Use the scenario from the signed press descriptor. An import verifies the
+local `closure.bin` against that descriptor and stores it by digest. Weavon
+reads the XML and the signed set of rule files into memory. It never fetches
+publisher files. The XML limit is 16 MiB. A failed rule gives exit 1. An
+unsafe XML input, stale binding or premature policy date gives exit 2.
+The [protocol reference](../crates/weavon-companion-ipc/README.md#records)
+describes the closure format.
+
 ## Notion, Confluence, and Google Docs import
 
 Use the dedicated native readers for Notion and Confluence exports, and `-f html` in native mode for Google Docs HTML.

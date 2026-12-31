@@ -10,6 +10,18 @@ use weavon_ast::Text;
 /// The result type of Weavon operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// A required operation has no verified companion. Only a usable root
+/// permits an install command.
+pub fn missing_companion(message: &str, install: Option<&str>) -> Error {
+    let tag = if install.is_some() {
+        "companion"
+    } else {
+        "pack-root"
+    };
+    let fix = install.unwrap_or_default();
+    Error::App(format!("\0{tag}\0\0{fix}\0{message}").into())
+}
+
 /// Returns the error of Pandoc for a failed file operation.
 pub fn io_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
     let detail = io_detail(error);

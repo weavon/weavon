@@ -663,6 +663,17 @@ fn run_checked(
                         json.enabled(),
                     ));
                 }
+                "pack" if is_word() => {
+                    if let Some((first, rest)) = arguments.split_first()
+                        && first == "doctor"
+                    {
+                        return companion::pack_command(rest, true, json);
+                    }
+                    return companion::pack_command(arguments, false, json);
+                }
+                "doctor" if arguments.first().is_some_and(|arg| arg == "pack") => {
+                    return companion::pack_command(&arguments[1..], true, json);
+                }
                 "verify" if arguments.first().is_some_and(|arg| arg == "evidence") => {
                     return subcommands::check::verify_evidence(&arguments[1..], json);
                 }

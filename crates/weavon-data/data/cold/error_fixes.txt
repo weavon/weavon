@@ -4,6 +4,7 @@ E_AMBIGUOUS	weavon inspect FILE --json
 E_BIBLIOGRAPHY	--bibliography FILE
 E_CANCELLED	weavon convert FILE
 E_CHECK	weavon check FILE
+E_COMPANION_MISSING	weavon doctor pack
 E_COULD_NOT_FIND_DATA_FILE	--data-dir DIR
 E_COULD_NOT_FIND_METADATA_FILE	--metadata-file FILE
 E_FILTER	--filter PROGRAM

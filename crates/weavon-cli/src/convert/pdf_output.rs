@@ -302,7 +302,15 @@ pub(super) fn run_standalone_pdf_check(
         .unwrap_or(weavon_pdf::MAX_ASSEMBLY_BYTES)
         .min(weavon_pdf::MAX_ASSEMBLY_BYTES);
     let bytes = resources::read_pdf_file(input, limit, "--pdf-check")?;
-    let report = standard.check(&bytes);
+    let report = crate::companion::pdf::Stages::scope(settings.sandbox, |stages| {
+        let source = weavon::byte_source::SliceSource(&bytes);
+        if settings.native.strict {
+            stages.require(&source)?;
+        } else {
+            stages.require_press(&source)?;
+        }
+        Ok::<_, BoxError>(standard.check(&bytes))
+    })?;
     let report_text = if settings.native.diagnostics == Some(weavon::DiagnosticFormat::Json) {
         report.format_json()
     } else {
@@ -326,7 +334,15 @@ fn run_pdf_compliance_gate(
     settings: &Settings,
     context: &mut Context,
 ) -> Result<()> {
-    let report = standard.check(pdf_bytes);
+    let report = crate::companion::pdf::Stages::scope(settings.sandbox, |stages| {
+        let source = weavon::byte_source::SliceSource(pdf_bytes);
+        if settings.native.strict {
+            stages.require(&source)?;
+        } else {
+            stages.require_press(&source)?;
+        }
+        Ok::<_, BoxError>(standard.check(pdf_bytes))
+    })?;
     if !report.passed {
         return Err(emit_pdf_check_failure(&report, context));
     }

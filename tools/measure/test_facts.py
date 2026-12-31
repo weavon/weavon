@@ -13,6 +13,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1214,14 +1215,17 @@ class TestSingleSourceFacts(unittest.TestCase):
             help_set = set(check_facts._USER_HELP_PANDOC_FILES)
             stale_help = [f for f in findings if f.status == "stale" and f.path in help_set]
             stale_lines = sorted({(f.path, f.line) for f in stale_help})
-            self.assertEqual(
-                stale_lines,
-                [
-                    ("crates/weavon-buildutil/src/cli_spec.tsv", 185),
-                    ("crates/weavon-buildutil/src/cli_spec.tsv", 193),
-                    ("crates/weavon-buildutil/src/cli_spec.tsv", 231),
-                ],
+            expected_lines = sorted(
+                (rel, idx)
+                for rel in check_facts._USER_HELP_PANDOC_FILES
+                for idx, line in enumerate(
+                    (self.tmp_root / rel).read_text(encoding="utf-8").splitlines(),
+                    start=1,
+                )
+                if re.search(rf"(?i)pandoc[\s-]{re.escape(cur_pver)}\b", line)
             )
+            self.assertGreaterEqual(len(expected_lines), 3)
+            self.assertEqual(stale_lines, expected_lines)
 
             check_facts.rewrite_repo(self.tmp_root)
             _, findings_after = check_facts.check_repo(self.tmp_root)

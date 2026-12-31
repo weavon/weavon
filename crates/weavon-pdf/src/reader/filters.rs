@@ -73,10 +73,6 @@ pub(crate) fn decode(
     let mut current: Option<Vec<u8>> = None;
     for (index, name) in filters.iter().enumerate() {
         let input = current.as_deref().unwrap_or(data);
-        let filter = Filter::from_name(name.as_bytes()).ok_or_else(|| {
-            let name: String = name.chars().take(128).collect();
-            other(say!("the stream filter /{} is not supported", name))
-        })?;
         let parms = parms.get(index).and_then(Option::as_ref);
         let int = |key: &str| parms?.get(key)?.as_i64();
         let parms = FilterParms::new(int);
@@ -85,6 +81,17 @@ pub(crate) fn decode(
             max_decoded_len: max_stream.min(*budget) as u64,
             ..CosLimits::default()
         };
+        if &**name == "BrotliDecode" {
+            let bytes = weavon_cos::decode_brotli(input, &parms, &limits)
+                .map_err(|error| other(format!("filter {index} /BrotliDecode: {error}")))?;
+            *budget = budget.saturating_sub(bytes.len());
+            current = Some(bytes);
+            continue;
+        }
+        let filter = Filter::from_name(name.as_bytes()).ok_or_else(|| {
+            let name: String = name.chars().take(128).collect();
+            other(say!("the stream filter /{} is not supported", name))
+        })?;
         let mut output = Vec::new();
         let result = filter.decode(input, &parms, &limits, &mut output);
         *budget = budget.saturating_sub(output.len());

@@ -132,7 +132,7 @@ pub mod forms {
                 let field = fields
                     .iter()
                     .find(|field| field.name == *name)
-                    .ok_or_else(|| failed(format!("The form has no field {}.", name)))?;
+                    .ok_or_else(|| failed(format!("The form has no field {name}.")))?;
                 let value = match (field.kind, &setting.value) {
                     (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
                     (FieldKind::Checkbox | FieldKind::Radio, UntypedValue::Bool(on)) => {

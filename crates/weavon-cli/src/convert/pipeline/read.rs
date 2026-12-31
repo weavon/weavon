@@ -461,13 +461,15 @@ fn read_document(
         && active_cache.is_none()
         && let Some((binary, path)) = reader.binary_file(inputs)
     {
-        let mut doc = read_binary_file(binary, path, job, reader_options, context)?;
+        let pdf = from_spec.name == FormatId::Pdf;
+        let mut doc = read_binary_file(binary, path, job, reader_options, context, pdf)?;
         if apply_east_asian {
             remove_east_asian_line_breaks(&mut doc);
         }
         doc
     } else if let Some(pc) = active_cache.filter(|_| {
-        preloaded.is_none()
+        from_spec.name != FormatId::Pdf
+            && preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
             && !inputs.iter().any(|p| is_http_url(p))
@@ -702,6 +704,7 @@ fn read_binary_file(
     job: &Job<'_>,
     options: &ReaderOptions,
     context: &mut Context,
+    pdf: bool,
 ) -> Result<Pandoc> {
     let mode = context.compat_mode();
     let path = input_path(name, mode);
@@ -718,6 +721,11 @@ fn read_binary_file(
             )
         })?;
     prepare_read(job, context)?;
+    if pdf && mode.is_native() {
+        return crate::companion::pdf::Stages::read(job.settings, &*source, context, |ctx| {
+            reader.read_source(&*source, options, ctx)
+        });
+    }
     Ok(reader.read_source(&*source, options, context)?)
 }
 

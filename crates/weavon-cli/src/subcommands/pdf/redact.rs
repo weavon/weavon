@@ -153,8 +153,11 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     };
     let targets = targets(&flags)?;
     let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
-    let report = verify_redaction(&source, &targets, limits(false))
-        .map_err(|e| failed(say!("cannot check {} because {}", display: file, e)))?;
+    let report = crate::companion::pdf::Stages::scope(false, |stages| {
+        stages.require(&source)?;
+        verify_redaction(&source, &targets, limits(false))
+            .map_err(|e| failed(say!("cannot check {} because {}", display: file, e)))
+    })?;
     if !report.clean {
         let lines = lines_by_number(&report, &targets);
         let text = say!("The file did not pass the redaction check.\n{}", lines);
@@ -248,6 +251,12 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
             .iter()
             .map(|r| say!("Object {} could not be checked.", object_name(r))),
     );
+    if report.unmapped_glyphs != 0 {
+        lines.push(format!(
+            "{} visible glyphs in {} fonts have no text mapping.",
+            report.unmapped_glyphs, report.unmapped_fonts
+        ));
+    }
     if lines.is_empty() {
         lines.push(cold!("The check did not finish.").into());
     }

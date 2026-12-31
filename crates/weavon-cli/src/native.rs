@@ -93,6 +93,8 @@ pub struct NativeSettings {
     pub compat_explicit: bool,
     /// `--help-all`: print full native and Pandoc option tables.
     pub help_all: bool,
+    /// Require every PDF stream stage before writing output.
+    pub strict: bool,
     /// `--diagnostics=human|json|sarif`.
     pub diagnostics: Option<DiagnosticFormat>,
     /// `--filter-api=1.22|1.24`: Pandoc JSON API version for external filters.
@@ -421,6 +423,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Resu
     let value = action.value.clone().unwrap_or_default();
     weavon::ast::match_name! { action.name,
         "help-all" => native.help_all = true,
+        "strict" => native.strict = true,
         "diagnostics" => {
             native.diagnostics = Some(DiagnosticFormat::parse(&value).ok_or_else(|| {
                 opt_err!("Unknown --diagnostics value '{}'. The values are human, json and sarif.", value)

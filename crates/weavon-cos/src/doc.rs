@@ -322,6 +322,43 @@ impl<'s> CosDoc<'s> {
         self.decode_counted(Some(offset), decode)
     }
 
+    /// Run each stream containing a Brotli stage, including Forms and metadata.
+    /// Report failures by object and zero-based filter index without stopping at
+    /// the first unreadable stream. The index excludes free and obsolete objects.
+    pub fn inspect_brotli(&self, mut failed: impl FnMut(ObjRef, usize, CosError)) -> Result<()> {
+        for (&num, entry) in self.index.iter() {
+            self.limits.check()?;
+            let XrefEntry::InUse { generation, .. } = *entry else {
+                continue;
+            };
+            let object = ObjRef::new(num, generation);
+            let Ok(Indirect::Stream(stream)) = self.get_object(object) else {
+                continue;
+            };
+            let Ok((steps, _)) = self.filters(&stream, &mut Vec::new()) else {
+                continue;
+            };
+            if steps.iter().any(Step::is_brotli) {
+                let mut index = 0;
+                let offset = stream.data_offset;
+                let result = self.decode_counted(Some(offset), |limits| {
+                    stream::decode_indexed(
+                        self.source,
+                        offset,
+                        stream.data_len,
+                        &steps,
+                        limits,
+                        &mut index,
+                    )
+                });
+                if let Err(error) = result {
+                    failed(object, index, error);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Returns the bytes that the filters of the cross-reference streams and
     /// of the read streams gave. Each stream counts one time. With
     /// [`ParsePolicy::Repair`], a stream without a filter also counts.

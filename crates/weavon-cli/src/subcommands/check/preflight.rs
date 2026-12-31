@@ -141,7 +141,7 @@ pub(super) fn check(
     fail: FailOn,
     overlay: Option<String>,
     bytes: Vec<u8>,
-) -> Result<i32> {
+) -> Result<(i32, String)> {
     if settings.to.as_ref().is_some_and(|to| *to != FormatId::Pdf)
         || settings.native.contact_sheet && overlay.is_none()
         || overlay.as_deref() == Some("")
@@ -166,8 +166,7 @@ pub(super) fn check(
         let failed = findings
             .iter()
             .any(|f| fail.0 & FailOn::severity(&f.diagnostic) != 0);
-        crate::write_output(json(&findings).as_bytes())?;
-        return Ok(i32::from(failed));
+        return Ok((i32::from(failed), json(&findings)));
     }
     let mut diagnostics = Vec::new();
     for f in findings {
@@ -184,11 +183,11 @@ pub(super) fn check(
         d.message = text;
         diagnostics.push(d);
     }
-    super::Report {
+    let report = super::Report {
         diagnostics: Some((diagnostics, Default::default())),
         loss: None,
-    }
-    .write(format, fail)
+    };
+    Ok((i32::from(fail.fails(&report)), report.render(format)))
 }
 
 fn run(

@@ -42,6 +42,18 @@ pub(super) fn decode(
     out.clear();
     let mut counted = 0;
     let result = match Filter::from_name(name.as_bytes()) {
+        None if name == "BrotliDecode" => {
+            *out = weavon_cos::decode_brotli(
+                data,
+                &FilterParms::new(|_| None),
+                &limits(ParsePolicy::Strict, max),
+            )
+            .map_err(|error| match error {
+                CosError::UnsupportedFilter(_) => FilterError::Unsupported(name.to_owned()),
+                _ => failed(&error, "BrotliDecode"),
+            })?;
+            Ok(())
+        }
         None | Some(Filter::Lzw) => return Err(FilterError::Unsupported(name.to_owned())),
         Some(Filter::AsciiHex) => {
             *out = hex_bytes(data, max);
@@ -286,7 +298,10 @@ impl<'a> Document<'a> {
             };
             let parameter = |key: &str, default| self.whole(parms, key).unwrap_or(default);
             let predictor = parameter("Predictor", 1);
-            if predictor <= 1 || Filter::from_name(name.as_bytes()) != Some(Filter::Flate) {
+            if predictor <= 1
+                || (*name != "BrotliDecode"
+                    && Filter::from_name(name.as_bytes()) != Some(Filter::Flate))
+            {
                 return Some(None);
             }
             let bits = parameter("BitsPerComponent", 8);

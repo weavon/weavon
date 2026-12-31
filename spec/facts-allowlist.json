@@ -14,6 +14,12 @@
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
+      "text": "publisher files. The XML limit is 16 MiB. A failed rule gives exit 1. An",
+      "class": "not-a-fact",
+      "reason": "The invoice.xml protocol fixes MAX_XML separately from its signed closure grant."
+    },
+    {
+      "path": "docs/NATIVE_FEATURES.md",
       "text": "Each file holds 32 bytes or 64 hexadecimal digits (case-insensitive).",
       "class": "not-a-fact",
       "reason": "The Ed25519 key file has a fixed encoding."

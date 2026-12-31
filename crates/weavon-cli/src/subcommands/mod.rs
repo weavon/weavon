@@ -123,9 +123,8 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => {
-            redact::run(arguments, json).map_err(|e| redact::private_error(e, json.enabled()))
-        }
+        Subcommand::Redact => redact::run_scoped(arguments, json)
+            .map_err(|e| redact::private_error(e, json.enabled())),
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),

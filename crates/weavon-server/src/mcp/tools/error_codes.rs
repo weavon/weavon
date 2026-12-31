@@ -14,6 +14,7 @@ const NATIVE: &[&str] = &[
     "E_BUSY",
     "E_CANCELLED",
     "E_CHECK",
+    "E_COMPANION_MISSING",
     "E_CONFLICT",
     "E_EXISTS",
     "E_INPUT",
@@ -24,6 +25,7 @@ const NATIVE: &[&str] = &[
     "E_OCR_PACK_MISSING",
     "E_OCR_PACK_REFUSED",
     "E_OUTPUT",
+    "E_PACK_ROOT_MISSING",
     "E_PARTIAL",
     "E_PASSWORD",
     "E_PERMISSION",
@@ -56,7 +58,8 @@ fn error_codes_match_stderr_command_output_and_tool_failures() -> serde_json::Re
             assert_eq!(stderr["code"], code);
             assert_eq!(stderr["message"], message);
             assert_eq!(stderr["address"], serde_json::json!(address));
-            if NATIVE.contains(&code) && !matches!(code, "E_INTERNAL" | "E_BUSY")
+            if NATIVE.contains(&code)
+                && !matches!(code, "E_INTERNAL" | "E_BUSY" | "E_PACK_ROOT_MISSING")
                 || matches!(code, "E_FORMAT" | "E_PARSE")
             {
                 assert!(
@@ -75,8 +78,13 @@ fn error_codes_match_stderr_command_output_and_tool_failures() -> serde_json::Re
             assert_eq!(mcp["isError"], true);
             for result in [&command[0], &mcp["structuredContent"]["diagnostics"][0]] {
                 for key in ["schema_version", "code", "message", "address", "fix"] {
-                    assert!(result.get(key).is_some(), "{result}");
-                    assert_eq!(result[key], stderr[key], "{code} {key}");
+                    if key == "fix" && code == "E_PACK_ROOT_MISSING" {
+                        assert!(result.get(key).is_none(), "{result}");
+                        assert!(stderr.get(key).is_none(), "{stderr}");
+                    } else {
+                        assert!(result.get(key).is_some(), "{result}");
+                        assert_eq!(result[key], stderr[key], "{code} {key}");
+                    }
                 }
             }
         }

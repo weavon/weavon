@@ -49,12 +49,14 @@ enum Node {
 #[derive(Debug)]
 pub struct JsonValue {
     nodes: Vec<Node>,
+    spans: Vec<core::ops::Range<usize>>,
 }
 
 /// A value of a [`JsonValue`].
 #[derive(Debug, Clone, Copy)]
 pub struct JsonRef<'a> {
     nodes: &'a [Node],
+    spans: &'a [core::ops::Range<usize>],
     id: usize,
 }
 
@@ -86,6 +88,11 @@ impl<'a> JsonRef<'a> {
             Node::Array(a) => JsonKind::Array(a.len()),
             Node::Object(o) => JsonKind::Object(o.len()),
         }
+    }
+
+    /// The exact byte range of this value when parsed with [`JsonValue::parse_spanned`].
+    pub fn source_range(self) -> Option<core::ops::Range<usize>> {
+        self.spans.get(self.id).cloned()
     }
 
     /// Returns the member `key` of an object.
@@ -122,8 +129,8 @@ impl<'a> JsonRef<'a> {
 }
 
 enum Frame {
-    Array(BoundedVec<usize>),
-    Object(BoundedVec<(String, usize)>, String),
+    Array(usize, BoundedVec<usize>),
+    Object(usize, BoundedVec<(String, usize)>, String),
 }
 
 struct Parser<'a, 'f> {
@@ -260,11 +267,14 @@ impl Parser<'_, '_> {
         ))
     }
 
-    fn document(mut self) -> Result<JsonValue> {
+    fn document(mut self, capture: bool) -> Result<JsonValue> {
+        let length = self.rest.len();
+        let mut spans = BoundedVec::new();
         let mut nodes = BoundedVec::new();
         let mut parents = BoundedVec::new();
         'next: loop {
             self.whitespace();
+            let mut start = length - self.rest.len();
             let mut node = match self.rest.first().copied() {
                 Some(b'n') if self.consume(b"null") => Node::Null,
                 Some(b't') if self.consume(b"true") => Node::Bool(true),
@@ -281,9 +291,9 @@ impl Parser<'_, '_> {
                         Node::Object(BoundedVec::new())
                     } else {
                         let frame = if array {
-                            Frame::Array(BoundedVec::new())
+                            Frame::Array(start, BoundedVec::new())
                         } else {
-                            Frame::Object(BoundedVec::new(), self.key()?)
+                            Frame::Object(start, BoundedVec::new(), self.key()?)
                         };
                         parents.push(frame, self.fuel)?;
                         continue;
@@ -294,6 +304,9 @@ impl Parser<'_, '_> {
             loop {
                 let id = nodes.len();
                 nodes.push(node, self.fuel)?;
+                if capture {
+                    spans.push(start..length - self.rest.len(), self.fuel)?;
+                }
                 self.whitespace();
                 node = match parents.pop() {
                     None => {
@@ -302,24 +315,26 @@ impl Parser<'_, '_> {
                         }
                         return Ok(JsonValue {
                             nodes: nodes.into_vec(),
+                            spans: spans.into_vec(),
                         });
                     }
-                    Some(Frame::Array(mut items)) => {
+                    Some(Frame::Array(open, mut items)) => {
                         items.push(id, self.fuel)?;
                         if self.consume(b",") {
-                            parents.push(Frame::Array(items), self.fuel)?;
+                            parents.push(Frame::Array(open, items), self.fuel)?;
                             continue 'next;
                         }
                         if !self.consume(b"]") {
                             return Err(Syntax);
                         }
+                        start = open;
                         Node::Array(items)
                     }
-                    Some(Frame::Object(mut fields, key)) => {
+                    Some(Frame::Object(open, mut fields, key)) => {
                         fields.push((key, id), self.fuel)?;
                         if self.consume(b",") {
                             let key = self.key()?;
-                            parents.push(Frame::Object(fields, key), self.fuel)?;
+                            parents.push(Frame::Object(open, fields, key), self.fuel)?;
                             continue 'next;
                         }
                         if !self.consume(b"}") {
@@ -328,9 +343,10 @@ impl Parser<'_, '_> {
                         if !self.fuel.sort_unique(&mut fields, |field| &field.0)? {
                             return Err(DuplicateKey);
                         }
+                        start = open;
                         Node::Object(fields)
                     }
-                }
+                };
             }
         }
     }
@@ -426,13 +442,20 @@ impl JsonValue {
     /// Parses one JSON document. Its strings must be UTF-8.
     pub fn parse_bytes(input: &[u8], fuel: &mut Fuel) -> Result<Self> {
         fuel.step(input.len())?;
-        Parser { rest: input, fuel }.document()
+        Parser { rest: input, fuel }.document(false)
+    }
+
+    /// Parse JSON and record byte ranges for digesting values without re-encoding them.
+    pub fn parse_spanned(input: &[u8], fuel: &mut Fuel) -> Result<Self> {
+        fuel.step(input.len())?;
+        Parser { rest: input, fuel }.document(true)
     }
 
     /// Returns the value of the document.
     pub fn root(&self) -> JsonRef<'_> {
         JsonRef {
             nodes: &self.nodes,
+            spans: &self.spans,
             id: self.nodes.len() - 1,
         }
     }
@@ -466,6 +489,7 @@ impl JsonValue {
                     }
                     let item = JsonRef {
                         nodes: &self.nodes,
+                        spans: &self.spans,
                         id,
                     };
                     let child = if array {

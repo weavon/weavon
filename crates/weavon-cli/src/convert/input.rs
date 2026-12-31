@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use crate::BoxError;
 use crate::Result;
+use crate::companion::pdf::Stages;
 use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 
@@ -971,9 +972,14 @@ impl InputReader {
                 let mut combined = Pandoc::default();
                 for input in &raw {
                     let part = match reader {
-                        ReaderSource::Builtin(reader) => {
-                            reader.read(&input.bytes, options, context)
+                        ReaderSource::Builtin(reader)
+                            if format == FormatId::Pdf && context.compat_mode().is_native() =>
+                        {
+                            let source = SliceSource(&input.bytes);
+                            let read = |ctx: &mut Context| reader.read(&input.bytes, options, ctx);
+                            Ok(Stages::read(settings, &source, context, read)?)
                         }
+                        ReaderSource::Builtin(r) => r.read(&input.bytes, options, context),
                         ReaderSource::Script(script, names) => {
                             Ok(script.read_binary(&input.bytes, options, names, context)?)
                         }

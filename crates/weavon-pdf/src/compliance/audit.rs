@@ -734,6 +734,12 @@ fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
             ));
         }
     };
+    if audit.unmapped_glyphs != 0 {
+        surface.incomplete_reasons.push(format!(
+            "pdf: {} visible glyphs in {} fonts have no text mapping",
+            audit.unmapped_glyphs, audit.unmapped_fonts
+        ));
+    }
     let known: HashSet<&[u8]> = surface
         .embedded_jpegs
         .iter()

@@ -1030,7 +1030,7 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
             assert!(err.contains(&expected), "{path}: {err}");
         }
     }
-    assert_eq!(reserved_count, 41);
+    assert_eq!(reserved_count, 36);
 
     for args in [
         &["help", "destinations"][..],
@@ -1042,7 +1042,7 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
         &["edit", "checkout"][..],
         &["fix"][..],
         &["review"][..],
-        &["pack"][..],
+        &["pack", "keys"][..],
     ] {
         let out = dir.run(args)?;
         let err = String::from_utf8(out.stderr)?;
@@ -1305,7 +1305,7 @@ fn minor_hints_reserved_help_folder_fix_and_docx_fill_set() -> Result {
     for args in [
         &["help", "fix"][..],
         &["help", "fix", "access"][..],
-        &["help", "pack"][..],
+        &["help", "pack", "keys"][..],
     ] {
         let out = dir.run(args)?;
         let err = String::from_utf8(out.stderr)?;

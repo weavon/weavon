@@ -24,7 +24,19 @@ fn safe_name(name: &str) -> bool {
     name.len() <= 255 && !name.contains("..") && weavon::is_safe_media_segment(name)
 }
 
-fn record(name: &str, source: &[u8], report: &Report, checks: &[&str], timestamp: i64) -> String {
+#[derive(Default)]
+pub(super) struct Checks<'a> {
+    pub names: &'a [&'a str],
+    pub glyph_digest: Option<&'a str>,
+}
+
+fn record(
+    name: &str,
+    source: &[u8],
+    report: &Report,
+    checks: Checks<'_>,
+    timestamp: i64,
+) -> String {
     let mut json = JsonWriter::new();
     json.object(|out| {
         out.field_str("schema", SCHEMA)
@@ -35,11 +47,14 @@ fn record(name: &str, source: &[u8], report: &Report, checks: &[&str], timestamp
             .field_i64("timestamp", timestamp);
         out.field("checks", |out| {
             out.array(|out| {
-                for check in checks {
+                for check in checks.names {
                     out.item_str(check);
                 }
             });
         });
+        if let Some(value) = checks.glyph_digest {
+            out.field_str("glyphs_sha256", value);
+        }
         let findings = report.findings(DiagnosticFormat::Json);
         out.field_raw("findings", findings.as_deref().unwrap_or("[]").trim_end());
         if let Some(audit) = report.audit(DiagnosticFormat::Json) {
@@ -60,7 +75,8 @@ fn archive(
     seal[..32].copy_from_slice(key.as_bytes());
     seal[32..].copy_from_slice(&signature.to_bytes());
     let mut zip = ArchiveWriter::new();
-    zip.write_stored(&format!("source/{name}"), source).ok()?;
+    zip.write_stored(&weavon_data::concat2("source/", name), source)
+        .ok()?;
     zip.write_stored("record.json", record).ok()?;
     zip.write_stored("signature.txt", base64_encode(&seal).as_bytes())
         .ok()?;
@@ -127,7 +143,7 @@ pub(super) fn write(
     input: &str,
     source: &[u8],
     report: &Report,
-    checks: &[&str],
+    checks: Checks<'_>,
 ) -> Result<()> {
     let name = Path::new(input)
         .file_name()
@@ -175,7 +191,13 @@ fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
     Some((std::str::from_utf8(name).ok()?, data))
 }
 
-fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
+struct Verified<'a> {
+    key: PublicKey,
+    source: &'a [u8],
+    glyph_digest: Option<Sha256Digest>,
+}
+
+fn verify_bytes(bytes: &[u8]) -> Option<Verified<'_>> {
     let mut entries = bytes;
     let (path, source) = member(&mut entries, MAX_SOURCE)?;
     let (_, record) = member(&mut entries, MAX_RECORD)?;
@@ -211,13 +233,47 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     if let Some(tool) = tool {
         tool.as_str()?;
     }
-    let optional = [audit, checks, tool].iter().filter(|v| v.is_some()).count();
+    let glyphs = root.lookup("glyphs_sha256");
+    if glyphs.is_some()
+        != checks.is_some_and(|values| values.items().any(|c| c.as_str() == Some("glyphs")))
+    {
+        return None;
+    }
+    let glyph_digest = match glyphs {
+        Some(value) => Some(value.as_str()?.parse().ok()?),
+        None => None,
+    };
+    let optional = [audit, checks, tool, glyphs]
+        .iter()
+        .filter(|v| v.is_some())
+        .count();
     (root.len() == 6 + optional
         && root.lookup("schema")?.as_str()? == SCHEMA
         && root.lookup("version")?.as_u64()? == 1
         && root.lookup("source")?.as_str()? == name
         && root.lookup("sha256")?.as_str()? == weavon::shared::sha256_hex(source))
-    .then_some(key)
+    .then_some(Verified {
+        key,
+        source,
+        glyph_digest,
+    })
+}
+
+fn replay(verified: &Verified<'_>) -> Result<bool> {
+    let pdf = verified.source;
+    if !crate::companion::pdf::is_pdf_bytes(pdf) {
+        return Ok(verified.glyph_digest.is_none());
+    }
+    crate::companion::pdf::Stages::scope(false, |stages| {
+        stages.require(&weavon::byte_source::SliceSource(pdf))?;
+        let Some(expected) = verified.glyph_digest else {
+            return Ok(true);
+        };
+        let pins = stages.proof_pins()?;
+        Ok(stages
+            .glyphs(pdf, pins)
+            .is_ok_and(|(_, json)| Sha256Digest::of(json.as_bytes()) == expected))
+    })
 }
 
 #[inline(never)]
@@ -241,11 +297,15 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
             Severity::Error,
             cold!("The evidence bundle is invalid or has changed.").to_owned(),
         ),
-        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file, false)? => (
+        (Some(Verified { key, .. }), Some(file)) if key.as_bytes() != &key_bytes(file, false)? => (
             Severity::Error,
             cold!("The evidence signer does not match --verify-key.").to_owned(),
         ),
-        (Some(signer), _) => (
+        (Some(verified), _) if !replay(&verified)? => (
+            Severity::Error,
+            "The glyph evidence differs from the verified replay.".to_owned(),
+        ),
+        (Some(Verified { key: signer, .. }), _) => (
             Severity::Info,
             say!(
                 "The evidence bundle is intact. Ed25519 public key {}",
@@ -370,9 +430,9 @@ mod tests {
     fn check_evidence_rejects_a_change_at_every_byte_and_after_the_end() {
         let key = SigningKey::from_seed([7; 32]);
         let source = b"Hello.\r\n";
-        let body = record("a.md", source, &empty_report(), &[], 0);
+        let body = record("a.md", source, &empty_report(), Checks::default(), 0);
         let mut bytes = signed("a.md", source, body.as_bytes(), &key);
-        assert_eq!(verify_bytes(&bytes), Some(key.public_key()));
+        assert_eq!(verify_bytes(&bytes).map(|v| v.key), Some(key.public_key()));
         for at in 0..bytes.len() {
             bytes[at] ^= 1;
             assert!(verify_bytes(&bytes).is_none(), "accepted byte {at}");
@@ -385,10 +445,10 @@ mod tests {
     #[test]
     fn check_evidence_requires_the_digest_name_and_signature_even_with_valid_zip_checksums() {
         let key = SigningKey::from_seed([8; 32]);
-        let body = record("a.md", b"abc", &empty_report(), &[], 0);
+        let body = record("a.md", b"abc", &empty_report(), Checks::default(), 0);
         let body = body.as_bytes();
         let valid = signed("a.md", b"abc", body, &key);
-        assert_eq!(verify_bytes(&valid), Some(key.public_key()));
+        assert_eq!(verify_bytes(&valid).map(|v| v.key), Some(key.public_key()));
         assert!(verify_bytes(&signed("a.md", b"xyz", body, &key)).is_none());
         assert!(verify_bytes(&signed("b.md", b"abc", body, &key)).is_none());
         assert!(verify_bytes(&signed("a.md", b"abc", b"{}", &key)).is_none());
@@ -403,7 +463,7 @@ mod tests {
             ("a..md", "a..md"),
             ("NUL", "NUL"),
         ] {
-            let body = record(name, b"abc", &empty_report(), &[], 0);
+            let body = record(name, b"abc", &empty_report(), Checks::default(), 0);
             let signature = key.sign_with_domain(DOMAIN, body.as_bytes());
             let mut zip = archive(
                 written,
@@ -434,7 +494,7 @@ mod tests {
     -> std::result::Result<(), weavon_archive::zip::ArchiveError> {
         let key = SigningKey::from_seed([9; 32]);
         let source = vec![0; 2 << 20];
-        let body = record("a.md", &source, &empty_report(), &[], 0);
+        let body = record("a.md", &source, &empty_report(), Checks::default(), 0);
         let valid = signed("a.md", &source, body.as_bytes(), &key);
         let zip = Archive::open(&valid, ArchiveLimits::default())?;
         let seal = zip.raw_entry(2)?.data();

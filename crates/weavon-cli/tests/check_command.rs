@@ -288,7 +288,10 @@ fn pdf_checks_a_pdf_file_or_the_pdf_of_a_document() {
     assert!(made.status.success(), "{}", text(&made.stderr));
     let file = work.run(&["check", "--format", "json", "no-alt.pdf"]);
     let named = work.run(&["check", "--checks", "pdf", "--format", "json", "no-alt.pdf"]);
-    assert_same(&file, &named, "pdf file");
+    assert_eq!(file.status.code(), named.status.code());
+    assert_eq!(file.stdout, named.stdout);
+    assert!(text(&file.stderr).contains("Optical glyph checks omitted"));
+    assert!(named.stderr.is_empty());
     let findings = codes(&file.stdout);
     assert!(
         findings.contains(&"W_PDF_CHECK_PDFUA.FIGURE_ALT".to_owned()),

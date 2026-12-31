@@ -306,8 +306,14 @@ pub(super) fn load_bytes(
             Some(format) => format.to_owned(),
             None => {
                 let found = formats::native_content_format(name, bytes)?;
-                sniffed = Some(found);
-                found.format.to_owned()
+                if found.confidence == weavon::SniffConfidence::Fallback
+                    && crate::companion::pdf::sniffs_as_pdf(name, bytes)
+                {
+                    FormatId::Pdf.as_str().to_owned()
+                } else {
+                    sniffed = Some(found);
+                    found.format.to_owned()
+                }
             }
         },
     };

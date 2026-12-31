@@ -582,7 +582,11 @@ fn log_diagnostic(message: &LogMessage) -> Diagnostic {
 /// [`crate::native::hints::PDF_ENGINE_HINT`], and unknown formats/extensions
 /// get `"help"` and `"suggestion"` populated automatically when not provided.
 fn error_diagnostic(error: &Error, help: Option<String>, suggestion: Option<String>) -> Diagnostic {
-    let mut diagnostic = Diagnostic::error(error.code(), error.to_string());
+    let code = match error.native_code() {
+        code @ ("E_COMPANION_MISSING" | "E_PACK_ROOT_MISSING") => code,
+        _ => error.code(),
+    };
+    let mut diagnostic = Diagnostic::error(code, error.to_string());
     let inferred_suggestion =
         suggestion.or_else(|| crate::native::hints::error_suggestion(error, &[]));
     diagnostic.help = help.or_else(|| crate::native::hints::error_hint(error, &[]));

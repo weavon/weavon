@@ -425,7 +425,7 @@ fn resolve_formats<'a>(
     let from = match (named, &preloaded) {
         (Some(from), _) => from,
         (None, Some(input)) => {
-            weavon::formats::native_input_format(&input.name, &input.bytes)?.to_owned()
+            crate::companion::pdf::sniff_input_format(&input.name, &input.bytes)?
         }
         (None, None)
             if mode.is_native()
@@ -440,7 +440,7 @@ fn resolve_formats<'a>(
         }
         (None, None) if mode.is_native() && (inputs.is_empty() || inputs == ["-"]) => {
             let bytes = input::read_stdin_limited(context.limits.max_input_size)?;
-            let format = weavon::formats::native_input_format("", &bytes)?.to_owned();
+            let format = crate::companion::pdf::sniff_input_format("", &bytes)?;
             preloaded = Some(RawInput {
                 name: String::new(),
                 bytes,
@@ -461,13 +461,13 @@ fn resolve_formats<'a>(
                 .filter(|path| weavon::os_path::decode(path).is_file())
                 .and_then(|path| {
                     if let Some(format) = read::binary_signature(path, context) {
-                        return Some(Ok(format));
+                        return Some(Ok(format.to_owned()));
                     }
                     let bytes = context.host().read_regular_file(path, Some(limit)).ok()?;
-                    Some(weavon::formats::native_input_format(path, &bytes))
+                    Some(crate::companion::pdf::sniff_input_format(path, &bytes))
                 });
             match first {
-                Some(format) => format?.to_owned(),
+                Some(format) => format?,
                 None => guess_format(inputs, "markdown", context),
             }
         }
