@@ -1,13 +1,11 @@
 use std::collections::HashSet;
 
 use weavon_ast::{Attr, Inline};
+use weavon_pages::layout::Script;
 
 use crate::runs::{FontStyle, TextRun};
 use crate::segments::{TextLine, is_unspaced_script, needs_space};
 
-const SCRIPT_SIZE_RATIO: f32 = 0.85;
-const SUPERSCRIPT_RISE: f32 = 0.15;
-const SUBSCRIPT_DROP: f32 = 0.1;
 const SOFT_HYPHEN: char = '\u{ad}';
 const HYPHENS: [char; 2] = ['-', '\u{2010}'];
 
@@ -21,13 +19,6 @@ fn ligature_expansion(c: char) -> Option<&'static str> {
         '\u{fb05}' | '\u{fb06}' => "st",
         _ => return None,
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Script {
-    Normal,
-    Super,
-    Sub,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,20 +130,6 @@ impl Tokens {
     }
 }
 
-fn script(run: &TextRun<'_>, size: f32, baseline: f32) -> Script {
-    if run.size > SCRIPT_SIZE_RATIO * size {
-        return Script::Normal;
-    }
-    let rise = baseline - run.baseline;
-    if rise > SUPERSCRIPT_RISE * size {
-        Script::Super
-    } else if -rise > SUBSCRIPT_DROP * size {
-        Script::Sub
-    } else {
-        Script::Normal
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bold {
     Keep,
@@ -181,7 +158,7 @@ pub(crate) fn paragraph_inlines(
             };
             let style = Style {
                 font,
-                script: script(run, line.size, baseline),
+                script: Script::from_rise(run.size, line.size, baseline - run.baseline),
             };
             tokens.text(run.text, style);
         }

@@ -15,7 +15,7 @@
 //!   borderless tables from cells that align in columns.
 //! - It reads vertical text top to bottom in each line, and its lines
 //!   right to left or left to right as their writing direction tells.
-//! - It puts the page in reading order with a recursive XY cut, so a page
+//! - It uses the column boundaries from `weavon-pages`, so a page
 //!   with one, two or three columns and full-width elements above or below
 //!   them reads column by column.
 //! - It groups lines into paragraphs, equations, headings, nested lists
@@ -99,7 +99,7 @@ pub use crate::sums::{Amount, SumAxis, SumCheck};
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
-const SEGMENTATION_VERSION: &str = "understand-3";
+const SEGMENTATION_VERSION: &str = "understand-4";
 const MAX_LIST_DEPTH: usize = 16;
 
 /// The settings of an analysis.

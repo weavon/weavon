@@ -183,7 +183,7 @@ fn read_input(
             index,
             &mcid_dirs,
         )?;
-        report_skipped_streams(index, &content, &mut diagnostics);
+        report_page_diagnostics(index, &content, &mut diagnostics);
         if budget.exhausted {
             contents.push(content);
             diagnostics.push(document_truncated_warning(index, pages.len() - index - 1));
@@ -291,7 +291,7 @@ fn read_input(
             content,
             page.media_box,
             ignored,
-            body,
+            layout::body_size(std::slice::from_ref(content)),
             &mut cells_left,
             shared,
         )?;
@@ -309,7 +309,31 @@ fn read_input(
     Ok(Pandoc { meta, blocks })
 }
 
-fn report_skipped_streams(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+fn report_page_diagnostics(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some([a, b]) = content.runs.windows(2).find(|pair| {
+        let [a, b] = *pair else {
+            return false;
+        };
+        let size = a.font_size.max(b.font_size);
+        !a.is_artifact
+            && !b.is_artifact
+            && (a.y - b.y).abs() < size * 0.05
+            && a.end_x.min(b.end_x) - a.x.max(b.x) > size
+            && a.text != b.text
+            && a.text.contains(char::is_alphabetic)
+            && b.text.contains(char::is_alphabetic)
+    }) {
+        diagnostics.push(Diagnostic::warning(
+            "W_PDF_LAYOUT_UNCERTAIN",
+            say!(
+                "Text overlaps on page {} near ({}, {}). The reading order is uncertain.",
+                index + 1,
+                a.x.max(b.x).round() as i64,
+                a.y.round() as i64
+            ),
+        ));
+    }
+
     if content.skipped_streams > 0 {
         diagnostics.push(Diagnostic::warning(
             STREAM_SKIPPED_DIAGNOSTIC_CODE,

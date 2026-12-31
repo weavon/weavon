@@ -268,7 +268,7 @@ impl Font {
             to_unicode: None,
             unicode: None,
             predefined: false,
-            simple: simple_table(BaseEncoding::WinAnsi, &[]),
+            simple: simple_table(BaseEncoding::WinAnsi),
             codespaces: Vec::new(),
             cid_to_gid: None,
             widths: Widths::Standard(StandardFont::REGULAR),
@@ -288,7 +288,8 @@ impl Font {
     /// limits and the deadline are errors.
     pub(crate) fn load(document: &mut Document<'_>, dict: &Dict) -> Result<Font> {
         let subtype = dict.get_name("Subtype").unwrap_or("");
-        let base_font = dict.get_name("BaseFont").unwrap_or("");
+        let base = document.lookup(dict, "BaseFont")?;
+        let base_font = base.as_name().unwrap_or("");
         let composite = subtype == "Type0";
         let descendant = if composite {
             match document.lookup(dict, "DescendantFonts")? {
@@ -360,9 +361,8 @@ impl Font {
                     "Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats"
                 ),
             name: Rc::from(
-                dict.get("BaseFont")
-                    .or_else(|| dict.get("Name"))
-                    .and_then(Object::as_name)
+                base.as_name()
+                    .or_else(|| dict.get_name("Name"))
                     .unwrap_or(""),
             ),
             ascent: EM_ASCENT,
@@ -661,16 +661,10 @@ fn strip_subset(name: &str) -> &str {
     }
 }
 
-fn simple_table(base: BaseEncoding, differences: &[(u8, String)]) -> Vec<Option<String>> {
-    let mut table: Vec<Option<String>> = (0..=255u8)
+fn simple_table(base: BaseEncoding) -> Vec<Option<String>> {
+    (0..=255u8)
         .map(|code| base.decode(code).map(String::from))
-        .collect();
-    for (code, text) in differences {
-        if let Some(slot) = table.get_mut(usize::from(*code)) {
-            *slot = Some(text.clone());
-        }
-    }
-    table
+        .collect()
 }
 
 fn simple_encoding(
@@ -685,7 +679,8 @@ fn simple_encoding(
     } else {
         BaseEncoding::Standard
     };
-    let (base, differences) = match document.lookup(dict, "Encoding")? {
+    let encoding = document.lookup(dict, "Encoding")?;
+    let (base, differences) = match &encoding {
         Object::Name(name) => (
             BaseEncoding::from_name(name.as_bytes()).unwrap_or(default),
             Vec::new(),
@@ -695,7 +690,7 @@ fn simple_encoding(
                 .get_name("BaseEncoding")
                 .and_then(|name| BaseEncoding::from_name(name.as_bytes()))
                 .unwrap_or(default);
-            let differences = match document.lookup(&encoding, "Differences")? {
+            let differences = match document.lookup(encoding, "Differences")? {
                 Object::Array(items) => {
                     let mut steps = document.font_steps(MAX_WIDTH_ENTRIES);
                     let table = differences(&items, &mut steps, &mut document.cmap_text)?;
@@ -708,7 +703,84 @@ fn simple_encoding(
         }
         _ => (default, Vec::new()),
     };
-    Ok(simple_table(base, &differences))
+    let builtin = subtype == "Type1"
+        && match encoding {
+            Object::Null => true,
+            Object::Dict(ref dict) => dict.get("BaseEncoding").is_none(),
+            _ => false,
+        };
+    let mut table = simple_table(base);
+    if builtin
+        && (name == "txexs"
+            || name
+                .strip_prefix("cmex")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+    {
+        // TeX OMX uses the same slots for several sizes of each delimiter.
+        let omx = concat!(
+            "()[]⌊⌋⌈⌉{}⟨⟩∣∥/\\",
+            "()()[]⌊⌋⌈⌉{}⟨⟩/\\",
+            "()[]⌊⌋⌈⌉{}⟨⟩/\\/\\",
+            "⎛⎞⎡⎤⎣⎦⎢⎥⎧⎫⎩⎭⎨⎬⎪⏐",
+            "⎝⎠⎜⎟⟨⟩⨆⨆∮∮⨀⨀⨁⨁⨂⨂",
+            "∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁",
+            "∐∐ˆˆˆ˜˜˜[]⌊⌋⌈⌉{}",
+            "√√√√⎷⏐┌‖↑↓╭╮╰╯⇑⇓",
+        );
+        for (slot, c) in table.iter_mut().zip(omx.chars()) {
+            *slot = Some(c.into());
+        }
+        if name == "txexs" {
+            for (slot, c) in table[205..].iter_mut().zip("∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁".chars())
+            {
+                *slot = Some(c.into());
+            }
+        }
+    }
+    if builtin && name == "txsyc" {
+        table[27] = Some("≃".into());
+    }
+    for (code, text) in differences {
+        table[usize::from(code)] = Some(text);
+    }
+    Ok(table)
+}
+
+fn math_glyph(name: &str) -> Option<String> {
+    let base = name.split('.').next()?;
+    let stem = ["bigg", "Bigg", "big", "Big", "display", "text"]
+        .iter()
+        .find_map(|suffix| base.strip_suffix(suffix))
+        .unwrap_or(base);
+    Some(
+        match stem {
+            "parenleft" => "(",
+            "parenright" => ")",
+            "bracketleft" => "[",
+            "bracketright" => "]",
+            "braceleft" => "{",
+            "braceright" => "}",
+            "angbracketleft" => "⟨",
+            "angbracketright" => "⟩",
+            "floorleft" => "⌊",
+            "floorright" => "⌋",
+            "ceilingleft" => "⌈",
+            "ceilingright" => "⌉",
+            "vextendsingle" | "barex" => "∣",
+            "vextenddouble" => "∥",
+            "summation" => "∑",
+            "product" => "∏",
+            "integral" => "∫",
+            "union" => "⋃",
+            "intersection" => "⋂",
+            "radical" => "√",
+            "asteriskmath" => "∗",
+            "circledot" => "⊙",
+            "simequal" => "≃",
+            _ => return None,
+        }
+        .into(),
+    )
 }
 
 /// Reads a `/Differences` array: a code followed by glyph names for the
@@ -729,7 +801,7 @@ fn differences(
             Object::Name(name) => {
                 if let Some(current) = code {
                     if let Ok(byte) = u8::try_from(current) {
-                        let text = glyph_text(name);
+                        let text = glyph_text(name).or_else(|| math_glyph(name));
                         let size = text.as_deref().unwrap_or(name).len();
                         if size > *text_left {
                             *text_left = 0;

@@ -15,11 +15,11 @@ use crate::PdfResult as Result;
 use super::content::{PageRule, TextRun};
 use super::footnotes::is_caption_text;
 use super::layout::{Line, lines_of_refs, runs_bbox};
-use super::text::{Ignore, assemble_with_scripts};
+use super::text::{Ignore, Script, assemble_with_scripts};
 
 mod whitespace;
 
-pub(crate) use whitespace::scan_whitespace_table;
+pub(crate) use whitespace::{aligned_rows, scan_whitespace_table};
 
 /// Maximum merged rules considered for ruled-grid component clustering.
 const MAX_CLUSTER_RULES: usize = 512;
@@ -369,8 +369,7 @@ fn detect_ruled_grids(
 }
 
 /// Returns bounding boxes `[x0, y0, x1, y1]` of connected ruled-table grids
-/// on a page so XY-cut segmentation keeps ruled tables intact instead of
-/// splitting them into prose columns.
+/// on a page so column boundaries stop at a ruled table.
 pub(crate) fn ruled_table_bboxes(
     rules: &[PageRule],
     body: f64,
@@ -726,7 +725,7 @@ fn assemble_cell_runs(runs: &[&TextRun], is_header: bool) -> Vec<Block> {
         return Vec::new();
     }
     let lines = lines_of_refs(runs);
-    let tagged: Vec<(&TextRun, bool)> = lines.iter().flat_map(Line::tagged_runs).collect();
+    let tagged: Vec<(&TextRun, Script)> = lines.iter().flat_map(Line::tagged_runs).collect();
     let plain_refs: Vec<&TextRun> = tagged.iter().map(|&(r, _)| r).collect();
     let ignore = if is_header {
         Ignore::uniform(&plain_refs)

@@ -5,7 +5,7 @@ type Track = (f64, f64);
 
 #[derive(Clone)]
 struct GridCell<'r> {
-    runs: Vec<(&'r TextRun, bool)>,
+    runs: Vec<(&'r TextRun, Script)>,
     col_span: usize,
     row_span: usize,
 }
@@ -14,6 +14,47 @@ struct GridRow<'r> {
     y: f64,
     bold: bool,
     cells: Vec<Option<GridCell<'r>>>,
+}
+
+/// Keep repeated tracks together until the cell scanner can assign empty cells.
+pub(crate) fn aligned_rows(lines: &[Line<'_>], body: f64) -> Vec<bool> {
+    let short = |line: &Line<'_>| {
+        line.spans.iter().all(|span| {
+            line.runs[span.clone()]
+                .iter()
+                .flat_map(|r| r.text.split_whitespace())
+                .nth(4)
+                .is_none()
+        })
+    };
+    let mut rows = vec![false; lines.len()];
+    for (index, pair) in lines.windows(2).enumerate() {
+        let [a, b] = pair else { continue };
+        if a.y - b.y > 2.5 * body || a.spans.len().min(b.spans.len()) < 3 {
+            continue;
+        }
+        let (mut i, mut j, mut matches) = (0, 0, 0);
+        let mut narrow = false;
+        while i < a.spans.len() && j < b.spans.len() {
+            let dx = a.span_start(i) - b.span_start(j);
+            if dx.abs() < 0.5 * body {
+                matches += 1;
+                narrow |= (a.span_end(i) - a.span_start(i)).max(b.span_end(j) - b.span_start(j))
+                    < 6.0 * body;
+                i += 1;
+                j += 1;
+            } else if dx < 0.0 {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        if matches >= 3 && narrow && short(a) && short(b) {
+            rows[index] = true;
+            rows[index + 1] = true;
+        }
+    }
+    rows
 }
 
 /// Scans lines starting at `start` for a whitespace-aligned table, supporting

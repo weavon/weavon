@@ -6,7 +6,7 @@ use weavon_pages::Rect;
 use crate::runs::{FontStyle, TextRun, modal_size, union};
 
 const WORD_GAP_EM: f32 = 0.15;
-pub(crate) const SEGMENT_GAP_EM: f32 = 1.0;
+pub(crate) const SEGMENT_GAP_EM: f32 = weavon_pages::layout::GUTTER_EM;
 const SAME_LINE_OVERLAP: f32 = 0.5;
 const MIN_HEIGHT: f32 = 0.1;
 
@@ -197,9 +197,23 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
     pieces
 }
 
-pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
+pub(crate) fn segments(mut runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
+    runs.sort_cold_by(|a, b| a.baseline.total_cmp(&b.baseline));
     let mut segments = Vec::new();
-    for line in cluster_lines(runs, TextRun::bbox) {
+    let mut runs = runs.into_iter().peekable();
+    while let Some(first) = runs.next() {
+        let mut baseline = first.baseline;
+        let mut size = first.size;
+        let mut line = vec![first];
+        while let Some(run) =
+            runs.next_if(|run| run.baseline - baseline <= 0.45 * size.max(run.size))
+        {
+            if run.size > size {
+                size = run.size;
+                baseline = run.baseline;
+            }
+            line.push(run);
+        }
         for piece in split_at_gaps(line) {
             if let Some(segment) = TextLine::new(piece)? {
                 segments.push(segment);

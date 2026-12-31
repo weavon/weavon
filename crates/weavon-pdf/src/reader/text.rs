@@ -125,47 +125,69 @@ impl Ignore {
     }
 }
 
+pub(crate) use weavon_pages::layout::Script;
+
+pub(crate) fn script(run: &TextRun, size: f64, baseline: f64) -> Script {
+    Script::from_rise(run.font_size as f32, size as f32, (run.y - baseline) as f32)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Style {
     bold: bool,
     italic: bool,
     monospace: bool,
-    superscript: bool,
+    script: Script,
 }
 
 /// Joins runs in reading order into inlines. Bold runs become `Strong`,
 /// italic runs `Emph` and monospace runs `Code`.
 pub(crate) fn assemble(runs: &[&TextRun], ignore: Ignore) -> Vec<Inline> {
-    let tagged: Vec<(&TextRun, bool)> = runs.iter().copied().map(|r| (r, false)).gather();
+    let tagged: Vec<(&TextRun, Script)> = runs
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, run)| {
+            let shift = i
+                .checked_sub(1)
+                .and_then(|j| runs.get(j))
+                .into_iter()
+                .chain(runs.get(i + 1))
+                .filter(|other| {
+                    (run.x - other.end_x).abs().min((other.x - run.end_x).abs())
+                        <= other.font_size * 0.5
+                })
+                .map(|other| script(run, other.font_size, other.y))
+                .find(|&shift| shift != Script::Normal)
+                .unwrap_or(Script::Normal);
+            (run, shift)
+        })
+        .gather();
     assemble_with_scripts(&tagged, ignore)
 }
 
-/// Joins runs in reading order into inlines, wrapping superscript runs in
-/// `Inline::Superscript` while keeping inline spacing accurate across baseline
-/// rises.
-pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, bool)], ignore: Ignore) -> Vec<Inline> {
+pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, Script)], ignore: Ignore) -> Vec<Inline> {
     let mut segments: Vec<(Style, String)> = Vec::new();
-    let mut previous: Option<(&TextRun, bool)> = None;
-    for &(run, superscript) in runs {
+    let mut previous: Option<(&TextRun, Script)> = None;
+    for &(run, script) in runs {
         let style = Style {
             bold: run.bold && !ignore.bold,
             italic: run.italic && !ignore.italic,
             monospace: run.monospace && !ignore.monospace,
-            superscript,
+            script,
         };
-        if let Some((prev_run, prev_sup)) = previous
+        if let Some((prev_run, prev_script)) = previous
             && let Some((_, text)) = segments.last_mut()
         {
-            let sep = script_separator(prev_run, prev_sup, run, superscript);
+            let sep = script_separator(prev_run, prev_script, run, script);
             match sep {
                 Separator::Space => {
-                    if prev_sup && !superscript {
+                    if prev_script != Script::Normal && script == Script::Normal {
                         segments.push((
                             Style {
                                 bold: false,
                                 italic: false,
                                 monospace: false,
-                                superscript: false,
+                                script: Script::Normal,
                             },
                             " ".to_owned(),
                         ));
@@ -183,7 +205,7 @@ pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, bool)], ignore: Ignore) -
             Some((last, text)) if *last == style => text.push_str(&run.text),
             _ => segments.push((style, run.text.clone())),
         }
-        previous = Some((run, superscript));
+        previous = Some((run, script));
     }
     let mut out = Vec::new();
     for (style, text) in segments {
@@ -194,11 +216,11 @@ pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, bool)], ignore: Ignore) -
 
 fn script_separator(
     first: &TextRun,
-    first_sup: bool,
+    first_script: Script,
     second: &TextRun,
-    second_sup: bool,
+    second_script: Script,
 ) -> Separator {
-    if first_sup != second_sup {
+    if first_script != second_script {
         let size = first.font_size.max(second.font_size).max(0.1);
         if (first.y - second.y).abs() <= 0.9 * size {
             let boundary_space = first.text.ends_with(char::is_whitespace)
@@ -207,7 +229,7 @@ fn script_separator(
                 return Separator::None;
             }
             let gap = second.x - first.end_x;
-            if second_sup {
+            if second_script != Script::Normal {
                 return if gap > 0.35 * size || second.x + size < first.x {
                     Separator::Space
                 } else {
@@ -236,25 +258,21 @@ fn styled(out: &mut Vec<Inline>, style: Style, text: &str) {
     if text.starts_with(char::is_whitespace) {
         out.push(Inline::Space);
     }
-    if style.monospace {
-        let code = Inline::code(Attr::default(), core.into_text());
-        if style.superscript {
-            out.put(Inline::Superscript(one(code)));
-        } else {
-            out.push(code);
-        }
+    let mut inner = if style.monospace {
+        one(Inline::code(Attr::default(), core.into_text()))
     } else {
-        let mut inner = words(core);
-        if style.italic {
-            inner = one(Inline::Emph(inner));
-        }
-        if style.bold {
-            inner = one(Inline::Strong(inner));
-        }
-        if style.superscript {
-            inner = one(Inline::Superscript(inner));
-        }
-        out.extend(inner);
+        words(core)
+    };
+    if !style.monospace && style.italic {
+        inner = one(Inline::Emph(inner));
+    }
+    if !style.monospace && style.bold {
+        inner = one(Inline::Strong(inner));
+    }
+    match style.script {
+        Script::Super => out.put(Inline::Superscript(inner)),
+        Script::Sub => out.put(Inline::Subscript(inner)),
+        Script::Normal => out.extend(inner),
     }
     if text.ends_with(char::is_whitespace) {
         out.push(Inline::Space);

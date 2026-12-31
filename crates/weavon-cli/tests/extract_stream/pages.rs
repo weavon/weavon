@@ -651,3 +651,54 @@ fn both_readers_follow_unique_phrases_across_page_layouts() {
     assert_eq!(score(&stream(&[])), anchors.len());
     assert!(score(&stream(&["--pages", "6,5,4,3,2,1"])) <= 8);
 }
+
+#[test]
+fn stream_keeps_empty_cells_scripts_and_layout_warnings_separate() {
+    let work = Work::new();
+    let mut book = objects(1);
+    let mut content = String::from(
+        "BT /F1 10 Tf 72 710 Td (a) Tj /F1 7 Tf 3 Ts (2) Tj
+         0 Ts /F1 10 Tf ( H) Tj /F1 7 Tf -2 Ts (2) Tj 0 Ts /F1 10 Tf (O) Tj ET
+         BT /F1 10 Tf 72 350 Td (First reading) Tj ET
+         BT /F1 10 Tf 77 350 Td (Second reading) Tj ET\n",
+    );
+    for (y, cells) in [
+        (615, ["Part", "Expected", "Actual", "Status"]),
+        (600, ["Blue", "15", "", "Unknown"]),
+        (585, ["Red", "40", "4", "CRITICAL"]),
+        (570, ["Green", "35", "35", "OK"]),
+    ] {
+        for (x, cell) in [72, 190, 300, 412].into_iter().zip(cells) {
+            content.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({cell}) Tj ET\n"));
+        }
+    }
+    book[6] = format!(
+        "<< /Length {} >>\nstream\n{content}endstream",
+        content.len()
+    );
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let output = work.extract(&["book.pdf", "--stream"]);
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{warning}");
+    assert!(warning.contains("page 1 near (77, 350)"), "{warning}");
+    let data = records(&output.stdout);
+    let blocks = of_page(&data, 1);
+    let formula = &blocks[0]["block"]["c"];
+    assert_eq!(formula[1]["t"], "Superscript", "{formula}");
+    assert_eq!(formula[4]["t"], "Subscript", "{formula}");
+    let table = blocks
+        .iter()
+        .find(|b| b["element_type"] == "table")
+        .unwrap();
+    let rows = &table["block"]["c"][4][0][3];
+    let fields = |row: usize| {
+        rows[row][1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(0), ["Blue", "15", "", "Unknown"]);
+    assert_eq!(fields(1), ["Red", "40", "4", "CRITICAL"]);
+}

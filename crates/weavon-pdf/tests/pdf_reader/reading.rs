@@ -8,13 +8,13 @@ fn tex_extension_delimiters_fill_only_missing_unicode_mappings() {
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
-        stream("", b"BT /F1 10 Tf 72 700 Td <0001101112130C5051> Tj ET"),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont 7 0 R /ToUnicode 6 0 R >>".to_vec(),
+        stream("", b"BT /F1 10 Tf 72 700 Td <0001101112130C50525253> Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont 7 0 R /ToUnicode 6 0 R /Encoding << /Differences [0 /Y 82 /parenleftbigg /summationdisplay] >> >>".to_vec(),
         stream("", b"begincmap 1 beginbfchar <00> <0058> endbfchar endcmap"),
         b"/ABCDEF+CMEX10".to_vec(),
     ], "/Root 1 0 R");
     let (doc, ctx) = read(&pdf);
-    let expected = "X)()()∣∑∏";
+    let expected = "X)()()∣∑((∑";
     assert_eq!(block_text(&doc.blocks).trim(), expected);
     let page = extract_pdf_pages(&pdf, &ctx)
         .unwrap()
@@ -138,4 +138,51 @@ fn a_spanning_heading_and_page_number_leave_the_columns_in_order() {
     .map(|s| text.find(s).unwrap_or_else(|| panic!("{s} in {text}")));
     assert!(positions.is_sorted(), "{text}");
     assert!(!has_code(&ctx, "W_PDF_LAYOUT_UNCERTAIN"));
+}
+
+#[test]
+fn tagged_text_keeps_scripts_but_a_smaller_next_line_is_plain() {
+    let content = b"/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (a) Tj
+        /F1 8 Tf 4 Ts (2) Tj 0 Ts /F1 12 Tf ( H) Tj /F1 8 Tf -3 Ts (2) Tj
+        0 Ts /F1 12 Tf (O) Tj 0 -14 Td /F1 8 Tf (next line) Tj ET EMC";
+    let objects = [
+        b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /StructParents 0 >>".to_vec(),
+        stream("", content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /StructTreeRoot /K 7 0 R >>".to_vec(),
+        b"<< /Type /StructElem /S /P /K 0 /Pg 3 0 R >>".to_vec(),
+    ];
+    let (doc, _) = read(&classic_pdf(&objects, "/Root 1 0 R"));
+    let [Block::Para(items)] = doc.blocks.as_slice() else {
+        panic!("{:?}", doc.blocks)
+    };
+    assert!(
+        items.contains(&Inline::Superscript(words("2"))),
+        "{items:?}"
+    );
+    assert!(items.contains(&Inline::Subscript(words("2"))), "{items:?}");
+    assert!(items.ends_with(&words("next line")), "{items:?}");
+}
+
+#[test]
+fn long_cells_on_each_side_of_a_gap_are_still_in_the_same_table() {
+    let mut page = String::new();
+    for (y, product, place, status) in [
+        (700, "Item description", "Storage location", "Status"),
+        (684, "Mechanical parts", "Southern building", "OK"),
+        (668, "Electronic parts", "Northern building", "CRITICAL"),
+    ] {
+        for (x, value) in [(70, product), (260, place), (450, status)] {
+            page.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({value}) Tj ET\n"));
+        }
+    }
+    let (doc, _) = read(&page_pdf(page.as_bytes(), "", &[]));
+    let [Block::Table(table)] = doc.blocks.as_slice() else {
+        panic!("{:?}", doc.blocks)
+    };
+    let last = table.bodies[0].body.last().unwrap();
+    let cells: Vec<_> = last.cells.iter().map(cell_text).collect();
+    assert_eq!(cells, ["Electronic parts", "Northern building", "CRITICAL"]);
 }

@@ -175,134 +175,6 @@ pub(crate) fn median_line_pitch(lines: &[Line<'_>], body: f64) -> f64 {
     deltas.get(deltas.len() / 2).copied().unwrap_or(1.2 * body)
 }
 
-/// Returns the number of words in `text` for the prose test. Chinese,
-/// Japanese and Korean text has no spaces between words, so each two CJK
-/// characters count as one word.
-pub(super) fn prose_words(text: &str) -> usize {
-    let cjk = text.chars().filter(|c| is_cjk(*c)).count();
-    let spaced = text
-        .split_whitespace()
-        .filter(|word| !word.chars().all(is_cjk))
-        .count();
-    spaced + cjk.div_ceil(2)
-}
-
-/// Returns `true` for a Han, kana or Hangul character.
-pub(super) fn is_cjk(c: char) -> bool {
-    matches!(
-        u32::from(c),
-        0x3040..=0x30FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7AF
-            | 0xF900..=0xFAFF
-            | 0xFF66..=0xFF9F
-            | 0x20000..=0x3134F
-    )
-}
-
-/// Returns `true` when splitting `runs` at `cut_x` yields two genuine prose
-/// columns rather than a narrow data table.
-pub(super) fn is_prose_column_split(left: &[&TextRun], right: &[&TextRun], body: f64) -> bool {
-    let left_lines = lines_of_refs(left);
-    let right_lines = lines_of_refs(right);
-    if left_lines.len() < 2 || right_lines.len() < 2 {
-        return false;
-    }
-    let stats = |lines: &[Line<'_>]| -> (f64, f64, f64) {
-        let mut max_w = 0.0f64;
-        let mut sum_chars = 0usize;
-        let mut sum_words = 0usize;
-        for line in lines {
-            let x0 = line.runs.first().map_or(0.0, |r| r.x);
-            let x1 = line.runs.last().map_or(0.0, |r| r.end_x.max(r.x));
-            max_w = max_w.max(x1 - x0);
-            let text = line.text();
-            sum_chars += text.chars().count();
-            sum_words += prose_words(&text);
-        }
-        let n = lines.len().max(1) as f64;
-        (max_w, sum_chars as f64 / n, sum_words as f64 / n)
-    };
-    let (lw, lchars, lwords) = stats(&left_lines);
-    let (rw, rchars, rwords) = stats(&right_lines);
-
-    // Narrow 2-column key/value tables have short cells on at least one side
-    // and identical row Y baselines. Prose columns are wide (>= 10 * body) with
-    // multi-word sentences, or have staggered vertical baselines.
-    let wide_prose = lw >= 10.0 * body
-        && rw >= 10.0 * body
-        && (lwords >= 2.5 || rwords >= 2.5)
-        && (lchars >= 16.0 || rchars >= 16.0);
-    if wide_prose {
-        return true;
-    }
-
-    // Check staggered baselines (independent paragraphs / headings across columns)
-    // in O(L + R) using the fact that both line lists are sorted by descending Y.
-    if left_lines.len() >= 3 && right_lines.len() >= 3 {
-        let tol = 0.45 * body.max(1.0);
-        let unmatched = |a: &[Line<'_>], b: &[Line<'_>]| -> usize {
-            let mut j = 0usize;
-            let mut count = 0usize;
-            for line in a {
-                while j < b.len() && b[j].y > line.y + tol {
-                    j += 1;
-                }
-                let matched = j < b.len() && (b[j].y - line.y).abs() <= tol;
-                if !matched {
-                    count += 1;
-                }
-            }
-            count
-        };
-        let unmatched_left = unmatched(&left_lines, &right_lines);
-        let unmatched_right = unmatched(&right_lines, &left_lines);
-        let total = left_lines.len() + right_lines.len();
-        if (unmatched_left + unmatched_right) * 5 > total && (lchars >= 12.0 || rchars >= 12.0) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns the subset of ruled table bounding boxes that actually contain at
-/// least two runs from `runs`.
-pub(super) fn active_ruled_tables(runs: &[&TextRun], table_boxes: &[[f64; 4]]) -> Vec<[f64; 4]> {
-    if table_boxes.is_empty() || runs.len() < 2 {
-        return Vec::new();
-    }
-    table_boxes
-        .iter()
-        .copied()
-        .filter(|tb| {
-            runs.iter()
-                .filter(|r| {
-                    let cx = (r.x + r.end_x) * 0.5;
-                    let cy = r.y + 0.35 * r.font_size;
-                    cx >= tb[0] - 3.0 && cx <= tb[2] + 3.0 && cy >= tb[1] - 3.0 && cy <= tb[3] + 3.0
-                })
-                .take(2)
-                .count()
-                >= 2
-        })
-        .gather()
-}
-
-/// Returns `true` when `line` lies inside ruled table bounding box `tb`.
-pub(super) fn line_in_ruled_table(line: &Line<'_>, tb: [f64; 4]) -> bool {
-    let cy = line.y + 0.35 * line.size;
-    if cy < tb[1] - 3.0 || cy > tb[3] + 3.0 {
-        return false;
-    }
-    let lx0 = line.runs.first().map_or(0.0, |r| r.x);
-    let lx1 = line.runs.last().map_or(0.0, |r| r.end_x.max(r.x));
-    lx0 >= tb[0] - 6.0 && lx1 <= tb[2] + 6.0
-}
-
-/// Recursively segments page runs into reading-order regions via XY-cut,
-/// incorporating vector rules, ruled-table boundaries, and full-width graphic
-/// barriers.
 pub(crate) fn segment_regions_with_layout<'r>(
     runs: &[&'r TextRun],
     rules: &[PageRule],
@@ -311,100 +183,76 @@ pub(crate) fn segment_regions_with_layout<'r>(
     body: f64,
     rtl: bool,
     context: &Context,
-) -> Result<Vec<Region<'r>>> {
-    let table_boxes = ruled_table_bboxes(rules, body, context)?;
-    let splitter = Splitter {
-        rules,
-        graphics,
-        table_boxes: &table_boxes,
-        media_box,
-        body,
-        rtl,
-        context,
+) -> Result<Vec<Vec<&'r TextRun>>> {
+    use weavon_pages::{
+        Rect,
+        layout::{LayoutRow, reading_bands},
     };
-    let mut out = Vec::new();
-    splitter.split(runs, 0, RegionKind::FullWidth, &mut out)?;
-    Ok(out)
-}
-
-struct Splitter<'a> {
-    rules: &'a [PageRule],
-    graphics: &'a [PageGraphic],
-    table_boxes: &'a [[f64; 4]],
-    media_box: [f64; 4],
-    body: f64,
-    rtl: bool,
-    context: &'a Context,
-}
-
-impl Splitter<'_> {
-    fn split<'r>(
-        &self,
-        runs: &[&'r TextRun],
-        depth: usize,
-        kind: RegionKind,
-        out: &mut Vec<Region<'r>>,
-    ) -> Result<()> {
-        let (table_boxes, body) = (self.table_boxes, self.body);
-        self.context.check_deadline()?;
-        if runs.is_empty() {
-            return Ok(());
-        }
-        if depth >= MAX_XY_CUT_DEPTH || runs.len() < 4 {
-            out.push(Region {
-                runs: runs.to_vec(),
-                kind,
-            });
-            return Ok(());
-        }
-        let depth = depth + 1;
-        let lines = lines_of_refs(runs);
-
-        // 1. If full-width lines, ruled tables, or graphics sit above/between/below
-        //    a clean vertical gutter, split into horizontal bands first so titles,
-        //    abstracts, full-width ruled tables, and mid-page figures read in order.
-        if let Some(bands) = find_spanning_band_split(
-            runs,
-            &lines,
-            self.graphics,
-            table_boxes,
-            self.media_box,
-            body,
-        ) {
-            for band in bands {
-                self.split(&band, depth, RegionKind::FullWidth, out)?;
+    let tables = ruled_table_bboxes(rules, body, context)?;
+    let lines = lines_of_refs(runs);
+    let mut rows = Vec::with_capacity(lines.len());
+    let mut barriers = vec![false; lines.len()];
+    for graphic in graphics {
+        let [left, bottom, right, top] = graphic.bbox;
+        if right - left > 0.5 * (media_box[2] - media_box[0]) {
+            let next = lines.partition_point(|line| line.y > top);
+            if next > 0
+                && lines
+                    .get(next)
+                    .is_some_and(|line| bottom > line.y + line.size)
+            {
+                barriers[next] = true;
             }
-            return Ok(());
         }
-
-        // 2. Clean horizontal split separating a column zone from a single-column zone
-        //    or separating small-print footnotes at the bottom.
-        if let Some(cut_y) = find_horizontal_cut(runs, &lines, self.rules, table_boxes, body) {
-            let (top, bottom): (Vec<&TextRun>, Vec<_>) = runs.iter().partition(|r| r.y >= cut_y);
-            let is_small = |r: &&TextRun| r.font_size <= body * 0.90 && r.font_size > 0.0;
-            let bottom_kind = if bottom.iter().all(is_small) {
-                RegionKind::Footnote
-            } else {
-                kind
-            };
-            self.split(&top, depth, kind, out)?;
-            return self.split(&bottom, depth, bottom_kind, out);
-        }
-
-        // 3. Clean vertical prose-column cut (supports 2, 3, ... columns recursively).
-        if let Some(cut_x) = find_vertical_cut(runs, table_boxes, body) {
-            let (mut first, mut second) = columns_at(runs, cut_x);
-            if self.rtl {
-                std::mem::swap(&mut first, &mut second);
-            }
-            self.split(&first, depth, RegionKind::Column, out)?;
-            return self.split(&second, depth, RegionKind::Column, out);
-        }
-
-        out.push(Region {
-            runs: runs.to_vec(),
-            kind,
-        });
-        Ok(())
     }
+    let aligned = super::super::tables::aligned_rows(&lines, body);
+    for (line, keep_row) in lines.iter().zip(aligned) {
+        let [x0, y0, x1, y1] = line.bbox();
+        let Some(bbox) = Rect::new(x0 as f32, -(y1 as f32), x1 as f32, -(y0 as f32)) else {
+            return Ok(vec![runs.to_vec()]);
+        };
+        let mut spans: Vec<_> = line
+            .runs
+            .iter()
+            .map(|r| (r.x as f32, r.end_x as f32))
+            .gather();
+        for &[left, bottom, right, top] in &tables {
+            if (bottom..=top).contains(&line.y) {
+                spans.push((left as f32, right as f32));
+            }
+        }
+        if keep_row {
+            spans.push((x0 as f32, x1 as f32));
+        }
+        rows.push(LayoutRow { bbox, spans });
+    }
+    let mut lines = lines.into_iter();
+    let mut regions = Vec::new();
+    let mut start = 0;
+    let bands = barriers
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, cut)| cut.then_some(i))
+        .chain(std::iter::once(rows.len()))
+        .flat_map(|end| {
+            let bands = reading_bands(rows.at(start..end), body as f32);
+            start = end;
+            bands
+        });
+    for band in bands {
+        context.check_deadline()?;
+        let mut columns = vec![Vec::new(); band.gutters.len() + 1];
+        for line in lines.by_ref().take(band.rows) {
+            for run in line.runs {
+                let center = ((run.x + run.end_x) * 0.5) as f32;
+                let col = band.gutters.partition_point(|&x| x < center);
+                columns[col].push(run);
+            }
+        }
+        if rtl {
+            columns.reverse();
+        }
+        regions.extend(columns.into_iter().filter(|v| !v.is_empty()));
+    }
+    Ok(regions)
 }
