@@ -100,7 +100,7 @@ impl Drop for ServerHandle {
 
 /// Connects to the listener at `addr`, so that a blocked accept returns and
 /// the accept loop reads its stop flag.
-fn wake(addr: SocketAddr) {
+pub(crate) fn wake(addr: SocketAddr) {
     let ip = match addr.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),

@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The content type of an event stream.
@@ -344,6 +344,8 @@ fn queue_pending(pending: &mut VecDeque<(TcpStream, Instant)>, stream: TcpStream
 pub struct ServeHandle {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    #[cfg(unix)]
+    wake: Option<io::PipeWriter>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -367,7 +369,20 @@ impl ServeHandle {
 impl Drop for ServeHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        #[cfg(unix)]
+        drop(self.wake.take());
         if let Some(thread) = self.thread.take() {
+            #[cfg(not(unix))]
+            {
+                crate::server::wake(self.addr);
+                for _ in 0..20 {
+                    if thread.is_finished() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                    crate::server::wake(self.addr);
+                }
+            }
             let _ = thread.join();
         }
     }
@@ -392,6 +407,9 @@ pub(crate) fn serve(
     handle: Handler,
 ) -> io::Result<ServeHandle> {
     let addr = listener.local_addr()?;
+    #[cfg(unix)]
+    let (wake_read, wake_write) = io::pipe()?;
+    #[cfg(unix)]
     listener.set_nonblocking(true)?;
     let flag = Arc::clone(&stop);
     let active = Arc::new(AtomicUsize::new(0));
@@ -403,9 +421,20 @@ pub(crate) fn serve(
             let mut peek_buf = vec![0_u8; HEADER_PEEK_BYTES];
             while !flag.load(Ordering::Acquire) {
                 let mut made_progress = false;
+                #[cfg(not(unix))]
+                if listener.set_nonblocking(!pending.is_empty()).is_err() {
+                    break;
+                }
                 for _ in 0..64 {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if flag.load(Ordering::Acquire) {
+                                return;
+                            }
+                            #[cfg(not(unix))]
+                            if listener.set_nonblocking(true).is_err() {
+                                return;
+                            }
                             made_progress = true;
                             if active.load(Ordering::Acquire) < DIRECT_DISPATCH_LIMIT {
                                 dispatch_sse(stream, &[], &active, &handle);
@@ -461,12 +490,24 @@ pub(crate) fn serve(
                     }
                 }
                 if !made_progress {
-                    let wait = if pending.is_empty() {
-                        Duration::from_millis(15)
-                    } else {
-                        Duration::from_millis(2)
-                    };
-                    thread::sleep(wait);
+                    #[cfg(unix)]
+                    {
+                        let wait = if pending.is_empty() {
+                            Duration::from_millis(200)
+                        } else {
+                            Duration::from_millis(2)
+                        };
+                        let timeout = rustix::event::Timespec::try_from(wait).ok();
+                        let mut fds = [
+                            rustix::event::PollFd::new(&listener, rustix::event::PollFlags::IN),
+                            rustix::event::PollFd::new(&wake_read, rustix::event::PollFlags::IN),
+                        ];
+                        let _ = rustix::event::poll(&mut fds, timeout.as_ref());
+                    }
+                    #[cfg(not(unix))]
+                    if !pending.is_empty() {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                 }
             }
         }),
@@ -474,6 +515,8 @@ pub(crate) fn serve(
     Ok(ServeHandle {
         addr,
         stop,
+        #[cfg(unix)]
+        wake: Some(wake_write),
         thread: Some(thread),
     })
 }
@@ -482,6 +525,7 @@ pub(crate) fn serve(
 mod tests {
 
     use super::*;
+    use std::thread;
 
     #[test]
     fn formats_events() {
@@ -780,6 +824,38 @@ mod tests {
         assert!(!bearer_matches(None, "secret"));
         assert!(constant_time_eq(b"", b""));
         assert!(!constant_time_eq(b"a", b""));
+    }
+
+    #[test]
+    fn rapid_start_request_and_shutdown_cycles_complete_cleanly() {
+        let started = Instant::now();
+        for _ in 0..40 {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let handle = serve(
+                listener,
+                stop,
+                Arc::new(|mut stream| {
+                    let _ = write_response(&mut stream, 200, &[], b"ok");
+                }),
+            )
+            .unwrap();
+            let mut client = TcpStream::connect(handle.local_addr()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.ends_with("\r\n\r\nok"), "{reply:?}");
+            handle.shutdown();
+        }
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "{:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[test]
