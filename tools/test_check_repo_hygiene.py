@@ -1015,6 +1015,7 @@ class RustCountTests(unittest.TestCase):
         write(
             self.root,
             "crates/weavon-cli/src/terminal.rs",
+            "fn size() { let _ = rustix::termios::tcgetwinsize(io::stderr()); }\n"
             "pub(crate) fn write_stderr(b: &[u8]) { let _ = io::stderr().write_all(b); }\n",
         )
         write(self.root, "crates/weavon-core/src/context/native.rs", "fn other() {}\n")

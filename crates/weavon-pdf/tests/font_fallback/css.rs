@@ -514,6 +514,7 @@ fn the_order_of_the_list_selects_the_face_of_a_shared_character() {
 fn a_family_without_a_question_mark_shows_the_core_question_mark() {
     let han = han();
     let mut run = run(&[&han], true, &[]);
+    run.context.set_allow_missing_pdf_glyphs(true);
     let css = "p { font-family: \"Weavon Han\"; }";
     let explicit = format!("{FONT_DIR}/{}", han.file);
     let mut doc = styled_doc(css, vec![para("测 ⇎ 试 ⇎")]);
@@ -709,6 +710,7 @@ fn a_bitmap_only_face_never_covers_a_glyph() {
     let text = text_face("", "Weavon Text", "WeavonText-Regular", 500);
     let bitmap = bitmap_only(&emoji_face());
     let mut run = run(&[&text, &bitmap], false, &[]);
+    run.context.set_allow_missing_pdf_glyphs(true);
     let css = "p { font-family: \"Weavon Text\", \"Weavon Emoji\", emoji; }";
     let pdf = render(
         &styled_doc(css, vec![para(&format!("{EMOJI} 💡"))]),
@@ -732,6 +734,7 @@ fn sandbox_and_disabled_system_fonts_read_no_named_family() {
         (false, &[("WEAVON_NO_SYSTEM_FONTS", "1")][..]),
     ] {
         let mut run = run(&[&han, &symbol], sandboxed, environment);
+        run.context.set_allow_missing_pdf_glyphs(true);
         let pdf = render(&styled_doc(css, vec![para(REPORT)]), &mut run);
         assert_eq!(run.font_reads.load(Ordering::Relaxed), 0);
         let file = String::from_utf8_lossy(&pdf);

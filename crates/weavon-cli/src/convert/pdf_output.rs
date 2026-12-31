@@ -147,6 +147,7 @@ pub(super) fn write_embedded_pdf_output(
     if let Some(depfile) = &settings.native.depfile {
         depfile.name_fonts(&doc.meta);
     }
+    context.set_allow_missing_pdf_glyphs(settings.native.allow_missing_glyphs);
     let result = weavon_pdf::write_embedded_pdf_from_writer_options_with_assembly(
         doc,
         writer_options,
@@ -156,6 +157,14 @@ pub(super) fn write_embedded_pdf_output(
     );
     for message in template_messages.drain(..) {
         context.report(message);
+    }
+    if result.is_err()
+        && context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "W_PDF_GLYPH_MISSING")
+    {
+        finalize_log_and_warnings(settings, context)?;
     }
     let pdf_bytes = result?;
     if let Some(stored) = word_pages

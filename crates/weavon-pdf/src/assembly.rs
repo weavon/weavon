@@ -86,6 +86,9 @@ const PAGE_FORM: &str = "WvnImpPage";
 ///
 /// # Errors
 ///
+/// Native output fails if a font is missing a glyph. For a preview with
+/// warnings, call [`Context::set_allow_missing_pdf_glyphs`] with `true`.
+///
 /// An error for options that are not valid, for more than
 /// [`EmbeddedPdfOptions::max_pages`] pages, for an output larger than
 /// `context.limits.max_output_size`, and after the conversion deadline. A

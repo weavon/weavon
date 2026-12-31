@@ -154,7 +154,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
         {
             continue;
         }
-        let Some(rect) = visible.intersect(rect) else {
+        let Some(rect) = visible.intersect(super::raster::ink_bounds(item)) else {
             continue;
         };
         ink |= rect.area() > 0. || matches!(item,PageItem::Path(path) if path.stroke.is_some());

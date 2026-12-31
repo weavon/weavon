@@ -680,3 +680,21 @@ pub(super) fn configure_highlighting(
     }
     Ok(())
 }
+
+pub(super) fn report_fonts(fonts: &Fonts, context: &mut Context) -> PdfResult<()> {
+    let start = context.diagnostics().len();
+    fonts.report(context);
+    if context.compat_mode().is_native() && !context.allow_missing_pdf_glyphs() {
+        let mut missing = String::new();
+        for diagnostic in context.diagnostics().iter().skip(start) {
+            if diagnostic.code == "W_PDF_GLYPH_MISSING" {
+                missing.push_str(&diagnostic.message);
+                missing.push('\n');
+            }
+        }
+        if !missing.is_empty() {
+            return Err(pdf_err(missing));
+        }
+    }
+    Ok(())
+}

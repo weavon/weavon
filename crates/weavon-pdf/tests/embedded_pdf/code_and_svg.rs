@@ -107,6 +107,7 @@ fn explicit_bitmap_only_sbix_font_errors_instead_of_emitting_blank_pdf() {
     let pack_paths = weavon_pdf::embedded_font_pack_paths("/user-data");
     let pack_path = pack_paths.first().expect("at least one font pack path");
     let mut fb_ctx = context_with_files(&[(pack_path.as_str(), sbix_font)]);
+    fb_ctx.set_allow_missing_pdf_glyphs(true);
     fb_ctx.state.user_data_dir = Some("/user-data".into());
     let pdf = write_embedded_pdf(
         &doc(&[], vec![para("\u{1F469}")]),

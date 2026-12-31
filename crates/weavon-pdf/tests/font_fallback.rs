@@ -446,6 +446,7 @@ fn all_sixteen_scripts_fallback_or_warn_cleanly_with_ascii_mainfont() {
     for &(name, lang, sample) in cases {
         let doc = make_doc(lang, Some(&main_str), None, sample);
         let mut ctx = Context::new(Box::new(NativeHost)).with_compat(CompatMode::Native);
+        ctx.set_allow_missing_pdf_glyphs(true);
         ctx.state.user_data_dir =
             Some(tmp.join("empty_data").to_string_lossy().into_owned().into());
         let pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
@@ -575,6 +576,7 @@ fn emoji_skin_tone_zwj_and_variation_round_trip_with_vector_font_and_warn_withou
     };
     sb_host.files.insert("/fonts/main.ttf".into(), ascii_main);
     let mut sb_ctx = Context::new(Box::new(sb_host)).with_compat(CompatMode::Native);
+    sb_ctx.set_allow_missing_pdf_glyphs(true);
     let doc_no_emoji = make_doc(None, Some("/fonts/main.ttf"), None, "Hi 👍🏽 👩‍💻");
     let _pdf2 =
         write_embedded_pdf(&doc_no_emoji, &EmbeddedPdfOptions::default(), &mut sb_ctx).unwrap();
@@ -744,6 +746,18 @@ fn matches_serif_sans_style_bold_weight_and_optical_x_height_scale() {
     );
 }
 
+#[test]
+fn native_glyph_checks_only_consider_the_current_document() {
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let opts = EmbeddedPdfOptions::default();
+    let missing = make_doc(None, None, None, "中文测试");
+    let error = write_embedded_pdf(&missing, &opts, &mut ctx).unwrap_err();
+    assert!(error.to_string().contains("U+4E2D"), "{error}");
+    let latin = make_doc(None, None, None, "Hello");
+    let pdf = write_embedded_pdf(&latin, &opts, &mut ctx).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+}
+
 /// Verifies `--sandbox` and `WEAVON_NO_SYSTEM_FONTS=1` never read system fonts
 /// and always emit `W_PDF_GLYPH_MISSING` naming character, script, and missing font.
 #[test]
@@ -777,6 +791,7 @@ fn sandbox_and_no_system_fonts_never_read_system_fonts_and_always_warn() {
             .insert(format!("{dir}/ArmenianHidden.ttf").into(), arm_ttf);
 
         let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+        ctx.set_allow_missing_pdf_glyphs(true);
         let doc = make_doc(Some("hy"), None, None, "Բարև");
         let pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
         let pdf_str = String::from_utf8_lossy(&pdf);

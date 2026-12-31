@@ -389,6 +389,7 @@ pub unsafe extern "C" fn weavon_convert_with_diagnostics(
             };
             let deadline = parse_timeout_deadline(opts.timeout_ms)?;
             let request = ConvertRequest {
+                with_diagnostics: !diagnostics.is_null(),
                 from,
                 to,
                 mode,

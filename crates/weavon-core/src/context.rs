@@ -356,6 +356,7 @@ struct ContextPrivate {
     /// configuration, or the embedding application. Document metadata never
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
+    allow_missing_pdf_glyphs: bool,
 }
 
 impl Drop for ContextPrivate {
@@ -481,6 +482,7 @@ impl Context {
                 xml_memory: XmlMemory::default(),
                 max_xml_memory: None,
                 trusted_pdf_fallback: None,
+                allow_missing_pdf_glyphs: false,
             }),
         }
     }
@@ -516,6 +518,16 @@ impl Context {
     pub fn set_conversion_limits(&mut self, limits: ConversionLimits) {
         self.limits = limits.limits;
         self.inner.max_xml_memory = Some(limits.max_xml_memory);
+    }
+
+    /// Allows a native PDF preview with warnings and replacement characters.
+    pub fn set_allow_missing_pdf_glyphs(&mut self, allow: bool) {
+        self.inner.allow_missing_pdf_glyphs = allow;
+    }
+
+    /// Whether the caller permits missing glyphs in native PDF output.
+    pub fn allow_missing_pdf_glyphs(&self) -> bool {
+        self.inner.allow_missing_pdf_glyphs
     }
 
     /// Sets the trusted PDF fallback mode (`off`, `fragment`, or `document`)

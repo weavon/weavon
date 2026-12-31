@@ -28,6 +28,7 @@ pub(super) struct BookCli {
     pub(super) max_image_width: Option<u32>,
     pub(super) cache_dir: Option<String>,
     pub(super) no_cache: bool,
+    pub(super) allow_missing_glyphs: bool,
     pub(super) verbose: bool,
     pub(super) json_summary: bool,
     pub(super) json: crate::JsonMode,
@@ -142,6 +143,7 @@ fn scan_long_option(
         },
         "cache-dir" => cli.cache_dir = Some(next_val("--cache-dir", inline, iter)?),
         "no-cache" => cli.no_cache = true,
+        "allow-missing-glyphs" => cli.allow_missing_glyphs = parse_inline_bool("--allow-missing-glyphs", inline)?,
         "verbose" => cli.verbose = true,
         "diagnostics" => {
             let raw = next_val("--diagnostics", inline, iter)?;

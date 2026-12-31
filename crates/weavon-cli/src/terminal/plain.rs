@@ -18,6 +18,10 @@ pub(super) fn write_above(
 
 pub(crate) enum Progress {}
 
+impl Drop for Progress {
+    fn drop(&mut self) {}
+}
+
 impl Progress {
     pub(crate) fn start(_: Kind, _: Status) -> Option<Self> {
         None

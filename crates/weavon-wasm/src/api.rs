@@ -409,11 +409,8 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::Formats => parse(request).and_then(inventory::formats),
         Operation::SniffFormat => sniff_request(request, session),
         Operation::Convert => parse(request)
-            .and_then(|request| convert_request(request, session))
-            .and_then(|(output, context)| {
-                check_pdf_glyphs(&context).map_err(Failure::Convert)?;
-                Ok(output.into_bytes())
-            }),
+            .and_then(|request| convert_request(request, session, false))
+            .map(|(output, _)| output.into_bytes()),
         Operation::ConvertWithLog => {
             let result =
                 parse(request).and_then(|request| convert_with_log_request(request, session));
@@ -748,7 +745,7 @@ fn convert_with_log_request(
     request: ConvertRequest,
     session: &mut Session,
 ) -> Result<Vec<u8>, Failure> {
-    let (output, context) = convert_request(request, session)?;
+    let (output, context) = convert_request(request, session, true)?;
     let max_bytes = session.max_output_bytes();
     if output.byte_len() > max_bytes {
         return Err(Failure::Convert(format!(
@@ -784,8 +781,10 @@ fn convert_with_log_request(
 fn convert_request(
     request: ConvertRequest,
     session: &mut Session,
+    with_log: bool,
 ) -> Result<(ConvertedOutput, Context), Failure> {
     let mut conversion = Conversion::new(request, session)?;
+    conversion.context.set_allow_missing_pdf_glyphs(with_log);
     let doc = conversion.read()?;
     let output = conversion.write(&doc, session);
     drop_deep(doc);
