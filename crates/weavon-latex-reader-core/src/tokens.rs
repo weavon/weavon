@@ -75,7 +75,8 @@ pub fn tokenize(
         return Err(Stop::Late);
     }
     let base_start = TextSpan::try_source(0, input.len())?.start;
-    let capacity = input.len() / 4 + 32;
+    // Growing the buffer after the first deadline check can copy its full capacity.
+    let capacity = (input.len() / 4 + 32).min(BYTES_PER_DEADLINE_CHECK);
     let mut tokenizer = Tokenizer {
         context,
         input,
@@ -126,7 +127,7 @@ pub fn tokenize_into_arena(
     pool.check_additional(text.len())?;
     let base = pool.arena.len();
     let base_start = TextSpan::try_arena(base, text.len())?.start;
-    let capacity = text.len() / 3 + 8;
+    let capacity = (text.len() / 3 + 8).min(BYTES_PER_DEADLINE_CHECK);
     let mut tokenizer = Tokenizer {
         context,
         input: text,
@@ -217,6 +218,36 @@ mod tests {
         assert_eq!(part, Err(Stop::Late));
         let file = tokenize_for_include("a", &mut pool, false, &context);
         assert_eq!(file, Err(Stop::Late));
+    }
+
+    #[test]
+    fn one_long_token_only_reserves_the_first_window() {
+        let input = "x".repeat(8 * BYTES_PER_DEADLINE_CHECK);
+        let tokens = tokenize(&input, &mut TextPool::default(), false, &Context::pure())
+            .expect("tokenize")
+            .tokens;
+        assert_eq!(tokens.len(), 1);
+        assert!(tokens.capacity() <= BYTES_PER_DEADLINE_CHECK);
+    }
+
+    #[test]
+    fn the_last_partial_window_does_not_grow_a_full_document_of_tokens() {
+        for unit in ["[", "%\n"] {
+            let input = format!(
+                "\\foo{}[a]\n",
+                unit.repeat(8 * BYTES_PER_DEADLINE_CHECK / unit.len())
+            );
+            let tokens = tokenize(&input, &mut TextPool::default(), false, &Context::pure())
+                .expect("tokenize")
+                .tokens;
+            assert_eq!(tokens.len(), input.len() - 3);
+            assert!(
+                tokens.capacity() <= input.len(),
+                "{unit:?} reserved {} tokens for {} bytes",
+                tokens.capacity(),
+                input.len()
+            );
+        }
     }
 
     #[test]
