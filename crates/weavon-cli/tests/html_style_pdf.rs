@@ -550,3 +550,254 @@ fn library_read_bytes_and_write_embedded_pdf_apply_html_head_styles() {
         "subsequent Markdown read on same Context must not inherit HTML A4 @page style"
     );
 }
+
+#[test]
+fn template_element_styles_in_head_and_body_stay_inert_while_active_siblings_apply() {
+    let work = Work::new("template-inert");
+    let style = "<style>@page{size:A5}</style>";
+    let wrapped = format!("<template>{style}</template>");
+    work.write(
+        "active.html",
+        format!("<html><head>{style}</head><body><p>Sample</p></body></html>"),
+    );
+    work.write(
+        "inert-head.html",
+        format!("<html><head>{wrapped}</head><body><p>Sample</p></body></html>"),
+    );
+    work.write(
+        "inert-body.html",
+        format!("<html><head></head><body>{wrapped}<p>Sample</p></body></html>"),
+    );
+    work.write(
+        "siblings.html",
+        format!(
+            "<html><head><style>@page{{size:A4}}</style>{wrapped}<style>h1{{color:#008000}}</style></head><body><h1>Keep</h1></body></html>"
+        ),
+    );
+
+    let active_out = work.run(&[
+        "active.html",
+        "--diagnostics=json",
+        "-V",
+        "pdf-css-strict=true",
+        "-o",
+        "active.pdf",
+    ]);
+    assert!(
+        active_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&active_out.stderr)
+    );
+    let active_pdf = std::fs::read(work.path("active.pdf")).expect("read active.pdf");
+    assert!(
+        String::from_utf8_lossy(&active_pdf).contains("/MediaBox [0 0 419."),
+        "active.html should render A5"
+    );
+
+    for (name, extra_args) in [
+        ("inert-head.html", &[][..]),
+        ("inert-body.html", &[][..]),
+        ("inert-body.html", &["-f", "html+raw_html"][..]),
+    ] {
+        let out_name = format!("{}-{}.pdf", name, extra_args.len());
+        let mut args = vec![name, "--diagnostics=json", "-V", "pdf-css-strict=true"];
+        args.extend_from_slice(extra_args);
+        args.extend_from_slice(&["-o", &out_name]);
+        let out = work.run(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name} {extra_args:?}: {stderr}");
+        let pdf = std::fs::read(work.path(&out_name)).expect("read inert pdf");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 612 "),
+            "{name} {extra_args:?}: <template> style must stay inert (expected Letter)"
+        );
+    }
+
+    let sib_out = work.run(&[
+        "siblings.html",
+        "--diagnostics=json",
+        "-V",
+        "pdf-css-strict=true",
+        "-o",
+        "siblings.pdf",
+    ]);
+    assert!(
+        sib_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sib_out.stderr)
+    );
+    let sib_pdf = std::fs::read(work.path("siblings.pdf")).expect("read siblings.pdf");
+    assert!(
+        String::from_utf8_lossy(&sib_pdf).contains("/MediaBox [0 0 595."),
+        "siblings.html should keep A4 and ignore nested template A5"
+    );
+    assert!(
+        inflate_pdf_streams(&sib_pdf).contains("0 0.5 0 rg"),
+        "sibling <style> after <template> must still apply"
+    );
+}
+
+#[test]
+fn skipped_media_sheet_does_not_starve_print_css_and_explicit_css_override_survives_inline_cap() {
+    let work = Work::new("css-budget");
+    let full_comment = format!("/*{}*/", "x".repeat((1 << 20) - 4));
+    work.write("override.css", "@page { size: A4; }\n");
+    work.write(
+        "screen.html",
+        format!(
+            "<html><head><style media=\"screen\">{full_comment}</style><style>@page{{size:A5}}</style></head><body><p>Sample</p></body></html>"
+        ),
+    );
+    work.write(
+        "full.html",
+        format!("<html><head><style>{full_comment}</style></head><body><p>Sample</p></body></html>"),
+    );
+    work.write(
+        "over-cap.html",
+        format!(
+            "<html><head><style>{full_comment}</style><style>@page{{size:A5}}</style></head><body><p>Sample</p></body></html>"
+        ),
+    );
+
+    let screen_out = work.run(&[
+        "screen.html",
+        "--diagnostics=json",
+        "-V",
+        "pdf-css-strict=true",
+        "-o",
+        "screen.pdf",
+    ]);
+    let screen_stderr = String::from_utf8_lossy(&screen_out.stderr);
+    assert!(screen_out.status.success(), "screen.html: {screen_stderr}");
+    assert_eq!(screen_stderr.trim(), "[]");
+    let screen_pdf = std::fs::read(work.path("screen.pdf")).expect("read screen.pdf");
+    assert!(
+        String::from_utf8_lossy(&screen_pdf).contains("/MediaBox [0 0 419."),
+        "screen-only 1 MiB sheet must not starve later A5 print CSS"
+    );
+
+    let full_out = work.run(&[
+        "full.html",
+        "--diagnostics=json",
+        "-V",
+        "pdf-css-strict=true",
+        "--css",
+        "override.css",
+        "-o",
+        "full.pdf",
+    ]);
+    let full_stderr = String::from_utf8_lossy(&full_out.stderr);
+    assert!(full_out.status.success(), "full.html: {full_stderr}");
+    assert_eq!(full_stderr.trim(), "[]");
+    let full_pdf = std::fs::read(work.path("full.pdf")).expect("read full.pdf");
+    assert!(
+        String::from_utf8_lossy(&full_pdf).contains("/MediaBox [0 0 595."),
+        "explicit --css override.css must produce A4 even after a 1 MiB inline <style>"
+    );
+
+    let over_out = work.run(&[
+        "over-cap.html",
+        "--diagnostics=json",
+        "--css",
+        "override.css",
+        "-o",
+        "over-cap.pdf",
+    ]);
+    let over_stderr = String::from_utf8_lossy(&over_out.stderr);
+    assert!(over_out.status.success(), "over-cap.html: {over_stderr}");
+    let diagnostics: Vec<Value> = serde_json::from_str(&over_stderr)
+        .unwrap_or_else(|err| panic!("expected JSON diagnostics ({err}): {over_stderr}"));
+    assert!(
+        diagnostics.iter().any(|d| {
+            d["code"] == "W_PDF_CSS_IGNORED"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("style sheet byte"))
+        }),
+        "expected W_PDF_CSS_IGNORED style sheet byte warning for capped inline CSS, got {diagnostics:?}"
+    );
+    let over_pdf = std::fs::read(work.path("over-cap.pdf")).expect("read over-cap.pdf");
+    assert!(
+        String::from_utf8_lossy(&over_pdf).contains("/MediaBox [0 0 595."),
+        "explicit --css override.css must still apply A4 when inline CSS is capped"
+    );
+
+    let strict_over = work.run(&[
+        "over-cap.html",
+        "--diagnostics=json",
+        "-V",
+        "pdf-css-strict=true",
+        "--css",
+        "override.css",
+        "-o",
+        "over-cap-strict.pdf",
+    ]);
+    assert!(
+        !strict_over.status.success(),
+        "pdf-css-strict=true must fail when applicable inline CSS is discarded by the byte limit"
+    );
+    let strict_stderr = String::from_utf8_lossy(&strict_over.stderr);
+    assert!(
+        strict_stderr.contains("E_PDF_CSS_IGNORED") && strict_stderr.contains("style sheet byte"),
+        "expected E_PDF_CSS_IGNORED style sheet byte error, got {strict_stderr}"
+    );
+}
+
+#[test]
+fn file_scope_accumulates_html_styles_in_order_across_multi_file_inputs() {
+    let work = Work::new("file-scope");
+    work.write(
+        "first.html",
+        "<head><style>@page{size:A5}</style></head><body><p>First</p></body>",
+    );
+    work.write("second.html", "<html><body><p>Second</p></body></html>");
+    work.write(
+        "third.html",
+        "<head><style>@page{size:A4}</style></head><body><p>Third</p></body>",
+    );
+
+    for (name, inputs, expected_box, expected_texts) in [
+        (
+            "first-second.pdf",
+            &["--file-scope", "first.html", "second.html"][..],
+            "/MediaBox [0 0 419.",
+            &["First", "Second"][..],
+        ),
+        (
+            "second-first.pdf",
+            &["--file-scope", "second.html", "first.html"][..],
+            "/MediaBox [0 0 419.",
+            &["Second", "First"][..],
+        ),
+        (
+            "first-third.pdf",
+            &["--file-scope", "first.html", "third.html"][..],
+            "/MediaBox [0 0 595.",
+            &["First", "Third"][..],
+        ),
+        (
+            "build-first-second.pdf",
+            &["build", "first.html", "second.html"][..],
+            "/MediaBox [0 0 419.",
+            &["First", "Second"][..],
+        ),
+    ] {
+        let mut args = inputs.to_vec();
+        args.extend_from_slice(&["-o", name, "--diagnostics=json"]);
+        let out = work.run(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {stderr}");
+        let pdf = std::fs::read(work.path(name)).expect("read output pdf");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains(expected_box),
+            "{name}: expected {expected_box}"
+        );
+        let stream = inflate_pdf_streams(&pdf);
+        for text in expected_texts {
+            assert!(
+                stream.contains(text),
+                "{name}: expected paragraph text {text} in PDF"
+            );
+        }
+    }
+}
