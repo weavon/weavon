@@ -305,6 +305,7 @@ fn broken_installed_font_pack_emits_unavailable_warning() {
         &[("NanumGothic-Regular.ttf", b"not a valid font".to_vec())],
         true,
     );
+    ctx.set_allow_missing_pdf_glyphs(true);
     let _pdf = write_embedded_pdf(
         &doc(&[], vec![para("안녕하세요")]),
         &EmbeddedPdfOptions::default(),

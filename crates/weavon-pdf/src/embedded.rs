@@ -113,7 +113,9 @@ use stamps::build_page_stamps;
 /// for a collection) and the font packs of the user data directory extend
 /// the fonts. A CSS `font-family` list gives each character the first face
 /// of the list that has it, then the fallback fonts. A glyph that no font
-/// has gives `W_PDF_GLYPH_MISSING`, a script that needs a complex shaper
+/// has gives `W_PDF_GLYPH_MISSING` and stops native output unless the
+/// caller enables previews with [`Context::set_allow_missing_pdf_glyphs`].
+/// A script that needs a complex shaper
 /// gives `W_PDF_SCRIPT_NEEDS_SHAPER`, and a formula that does not lay out
 /// gives `W_PDF_MATH_FALLBACK`.
 ///
@@ -566,7 +568,7 @@ fn render(
         watermark.as_deref(),
         bates.as_ref(),
     )?;
-    rendered.fonts.report(context);
+    render_setup::report_fonts(&rendered.fonts, context)?;
 
     let stamp = document_stamp(context);
     let profile = profile_of(&standards);

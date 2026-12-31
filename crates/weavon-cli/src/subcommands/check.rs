@@ -795,6 +795,7 @@ pub(super) fn convert(
     settings.native.offline = crate::native::offline_from_env();
     settings.output_file = Some("-".to_owned());
     settings.verbosity = Verbosity::Error;
+    settings.native.allow_missing_glyphs = true;
     if settings.to.as_ref().is_some_and(|to| *to == FormatId::Pdf) {
         settings.pdf_engine = Some(weavon_pdf::EMBEDDED_ENGINE.to_owned());
     }

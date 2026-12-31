@@ -84,8 +84,7 @@ fn gap1_justified_spaceless_chinese_pdf_hits_exact_measure_without_glyph_distort
 
 #[test]
 fn gap2_pdf_autospace_measures_quarter_em_and_respects_spaces_punct_footnotes_and_hangul() {
-    let corpus =
-        "使用Rust开发2026年系统。使用 Rust 开发 2026 年。中文，Rust。注释点한국어PDF를2026년에粗体";
+    let corpus = "使用Rust开发2026年系统。使用 Rust 开发 2026 年。中文，Rust。注释点脚内容한국어PDF를2026년에粗体";
     let mut meta = Meta::default();
     meta.0
         .insert("lang".into(), MetaValue::MetaString("zh-CN".into()));
@@ -510,7 +509,7 @@ fn gap4_and_gap5_portrait_wide_merged_tables_and_knuth_plass_cjk_cells_have_zero
 #[test]
 fn beyond_list_ruby_emphasis_marks_and_text_indent_ic_render_correctly() {
     let corpus =
-        "日本語漢字かんじ重要語句重点强调首行缩进两字宽测试段落，确保后续各行对齐版心左边界。";
+        "日本語のと漢字かんじ重要語句重点强调首行缩进两字宽测试段落，确保后续各行对齐版心左边界。";
     let mut meta = Meta::default();
     meta.0
         .insert("lang".into(), MetaValue::MetaString("ja-JP".into()));

@@ -31,6 +31,7 @@ offline			0
 docx-live-fields			0
 pdf-preset		PRESET	0
 pdf-standard		STANDARD	0
+allow-missing-glyphs			0
 pdf-fallback		MODE	0
 optimize-assets			0
 max-image-width		PX	0

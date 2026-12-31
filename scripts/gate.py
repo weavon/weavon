@@ -1220,9 +1220,10 @@ def check_cargo_features(ctx: GateContext) -> Result:
         combos.append(
             ["cargo", "check", "--locked", "-p", "weavon", "--no-default-features", "--features", feature]
         )
-    combos.append(
-        ["cargo", "clippy", "--locked", "-p", "weavon-cli", "--no-default-features", "--", "-D", "warnings"]
-    )
+    for flags in ([], ["--features", "folio"]):
+        combos.append(
+            ["cargo", "clippy", "--locked", "-p", "weavon-cli", "--no-default-features", *flags, "--all-targets", "--", "-D", "warnings"]
+        )
     combos.append(
         [
             "cargo",

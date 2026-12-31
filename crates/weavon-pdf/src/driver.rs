@@ -44,7 +44,7 @@ pub(crate) fn run(
     input: &[u8],
     staging: &mut Staging<'_>,
     options: &mut PdfOptions<'_>,
-    limits: Limits,
+    context: &mut Context,
 ) -> Result<Vec<u8>> {
     let mut invocation = Invocation {
         arguments: Vec::new(),
@@ -100,7 +100,7 @@ pub(crate) fn run(
         _ => invocation.temp_files(plan.engine, staging, input, doc, options)?,
     }
 
-    invocation.execute(plan.program(), staging, options, limits)
+    invocation.execute(plan.program(), staging, options, context)
 }
 
 struct Invocation<'a> {
@@ -200,8 +200,9 @@ impl Invocation<'_> {
         program: &str,
         staging: &mut Staging<'_>,
         options: &mut PdfOptions<'_>,
-        limits: Limits,
+        context: &mut Context,
     ) -> Result<Vec<u8>> {
+        let limits = context.limits;
         let pdf_on_stdout = self.output.is_none();
         let request = ProcessRequest {
             program,
@@ -240,6 +241,9 @@ impl Invocation<'_> {
                 )));
             }
 
+            if let Some(log) = log {
+                report_missing_characters(context, &log);
+            }
             return match &self.output {
                 Some(path) => read_optional(staging.host, path, limits.max_input_size)?
                     .ok_or_else(|| pdf_err(Text::default())),
@@ -293,6 +297,26 @@ pub(crate) fn check_process_output(
         let _ = stderr.write_all(&output.stderr);
     }
     Ok(())
+}
+
+fn report_missing_characters(context: &mut Context, log: &[u8]) {
+    use std::fmt::Write as _;
+    for line in log.split(|&b| b == b'\n') {
+        let Some(detail) = line.strip_prefix(b"Missing character: ") else {
+            continue;
+        };
+        let mut text = String::new();
+        for c in String::from_utf8_lossy(detail)
+            .trim_end_matches('\r')
+            .chars()
+        {
+            text.push(c);
+            if !c.is_ascii() {
+                let _ = write!(text, " (U+{:04X})", u32::from(c));
+            }
+        }
+        context.report(weavon_core::LogMessage::MissingCharacter(text_owned(text)));
+    }
 }
 
 fn needs_rerun(log: &[u8]) -> bool {

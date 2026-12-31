@@ -16,7 +16,7 @@
 //!
 //! Native checks follow: `--math-svg` gives valid inline SVG for each case in
 //! native mode and is an unknown option in compat mode, and each case gives
-//! a PDF with the embedded engine.
+//! a PDF preview with the embedded engine.
 
 #![allow(
     clippy::expect_used,
@@ -45,17 +45,21 @@ struct Outcome {
 /// Runs Weavon with `args` on `input` and returns the exit code and the outputs.
 fn weavon(args: &[String], input: &[u8], compat: bool) -> (i64, Vec<u8>, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_weavon"));
-    command
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     if compat {
         // ADR 28: the expected results are the results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
         command.env("WEAVON_COMPAT", "pandoc-3.14");
     } else {
         command.env("WEAVON_COMPAT", "native");
     }
+    run_with_input(&mut command, input)
+}
+
+fn run_with_input(command: &mut Command, input: &[u8]) -> (i64, Vec<u8>, String) {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command.spawn().expect("the program starts");
     let mut stdin = child.stdin.take().expect("standard input");
     let input = input.to_vec();
@@ -402,6 +406,7 @@ fn each_math_case_gives_a_pdf_with_the_embedded_engine() {
             "-t",
             "pdf",
             "--pdf-engine=embedded",
+            "--allow-missing-glyphs",
             "-o",
             "-",
         ]
@@ -421,4 +426,17 @@ fn each_math_case_gives_a_pdf_with_the_embedded_engine() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn the_embedded_engine_refuses_missing_math_glyphs_by_default() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_weavon"));
+    command
+        .args(["-t", "pdf", "--pdf-engine=embedded", "-o", "-"])
+        .env("WEAVON_COMPAT", "native")
+        .env("WEAVON_NO_SYSTEM_FONTS", "1");
+    let (code, stdout, stderr) = run_with_input(&mut command, br"$\iint_D f$");
+    assert_eq!(code, 66, "{stderr}");
+    assert!(stderr.contains("W_PDF_GLYPH_MISSING"), "{stderr}");
+    assert!(stdout.is_empty());
 }

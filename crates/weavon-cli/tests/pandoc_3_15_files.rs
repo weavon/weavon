@@ -398,3 +398,105 @@ fn an_output_to_a_closed_pipe_fails_from_8192_bytes() {
         assert_eq!(run("--compat=native", "large.md", to), silent, "{to}");
     }
 }
+
+#[test]
+fn default_bibliography_matches_the_oracle_for_serials() {
+    let source = r#"---
+references:
+- id: sample
+  type: article-journal
+  title: Ocean currents
+  container-title: Journal of Water
+  volume: 30
+  issue: 2
+  page: 113-129
+  issued: 2024
+  author:
+  - {family: Allen, given: Anne}
+  - {family: Boyd, given: Bea}
+  - {family: Carr, given: Cal}
+  - {family: Dunn, given: Dan}
+  - {family: Earp, given: Eve}
+  - {family: Fox, given: Fran}
+  - {family: Gale, given: Gwen}
+  - {family: Hope, given: Hal}
+---
+
+See [@sample].
+"#;
+    let expected = "See (Allen et al. 2024).\n\nAllen, Anne, Bea Boyd, Cal Carr, et al. 2024. “Ocean Currents.” Journal of Water 30 (2): 113–29.\n";
+    let seven = source.replace("  - {family: Hope, given: Hal}\n", "");
+    let six = seven.replace("  - {family: Gale, given: Gwen}\n", "");
+    for (kind, input, expected) in [
+        (
+            "six",
+            six,
+            expected.replace(
+                "Cal Carr, et al.",
+                "Cal Carr, Dan Dunn, Eve Earp, and Fran Fox.",
+            ),
+        ),
+        ("seven", seven, expected.to_owned()),
+        ("journal", source.to_owned(), expected.to_owned()),
+        (
+            "journal-place",
+            source.replace("  volume:", "  publisher-place: Oxford\n  volume:"),
+            expected.replace("Water 30", "Water (Oxford) 30"),
+        ),
+        (
+            "book-volume",
+            source.replace("article-journal", "book").replace(
+                "  container-title: Journal of Water\n  volume: 30\n  issue: 2\n  page: 113-129\n",
+                "  volume: 2\n  publisher: Press\n",
+            ),
+            expected.replace(
+                "“Ocean Currents.” Journal of Water 30 (2): 113–29.",
+                "Ocean Currents. Vol. 2. Press.",
+            ),
+        ),
+        (
+            "edited-conference",
+            source
+                .replace("article-journal", "paper-conference")
+                .replace(
+                    "  volume:",
+                    "  editor:\n  - {family: King, given: Kim}\n  volume:",
+                ),
+            expected.replace(
+                "Journal of Water 30 (2): 113–29.",
+                "In Journal of Water, edited by Kim King, vol. 30. no. 2.",
+            ),
+        ),
+        (
+            "conference",
+            source
+                .replace("article-journal", "paper-conference")
+                .replace("  issue: 2\n  page: 113-129\n", ""),
+            expected.replace(" (2): 113–29", ""),
+        ),
+    ] {
+        let work = Work::new(kind, &[("paper.md", &input)]);
+        let args = [
+            COMPAT,
+            "--citeproc",
+            "-t",
+            "plain",
+            "--wrap=none",
+            "paper.md",
+        ];
+        if let Some(oracle) = std::env::var_os("WEAVON_ORACLE_PANDOC") {
+            let output = Command::new(oracle)
+                .current_dir(&work.0)
+                .args(&args[1..])
+                .output()
+                .expect("run the oracle");
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+                expected
+            );
+        }
+        work.prints(&args, &expected);
+        work.prints(&args[1..], &expected);
+    }
+}

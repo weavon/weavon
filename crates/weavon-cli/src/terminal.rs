@@ -7,23 +7,106 @@
 //! of the mark. They never change a mode of the terminal and never read
 //! input.
 
+#[cfg(feature = "folio")]
 mod canvas;
+#[cfg(feature = "folio")]
 mod line;
+#[cfg_attr(not(feature = "folio"), path = "terminal/plain.rs")]
 mod live;
+#[cfg(feature = "folio")]
 mod reader;
+#[cfg(feature = "folio")]
 mod welcome;
 
 use std::ffi::OsString;
-use std::io::IsTerminal;
-use std::sync::OnceLock;
+use std::io::{self, IsTerminal, Write};
+use std::sync::{Arc, OnceLock};
+use weavon::{ProgressEvent, ProgressSink, StandardStream};
 
+#[cfg(feature = "folio")]
 pub(crate) use canvas::reset_modes;
-pub(crate) use live::{
-    Kind, Progress, Status, draws_stages, install_stream_writer, relay_stage, stage_sink,
-    write_stderr,
-};
-pub(crate) use reader::Event;
+use live::write_above;
+pub(crate) use live::{Progress, draws_stages, relay_stage};
+#[cfg(not(feature = "folio"))]
+pub(crate) use live::{reset_modes, welcome};
+#[cfg(feature = "folio")]
 pub(crate) use welcome::welcome;
+
+/// What the drawing follows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A job with steps, for example the files of a build.
+    Steps,
+    /// One conversion. Each stage of the conversion names the line.
+    Convert { input: String, output: String },
+    /// `weavon watch`: the drawing shows at once and stays.
+    Watch,
+}
+
+/// The facts of the status line.
+#[derive(Debug, Default)]
+pub(crate) struct Status {
+    /// The work, for example `Building 24 files`.
+    pub label: String,
+    /// The steps that are done and all the steps. The line shows a bar.
+    #[cfg(any(feature = "folio", test))]
+    pub count: Option<(usize, usize)>,
+    /// The item in work, for example a file name.
+    pub detail: String,
+    /// The job waits for a change, so the line shows no time.
+    pub waiting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Event {
+    Poke,
+    Success,
+    Failure,
+}
+
+pub(crate) fn install_stream_writer() {
+    let _ = weavon::set_stream_writer(|stream, bytes| {
+        let _ = match stream {
+            StandardStream::Output => write_stdout(bytes),
+            _ => write_stderr(bytes),
+        };
+    });
+}
+
+/// Writes `bytes` to standard error above the drawing. Text that does not
+/// end a line stops the drawing until a later write ends the line.
+///
+/// # Errors
+///
+/// The write to standard error fails.
+pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
+    write_above(bytes, true, |bytes| io::stderr().lock().write_all(bytes))
+}
+
+/// Writes `bytes` to standard output, above the drawing when standard
+/// output is a terminal, for example the output of `print` in a Lua filter.
+fn write_stdout(bytes: &[u8]) -> io::Result<()> {
+    write_above(bytes, io::stdout().is_terminal(), |bytes| {
+        let mut stdout = TextStdout;
+        stdout.write_all(bytes).and_then(|()| stdout.flush())
+    })
+}
+
+/// Returns the receiver of the stages of a conversion when a drawing follows
+/// them: the drawing of this process, or the drawing of the parent of a
+/// memory limit.
+pub(crate) fn stage_sink() -> Option<Arc<dyn ProgressSink>> {
+    if crate::memory::child::sends_stages() {
+        return Some(Arc::new(|event: &ProgressEvent| {
+            crate::memory::child::send_stage(event.stage.as_str(), event.message.as_deref());
+        }));
+    }
+    draws_stages().then(|| {
+        Arc::new(|event: &ProgressEvent| {
+            relay_stage(event.stage.as_str(), event.message.as_deref());
+        }) as Arc<dyn ProgressSink>
+    })
+}
 
 /// What a stream can show. A later variant can show more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -213,10 +296,12 @@ fn size() -> Option<(usize, usize)> {
     None
 }
 
+#[cfg(feature = "folio")]
 /// The widths of the mark, from the largest. Each width gives a different
 /// [`weavon_folio::command::height`].
 const MARK_WIDTHS: [usize; 4] = [24, 20, 16, 12];
 
+#[cfg(feature = "folio")]
 /// Returns the largest mark width up to `largest` whose mark leaves
 /// `columns` free columns and `rows` free rows of the terminal, with its
 /// rows.
@@ -300,6 +385,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "folio")]
     #[test]
     fn the_largest_mark_that_fits_wins() {
         assert_eq!(mark_fit(24, 200, 60).map(|fit| fit.0), Some(24));

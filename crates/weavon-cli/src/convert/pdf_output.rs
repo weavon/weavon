@@ -147,6 +147,7 @@ pub(super) fn write_embedded_pdf_output(
     if let Some(depfile) = &settings.native.depfile {
         depfile.name_fonts(&doc.meta);
     }
+    context.set_allow_missing_pdf_glyphs(settings.native.allow_missing_glyphs);
     let result = weavon_pdf::write_embedded_pdf_from_writer_options_with_assembly(
         doc,
         writer_options,
@@ -156,6 +157,14 @@ pub(super) fn write_embedded_pdf_output(
     );
     for message in template_messages.drain(..) {
         context.report(message);
+    }
+    if result.is_err()
+        && context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "W_PDF_GLYPH_MISSING")
+    {
+        finalize_log_and_warnings(settings, context)?;
     }
     let pdf_bytes = result?;
     if let Some(stored) = word_pages
@@ -168,6 +177,32 @@ pub(super) fn write_embedded_pdf_output(
         run_pdf_compliance_gate(&pdf_bytes, standard, settings, context)?;
     }
     Ok(Converted::Bytes(pdf_bytes))
+}
+
+#[cold]
+pub(super) fn require_glyphs(context: &Context, json: bool) -> Result<()> {
+    let mut missing = context
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
+        .map(|d| d.message.as_str())
+        .chain(context.log().iter().filter_map(|message| match message {
+            LogMessage::MissingCharacter(detail) => Some(detail.as_str()),
+            _ => None,
+        }))
+        .peekable();
+    if missing.peek().is_none() {
+        return Ok(());
+    }
+    let mut message = String::new();
+    if json || context.state.verbosity < Verbosity::Warning {
+        for detail in missing {
+            message.push_str(detail);
+            message.push('\n');
+        }
+    }
+    message.push_str(cold!("The PDF needs more fonts. Supply a font with -V pdf-font=FILE or use --allow-missing-glyphs for a preview."));
+    Err(Error::MakePdf(message.into_text()).into())
 }
 
 fn report_page_drift(pdf: &[u8], stored: u32, context: &mut Context) {

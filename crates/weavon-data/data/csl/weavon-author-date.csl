@@ -342,6 +342,12 @@
     </choose>
   </macro>
   <!-- M03, S06, S25, S27: render the journal's volume, issue and pages. -->
+  <macro name="rd-journal-title">
+    <group delimiter=" ">
+      <text variable="container-title" font-style="italic" text-case="title"/>
+      <text variable="publisher-place" prefix="(" suffix=")"/>
+    </group>
+  </macro>
   <macro name="rd-journal">
     <choose>
       <if variable="volume issue" match="any">
@@ -349,7 +355,7 @@
           <!-- The colon separates the pagination from the serial details. -->
           <group delimiter=" ">
             <group delimiter=", ">
-              <text variable="container-title" font-style="italic" text-case="title"/>
+              <text macro="rd-journal-title"/>
               <text variable="collection-title"/>
               <choose>
                 <if variable="collection-title"><text macro="rd-volume"/></if>
@@ -376,7 +382,7 @@
       </if>
       <else>
         <group delimiter=", ">
-          <text variable="container-title" font-style="italic" text-case="title"/>
+          <text macro="rd-journal-title"/>
           <text macro="rd-calendar"/>
           <text variable="page"/>
         </group>
@@ -389,10 +395,17 @@
       <if variable="editor">
         <group delimiter=". ">
           <text macro="rd-book-container"/>
+          <group delimiter=" ">
+            <label variable="issue" form="short"/>
+            <number variable="issue"/>
+          </group>
           <text macro="rd-series"/>
           <text macro="rd-imprint"/>
         </group>
       </if>
+      <else-if variable="volume issue" match="any">
+        <text macro="rd-journal"/>
+      </else-if>
       <else-if variable="container-title">
         <group delimiter=", ">
           <text variable="container-title" font-style="italic" text-case="title"/>
@@ -556,7 +569,7 @@
       </choose>
       <choose>
         <if variable="container-title"><text macro="rd-book-container"/></if>
-        <else><text macro="rd-volume"/></else>
+        <else><text macro="rd-volume" text-case="capitalize-first"/></else>
       </choose>
       <text macro="rd-series"/>
       <choose>
@@ -710,7 +723,7 @@
       </group>
     </layout>
   </citation>
-  <bibliography hanging-indent="true" et-al-min="11" et-al-use-first="3">
+  <bibliography hanging-indent="true" et-al-min="7" et-al-use-first="3">
     <sort>
       <key macro="rd-sort-heading"/>
       <key macro="rd-sort-dated"/>

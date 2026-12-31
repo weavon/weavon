@@ -79,10 +79,11 @@ class PdfGlyphTest(unittest.TestCase):
         for convert in (weavon.convert_bytes, weavon.convert):
             with self.subTest(convert=convert.__name__):
                 with self.assertRaises(WeavonConvertError) as error:
-                    convert("漢", "pdf", "markdown")
-                self.assertIn("U+6F22", str(error.exception))
+                    convert("漢 あ م", "pdf", "markdown")
+                for code in ("U+6F22", "U+3042", "U+0645"):
+                    self.assertIn(code, str(error.exception))
                 self.assertIn("font", str(error.exception).lower())
-        preview = weavon.convert_with_diagnostics("漢", "pdf", "markdown")
+        preview = weavon.convert_with_diagnostics("漢 あ م", "pdf", "markdown")
         self.assertTrue(preview["output"].startswith(b"%PDF"))
         self.assertIn("W_PDF_GLYPH_MISSING", [item["code"] for item in preview["diagnostics"]])
 

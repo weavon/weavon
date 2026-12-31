@@ -687,3 +687,22 @@ fn v1_chunk_takes_an_overlap_below_the_token_limit() {
         "The query parameter 'overlap' must be less than 'max_tokens'."
     );
 }
+
+#[test]
+fn convert_refuses_missing_glyphs() {
+    let reply = raw_post(
+        &native_server(),
+        "/v1/convert?from=markdown&to=pdf",
+        "中文测试".as_bytes(),
+    );
+    assert_eq!(reply.status, 400);
+    assert!(reply.json()["error"].as_str().unwrap().contains("U+4E2D"));
+}
+
+#[test]
+fn diff_refuses_missing_glyphs() {
+    let body = json!({"old":"Hello","new":"Hello 中文测试","to":"pdf"});
+    let reply = raw_post(&native_server(), "/v1/diff", body.to_string().as_bytes());
+    assert_eq!(reply.status, 400);
+    assert!(reply.json()["error"].as_str().unwrap().contains("U+4E2D"));
+}

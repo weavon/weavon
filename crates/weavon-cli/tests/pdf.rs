@@ -172,6 +172,33 @@ fn pdf_uses_the_selected_writer_and_engine() {
 }
 
 #[test]
+fn compat_reports_missing_tex_characters_and_respects_fail_if_warnings() {
+    let fixture = Fixture::new("glyphs");
+    fixture.executable(
+        "pdflatex",
+        r#"set -eu
+while [ "$#" -gt 1 ]; do shift; done
+printf 'Missing character: There is no 中 in font Example!\n' > "${1%/*}/input.log"
+printf '%%PDF-mock\n' > "${1%/*}/input.pdf"
+"#,
+    );
+    let mut args = vec!["--compat=pandoc", "-t", "pdf"];
+    let preview = fixture.run(&args, "中");
+    assert_exit(&preview, 0);
+    assert_eq!(preview.stdout, PDF);
+    let warning = "[WARNING] Missing character: There is no 中 (U+4E2D) in font Example!\n";
+    assert_eq!(String::from_utf8_lossy(&preview.stderr), warning);
+    args.push("--fail-if-warnings");
+    let strict = fixture.run(&args, "中");
+    assert_exit(&strict, 3);
+    assert!(strict.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&strict.stderr),
+        format!("{warning}Failing because there were warnings.\n")
+    );
+}
+
+#[test]
 fn pdf_can_write_to_piped_stdout() {
     let fixture = Fixture::new("stdout");
     fixture.executable("pdflatex", MOCK_ENGINE);

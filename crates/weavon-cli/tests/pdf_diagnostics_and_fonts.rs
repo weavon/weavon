@@ -88,9 +88,30 @@ fn is_pdf(path: &Path) -> bool {
 }
 
 #[test]
-fn missing_cjk_glyphs_warn_on_stderr_by_default() {
+fn missing_script_glyphs_stop_native_pdf_before_publication() {
+    let fixture = Fixture::new("scripts");
+    fs::write(fixture.path("cjk.md"), "中 あ م").unwrap();
+    for args in [&[][..], &["--quiet"], &["--diagnostics=json"]] {
+        let output = fixture.convert(args);
+        let text = stderr(&output);
+        assert!(!output.status.success(), "unexpected PDF success: {text}");
+        assert!(!fixture.path("out.pdf").exists());
+        for detail in [
+            "U+4E2D",
+            "U+3042",
+            "U+0645",
+            "pdf-font",
+            "--allow-missing-glyphs",
+        ] {
+            assert!(text.contains(detail), "{text}");
+        }
+    }
+}
+
+#[test]
+fn missing_cjk_glyphs_warn_on_stderr_in_a_preview() {
     let fixture = Fixture::new("default");
-    let output = fixture.convert(&[]);
+    let output = fixture.convert(&["--allow-missing-glyphs"]);
     let text = stderr(&output);
     assert!(output.status.success(), "{text}");
     assert!(is_pdf(&fixture.path("out.pdf")));
@@ -107,7 +128,7 @@ fn missing_cjk_glyphs_warn_on_stderr_by_default() {
 #[test]
 fn quiet_silences_the_missing_glyph_warning() {
     let fixture = Fixture::new("quiet");
-    let output = fixture.convert(&["--quiet"]);
+    let output = fixture.convert(&["--allow-missing-glyphs", "--quiet"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(is_pdf(&fixture.path("out.pdf")));
     assert_eq!(stderr(&output), "");
@@ -116,7 +137,7 @@ fn quiet_silences_the_missing_glyph_warning() {
 #[test]
 fn json_diagnostics_have_no_human_text() {
     let fixture = Fixture::new("json");
-    let output = fixture.convert(&["--diagnostics=json"]);
+    let output = fixture.convert(&["--allow-missing-glyphs", "--diagnostics=json"]);
     let text = stderr(&output);
     assert!(output.status.success(), "{text}");
     assert!(text.trim_start().starts_with('['), "{text}");
@@ -631,7 +652,7 @@ fn a_japanese_document_uses_the_japanese_font_pack_first() {
     write_two_cjk_packs(&fixture);
     // Hiragana selects Japanese even though only the Han glyph is in the font.
     fs::write(fixture.path("cjk.md"), "\u{3053}\u{308C}\u{306F}\u{65E5}\n").unwrap();
-    let output = fixture.convert(&[]);
+    let output = fixture.convert(&["--allow-missing-glyphs"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let body = pdf_text(&fixture);
     assert!(
@@ -696,7 +717,7 @@ fn the_language_metadata_overrides_the_script() {
         "---\nlang: zh-CN\n---\n\n\u{3053}\u{308C}\u{306F}\u{65E5}\n",
     )
     .unwrap();
-    let output = fixture.convert(&[]);
+    let output = fixture.convert(&["--allow-missing-glyphs"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let body = pdf_text(&fixture);
     assert!(
@@ -714,7 +735,7 @@ fn the_traditional_chinese_metadata_uses_the_chinese_pack_first() {
         "---\nlang: zh-TW\n---\n\n\u{3053}\u{308C}\u{306F}\u{65E5}\n",
     )
     .unwrap();
-    let output = fixture.convert(&[]);
+    let output = fixture.convert(&["--allow-missing-glyphs"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let body = pdf_text(&fixture);
     assert!(
@@ -795,7 +816,7 @@ fn sandbox_blocks_font_paths_in_the_document_metadata() {
     assert!(String::from_utf8_lossy(&pdf).contains(SYNTHETIC_NAME));
 
     // With the sandbox, the document cannot permit its own font file.
-    let output = fixture.convert(&["--sandbox"]);
+    let output = fixture.convert(&["--allow-missing-glyphs", "--sandbox"]);
     let errors = stderr(&output);
     assert!(output.status.success(), "{errors}");
     assert!(errors.contains("W_PDF_FONT_UNAVAILABLE"), "{errors}");
@@ -830,7 +851,7 @@ fn sandbox_font_permission_does_not_extend_to_other_document_paths() {
     )
     .unwrap();
     let variable = format!("mainfont={COUSINE_PATH}");
-    let output = fixture.convert(&["--sandbox", "-V", &variable]);
+    let output = fixture.convert(&["--allow-missing-glyphs", "--sandbox", "-V", &variable]);
     let errors = stderr(&output);
     assert!(output.status.success(), "{errors}");
     assert!(
@@ -894,7 +915,7 @@ fn sandbox_blocks_a_font_pack_link_to_a_file_outside_the_font_pack_folder() {
     std::os::unix::fs::symlink(&outside, fonts.join("NanumGothic-Regular.ttf")).unwrap();
     assert_synthetic_font_embeds(&fixture, &[]);
 
-    let output = fixture.convert(&["--sandbox"]);
+    let output = fixture.convert(&["--allow-missing-glyphs", "--sandbox"]);
     let errors = stderr(&output);
     assert!(output.status.success(), "{errors}");
     assert!(errors.contains("W_PDF_GLYPH_MISSING"), "{errors}");

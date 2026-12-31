@@ -1,15 +1,9 @@
 //! Map command events and elapsed time to Folio frames.
 
+use super::Event;
 use std::sync::OnceLock;
 use weavon_folio::TerminalEnv;
 use weavon_folio::command::{DURATION_SECONDS, Motion, Palette};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Event {
-    Poke,
-    Success,
-    Failure,
-}
 
 fn palette() -> Palette {
     static PALETTE: OnceLock<Palette> = OnceLock::new();

@@ -530,6 +530,7 @@ fn run_multi_target_book(
                 &reservations,
                 access,
                 !optimize_assets && !cli.sandbox,
+                cli.allow_missing_glyphs,
                 &cache,
                 &book_media,
                 &emitted_asset_urls,
@@ -718,6 +719,7 @@ fn tally_book_targets(
 fn steps_status(verb: &str, total: usize, noun: &str) -> crate::terminal::Status {
     crate::terminal::Status {
         label: format!("{verb} {}", crate::terminal::count_of(total, noun)),
+        #[cfg(any(feature = "folio", test))]
         count: Some((0, total)),
         ..crate::terminal::Status::default()
     }
@@ -812,6 +814,7 @@ fn emit_book_target(
     reservations: &Mutex<OutputPlanner>,
     access: BookAccess,
     copy_assets: bool,
+    allow_missing_glyphs: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
@@ -900,6 +903,7 @@ fn emit_book_target(
                 opts.variables
                     .insert("pdf-css", weavon_templates::Val::text(css));
             }
+            ctx.set_allow_missing_pdf_glyphs(allow_missing_glyphs);
             let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(&doc, &opts, &mut ctx)?;
             note_diagnostics(&ctx);
             bytes

@@ -76,7 +76,8 @@ assets = [
 ]
 
 [features]
-default = ["lua", "server", "pdf-edit", "office-edit", "index"]
+default = ["lua", "server", "pdf-edit", "office-edit", "index", "folio"]
+folio = ["dep:weavon-folio"]
 lua = ["dep:weavon-lua", "weavon-server?/lua"]
 server = ["dep:weavon-server"]
 next = ["weavon/next"]
@@ -100,7 +101,7 @@ weavon-companion-ipc.workspace = true
 weavon-cos = { path = "../weavon-cos", version = "=0.3.3", default-features = false }
 weavon-data = { workspace = true }
 weavon-docx = { workspace = true }
-weavon-folio.workspace = true
+weavon-folio = { workspace = true, optional = true }
 weavon-font = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-index = { workspace = true, optional = true }

@@ -932,6 +932,16 @@ mod pdf {
     }
 
     #[test]
+    fn diff_refuses_missing_glyphs() {
+        let output = api::diff(&request(
+            json!({"old": "Hello", "new": "Hello 中文测试", "to": "pdf"}),
+        ));
+        assert_eq!(output.code, CODE_CONVERT);
+        let message = error(&output, CODE_CONVERT);
+        assert!(message.contains("U+4E2D"), "{message}");
+    }
+
+    #[test]
     fn diff_writes_pdf() {
         let output = api::diff(&request(json!({ "old": "a\n", "new": "b\n", "to": "pdf" })));
         assert!(output.is_ok(), "{}", text(&output));

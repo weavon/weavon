@@ -135,7 +135,7 @@ pub fn make_pdf(
         &input,
         &mut staging,
         &mut options,
-        limits,
+        context,
     )?)
 }
 

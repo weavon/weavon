@@ -80,6 +80,7 @@ fn format_lines(names: &[&str]) -> Vec<u8> {
 
 /// The settings of [`convert`].
 pub(super) struct ConvertRequest<'a> {
+    pub(super) with_diagnostics: bool,
     pub(super) from: Option<&'a str>,
     pub(super) to: &'a str,
     pub(super) mode: CompatMode,
@@ -153,6 +154,7 @@ pub(super) fn convert(
     progress: Option<Arc<dyn ProgressSink>>,
 ) -> (Result<Vec<u8>, Failure>, Report) {
     let mut context = request.control.context(request.mode);
+    context.set_allow_missing_pdf_glyphs(request.with_diagnostics);
     context.set_progress_sink(progress);
     let output = convert_in(input, request, &mut context);
     (output, Report::take(&mut context))

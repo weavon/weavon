@@ -1641,6 +1641,7 @@ fn pruning_and_restoring_require_the_original_file_and_backup() {
     assert_eq!(work.read("doc.docx"), result);
 }
 
+#[cfg(feature = "office-edit")]
 #[test]
 fn a_private_job_never_records_the_input_or_replaces_a_destination() {
     let work = Work::new("private-receipt");

@@ -193,7 +193,7 @@ reason = "A single variant covers all supported Pandoc spellings."
 migrate = "Match CompatMode::Pandoc and CompatMode::Native."
 
 [[break]]
-change = "weavon-core: changed impl inherent for weavon_core::Context [cb6caf3e] [a6ef766aab5c]"
+change = "weavon-core: changed impl inherent for weavon_core::Context [cb6caf3e] [75f51f8fbfb0]"
 reason = "The template stream and the layout stop are hooks between Weavon crates, and node positions use SpanTable."
 migrate = "Put the body in the fields and call Context::render_template_owned. Read node positions from a SpanTable."
 

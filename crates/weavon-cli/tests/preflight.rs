@@ -40,7 +40,7 @@ impl Work {
             write!(kids, "{} 0 R ", 3 + 2 * index)?;
         }
         objects.push(format!(
-            "<< /Type /Pages /Kids [{kids}] /Count {} {boxes} /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+            "<< /Type /Pages /Kids [{kids}] /Count {} {boxes} /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> /I << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >> >> /ExtGState << /GS3 << /ca 0.3 /CA 0.3 >> >> >> >>",
             streams.len()
         ));
         for stream in streams {
@@ -711,5 +711,90 @@ fn preflight_writes_no_page_when_a_later_page_has_no_area() -> Result {
         assert_eq!(kept, ["out.png"], "{args:?}");
         assert_eq!(fs::read(work.0.join("kept/out.png"))?, b"old", "{args:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn formula_ink_is_clear_until_a_label_covers_it() -> Result {
+    let work = Work::new("formula")?;
+    fs::write(
+        work.0.join("math.md"),
+        r#"---
+title: T
+---
+
+$$E=\frac{mc^2}{\sqrt{1-v^2}}$$
+
+Text $x_i^2$ and $\sum_{i=1}^n x_i$.
+"#,
+    )?;
+    work.run(&["math.md", "-o", "math.pdf"])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "math.pdf", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+    #[cfg(feature = "pdf-edit")]
+    {
+        work.run(&[
+            "pdf",
+            "stamp",
+            "math.pdf",
+            "--text",
+            "LABEL",
+            "--position",
+            "306,642",
+            "--size",
+            "11",
+            "-o",
+            "label.pdf",
+        ])?;
+        let report = serde_json::from_slice(&work.run(&["preflight", "label.pdf", "--json"])?)?;
+        finding(&report, "W_LAYOUT_OVERLAP")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn italic_superscripts_clear_ascenders() -> Result {
+    let work = Work::new("ascenders")?;
+    let mut collisions = Vec::new();
+    for formula in [
+        r"$$\int_0^1 f^2(x)\,dx$$",
+        r"$$\sqrt{f^2 + g^2}$$",
+        "$f^y$",
+        r"$\mathit{f}^2$",
+        r"$\mathit{f}^2(x)$",
+        r"$\mathbfit{f}^2(x)$",
+    ] {
+        fs::write(
+            work.0.join("math.md"),
+            format!("---\ntitle: T\n---\n\n{formula}\n"),
+        )?;
+        work.run(&["math.md", "-o", "math.pdf"])?;
+        let report: Value =
+            serde_json::from_slice(&work.run(&["preflight", "math.pdf", "--json"])?)?;
+        if finding(&report, "W_LAYOUT_OVERLAP").is_ok() {
+            collisions.push(formula);
+        }
+    }
+    assert!(collisions.is_empty(), "{collisions:?}");
+    Ok(())
+}
+
+#[test]
+fn preflight_counts_translucent_ink_and_oblique_glyphs() -> Result {
+    let work = Work::new("ink")?;
+    let mut missed = Vec::new();
+    for stream in [
+        "BT /F 12 Tf 100 200 Td (COLLISION) Tj ET /GS3 gs 100 202 60 3 re f",
+        "BT /F 12 Tf 100 200 Td (COLLISION) Tj ET /GS3 gs 2 w 100 204 m 160 204 l S",
+        "BT /I 24 Tf 100 200 Td (F) Tj /F 12 Tf 13 10 Td (2) Tj ET",
+    ] {
+        work.pdf("/MediaBox [0 0 300 300]", &[stream])?;
+        let report: Value =
+            serde_json::from_slice(&work.run(&["preflight", "doc.pdf", "--json"])?)?;
+        if finding(&report, "W_LAYOUT_OVERLAP").is_err() {
+            missed.push(stream);
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
     Ok(())
 }
