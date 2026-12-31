@@ -100,7 +100,18 @@ pub fn block_parts(format: &str, blocks: &[Block]) -> Vec<Part> {
         return (1..)
             .map_while(PageNo::new)
             .zip(slides)
-            .flat_map(|(page, blocks)| page_parts(page, blocks.len()))
+            .flat_map(|(position, blocks)| {
+                let slide = match blocks.first() {
+                    Some(Block::Header(header)) => header
+                        .1
+                        .id
+                        .strip_prefix("slide-")
+                        .and_then(|n| n.parse().ok())
+                        .and_then(PageNo::new),
+                    _ => None,
+                };
+                page_parts(slide.unwrap_or(position), blocks.len())
+            })
             .collect();
     }
     block_numbers(blocks.len())

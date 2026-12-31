@@ -72,10 +72,26 @@ fn xlsx_with_styles(cells: &str, strings: &str, target: &str, styles: &str) -> V
 }
 
 fn read(format: &str, bytes: &[u8], context: &mut Context) -> Result<Pandoc> {
+    read_with_options(format, bytes, context, ReaderOptions::default())
+}
+
+fn read_with_notes(bytes: &[u8], context: &mut Context) -> Result<Pandoc> {
+    let mut options = ReaderOptions::default();
+    if context.compat_mode().is_native() {
+        options.extensions.enable(weavon_core::Extension::XNotes);
+    }
+    read_with_options("pptx", bytes, context, options)
+}
+
+fn read_with_options(
+    format: &str,
+    bytes: &[u8],
+    context: &mut Context,
+    mut options: ReaderOptions,
+) -> Result<Pandoc> {
     let weavon_core::Reader::Binary(reader) = crate::reader(format).unwrap() else {
         panic!("binary reader")
     };
-    let mut options = ReaderOptions::default();
     options.native_features = context.compat_mode().is_native();
     reader.read(bytes, &options, context)
 }

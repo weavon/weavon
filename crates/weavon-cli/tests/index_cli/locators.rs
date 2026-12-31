@@ -281,6 +281,18 @@ fn grep(work: &Work, words: &str) -> String {
 }
 
 #[test]
+fn hiding_one_slide_preserves_the_addresses_of_later_slides() {
+    let work = Work::new();
+    work.put(
+        "deck.md",
+        "# First\n\nOne\n\n# Hidden {.hidden}\n\nTwo\n\n# Last\n\nThree\n",
+    );
+    work.ok(&["deck.md", "-o", "deck.pptx"]);
+    assert_eq!(work.ok(&["read", "deck.pptx#p3/b2"]), "Three\n");
+    work.fails(&["read", "deck.pptx#p2"], 6);
+}
+
+#[test]
 fn a_slide_has_a_page_address() {
     let work = Work::new();
     work.put(

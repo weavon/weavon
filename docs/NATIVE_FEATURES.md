@@ -241,6 +241,19 @@ To preserve citations and cross-references as updatable Word fields (`REF`, `SEQ
 weavon -f markdown+x_crossref paper.md --docx-live-fields --citeproc -o paper.docx
 ```
 
+## Exporting slides
+
+Native PPTX exports omit speaker notes and hidden slides. Add `+x_notes` or
+`+x_hidden` to the input format to include either one. Use `--map notes`
+to export just the speaker notes. A PPTX round trip and
+Pandoc compatibility mode keep both.
+
+```sh
+weavon slides.pptx -o handout.pdf
+weavon -f pptx+x_notes slides.pptx -o speaker.pdf
+weavon -f pptx+x_notes+x_hidden slides.pptx -o review.pdf
+```
+
 ## Embedded PDF and CSS Paged Media
 
 In native mode, writing a `.pdf` output file uses Weavon's built-in PDF 1.7 engine (`--pdf-engine=embedded`). Local rendering runs inside the `weavon` process with no TeX installation, no browser, and no external helper program, so it works under `--sandbox` and with an empty `PATH`. When network access is allowed, fetching remote `https://` images uses `curl` from a folder of the `PATH` with an absolute path. Passing `--offline` disables all remote fetches; passing `--sandbox` blocks remote image and secondary resource fetches while still allowing command-line input URLs, as in Pandoc.

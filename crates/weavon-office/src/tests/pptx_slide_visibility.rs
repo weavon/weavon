@@ -30,7 +30,18 @@ fn pptx_native_accepts_both_false_slide_visibility_values() {
             ),
         ]);
         for (mut context, hidden) in [(native(), native_hidden), (Context::pure(), compat_hidden)] {
-            let doc = read("pptx", &bytes, &mut context).unwrap();
+            let mut options = ReaderOptions::default();
+            if context.compat_mode().is_native() {
+                assert_eq!(
+                    read("pptx", &bytes, &mut context)
+                        .unwrap()
+                        .blocks
+                        .is_empty(),
+                    hidden
+                );
+                options.extensions.enable(weavon_core::Extension::XHidden);
+            }
+            let doc = read_with_options("pptx", &bytes, &mut context, options).unwrap();
             let [Block::Header(header)] = doc.blocks.as_slice() else {
                 panic!("expected one slide heading");
             };

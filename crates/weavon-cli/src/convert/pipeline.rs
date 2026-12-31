@@ -488,7 +488,7 @@ fn resolve_formats<'a>(
     }
     // Pandoc loads a custom reader script before it checks the extensions.
     // The script gets the options of each read when it reads.
-    let (reader, reader_extensions) = match plugin {
+    let (reader, extensions) = match plugin {
         Some(plugin) => {
             from_spec = weavon::FormatSpec {
                 name: plugin.format().into_text(),
@@ -498,7 +498,7 @@ fn resolve_formats<'a>(
         }
         None => InputReader::select(&from_spec, settings, data_dir, context)?,
     };
-    let mut reader_options = reader_options(settings, reader_extensions, standalone);
+    let mut reader_options = reader_options(settings, &from_spec.name, extensions, standalone);
     // The program applies `east_asian_line_breaks` after the reader; the
     // readers of Pandoc do not look at it.
     let east_asian_line_breaks = reader_options

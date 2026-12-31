@@ -24,6 +24,10 @@ pub struct Step {
 }
 
 impl Step {
+    pub(super) fn requests_notes(&self) -> bool {
+        self.keep && self.track == Track::Notes
+    }
+
     fn parse(value: &str) -> Result<Self> {
         let (keep, name) = value
             .strip_prefix('-')

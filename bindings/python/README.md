@@ -90,6 +90,8 @@ html = weavon.convert(
 )
 ```
 
+PPTX input omits speaker notes and hidden slides by default. Use `from_format="pptx+x_notes+x_hidden"` to include both in a PDF.
+
 `convert_with_diagnostics` also returns the warnings of a conversion that succeeds. Each entry of `diagnostics` has `code`, `severity`, `message`, `location`, `secondary`, `help` and `suggestion`. `location` has the lines and the columns, or it is `None` when the place is not known.
 
 ```python

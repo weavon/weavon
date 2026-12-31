@@ -54,6 +54,11 @@ when a conversion has several inputs.
 
 ## Office documents
 
+Handle `weavon_core::Extension::XNotes` and `Extension::XHidden` in exhaustive
+matches. Enable them on the PPTX reader to include speaker notes and hidden
+slides, respectively. Native PPTX exports omit both by default. A PPTX
+round trip keeps both.
+
 `weavon_docx::word_fonts` and `weavon_docx::WordFonts` are gone. For the page
 count that a DOCX file records, call `weavon_docx::stored_page_count`. For the
 fonts, call `Context::set_capture_scene(true)` before a native read and inspect

@@ -12,8 +12,8 @@ use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
 use weavon_core::{
-    BinaryReader, Context, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions, SlideShadow,
-    SourcePackage,
+    BinaryReader, Context, Extension, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions,
+    SlideShadow, SourcePackage,
 };
 
 use crate::package::{
@@ -42,11 +42,7 @@ impl BinaryReader for PptxReader {
     }
 }
 
-fn read_pptx_inner(
-    bytes: &[u8],
-    _options: &ReaderOptions,
-    context: &mut Context,
-) -> Result<Pandoc> {
+fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let native = context.compat_mode().is_native();
     let mut original = Package::open(bytes, context, "PPTX")?;
     let preserve_shadow = context.preserve_office_shadow();
@@ -103,6 +99,10 @@ fn read_pptx_inner(
         groups: true,
         native,
         preserve_shadow,
+        include_hidden: !native
+            || preserve_shadow
+            || options.extensions.contains(Extension::XHidden),
+        include_notes: !native || preserve_shadow || options.extensions.contains(Extension::XNotes),
         slide_numbers: Rc::new(slide_numbers),
         designs: Vec::new(),
     };
@@ -132,6 +132,8 @@ struct SlideReader<'a, 'b> {
     groups: bool,
     native: bool,
     preserve_shadow: bool,
+    include_hidden: bool,
+    include_notes: bool,
     /// The slide number for each slide part, for slide-jump links.
     slide_numbers: Rc<Vec<(String, usize)>>,
     /// The designs that compat mode has read, by the path of the layout.
@@ -163,6 +165,11 @@ impl SlideReader<'_, '_> {
         output: &mut Vec<Block>,
     ) -> Result<Option<SlideShadow>> {
         let xml = self.package.xml(path)?;
+        let show = xml.root.attr_unqualified("show");
+        let hidden = show == Some("0") || (self.native && show == Some("false"));
+        if hidden && !self.include_hidden {
+            return Ok(None);
+        }
         let tree = xml
             .root
             .child(P, "cSld")
@@ -211,8 +218,6 @@ impl SlideReader<'_, '_> {
                     ]
                 }
             });
-        let show = xml.root.attr_unqualified("show");
-        let hidden = show == Some("0") || (self.native && show == Some("false"));
         let classes = if hidden {
             vec![weavon_core::shared::text_from("hidden")]
         } else {
@@ -240,7 +245,9 @@ impl SlideReader<'_, '_> {
             self.shapes(path, &rels, tree, design.as_deref(), output)?;
         }
         let notes_path = related("notesSlide");
-        if let Some(path) = &notes_path {
+        if self.include_notes
+            && let Some(path) = &notes_path
+        {
             let parsed = self.package.xml(path)?;
             let notes_rels = if self.native {
                 Some(rel_index(self.package.relationships(path)?))

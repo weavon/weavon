@@ -1283,3 +1283,32 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
         );
     }
 }
+
+#[test]
+fn pptx_pdf_includes_only_requested_slide_content() {
+    let w = Work::new("slide-content");
+    w.write("deck.md", b"# Public\n\nVisible\n\n::: notes\nDo not circulate before close.\n:::\n\n# Private {.hidden}\n\nConfidential\n");
+    let deck = w.run(&["deck.md", "-o", "deck.pptx"]);
+    assert_eq!(deck.code, 0, "{}", deck.stderr);
+    for (format, notes, hidden) in [
+        ("pptx", false, false),
+        ("pptx+x_notes", true, false),
+        ("pptx+x_hidden", false, true),
+        ("pptx+x_notes+x_hidden", true, true),
+    ] {
+        let out = w.run(&["deck.pptx", "-f", format, "-o", "out.pdf"]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let text = w.run(&["out.pdf", "-t", "plain"]);
+        assert_eq!(text.code, 0, "{}", text.stderr);
+        assert!(text.stdout.contains("Visible"), "{}", text.stdout);
+        assert_eq!(
+            text.stdout.contains("Do not circulate before close."),
+            notes,
+            "{}",
+            text.stdout
+        );
+        for word in ["Private", "Confidential"] {
+            assert_eq!(text.stdout.contains(word), hidden, "{}", text.stdout);
+        }
+    }
+}

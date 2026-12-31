@@ -1434,7 +1434,7 @@ fn pptx_native_mode_rasterizes_svg_to_2x_png_and_compat_keeps_svg() {
 fn pptx_shadow_is_opt_in_and_uses_one_archive_budget() {
     let source = native_presentation();
     let mut ctx = native();
-    let without = read("pptx", &source, &mut ctx).unwrap();
+    let without = read_with_notes(&source, &mut ctx).unwrap();
     assert!(ctx.office_shadow().is_none());
 
     ctx.set_preserve_office_shadow(true);
