@@ -703,10 +703,26 @@ mod tests {
         let actual = archive_bytes(&[
             ("mimetype", b"application/epub+zip", STORED, 2030),
             ("sitemap.json", b"{}", STORED, 2030),
-            ("index.html", PAGE, DEFLATED, 2030),
+            ("index.html", PAGE, STORED, 2030),
         ]);
         assert_ne!(expected, actual);
         let (verdict, difference) = command_verdict(&expected, &actual);
+        assert!(!verdict.bytes_ok && verdict.content_ok && verdict.pass);
+        assert_eq!(difference, None);
+
+        let method_only = archive_bytes(&[
+            ("mimetype", b"application/epub+zip", STORED, 2023),
+            ("index.html", PAGE, STORED, 2023),
+            ("sitemap.json", b"{}", DEFLATED, 2023),
+        ]);
+        let exp_zip = ZipArchive::open(&expected, ArchiveLimits::default()).unwrap();
+        let act_zip = ZipArchive::open(&method_only, ArchiveLimits::default()).unwrap();
+        let exp_page = exp_zip.raw_entry(1).unwrap();
+        let act_page = act_zip.raw_entry(1).unwrap();
+        assert_ne!(exp_page.method(), act_page.method());
+        assert_ne!(exp_page.data(), act_page.data());
+        assert_ne!(expected, method_only);
+        let (verdict, difference) = command_verdict(&expected, &method_only);
         assert!(!verdict.bytes_ok && verdict.content_ok && verdict.pass);
         assert_eq!(difference, None);
     }

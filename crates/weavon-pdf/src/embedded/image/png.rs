@@ -417,6 +417,7 @@ pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Fa
         PngHeaderError::InvalidLength => {
             skip_str(note!("the PNG file has an invalid header chunk").into())
         }
+        PngHeaderError::ZeroDimensions => skip_str(note!("the image has no pixels").into()),
         PngHeaderError::UnsupportedCompressionOrFilter => {
             skip_str(note!("the PNG file uses an unknown compression or filter method").into())
         }

@@ -90,18 +90,23 @@ fn padding_boundaries_and_empty_updates() {
     for n in 0..=260 {
         let data = &data[..n];
         let a = Sha256::digest(data);
-        let b = Sha512::digest(data);
+        let b = Sha384::digest(data);
+        let c = Sha512::digest(data);
         for width in [1, 3, 31, 63, 64, 65, 127, 128, 129] {
             let mut x = Sha256::new();
-            let mut y = Sha512::new();
+            let mut y = Sha384::new();
+            let mut z = Sha512::new();
             for piece in data.chunks(width) {
                 x.update(piece);
                 y.update(piece);
+                z.update(piece);
                 x.update(&[]);
                 y.update(&[]);
+                z.update(&[]);
             }
             assert_eq!(x.finalize(), a);
             assert_eq!(y.finalize(), b);
+            assert_eq!(z.finalize(), c);
         }
     }
 }

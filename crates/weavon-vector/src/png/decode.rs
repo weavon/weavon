@@ -39,6 +39,8 @@ pub struct PngHeader {
 pub enum PngHeaderError {
     /// The `IHDR` chunk length is invalid.
     InvalidLength,
+    /// The image width or height was zero.
+    ZeroDimensions,
     /// Compression or filter method byte was non-zero.
     UnsupportedCompressionOrFilter,
     /// Interlace method byte was neither 0 nor 1.
@@ -105,6 +107,9 @@ impl PngHeader {
         let header: &[u8; 13] = data.try_into().map_err(|_| PngHeaderError::InvalidLength)?;
         let width = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
         let height = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+        if width == 0 || height == 0 {
+            return Err(PngHeaderError::ZeroDimensions);
+        }
         let (depth, color_type, compression, filter, interlace) =
             (header[8], header[9], header[10], header[11], header[12]);
         if compression != 0 || filter != 0 {
@@ -152,6 +157,15 @@ impl PngHeader {
     /// Returns `true` when the decoded image carries an alpha channel.
     pub fn has_alpha(&self, has_transparency: bool) -> bool {
         matches!(self.color_type, 4 | 6) || has_transparency
+    }
+
+    pub(crate) fn valid_transparency<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        match self.color_type {
+            0 => (data.len() == 2).then_some(data),
+            2 => (data.len() == 6).then_some(data),
+            3 => Some(data),
+            _ => None,
+        }
     }
 
     fn row_stride(&self, width: usize) -> Option<usize> {
@@ -249,11 +263,6 @@ fn to_8_bits(value: u16, depth: u8) -> u8 {
     }
 }
 
-fn be16(data: &[u8], offset: usize) -> Option<u16> {
-    let bytes = data.get(offset..offset + 2)?;
-    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
-}
-
 fn convert_row(
     row: &[u8],
     header: &PngHeader,
@@ -265,27 +274,30 @@ fn convert_row(
 ) -> bool {
     let depth = header.depth;
     let channels = header.channels();
-    let key = |offset: usize| transparency.and_then(|data| be16(data, offset));
+    let gray_key = transparency
+        .and_then(|data| <[u8; 2]>::try_from(data).ok())
+        .map(u16::from_be_bytes);
+    let rgb_key = transparency
+        .and_then(|data| <[u8; 6]>::try_from(data).ok())
+        .map(|bytes| {
+            [
+                u16::from_be_bytes([bytes[0], bytes[1]]),
+                u16::from_be_bytes([bytes[2], bytes[3]]),
+                u16::from_be_bytes([bytes[4], bytes[5]]),
+            ]
+        });
     for x in 0..row_width {
         let base = x * channels;
         let opacity = match header.color_type {
             0 => {
                 let gray = sample(row, base, depth);
                 color.push(to_8_bits(gray, depth));
-                if key(0) == Some(gray) { 0 } else { 255 }
+                if gray_key == Some(gray) { 0 } else { 255 }
             }
             2 => {
                 let rgb = [0, 1, 2].map(|channel| sample(row, base + channel, depth));
                 color.extend(rgb.map(|value| to_8_bits(value, depth)));
-                if [key(0), key(2), key(4)]
-                    .iter()
-                    .zip(rgb)
-                    .all(|(k, v)| *k == Some(v))
-                {
-                    0
-                } else {
-                    255
-                }
+                if rgb_key == Some(rgb) { 0 } else { 255 }
             }
             3 => {
                 let index = usize::from(sample(row, base, depth));
@@ -373,7 +385,9 @@ pub fn decode_scanlines<E>(
 
 #[cfg(test)]
 mod tests {
-    use super::{sample, to_8_bits, unfilter_row};
+    use super::{
+        PngHeader, PngHeaderError, PngRow, decode_scanlines, sample, to_8_bits, unfilter_row,
+    };
 
     #[test]
     fn unfilters_each_png_filter_type() {
@@ -402,5 +416,57 @@ mod tests {
         assert_eq!(to_8_bits(1, 1), 255);
         assert_eq!(to_8_bits(2, 2), 170);
         assert_eq!(to_8_bits(0xABCD, 16), 0xAB);
+    }
+
+    fn ihdr(width: u32, height: u32, depth: u8, color_type: u8) -> [u8; 13] {
+        let mut data = [0u8; 13];
+        data[0..4].copy_from_slice(&width.to_be_bytes());
+        data[4..8].copy_from_slice(&height.to_be_bytes());
+        data[8] = depth;
+        data[9] = color_type;
+        data
+    }
+
+    #[test]
+    fn parse_rejects_zero_dimensions() {
+        for (width, height) in [(0, 9), (11, 0), (0, 0)] {
+            assert_eq!(
+                PngHeader::parse(&ihdr(width, height, 8, 2)),
+                Err(PngHeaderError::ZeroDimensions),
+                "{width}x{height} should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn trns_key_requires_exact_length_for_gray_and_rgb() {
+        let decode_alpha = |color_type: u8, raw: &[u8], trns: &[u8]| -> Vec<u8> {
+            let header = PngHeader::parse(&ihdr(2, 1, 8, color_type)).unwrap();
+            let mut reader = raw;
+            let mut row = PngRow::default();
+            let mut alpha = Vec::new();
+            decode_scanlines(
+                &header,
+                None,
+                Some(trns),
+                &mut reader,
+                &mut row,
+                &mut |row| {
+                    alpha.extend_from_slice(&row.alpha);
+                    row.clear();
+                },
+                &mut || Ok::<(), ()>(()),
+            )
+            .unwrap();
+            alpha
+        };
+
+        assert_eq!(decode_alpha(0, &[0, 0, 5], &[0, 0]), [0, 255]);
+        assert_eq!(decode_alpha(0, &[0, 0, 5], &[0, 0, 0, 1]), [255, 255]);
+        assert_eq!(
+            decode_alpha(2, &[0, 0, 0, 0, 1, 2, 3], &[0, 0, 0, 0, 0, 0]),
+            [0, 255]
+        );
+        assert_eq!(decode_alpha(2, &[0, 0, 0, 0, 1, 2, 3], &[0; 8]), [255, 255]);
     }
 }

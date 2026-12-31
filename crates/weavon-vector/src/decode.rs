@@ -59,6 +59,7 @@ fn decode_png(bytes: &[u8], max_bytes: usize) -> Option<Rgba8> {
         }
         pos = next;
     }
+    let transparency = transparency.and_then(|body| header.valid_transparency(body));
     let out_channels = header.out_channels();
     let has_alpha = header.has_alpha(transparency.is_some());
     let mut reader = ZlibDecoder::new(data.as_slice());
