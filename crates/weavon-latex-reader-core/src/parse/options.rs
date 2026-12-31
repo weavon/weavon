@@ -6,6 +6,14 @@ use std::collections::HashMap;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+#[cfg(feature = "test-hooks")]
+type OptionTextStep = fn(usize, &Context);
+
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    pub static OPTION_TEXT_STEP: std::cell::Cell<Option<OptionTextStep>> = const { std::cell::Cell::new(None) };
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
     /// The number of tokens before the `[` of an optional argument, and
     /// true when a line end is among them (at most one line end).
@@ -243,6 +251,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) -> R<()> {
         let mut inner_brackets = option.inner_brackets;
         for read in 0usize.. {
+            #[cfg(feature = "test-hooks")]
+            if let Some(step) = OPTION_TEXT_STEP.get() {
+                step(read, self.context);
+            }
             if read > 0
                 && read.is_multiple_of(DEADLINE_ROUNDS)
                 && self.context.check_deadline().is_err()

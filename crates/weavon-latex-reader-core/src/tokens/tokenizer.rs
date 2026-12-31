@@ -257,9 +257,8 @@ impl<'a> Tokenizer<'a, '_> {
                 && out.len() + BYTES_PER_DEADLINE_CHECK > out.capacity()
             {
                 let remaining = len - pos;
-                let want = remaining
-                    .min(out.capacity() / 2)
-                    .max(BYTES_PER_DEADLINE_CHECK);
+                // A partial final window can only emit one token per remaining byte.
+                let want = remaining.min(out.capacity() / 2);
                 if out.len().saturating_add(want) <= isize::MAX as usize / size_of::<Tok>() {
                     out.reserve_exact(want);
                 }

@@ -3,13 +3,12 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
-# A push to main gets its own group (its commit), so no run of main is dropped.
+# Finish the current main run and keep only the latest pending push.
 # A new push to a pull request cancels the older run of that pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -39,11 +38,12 @@ jobs:
         run: python3 -I scripts/ci_changes.py >> "$GITHUB_OUTPUT"
 
   check:
+    needs: changes
     name: check-part (${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/3", "2/3", "3/3"]
+        part: ${{ fromJSON(needs.changes.outputs.rust == 'false' && '["docs"]' || '["1/3","2/3","3/3"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -54,31 +54,49 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Select tools for this part
+        id: tools
+        env:
+          PART: ${{ matrix.part }}
+        run: python3 -B scripts/gate.py --ci-tools "$PART"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.tools.outputs.node == 'true'
         with:
           node-version: 22
       - name: Install the Rust toolchain from rust-toolchain.toml and wasm32 target
+        if: matrix.part != 'docs'
+        env:
+          WASM: ${{ steps.tools.outputs.wasm }}
         run: |
           rustup show
-          rustup target add wasm32-unknown-unknown
+          if [[ "$WASM" == true ]]; then
+            rustup target add wasm32-unknown-unknown
+          fi
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        if: matrix.part != 'docs'
         with:
           key: part-${{ strategy.job-index }}
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        if: steps.tools.outputs.cargo != ''
         with:
-          # The pins are PINNED_TOOLS in scripts/gate.py.
-          tool: cargo-deny@0.22.1,cargo-audit@0.23.0
+          tool: ${{ steps.tools.outputs.cargo }}
       - name: Install system packages for editor, PDF, and CJK font tests
+        if: steps.tools.outputs.packages != ''
+        env:
+          PACKAGES: ${{ steps.tools.outputs.packages }}
         run: |
+          read -ra packages <<< "$PACKAGES"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk luajit vim poppler-utils
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Install Asciidoctor 2.0.26 with a SHA-256 check
+        if: steps.tools.outputs.asciidoctor == 'true'
         run: |
           gem fetch asciidoctor -v 2.0.26
           echo "16e3accf1fc206bbd6335848649d7fd65f31d2daa60d85af13d47a8ee4b071c1  asciidoctor-2.0.26.gem" | sha256sum -c -
           gem install --user-install --local --no-document asciidoctor-2.0.26.gem
           rm asciidoctor-2.0.26.gem
       - name: Install the Pandoc 3.15 oracle with a SHA-256 check
+        if: steps.tools.outputs.oracle == 'true'
         run: bash tools/measure/install_ci_oracle.sh
       - name: Run the unified CI gate
         env:
@@ -110,9 +128,7 @@ jobs:
           - runner: ubuntu-22.04
             part: "1/1"
           - runner: macos-15
-            part: "1/2"
-          - runner: macos-15
-            part: "2/2"
+            part: "1/1"
           - runner: windows-latest
             part: "1/2"
           - runner: windows-latest
@@ -228,18 +244,24 @@ jobs:
         with:
           path: target/dist/weavon
           key: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install the Rust toolchain from rust-toolchain.toml
         env:
           BASE_HIT: ${{ steps.base.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.base.outputs.cache-matched-key }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           rustup show
-          if [[ "$BASE_HIT" == true ]]; then
+          if [[ -n "$MATCHED_KEY" ]]; then
             mv target/dist/weavon "$RUNNER_TEMP/weavon-base"
-            echo "WEAVON_DIST_BASE=$RUNNER_TEMP/weavon-base" >> "$GITHUB_ENV"
+            cached=${MATCHED_KEY##*-}
+            if [[ "$BASE_HIT" == true ]] || {
+              [[ "$cached" =~ ^[0-9a-f]{40}$ ]] &&
+              git diff --quiet "$cached" "$BASE_SHA" -- . ':(exclude)docs/**' ':(exclude)changelog.d/**' ':(exclude).github/**'
+            }; then
+              echo "WEAVON_DIST_BASE=$RUNNER_TEMP/weavon-base" >> "$GITHUB_ENV"
+            fi
           fi
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk poppler-utils
-          bash tools/measure/install_ci_oracle.sh
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
         with:
           key: ${{ matrix.features }}
@@ -254,11 +276,15 @@ jobs:
         with:
           path: target/dist/weavon
           key: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        if: ${{ !cancelled() && matrix.features == 'default' }}
+        with:
+          tool: cargo-deb@3.8.0
+          fallback: none
       - name: Build the Debian and RPM packages
         if: ${{ !cancelled() && matrix.features == 'default' }}
         shell: bash
         run: |
-          cargo install cargo-deb --version 3.8.0 --locked
           cargo install cargo-generate-rpm --version 0.21.1 --locked
           dist=target/dist
           out=target/linux-packages
@@ -317,10 +343,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Select the minimum Rust version from Cargo.toml
+        run: python3 -B scripts/gate.py --install-msrv
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
         with:
           key: ${{ matrix.features }}
-      # The gate installs the declared MSRV toolchain itself.
       - name: Run the unified MSRV gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"

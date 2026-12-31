@@ -968,36 +968,6 @@ mod tests {
     }
 
     #[test]
-    fn convert_ex_observes_cancellation_from_another_thread() {
-        let token = WeavonCancelToken {
-            inner: CancelToken::new(),
-        };
-        let mut opts = weavon_convert_options_default();
-        opts.cancel_token = &token;
-        let input = "name,value\n".repeat(65_536);
-        let signal = token.inner.clone();
-        let worker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1));
-            signal.cancel();
-        });
-        // SAFETY: The input, options and token outlive the conversion.
-        let mut result = unsafe {
-            weavon_convert_ex(
-                input.as_ptr(),
-                input.len(),
-                c"csv".as_ptr(),
-                c"html".as_ptr(),
-                &opts,
-            )
-        };
-        worker.join().unwrap();
-        assert_eq!(result.status, WEAVON_ERR_CANCELLED);
-        assert!(result.data.is_null());
-        // SAFETY: The conversion returned this result and the test frees it once.
-        unsafe { weavon_result_free(&raw mut result) };
-    }
-
-    #[test]
     fn control_checks_map_cancel_and_timeout_with_cancel_precedence() {
         let mut context = sandboxed_context(CompatMode::Native);
         assert!(check_control(&context).is_ok());

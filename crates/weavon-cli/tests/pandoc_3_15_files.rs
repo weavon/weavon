@@ -30,6 +30,8 @@ impl Work {
             .current_dir(&self.0)
             .env_remove("PANDOC_USER_DATA_DIR")
             .env_remove("PANDOC_DATA_DIRS")
+            .env_remove("APPDATA")
+            .env_remove("USERPROFILE")
             .env_remove("XDG_DATA_HOME")
             .env("HOME", self.0.join("home"))
             .envs(variables.iter().copied())

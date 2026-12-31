@@ -169,12 +169,64 @@ class PartTests(GateTestCase):
                 self.assertEqual("c-abi-build" in part, "rust-tests" in part)
 
     def test_each_part_runs_exactly_the_checks_it_lists(self) -> None:
-        for part in ("1/2", "2/2"):
+        for part in ("1/2", "2/2", "docs"):
             with mock.patch.object(gate, "host_os", return_value="linux"), \
                     mock.patch.object(gate, "evaluate", return_value=gate.PASSED) as run, \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(gate.main(["--profile", "ci", "--part", part]), 0)
             self.assertEqual([call.args[0].name for call in run.call_args_list], self.listed("--part", part))
+
+    def test_ci_tools_follow_the_checks_of_each_part(self) -> None:
+        for part, cargo, packages, enabled in (
+            ("docs", "", "", {"node"}),
+            ("1/3", "", "fonts-noto-cjk poppler-utils", {"oracle"}),
+            ("2/3", "cargo-deny@0.22.1", "luajit", {"node", "wasm"}),
+            ("3/3", "cargo-audit@0.23.0", "poppler-utils vim", {"node", "oracle", "asciidoctor"}),
+        ):
+            with self.subTest(part=part):
+                tools = gate.ci_tools(part)
+                self.assertEqual(tools.pop("cargo"), cargo)
+                self.assertEqual(tools.pop("packages"), packages)
+                self.assertEqual({tool for tool, install in tools.items() if install == "true"}, enabled)
+
+    def test_ci_tools_provides_poppler_for_tool_tests_without_duplicates(self) -> None:
+        required_packages = {
+            "rust-tests": ("fonts-noto-cjk", "poppler-utils"),
+            "tool-tests": ("poppler-utils",),
+            "neovim-plugin": ("luajit",),
+            "vim-plugin": ("vim",),
+        }
+        for part in ("1/1", "1/2", "2/2", "1/3", "2/3", "3/3", "docs"):
+            with self.subTest(part=part):
+                checks = {check.name for check in gate.ci_part(part)}
+                packages = gate.ci_tools(part)["packages"].split()
+                self.assertEqual(len(packages), len(set(packages)), packages)
+                for check, needed in required_packages.items():
+                    if check in checks:
+                        for package in needed:
+                            self.assertIn(package, packages)
+
+    def test_runner_setup_exports_tools_and_selects_the_declared_msrv(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "output"
+            env = Path(folder) / "env"
+            msrv = gate.declared_msrv(gate.ROOT)
+            with mock.patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(env)):
+                self.assertEqual(gate.main(["--ci-tools", "2/3"]), 0)
+                self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()), gate.ci_tools("2/3"))
+                with mock.patch.object(subprocess, "run") as run:
+                    run.return_value.returncode = 1
+                    self.assertEqual(gate.main(["--install-msrv"]), 1)
+                    self.assertFalse(env.exists())
+                    run.return_value.returncode = 0
+                    self.assertEqual(gate.main(["--install-msrv"]), 0)
+                    run.assert_called_with(["rustup", "toolchain", "install", msrv, "--profile", "minimal"])
+                self.assertEqual(env.read_text().splitlines(), [f"RUSTUP_TOOLCHAIN={msrv}"])
+
+    def test_docs_run_site_and_hygiene_checks_without_a_rust_build(self) -> None:
+        docs = set(self.listed("--part", "docs"))
+        self.assertTrue({"workflow-gate-audit", "site-build", "site-assets", "repo-hygiene", "changelog-fragments"} <= docs)
+        self.assertFalse({"rust-tests", "conformance", "rust-clippy", "rust-doc", "wasm-node"} & docs)
 
     def test_invalid_parts_do_not_silently_skip_checks(self) -> None:
         for value in ("0/2", "2/1", "1/0", "-1/3", "1", "a/b", "1/9999"):
@@ -333,14 +385,16 @@ class WorkflowAuditTests(GateTestCase):
     def test_planted_fault_missing_unpinned_or_extra_tool_of_a_job_fails(self) -> None:
         all_tools = "tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-semver-checks@0.52.0\n"
         check_tools = "tool: cargo-deny@0.22.1,cargo-audit@0.23.0\n"
+        ci_tools = "tool: ${{ steps.tools.outputs.cargo }}\n"
         semver_tools = "tool: cargo-semver-checks@0.52.0\n"
         cases = [
-            (".github/workflows/ci.yml", check_tools, "tool: cargo-deny,cargo-audit\n", "tool must be exactly"),
-            (".github/workflows/ci.yml", check_tools, "tool: cargo-deny@latest,cargo-audit@0.23.0\n", "tool must be exactly"),
-            (".github/workflows/ci.yml", check_tools, "tool: cargo-deny@0.22.1,cargo-audit@0.22.0\n", "tool must be exactly"),
-            (".github/workflows/ci.yml", check_tools, "tool: cargo-deny@0.22.1\n", "tool must be exactly"),
-            (".github/workflows/ci.yml", check_tools, all_tools, "tool must be exactly"),
+            (".github/workflows/ci.yml", ci_tools, "tool: cargo-deny,cargo-audit\n", "tool must be exactly"),
+            (".github/workflows/ci.yml", ci_tools, "tool: cargo-deny@latest,cargo-audit@0.23.0\n", "tool must be exactly"),
+            (".github/workflows/ci.yml", ci_tools, "tool: cargo-deny@0.22.1,cargo-audit@0.22.0\n", "tool must be exactly"),
+            (".github/workflows/ci.yml", ci_tools, "tool: cargo-deny@0.22.1\n", "tool must be exactly"),
+            (".github/workflows/ci.yml", ci_tools, all_tools, "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, "tool: cargo-semver-checks@0.51.0\n", "tool must be exactly"),
+            (".github/workflows/ci.yml", "cargo-deb@3.8.0", "cargo-deb", "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, all_tools, "tool must be exactly"),
             (".github/workflows/release.yml", all_tools, check_tools, "tool must be exactly"),
             (".github/workflows/publish.yml", all_tools, check_tools, "tool must be exactly"),
@@ -605,13 +659,19 @@ class WorkflowAuditTests(GateTestCase):
     def test_ci_filters_only_rust_jobs(self) -> None:
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         data = gate.workflow_audit.workflow_yaml.loads(workflow)
-        self.assertEqual(data["on"]["push"], {"branches": ["main"], "tags": ["v*"]})
+        self.assertEqual(data["on"]["push"], {"branches": ["main"]})
         jobs = data["jobs"]
-        self.assertNotIn("needs", jobs["check"])
+        self.assertEqual(jobs["check"]["needs"], "changes")
         self.assertNotIn("if", jobs["check"])
         parts = jobs["check"]["strategy"]["matrix"]["part"]
-        self.assertEqual(parts, [f"{i + 1}/{len(parts)}" for i in range(len(parts))])
-        self.assertGreater(len(parts), 1)
+        self.assertEqual(parts, """${{ fromJSON(needs.changes.outputs.rust == 'false' && '["docs"]' || '["1/3","2/3","3/3"]') }}""")
+        setup = next(step for step in jobs["check"]["steps"] if step.get("id") == "tools")
+        self.assertEqual(setup["env"]["PART"], "${{ matrix.part }}")
+        self.assertEqual(setup["run"], 'python3 -B scripts/gate.py --ci-tools "$PART"')
+        msrv = jobs["msrv"]["steps"]
+        install = next(i for i, s in enumerate(msrv) if "--install-msrv" in s.get("run", ""))
+        cache = next(i for i, s in enumerate(msrv) if "Swatinem/rust-cache@" in s.get("uses", ""))
+        self.assertLess(install, cache)
         step = jobs["check"]["steps"][-1]
         self.assertEqual(step["env"]["PART"], "${{ matrix.part }}")
         self.assertIn('--profile ci --part "$PART"', step["run"])
@@ -643,30 +703,44 @@ class WorkflowAuditTests(GateTestCase):
         self.assertEqual(save["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
         prefix = "${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-"
         binary = gate.repo_paths.cargo_binary(profile="dist", root=Path(), env_value="", platform="linux").as_posix()
-        self.assertEqual(restore["with"], {"path": binary, "key": prefix + "${{ github.event.pull_request.base.sha }}"})
+        self.assertEqual(restore["with"], {"path": binary, "key": prefix + "${{ github.event.pull_request.base.sha }}", "restore-keys": prefix})
         self.assertEqual(save["with"], {"path": binary, "key": prefix + "${{ github.sha }}"})
         setup = job["steps"][job["steps"].index(restore) + 1]
         self.assertEqual(setup["env"]["BASE_HIT"], "${{ steps.base.outputs.cache-hit }}")
-        self.assertIn('if [[ "$BASE_HIT" == true ]]', setup["run"])
-        self.assertIn("install_ci_oracle.sh", setup["run"])
+        self.assertEqual(setup["env"]["MATCHED_KEY"], "${{ steps.base.outputs.cache-matched-key }}")
+        self.assertIn('git diff --quiet "$cached" "$BASE_SHA"', setup["run"])
+        self.assertNotIn("install_ci_oracle.sh", setup["run"])
+        self.assertNotIn("dist-conformance", [c.name for c in gate.checks_for_profile("dist")])
+        self.assertIn("conformance", [c.name for c in gate.ci_part("3/3")])
 
     def test_cli_changes_trigger_recipes(self) -> None:
         workflow = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/workflows/recipes.yml").read_text())
         self.assertIn("crates/weavon-cli/**", workflow["on"]["pull_request"]["paths"])
 
+    def test_non_rust_inputs_keep_their_ci_checks(self) -> None:
+        required = {
+            "tool-tests", "ecosystem-tests", "release-manifests", "licence-packs",
+            "record-labels", "adr-crates", "determinism-hygiene", "wallclock-tests", "docs-fmt",
+        }
+        for path in (
+            "tools/check_repo_hygiene.py", "tools/site/build_site.py", "scripts/ci_retry.py",
+            "scripts/test_ci_retry.py", "Dockerfile", "skills/weavon/SKILL.md",
+            "devcontainer-feature/weavon/devcontainer-feature.json", "packaging/homebrew/weavon.rb",
+            "packaging/scoop/weavon.json", "packaging/mcp/server.json", "docs/DATA_FILES_LICENCES.md",
+            "spec/pandoc-testsuite.json", "docs/adr/0006-crates.md", "README.md",
+            "tools/determinism-baseline.json", "tools/wallclock_tests.py",
+            ".github/workflows/docker.yml", "scripts/gen_inventory.py", "spec/commonmark-spec.json",
+            "spec/pandoc-testsuite-baseline.json", "spec/proof/a.json", "spec/facts-allowlist.json",
+            "site/index.html", "site/llms.txt", "site/feed.xml", "docs/guide.md", "CHANGELOG.md",
+            "AGENTS.md", ".claude/skills/verify/SKILL.md", "recipes/example.md",
+        ):
+            with self.subTest(path=path):
+                parts = ("1/3", "2/3", "3/3") if ci_changes.needs_rust([path]) else ("docs",)
+                checks = {check.name for part in parts for check in gate.ci_part(part)}
+                self.assertEqual(required - checks, set())
+
     def test_rust_job_paths(self) -> None:
-        for paths in [
-            ["docs/guide.md"], ["tools/site/build_site.py", "site/index.html"],
-            ["packaging/homebrew/weavon.rb", "recipes/example.md"],
-            ["docs/recipes/example.md", "tools/recipes/run_recipes.py"],
-            ["README.md", "CHANGELOG.md", "AGENTS.md", "changelog.d/fix.md"],
-            [".claude/skills/verify/SKILL.md", "skills/weavon/SKILL.md", "devcontainer-feature/install.sh", "Dockerfile"],
-            [".github/workflows/docker.yml", "scripts/ci_retry.py"],
-            ["spec/proof/a.json", "spec/facts-allowlist.json", "spec/commonmark-spec.json"],
-            ["spec/pandoc-testsuite.json", "spec/pandoc-testsuite-baseline.json"],
-        ]:
-            with self.subTest(paths=paths):
-                self.assertFalse(ci_changes.needs_rust(paths))
+        self.assertFalse(ci_changes.needs_rust(["site/home.css", "changelog.d/fix.md"]))
         self.assertTrue(ci_changes.needs_rust([]))
         for path in (
             "crates/weavon-core/src/lib.rs", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
@@ -678,7 +752,7 @@ class WorkflowAuditTests(GateTestCase):
         ):
             with self.subTest(path=path):
                 self.assertTrue(ci_changes.needs_rust([path]))
-                self.assertTrue(ci_changes.needs_rust(["docs/guide.md", path]))
+                self.assertTrue(ci_changes.needs_rust(["site/home.css", path]))
 
     def test_platform_runner_routing(self) -> None:
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -689,15 +763,14 @@ class WorkflowAuditTests(GateTestCase):
             {
                 "include": [
                     {"runner": "ubuntu-22.04", "part": "1/1"},
-                    {"runner": "macos-15", "part": "1/2"},
-                    {"runner": "macos-15", "part": "2/2"},
+                    {"runner": "macos-15", "part": "1/1"},
                     {"runner": "windows-latest", "part": "1/2"},
                     {"runner": "windows-latest", "part": "2/2"},
                 ]
             },
         )
         macos_entries = [row for row in job["strategy"]["matrix"]["include"] if row["runner"] == "macos-15"]
-        self.assertLessEqual(len(macos_entries), 2)
+        self.assertEqual(len(macos_entries), 1)
         repo = "weavon/weavon"
         mac = "macos-15"
         labels = ["self-hosted", "m5max-tart"]
@@ -860,13 +933,13 @@ jobs:
                     reason = self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
                     self.assertIn("cancel-in-progress must be exactly", reason)
 
-            # A group that puts each push to main into one group must fail.
             for wrong in (
+                gate.workflow_audit.CONCURRENCY_GROUP,
                 "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
                 "${{ github.workflow }}-${{ github.ref }}",
             ):
                 with self.subTest(group=wrong):
-                    ci.write_text(original.replace(gate.workflow_audit.CONCURRENCY_GROUP, wrong), encoding="utf-8")
+                    ci.write_text(original.replace(gate.workflow_audit.CI_CONCURRENCY_GROUP, wrong), encoding="utf-8")
                     reason = self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
                     self.assertIn("concurrency group must be exactly", reason)
 
@@ -1425,13 +1498,13 @@ class DocsOnlyPullRequestTests(GateTestCase):
 
     def test_ci_uses_both_sides_of_a_rename_and_defaults_to_all_jobs(self) -> None:
         with contextlib.chdir(self.root):
-            self.change("docs/guide.md")
+            self.change("site/home.css")
             self.assertFalse(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
             for event in ("push", "workflow_dispatch", "merge_group"):
                 self.assertTrue(ci_changes.run_rust_jobs(event, "origin/main", "HEAD"))
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "HEAD", "HEAD"))
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "missing", "HEAD"))
-            self.git("mv", "crates/a/src/lib.rs", "docs/example.md")
+            self.git("mv", "crates/a/src/lib.rs", "site/example.css")
             self.commit("rename")
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
 
@@ -2467,7 +2540,7 @@ class CargoPlantedFaultTests(GateTestCase):
             self.assertEqual(set(seen[:2]), {"a", "b"})
             self.assertEqual(set(seen[2:]), {"pdf_check_memory", "companion"})
 
-    def test_platform_profile_excludes_os_independent_checks_and_splits_macos_into_two_parts(self) -> None:
+    def test_platform_profile_excludes_os_independent_checks_and_runs_macos_together(self) -> None:
         for host in ("macos", "windows"):
             names = [c.name for c in gate.checks_for_profile("platform", host)]
             for os_independent in ("rust-fmt", "repo-hygiene", "site-build", "wallclock-tests", "rust-doc", "workflow-gate-audit"):
@@ -2475,12 +2548,7 @@ class CargoPlantedFaultTests(GateTestCase):
             for required in ("rust-clippy", "c-abi-build", "rust-tests", "conformance"):
                 self.assertIn(required, names)
         macos = gate.checks_for_profile("platform", "macos")
-        p1 = [c.name for c in gate.select_part(macos, "1/2")]
-        p2 = [c.name for c in gate.select_part(macos, "2/2")]
-        self.assertCountEqual(p1 + p2, [c.name for c in macos])
-        self.assertEqual("c-abi-build" in p1, "rust-tests" in p1)
-        self.assertEqual("c-abi-rpath" in p1, "rust-tests" in p1)
-        self.assertNotEqual("conformance" in p1, "rust-tests" in p1)
+        self.assertEqual(gate.select_part(macos, "1/1"), macos)
         windows = gate.checks_for_profile("platform", "windows")
         wp1 = [c.name for c in gate.select_part(windows, "1/2")]
         wp2 = [c.name for c in gate.select_part(windows, "2/2")]

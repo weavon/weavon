@@ -184,6 +184,10 @@ fn a_table_stops_at_the_cancel_and_the_output_limit() {
     };
     let too_deep = nested(200, |block| Block::BlockQuote(vec![block]));
     let mut rows = vec![row(Cell::default()); 2_000];
+    rows[1].cells[0].content = vec![Block::Para(vec![Inline::Math(
+        weavon_ast::MathType::InlineMath,
+        "\\unknowncommand".into(),
+    )])];
     rows.push(row(Cell {
         content: too_deep.blocks,
         ..Cell::default()
@@ -209,18 +213,21 @@ fn a_table_stops_at_the_cancel_and_the_output_limit() {
             Err(Error::App(text)) if text.contains("output limit")
         ));
 
-        let mut ctx = Context::pure();
+        struct CancelOnMath(CancelToken);
+        impl weavon_core::Host for CancelOnMath {
+            fn show_log_message(&mut self, message: &weavon_core::LogMessage) {
+                if matches!(message, weavon_core::LogMessage::CouldNotConvertTexMath(..)) {
+                    self.0.cancel();
+                }
+            }
+        }
         let token = CancelToken::default();
-        ctx.set_cancel_token(Some(token.clone()));
-        let cancel = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            token.cancel();
-        });
+        let mut ctx = Context::new(Box::new(CancelOnMath(token.clone())));
+        ctx.set_cancel_token(Some(token));
         assert!(matches!(
             render(format, &too_deep_at_the_end, &options, &mut ctx),
             Err(Error::Cancelled)
         ));
-        cancel.join().unwrap();
 
         let mut doc = table(1, vec![row(Cell::default()); 10]);
         if let Block::Table(table) = &mut doc.blocks[0] {

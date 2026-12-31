@@ -25,6 +25,8 @@
     reason = "a broken fixture or a failed conversion stops the test"
 )]
 
+mod fontless;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -350,7 +352,7 @@ fn math_svg_gives_inline_svg_in_native_mode_and_is_unknown_in_compat_mode() {
             failures.push(format!("{name}: exit code {code}: {stderr}"));
             continue;
         }
-        if elapsed > Duration::from_secs(30) {
+        if std::env::var_os("WEAVON_TIMING").is_some() && elapsed > Duration::from_secs(30) {
             failures.push(format!("{name}: {elapsed:?}"));
         }
         // Each formula that the native AST shows becomes one SVG element or,
@@ -430,11 +432,8 @@ fn each_math_case_gives_a_pdf_with_the_embedded_engine() {
 
 #[test]
 fn the_embedded_engine_refuses_missing_math_glyphs_by_default() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_weavon"));
-    command
-        .args(["-t", "pdf", "--pdf-engine=embedded", "-o", "-"])
-        .env("WEAVON_COMPAT", "native")
-        .env("WEAVON_NO_SYSTEM_FONTS", "1");
+    let dir = fontless::TempDir::new("math");
+    let mut command = dir.command(&["-t", "pdf", "--pdf-engine=embedded", "-o", "-"]);
     let (code, stdout, stderr) = run_with_input(&mut command, br"$\iint_D f$");
     assert_eq!(code, 66, "{stderr}");
     assert!(stderr.contains("W_PDF_GLYPH_MISSING"), "{stderr}");

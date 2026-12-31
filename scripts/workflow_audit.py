@@ -7,7 +7,7 @@ The audit reads each workflow with `workflow_yaml` and checks its structure:
 - required gates reject conditions except for the CI path filter on Rust jobs
   and reject `continue-on-error:`;
 - a workflow with a pull_request trigger has the exact concurrency setting
-  below, so a push to main never shares a group with a different push;
+  below, so only CI groups pushes to main together;
 - each workflow gives its token only read access at the top level, pins each
   action and container to a hash, checks out without a stored token, keeps
   event values out of `run:` scripts, and never uses `pull_request_target`.
@@ -32,12 +32,12 @@ TAG_NOTE_CALLS = ("--profile release", "--profile publish")
 
 GATE_CALL = re.compile(r"""^python3? -B scripts/gate\.py(?:\s+(?:[\w./=:+-]+|"\$\{?\w+\}?"))*$""")
 
-# Each push gets its own group (its commit), so GitHub never drops a pending
-# run of main. A new push to a pull request cancels the older run of that pull request.
+# Only CI coalesces pending pushes to main. Each pull request has its own group.
 CONCURRENCY_GROUP = (
     "${{ github.workflow }}-${{ github.event_name == 'pull_request' "
     "&& format('pr-{0}', github.event.pull_request.number) || github.sha }}"
 )
+CI_CONCURRENCY_GROUP = CONCURRENCY_GROUP.replace("github.sha", "'main'")
 CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
 
 
@@ -245,9 +245,10 @@ def audit_concurrency(rel: str, data: dict, problems: list[str]) -> None:
     if not isinstance(concurrency, dict):
         problems.append(f"{rel}: a pull_request workflow must define a concurrency mapping")
         return
-    if concurrency.get("group") != CONCURRENCY_GROUP:
+    group = CI_CONCURRENCY_GROUP if rel == CI else CONCURRENCY_GROUP
+    if concurrency.get("group") != group:
         problems.append(
-            f"{rel}: the concurrency group must be exactly {CONCURRENCY_GROUP!r}, got {concurrency.get('group')!r}"
+            f"{rel}: the concurrency group must be exactly {group!r}, got {concurrency.get('group')!r}"
         )
     if concurrency.get("cancel-in-progress") != CONCURRENCY_CANCEL:
         problems.append(

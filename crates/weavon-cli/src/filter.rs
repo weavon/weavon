@@ -482,6 +482,9 @@ fn is_wasm(path: &str) -> bool {
             .is_some_and(|end| end.eq_ignore_ascii_case(".wasm"))
 }
 
+#[cfg(windows)]
+pub(crate) const WINDOWS_BASE_ENV: [&str; 4] = ["SYSTEMROOT", "WINDIR", "TEMP", "TMP"];
+
 /// WebAssembly filters of native mode.
 mod wasm {
     use std::time::{Duration, Instant};
@@ -505,7 +508,19 @@ mod wasm {
     /// The host variables that the runtime process keeps. The runtime
     /// gets no other variable of the host, and the guest gets only the
     /// filter variables.
-    const KEPT_VARIABLES: [&str; 6] = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"];
+    fn keep_variable(name: &str) -> bool {
+        #[cfg(windows)]
+        {
+            ["PATH", "HOME", "TMPDIR"]
+                .iter()
+                .chain(&super::WINDOWS_BASE_ENV)
+                .any(|key| name.eq_ignore_ascii_case(key))
+        }
+        #[cfg(not(windows))]
+        {
+            ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"].contains(&name)
+        }
+    }
 
     /// Runs the filter in the interpreter. A module that uses a proposal
     /// that the interpreter does not support runs in `wasmtime` when it is
@@ -609,15 +624,15 @@ mod wasm {
     }
 
     /// The environment changes of the runtime process: each host variable
-    /// that is not in [`KEPT_VARIABLES`] is removed.
+    /// that is not in [`keep_variable`] is removed.
     pub(super) fn environment(host: &[(Text, Text)]) -> Vec<(Text, Option<Text>)> {
         host.iter()
-            .filter(|(name, _)| !KEPT_VARIABLES.contains(&name.as_str()))
+            .filter(|(name, _)| !keep_variable(name))
             .map(|(name, _)| (name.clone(), None))
             .chain(
                 super::ENVIRONMENT_VARIABLES
                     .iter()
-                    .filter(|name| !KEPT_VARIABLES.contains(name))
+                    .filter(|name| !keep_variable(name))
                     .map(|name| (weavon::shared::text_from(name), None)),
             )
             .collect_vec()
@@ -1023,6 +1038,10 @@ mod tests {
         let host: Vec<(Text, Text)> = [
             ("PATH", "/bin"),
             ("HOME", "/home/u"),
+            #[cfg(windows)]
+            ("SystemRoot", "Windows"),
+            #[cfg(windows)]
+            ("windir", "Windows"),
             ("AWS_SECRET_ACCESS_KEY", "secret"),
             ("WASMTIME_BACKTRACE_DETAILS", "1"),
         ]

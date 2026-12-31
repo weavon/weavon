@@ -3,6 +3,8 @@
 #![cfg(feature = "pdf-edit")]
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
+mod fontless;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -553,18 +555,16 @@ fn fill_draws_text_outside_winansi_in_an_embedded_font_or_refuses_it() {
     let shown = work.ok(&["flat.pdf", "-t", "plain"]);
     assert!(shown.contains(value), "{value} is not in {shown:?}");
 
-    let no_packs = Command::new(env!("CARGO_BIN_EXE_weavon"))
-        .current_dir(&work.0)
-        .env_remove("WEAVON_COMPAT")
-        .env("XDG_DATA_HOME", &work.0)
-        .env("WEAVON_NO_SYSTEM_FONTS", "1")
-        .args([
+    let dir = fontless::TempDir::new("fill");
+    let no_packs = dir
+        .command(&[
             "pdf",
             "fill",
             "form.pdf",
             "--set",
             "name=\u{65e5}\u{672c}\u{8a9e}",
         ])
+        .current_dir(&work.0)
         .args(["--flatten", "-o", "cjk.pdf"])
         .output()
         .unwrap();

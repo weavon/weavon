@@ -764,30 +764,66 @@ fn convert_ex_stops_when_pre_cancelled_or_with_active_token() {
 
 #[test]
 #[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
-fn convert_ex_observes_timeout_and_cross_thread_cancel() {
-    // A multi-page Markdown input takes long enough to render to embedded PDF
-    // that a 1 ms timeout and a cross-thread cancel trigger reliably.
-    let mut big = String::with_capacity(500_000);
-    for i in 0..2_000 {
-        big.push_str(&format!(
-            "## Section {i}\n\nParagraph {i} with *emphasis*, **strong**, and `code` text.\n\n"
-        ));
-    }
-    let input = big.as_bytes();
-    let (from, to_pdf) = (c("markdown"), c("pdf"));
+fn progress_observes_timeout_and_cross_thread_cancel() {
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-    let mut timeout_opts = weavon_convert_options_default();
-    timeout_opts.timeout_ms = 1;
-    // SAFETY: pointers come from live buffers and C strings.
-    let timed_out = take(unsafe {
-        weavon_convert_ex(
-            input.as_ptr(),
-            input.len(),
-            from.as_ptr(),
-            to_pdf.as_ptr(),
-            &timeout_opts,
-        )
-    });
+    struct Cancel {
+        start: SyncSender<()>,
+        done: Receiver<()>,
+    }
+
+    struct SendToken(*mut weavon_c::WeavonCancelToken);
+
+    // SAFETY: cancellation only sets the token's atomic flag. The scope joins
+    // the thread before the caller frees the token with weavon_cancel_token_free.
+    unsafe impl Send for SendToken {}
+
+    unsafe extern "C" fn stop(
+        _: *const weavon_c::WeavonProgressEvent,
+        data: *mut std::ffi::c_void,
+    ) {
+        if data.is_null() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1);
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                std::thread::park_timeout(left);
+            }
+        } else {
+            // SAFETY: the caller owns the channels until the conversion returns.
+            let cancel = unsafe { &*data.cast::<Cancel>() };
+            if cancel.start.send(()).is_ok() {
+                let _ = cancel.done.recv();
+            }
+        }
+    }
+
+    let convert = |input: &[u8], from: &CStr, to: &CStr, timeout_ms, token, data| {
+        let mut opts = weavon_convert_options_default();
+        opts.timeout_ms = timeout_ms;
+        opts.cancel_token = token;
+        // SAFETY: the buffers and optional token stay live through the callback.
+        take(unsafe {
+            weavon_c::weavon_convert_with_diagnostics(
+                input.as_ptr(),
+                input.len(),
+                from.as_ptr(),
+                to.as_ptr(),
+                &opts,
+                ptr::null(),
+                0,
+                Some(stop),
+                data,
+                ptr::null_mut(),
+            )
+        })
+    };
+    let timed_out = convert(
+        b"# Chapter\n",
+        c"markdown",
+        c"pdf",
+        1,
+        ptr::null_mut(),
+        ptr::null_mut(),
+    );
     assert_eq!(
         timed_out.status, WEAVON_ERR_TIMEOUT,
         "{:?}",
@@ -795,34 +831,35 @@ fn convert_ex_observes_timeout_and_cross_thread_cancel() {
     );
     assert!(timed_out.error.unwrap().contains("deadline"));
 
-    let token = weavon_cancel_token_new();
-    assert!(!token.is_null());
-    let token_addr = token as usize;
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        // SAFETY: `token` remains alive until after `canceller.join()` below.
-        unsafe { weavon_cancel_token_cancel(token_addr as *mut weavon_c::WeavonCancelToken) };
-    });
-    let mut cancel_opts = weavon_convert_options_default();
-    cancel_opts.cancel_token = token;
-    // SAFETY: pointers come from live buffers, C strings, and a live token.
-    let cancelled = take(unsafe {
-        weavon_convert_ex(
-            input.as_ptr(),
-            input.len(),
-            from.as_ptr(),
-            to_pdf.as_ptr(),
-            &cancel_opts,
-        )
-    });
-    canceller.join().unwrap();
-    // SAFETY: both threads are done with `token`.
-    unsafe { weavon_cancel_token_free(token) };
-    assert_eq!(
-        cancelled.status, WEAVON_ERR_CANCELLED,
-        "{:?}",
-        cancelled.error
-    );
+    for (input, from, to) in [
+        (&b"# Chapter\n"[..], c"markdown", c"pdf"),
+        (&b"name,value\n"[..], c"csv", c"html"),
+    ] {
+        let token = weavon_cancel_token_new();
+        assert!(!token.is_null());
+        let send_token = SendToken(token);
+        let cancelled = std::thread::scope(|scope| {
+            let (start, ready) = sync_channel(0);
+            let (finished, done) = sync_channel(0);
+            scope.spawn(move || {
+                if ready.recv().is_ok() {
+                    let raw = send_token;
+                    // SAFETY: the token stays live until the scoped thread returns.
+                    unsafe { weavon_cancel_token_cancel(raw.0) };
+                    let _ = finished.send(());
+                }
+            });
+            let mut cancel = Cancel { start, done };
+            convert(input, from, to, 0, token, ptr::from_mut(&mut cancel).cast())
+        });
+        // SAFETY: the conversion and the cancelling thread have returned.
+        unsafe { weavon_cancel_token_free(token) };
+        assert_eq!(
+            cancelled.status, WEAVON_ERR_CANCELLED,
+            "{:?}",
+            cancelled.error
+        );
+    }
 }
 
 #[test]

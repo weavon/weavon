@@ -959,7 +959,8 @@ fn fault3_cjk_fallback_matches_latin_font_class_for_all_four_languages_body_bold
     }
 
     // 2. Real macOS system fonts check when installed on this host.
-    if Path::new("/System/Library/Fonts/Times.ttc").exists()
+    if super::system_page::system_fonts_enabled()
+        && Path::new("/System/Library/Fonts/Times.ttc").is_file()
         && Path::new("/System/Library/Fonts/Supplemental/Songti.ttc").exists()
         && Path::new("/System/Library/Fonts/STHeiti Medium.ttc").exists()
         && Path::new("/System/Library/Fonts/ヒラギノ明朝 ProN.ttc").exists()

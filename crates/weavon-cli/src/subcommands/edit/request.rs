@@ -10,6 +10,33 @@ pub(super) struct Request {
     intent: String,
     #[cfg(unix)]
     _root: nix::fcntl::Flock<fs::File>,
+    #[cfg(windows)]
+    _root: fs::File,
+}
+
+#[cfg(windows)]
+fn lock_root(root: &Path) -> Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let path = root.join(".weavon-request.lock");
+    loop {
+        crate::termination::check()?;
+        match fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+        {
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                std::thread::park_timeout(std::time::Duration::from_millis(20));
+            }
+            result => return result.map_err(app),
+        }
+    }
 }
 
 impl Request {
@@ -31,13 +58,18 @@ impl Request {
                 handle,
             )
         };
+        #[cfg(windows)]
+        let handle = lock_root(&root)?;
         #[cfg(not(unix))]
-        let principal = std::env::var("USERPROFILE").map_err(app)?;
+        let principal = ["USERPROFILE", "LOCALAPPDATA"]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+            .ok_or_else(|| app("Set USERPROFILE or LOCALAPPDATA to use an edit request ID."))?;
         let key = sha256_hex(format!("{principal}\0{}\0{id}", root.display()).as_bytes());
         Ok(Self {
             path: root.join(weavon_data::concat2(".weavon-request-", &key)),
             intent,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             _root: handle,
         })
     }

@@ -336,23 +336,21 @@ fn an_unsupported_proposal_falls_back_to_wasmtime() {
     if !work.compile("simd.wasm", SIMD, "wasm32-wasip1", &flags) {
         return;
     }
-    let path = std::env::var("PATH").unwrap_or_default();
-    let has_runtime = |dir: &str| Path::new(dir).join("wasmtime").exists();
-    // Without wasmtime on the `PATH`, the error names the feature.
-    let bare: Vec<&str> = path.split(':').filter(|dir| !has_runtime(dir)).collect();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let runtime = format!("wasmtime{}", std::env::consts::EXE_SUFFIX);
+    let (found, bare): (Vec<_>, Vec<_>) =
+        std::env::split_paths(&path).partition(|dir| dir.join(&runtime).is_file());
+    let bare = std::env::join_paths(bare).expect("valid PATH entries");
     let args = ["-t", "html", "--filter", "simd.wasm"];
     let run = work.run(&args, "hello world\n", |command| {
-        command.env("PATH", bare.join(":"));
+        command.env("PATH", &bare);
     });
     assert_eq!(run.code, 83, "{run:?}");
     assert!(
         run.stderr.contains("unsupported WebAssembly feature: SIMD"),
         "{run:?}"
     );
-    let wasmtime = path
-        .split(':')
-        .any(|dir| Path::new(dir).join("wasmtime").exists());
-    if wasmtime {
+    if !found.is_empty() {
         let run = native(&work, "simd.wasm");
         assert_eq!(run.code, 0, "{run:?}");
         assert_eq!(run.stdout, "<p>hello simdtrue</p>\n");

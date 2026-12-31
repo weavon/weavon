@@ -46,7 +46,10 @@ impl Work {
             .current_dir(&self.0)
             .env("WEAVON_COMPAT", mode)
             .env("HOME", self.0.join("home"))
+            .env_remove("APPDATA")
+            .env_remove("USERPROFILE")
             .env_remove("XDG_DATA_HOME")
+            .env_remove("PANDOC_USER_DATA_DIR")
             .env_remove("PANDOC_DATA_DIRS")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -177,6 +180,36 @@ fn init_lua_comes_from_the_first_data_folder_that_has_it() {
         stderr(&with("--data-dir=dir"), &[("PANDOC_DATA_DIRS", &extra)]),
         "extra"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn init_lua_prefers_roaming_data_then_the_user_profile_over_home() {
+    let work = Work::new("windows-folders");
+    for (folder, name) in [
+        ("roaming/pandoc", "roaming"),
+        ("profile/.local/share/pandoc", "profile"),
+        ("home/.local/share/pandoc", "home"),
+    ] {
+        work.write(
+            &format!("{folder}/init.lua"),
+            format!("greeting = function() return '{name}' end"),
+        );
+    }
+    let roaming = work.path("roaming");
+    let profile = work.path("profile");
+    let filter = ["in.md", "-L", "filter.lua", "-t", "plain"];
+    let greeting = |env: &[(&str, &str)]| {
+        let output = work.run("pandoc", &filter, env);
+        assert!(output.status.success(), "{output:?}");
+        text(&output.stdout).lines().next_back().unwrap().to_owned()
+    };
+    assert_eq!(
+        greeting(&[("APPDATA", &roaming), ("USERPROFILE", &profile)]),
+        "roaming"
+    );
+    assert_eq!(greeting(&[("USERPROFILE", &profile)]), "profile");
+    assert_eq!(greeting(&[]), "home");
 }
 
 #[test]

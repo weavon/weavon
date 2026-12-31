@@ -659,25 +659,37 @@ mod tests {
 
     #[test]
     fn a_stop_ends_the_text_of_a_long_option() {
-        let plain = format!("\\foo[{}]\n", "a ".repeat(500_000));
-        assert_eq!(read_until(&plain, 1), Err(Error::Timeout));
+        use weavon_latex_reader_core::parse::{DEADLINE_ROUNDS, options::OPTION_TEXT_STEP};
 
         let body = "a ".repeat(119);
-        let calls = "\\big ".repeat(120_000);
-        let expanded = format!("\\def\\big{{{body}\\iftrue}}\n\\foo[{calls}]\n");
-        for millis in [1, 20, 40] {
-            assert_eq!(read_until(&expanded, millis), Err(Error::Timeout));
-        }
-        let token = CancelToken::new();
-        let cancelled = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(1));
-                token.cancel();
-            });
-            read_with(&expanded, |context| {
-                context.set_cancel_token(Some(token.clone()));
-            })
+        let prefix = format!("\\def\\big{{{body}\\iftrue}}\n\\foo[");
+        check_stops(
+            1_000_000,
+            Duration::from_millis(10),
+            &[1],
+            &[("\\foo[", "a ", "]\n")],
+        );
+        check_stops(
+            600_000,
+            Duration::from_millis(10),
+            &[1, 20, 40],
+            &[(&prefix, "\\big ", "]\n")],
+        );
+
+        let expanded = format!("{prefix}{}]\n", "\\big ".repeat(120_000));
+        OPTION_TEXT_STEP.set(Some(|read, context| {
+            if read == 1 {
+                context.cancel_token().expect("cancel token").cancel();
+            }
+            assert!(
+                read <= DEADLINE_ROUNDS,
+                "still reading option at step {read}"
+            );
+        }));
+        let cancelled = read_with(&expanded, |context| {
+            context.set_cancel_token(Some(CancelToken::new()));
         });
+        OPTION_TEXT_STEP.set(None);
         assert_eq!(cancelled, Err(Error::Cancelled));
     }
 

@@ -181,8 +181,25 @@ impl Work {
     fn check_package(&self, name: &str) {
         let checker = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/check_ooxml_package.py");
-        let result = Command::new("python3")
-            .arg("-I")
+        let Some(mut python) = [("python3", None), ("python", None), ("py", Some("-3"))]
+            .into_iter()
+            .find_map(|(name, version)| {
+                let command = || {
+                    let mut cmd = Command::new(name);
+                    cmd.args(version).arg("-I");
+                    cmd
+                };
+                command()
+                    .args(["-c", "import sys; sys.exit(sys.version_info < (3, 11))"])
+                    .status()
+                    .is_ok_and(|status| status.success())
+                    .then(command)
+            })
+        else {
+            eprintln!("Skipped the package check because Python 3.11 or later is unavailable.");
+            return;
+        };
+        let result = python
             .arg(&checker)
             .arg(self.0.join(name))
             .output()
@@ -1409,7 +1426,7 @@ fn retries_and_undo_are_bound_to_the_input_and_result() {
         &hash,
         "--json",
     ];
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     std::thread::scope(|scope| {
         let a = scope.spawn(|| work.ok(&args));
         let b = work.ok(&args);
@@ -1419,8 +1436,25 @@ fn retries_and_undo_are_bound_to_the_input_and_result() {
         };
         assert_ne!(changed(&a), changed(&b));
     });
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     work.ok(&args);
+    #[cfg(windows)]
+    {
+        let profile = std::env::var("USERPROFILE")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| std::env::var("LOCALAPPDATA").unwrap());
+        let replay = work.run_env(
+            &args,
+            b"",
+            &[("USERPROFILE", ""), ("LOCALAPPDATA", &profile)],
+        );
+        assert!(replay.status.success(), "{replay:?}");
+        assert_ne!(
+            serde_json::from_slice::<serde_json::Value>(&replay.stdout).unwrap()["status"],
+            "changed"
+        );
+    }
     let result = work.read("doc.docx");
     let committed = fs::read_dir(&work.0)
         .unwrap()
