@@ -1,16 +1,15 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
-use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
+use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
 use super::super::output::concat_parts;
 use super::inspect::{
     CommentRangeMeta, HyperlinkSpan, HyperlinkTarget, ParaImage, ParaMeta, RelLookup, StyleSig,
-    find_attr, local, push_xml_ref,
+    append_canonical_tag, decode_xml_attr, find_attr, local, push_xml_ref,
 };
 use super::numbering::{EffectiveNum, NumberingIndex};
 
@@ -223,19 +222,19 @@ impl ParaScanState {
         match loc {
             "pStyle" => {
                 if let Some((val, _)) = find_attr(body, body_start, name_len, "val") {
-                    self.style.style = Some(val.to_owned());
+                    self.style.style = Some(decode_xml_attr(val).into_owned());
                 }
             }
             "numPr" if is_start => self.numpr_depth = Some(this_depth),
             "numId" if self.numpr_depth.is_some() => {
                 if let Some((val, val_range)) = find_attr(body, body_start, name_len, "val") {
-                    self.style.num_id = Some(val.to_owned());
+                    self.style.num_id = Some(decode_xml_attr(val).into_owned());
                     self.style.num_id_val_range = Some(val_range);
                 }
             }
             "ilvl" if self.numpr_depth.is_some() => {
                 if let Some((val, _)) = find_attr(body, body_start, name_len, "val") {
-                    self.style.ilvl = Some(val.to_owned());
+                    self.style.ilvl = Some(decode_xml_attr(val).into_owned());
                 }
             }
             "sectPr" => self.has_sect_pr = true,
@@ -244,7 +243,14 @@ impl ParaScanState {
             _ => {}
         }
         if loc != "numId" {
-            append_canonical_tag(&mut self.ppr_buf, loc, body, name_len, &["rsid", "id"]);
+            append_canonical_tag(
+                &mut self.ppr_buf,
+                loc,
+                body,
+                name_len,
+                &["paraId", "textId"],
+                &["rsid", "id"],
+            );
         }
     }
 
@@ -296,7 +302,14 @@ impl ParaScanState {
             return;
         };
         if run.rpr_depth.is_some() {
-            append_canonical_tag(&mut run.rpr_key, loc, body, name_len, &["rsid"]);
+            append_canonical_tag(
+                &mut run.rpr_key,
+                loc,
+                body,
+                name_len,
+                &["paraId", "textId"],
+                &["rsid"],
+            );
             return;
         }
         if loc == "rPr" && this_depth == run.depth + 1 {
@@ -325,13 +338,20 @@ impl ParaScanState {
             "delText" | "instrText" => {
                 run.has_text = true;
                 run.is_plain_text_run = false;
-                append_canonical_tag(&mut run.body_buf, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut run.body_buf,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
             }
             "fldChar" => {
                 run.is_plain_text_run = false;
                 self.has_complex_field = true;
                 if let Some((val, _)) = find_attr(body, body_start, name_len, "fldCharType") {
-                    match val {
+                    match decode_xml_attr(val).as_ref() {
                         "begin" => self.fld_char_starts.push(run.start),
                         "end" => {
                             if let Some(fld_start) = self.fld_char_starts.pop() {
@@ -341,7 +361,14 @@ impl ParaScanState {
                         _ => {}
                     }
                 }
-                append_canonical_tag(&mut run.body_buf, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut run.body_buf,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
             }
             "drawing" => {
                 run.has_drawing = true;
@@ -355,23 +382,30 @@ impl ParaScanState {
                     if run.blip.is_some() {
                         self.has_complex_drawing = true;
                     } else {
-                        run.blip = Some((embed_range, embed.to_owned()));
+                        run.blip = Some((embed_range, decode_xml_attr(embed).into_owned()));
                     }
                 }
             }
             "commentReference" => {
                 run.is_plain_text_run = false;
                 let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| v)
+                    .map(|(v, _)| decode_xml_attr(v))
                     .unwrap_or_default();
                 run.body_buf.push_str("<commentReference id:");
-                run.body_buf.push_str(id);
+                run.body_buf.push_str(&id);
                 run.body_buf.push('>');
             }
             _ => {
                 if !run.has_drawing {
                     run.is_plain_text_run = false;
-                    append_canonical_tag(&mut run.body_buf, loc, body, name_len, &["rsid"]);
+                    append_canonical_tag(
+                        &mut run.body_buf,
+                        loc,
+                        body,
+                        name_len,
+                        &["paraId", "textId"],
+                        &["rsid"],
+                    );
                 }
             }
         }
@@ -403,16 +437,24 @@ impl ParaScanState {
                     self.fields.push(start..end);
                 }
                 let mut tag = String::new();
-                append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut tag,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
                 self.push_both(&tag);
             }
             "hyperlink" => {
                 let rid_found = find_attr(body, body_start, name_len, "id");
-                let rid = rid_found.as_ref().map(|(v, _)| *v);
+                let rid = rid_found.as_ref().map(|(v, _)| decode_xml_attr(v));
                 let rid_val_range = rid_found.map(|(_, r)| r);
-                let anchor =
-                    find_attr(body, body_start, name_len, "anchor").map(|(v, _)| v.to_owned());
+                let anchor = find_attr(body, body_start, name_len, "anchor")
+                    .map(|(v, _)| decode_xml_attr(v).into_owned());
                 let (resolved_target, external) = rid
+                    .as_deref()
                     .and_then(|id| rels.hyperlink_target(part_path, id))
                     .map_or((None, false), |(t, ext)| (Some(t), ext));
                 let target = HyperlinkTarget {
@@ -444,19 +486,24 @@ impl ParaScanState {
             }
             "commentRangeStart" => {
                 let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| v)
+                    .map(|(v, _)| decode_xml_attr(v))
                     .unwrap_or_default();
-                self.open_comments.push((id.to_owned(), self.text_offset));
+                self.open_comments
+                    .push((id.as_ref().to_owned(), self.text_offset));
                 let mut tag = String::from("<commentRangeStart id:");
-                tag.push_str(id);
+                tag.push_str(&id);
                 tag.push('>');
                 self.push_both(&tag);
             }
             "commentRangeEnd" => {
                 let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| v)
+                    .map(|(v, _)| decode_xml_attr(v))
                     .unwrap_or_default();
-                if let Some(pos) = self.open_comments.iter().rposition(|(cid, _)| cid == id) {
+                if let Some(pos) = self
+                    .open_comments
+                    .iter()
+                    .rposition(|(cid, _)| cid == id.as_ref())
+                {
                     let (cid, start_text) = self.open_comments.remove(pos);
                     self.comments.push(CommentRangeMeta {
                         id: cid,
@@ -465,7 +512,7 @@ impl ParaScanState {
                     });
                 }
                 let mut tag = String::from("<commentRangeEnd id:");
-                tag.push_str(id);
+                tag.push_str(&id);
                 tag.push('>');
                 self.push_both(&tag);
             }
@@ -476,7 +523,7 @@ impl ParaScanState {
             "fldChar" => {
                 self.has_complex_field = true;
                 if let Some((val, _)) = find_attr(body, body_start, name_len, "fldCharType") {
-                    match val {
+                    match decode_xml_attr(val).as_ref() {
                         "begin" => self.fld_char_starts.push(start),
                         "end" => {
                             if let Some(fld_start) = self.fld_char_starts.pop() {
@@ -487,7 +534,14 @@ impl ParaScanState {
                     }
                 }
                 let mut tag = String::new();
-                append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut tag,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
                 self.push_both(&tag);
             }
             "fldData" => {
@@ -495,13 +549,27 @@ impl ParaScanState {
                     self.fld_data_depth += 1;
                 }
                 let mut tag = String::new();
-                append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut tag,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
                 self.push_both(&tag);
             }
             "bookmarkStart" | "bookmarkEnd" | "proofErr" => {}
             _ => {
                 let mut tag = String::new();
-                append_canonical_tag(&mut tag, loc, body, name_len, &["rsid"]);
+                append_canonical_tag(
+                    &mut tag,
+                    loc,
+                    body,
+                    name_len,
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
                 self.push_both(&tag);
             }
         }
@@ -692,40 +760,6 @@ impl ParaScanState {
     }
 }
 
-fn append_canonical_tag(
-    out: &mut String,
-    loc: &str,
-    body: &str,
-    name_len: usize,
-    skip_prefixes: &[&str],
-) {
-    out.push('<');
-    out.push_str(loc);
-    let mut attrs = Attributes::new(body, name_len);
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
-    while let Ok(Some(attr)) = attrs.read() {
-        if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
-            continue;
-        }
-        let al = local(attr.name);
-        if al == "space" && attr.name == "xml:space" {
-            continue;
-        }
-        if al == "paraId" || al == "textId" || skip_prefixes.iter().any(|p| al.starts_with(p)) {
-            continue;
-        }
-        pairs.push((al, attr.value));
-    }
-    pairs.sort_cold();
-    for (k, v) in pairs {
-        out.push(' ');
-        out.push_str(k);
-        out.push('=');
-        out.push_str(v);
-    }
-    out.push('>');
-}
-
 #[allow(
     clippy::too_many_arguments,
     reason = "single-pass paragraph scanner passes read-only context and mutable caches"
@@ -767,7 +801,7 @@ pub(super) fn scan_paragraph(
                 token.kind == Kind::Start,
             ),
             Kind::End => state.on_end(part_path, body, end, rels, package, media_digests)?,
-            Kind::Text | Kind::CData => state.on_text(body),
+            Kind::Text | Kind::CData => state.on_text(&xml_scan::normalize_text(body)),
             Kind::Reference => {
                 let mut buf = [0u8; 4];
                 if let Some(Ok(ch)) = xml_scan::predefined_or_char_reference(body) {

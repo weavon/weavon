@@ -1,7 +1,9 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_archive::opc::{Relationship, rels_part_for, resolve_target};
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Attributes};
 
@@ -246,6 +248,95 @@ pub(super) fn push_xml_ref(out: &mut String, name: &str) {
         out.push_str(name);
         out.push(';');
     }
+}
+
+pub(super) fn push_xml_attr_value(out: &mut String, raw: &str) {
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                out.push(' ');
+                i += if bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+            }
+            b'\n' | b'\t' => {
+                out.push(' ');
+                i += 1;
+            }
+            b'&' => {
+                let rest = &bytes[i + 1..];
+                let end = rest.iter().position(|&b| matches!(b, b';' | b'<' | b'&'));
+                if let Some(semi) = end
+                    && rest[semi] == b';'
+                {
+                    push_xml_ref(out, &raw[i + 1..i + 1 + semi]);
+                    i += semi + 2;
+                } else {
+                    out.push('&');
+                    i += 1;
+                }
+            }
+            _ => {
+                let start = i;
+                while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n' | b'\t' | b'&') {
+                    i += 1;
+                }
+                out.push_str(&raw[start..i]);
+            }
+        }
+    }
+}
+
+pub(super) fn decode_xml_attr(raw: &str) -> Cow<'_, str> {
+    if !raw
+        .bytes()
+        .any(|b| matches!(b, b'\r' | b'\n' | b'\t' | b'&'))
+    {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(raw.len());
+    push_xml_attr_value(&mut out, raw);
+    Cow::Owned(out)
+}
+
+#[inline(never)]
+pub(super) fn append_canonical_tag(
+    out: &mut String,
+    loc: &str,
+    body: &str,
+    name_len: usize,
+    skip_exact: &[&str],
+    skip_prefixes: &[&str],
+) {
+    out.push('<');
+    out.push_str(loc);
+    let mut attrs = Attributes::new(body, name_len);
+    let mut pairs: Vec<(&str, Cow<'_, str>)> = Vec::new();
+    while let Ok(Some(attr)) = attrs.read() {
+        if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
+            continue;
+        }
+        let al = local(attr.name);
+        if al == "space" && attr.name == "xml:space" {
+            continue;
+        }
+        if skip_exact.contains(&al) || skip_prefixes.iter().any(|p| al.starts_with(p)) {
+            continue;
+        }
+        pairs.push((al, decode_xml_attr(attr.value)));
+    }
+    pairs.sort_cold();
+    for (k, v) in pairs {
+        out.push(' ');
+        out.push_str(k);
+        out.push('=');
+        out.push_str(&v);
+    }
+    out.push('>');
 }
 
 #[cold]

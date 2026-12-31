@@ -5,7 +5,7 @@ use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::PartKind;
-use super::inspect::{Container, ParaMeta, SkeletonItem, find_attr, local};
+use super::inspect::{Container, ParaMeta, SkeletonItem, decode_xml_attr, find_attr, local};
 
 #[derive(Debug)]
 enum Frame {
@@ -113,7 +113,7 @@ impl ContainerBuilder {
         }
         if self.is_entry_part && depth == 1 && matches!(loc, "footnote" | "endnote" | "comment") {
             let id = find_attr(body, body_start, qname.len(), "id")
-                .map(|(v, _)| v.to_owned())
+                .map(|(v, _)| decode_xml_attr(v).into_owned())
                 .unwrap_or_default();
             let container_idx = self.containers.len();
             self.containers.push(Container {

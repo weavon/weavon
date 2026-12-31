@@ -375,57 +375,63 @@ fn plan_part(
 
 #[inline(never)]
 fn resolve_numbering_across_parts(plans: &mut [PartPlan], numbering: &mut NumberingBinder) {
-    let mut votes: Vec<(String, String, usize, usize)> = Vec::new();
-    let mut active_new_ids: Vec<String> = Vec::new();
-    let mut record_active = |id: &str| {
-        if !active_new_ids.iter().any(|existing| existing == id) {
-            active_new_ids.push(id.to_owned());
-        }
-    };
-    let mut record_vote = |new_id: &str, old_id: &str, is_retained: bool| {
-        if let Some(slot) = votes.iter_mut().find(|v| v.0 == new_id && v.1 == old_id) {
-            if is_retained {
-                slot.2 += 1;
-            } else {
-                slot.3 += 1;
-            }
-        } else {
-            votes.push((
-                new_id.to_owned(),
-                old_id.to_owned(),
-                usize::from(is_retained),
-                usize::from(!is_retained),
-            ));
-        }
-    };
+    let mut raw_votes: Vec<(&str, &str, bool)> = Vec::new();
+    let mut active_new_ids: Vec<&str> = Vec::new();
 
     for plan in plans.iter() {
         for &(old_idx, new_idx) in &plan.retained {
-            if let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id {
-                record_active(new_id);
-                if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
-                    record_vote(new_id, old_id, true);
+            if let Some(new_id) = plan.new_insp.paragraphs[new_idx].style.num_id.as_deref() {
+                active_new_ids.push(new_id);
+                if let Some(old_id) = plan.old_insp.paragraphs[old_idx].style.num_id.as_deref() {
+                    raw_votes.push((new_id, old_id, true));
                 }
             }
         }
         for action in plan.actions.iter().flatten() {
             if let ParaAction::Modify { old_idx, new_idx } = *action
-                && let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id
+                && let Some(new_id) = plan.new_insp.paragraphs[new_idx].style.num_id.as_deref()
             {
-                record_active(new_id);
-                if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
-                    record_vote(new_id, old_id, false);
+                active_new_ids.push(new_id);
+                if let Some(old_id) = plan.old_insp.paragraphs[old_idx].style.num_id.as_deref() {
+                    raw_votes.push((new_id, old_id, false));
                 }
             }
         }
         for ins in &plan.inserts {
-            if let Some(ref new_id) = plan.new_insp.paragraphs[ins.new_idx].style.num_id {
-                record_active(new_id);
+            if let Some(new_id) = plan.new_insp.paragraphs[ins.new_idx]
+                .style
+                .num_id
+                .as_deref()
+            {
+                active_new_ids.push(new_id);
             }
         }
     }
 
     active_new_ids.sort_cold();
+    active_new_ids.dedup();
+    raw_votes.sort_cold_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
+    let mut votes: Vec<(&str, &str, usize, usize)> = Vec::new();
+    for (new_id, old_id, is_retained) in raw_votes {
+        if let Some(last) = votes.last_mut()
+            && last.0 == new_id
+            && last.1 == old_id
+        {
+            if is_retained {
+                last.2 += 1;
+            } else {
+                last.3 += 1;
+            }
+        } else {
+            votes.push((
+                new_id,
+                old_id,
+                usize::from(is_retained),
+                usize::from(!is_retained),
+            ));
+        }
+    }
+
     numbering.plan_bindings(&votes, &active_new_ids);
 
     for plan in plans.iter_mut() {

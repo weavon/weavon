@@ -1,8 +1,7 @@
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
-use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
+use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
@@ -10,7 +9,8 @@ use super::super::output::push_parts;
 use super::super::scan::WordPrefix;
 use super::comments::carry_missing_namespaces;
 use super::inspect::{
-    HyperlinkTarget, RelLookup, find_attr, local, patch_err, patch_err_parts, push_xml_ref,
+    HyperlinkTarget, RelLookup, append_canonical_tag, decode_xml_attr, find_attr, local, patch_err,
+    patch_err_parts, push_xml_ref,
 };
 use super::plan::tokenize;
 
@@ -223,10 +223,12 @@ fn parse_hyperlink_atom(
     let obody = open.get(tok.body.clone()).unwrap_or_default();
     let (qname, _) = xml_scan::split_name(obody);
     let rid_found = find_attr(obody, tok.body.start, qname.len(), "id");
-    let rid = rid_found.as_ref().map(|(v, _)| *v);
+    let rid = rid_found.as_ref().map(|(v, _)| decode_xml_attr(v));
     let rid_val_range = rid_found.map(|(_, r)| r);
-    let anchor = find_attr(obody, tok.body.start, qname.len(), "anchor").map(|(v, _)| v.to_owned());
+    let anchor = find_attr(obody, tok.body.start, qname.len(), "anchor")
+        .map(|(v, _)| decode_xml_attr(v).into_owned());
     let (resolved, external) = rid
+        .as_deref()
         .and_then(|id| rels.hyperlink_target(part_path, id))
         .map_or((None, false), |(t, ext)| (Some(t), ext));
     let target = HyperlinkTarget {
@@ -329,7 +331,7 @@ fn parse_run_atoms(
                     && loc == "blip"
                     && let Some((embed, range)) = find_attr(body, body_start, qname.len(), "embed")
                 {
-                    blip = Some((range, embed.to_owned()));
+                    blip = Some((range, decode_xml_attr(embed).into_owned()));
                 }
                 depth += 1;
             }
@@ -369,7 +371,7 @@ fn parse_run_atoms(
                     && loc == "blip"
                     && let Some((embed, range)) = find_attr(body, body_start, qname.len(), "embed")
                 {
-                    blip = Some((range, embed.to_owned()));
+                    blip = Some((range, decode_xml_attr(embed).into_owned()));
                 }
             }
             Kind::End => {
@@ -385,7 +387,7 @@ fn parse_run_atoms(
                     }
                 }
             }
-            Kind::Text | Kind::CData if in_t => t_buf.push_str(body),
+            Kind::Text | Kind::CData if in_t => t_buf.push_str(&xml_scan::normalize_text(body)),
             Kind::Reference if in_t => push_xml_ref(&mut t_buf, body),
             _ => {}
         }
@@ -424,34 +426,17 @@ fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
             Kind::Eof => break,
             Kind::Start | Kind::Empty => {
                 let (qname, _) = xml_scan::split_name(body);
-                out.push('<');
-                out.push_str(local(qname));
-                let mut attrs = Attributes::new(body, qname.len());
-                let mut pairs: Vec<(&str, &str)> = Vec::new();
-                while let Ok(Some(attr)) = attrs.read() {
-                    if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
-                        continue;
-                    }
-                    let al = local(attr.name);
-                    if al == "space" && attr.name == "xml:space" {
-                        continue;
-                    }
-                    if al.starts_with("rsid") || al == "paraId" || al == "textId" {
-                        continue;
-                    }
-                    pairs.push((al, attr.value));
-                }
-                pairs.sort_cold();
-                for (k, v) in pairs {
-                    out.push(' ');
-                    out.push_str(k);
-                    out.push('=');
-                    out.push_str(v);
-                }
-                out.push('>');
+                append_canonical_tag(
+                    &mut out,
+                    local(qname),
+                    body,
+                    qname.len(),
+                    &["paraId", "textId"],
+                    &["rsid"],
+                );
             }
             Kind::End => out.push_str("</>"),
-            Kind::Text | Kind::CData => out.push_str(body),
+            Kind::Text | Kind::CData => out.push_str(&xml_scan::normalize_text(body)),
             Kind::Reference => push_xml_ref(&mut out, body),
             _ => {}
         }

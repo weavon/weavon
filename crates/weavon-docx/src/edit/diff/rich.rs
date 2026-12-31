@@ -6,14 +6,14 @@ use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, Package};
 use super::super::output::{concat_parts, push_parts};
 use super::super::scan::WordPrefix;
-use super::comments::{CommentBinder, carry_missing_namespaces};
+use super::comments::{
+    CommentBinder, CommentDiffCtx, carry_missing_namespaces, diff_comment_bearing_inline,
+};
 use super::inspect::{ParaMeta, RelLookup, local};
 use super::media::MediaBinder;
 use super::numbering::NumberingBinder;
 use super::plan::lcs_pairs;
-use super::render::{
-    build_ppr_with_change, first_tag_name, remap_comment_ids, rewrite_inline_rels, split_paragraph,
-};
+use super::render::{build_ppr_with_change, first_tag_name, split_paragraph};
 use super::rich_atoms::{
     InlineAtom, append_tracked_simple_field, parse_inline_atoms, to_deleted_runs,
 };
@@ -117,39 +117,18 @@ pub(super) fn render_rich_modified_paragraph(
         .collect();
 
     let inner_out = if old_meta.has_comment_range || new_meta.has_comment_range {
-        let deleted = wrap_inline_xml_tracked(
-            &old_part_path,
+        let ctx = CommentDiffCtx {
+            part_path: &old_part_path,
             old_inner,
-            "del",
-            true,
-            &word,
-            attribution,
-            ids,
-        )?;
-        let mut rewritten_new = rewrite_inline_rels(
-            &old_part_path,
             new_inner,
-            old_pkg,
-            new_pkg,
-            &new_rels,
-            media,
-        )?;
-        if new_meta.has_comment_range {
-            rewritten_new =
-                remap_comment_ids(&old_part_path, &rewritten_new, old_pkg, comments, ids)?;
-        }
-        let inserted = wrap_inline_xml_tracked_with_ns(
-            &old_part_path,
-            &rewritten_new,
-            "ins",
-            false,
-            &word,
+            old_rels: &old_rels,
+            new_rels: &new_rels,
+            word: &word,
             attribution,
-            ids,
-            &new_bind_refs,
-            &old_bind_refs,
-        )?;
-        concat_parts(&[&deleted, &inserted])
+            new_bindings: &new_bind_refs,
+            old_bindings: &old_bind_refs,
+        };
+        diff_comment_bearing_inline(&ctx, ids, old_pkg, new_pkg, media, comments)?
     } else {
         let old_atoms =
             parse_inline_atoms(&old_part_path, old_inner, &old_rels, old_pkg, word_level)?;

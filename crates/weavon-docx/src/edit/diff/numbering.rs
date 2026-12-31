@@ -4,14 +4,17 @@ use std::ops::Range;
 use weavon_archive::opc::{rels_part_for, resolve_target};
 use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
-use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
+use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{Package, PartKind};
 use super::super::output::{Budget, Sink, concat_parts, push_u64};
 use super::super::publish::PartEdit;
 use super::super::scan::{STRICT_WORD_URI, WORD_URI};
-use super::inspect::{find_attr, local, patch_err, patch_err_parts, push_xml_ref};
+use super::inspect::{
+    append_canonical_tag, decode_xml_attr, find_attr, local, patch_err, patch_err_parts,
+    push_xml_ref,
+};
 use super::media::MediaBinder;
 
 const NUMBERING_PART: &str = "word/numbering.xml";
@@ -104,21 +107,22 @@ impl NumberingIndex {
                                 if let Some((id, _)) =
                                     find_attr(body, body_start, qname.len(), "numPicBulletId")
                                 {
-                                    self.pic_bullets.insert(id.to_owned());
+                                    self.pic_bullets.insert(decode_xml_attr(id).into_owned());
                                 }
                             }
                             "abstractNum" => {
                                 if let Some((id, _)) =
                                     find_attr(body, body_start, qname.len(), "abstractNumId")
                                 {
+                                    let id = decode_xml_attr(id);
                                     if let Ok(n) = id.parse::<i64>() {
                                         self.max_abstract_id = self.max_abstract_id.max(n);
                                     }
                                     if is_start {
-                                        cur_abstract = Some((start, id.to_owned()));
+                                        cur_abstract = Some((start, id.into_owned()));
                                     } else {
                                         self.abstract_nums
-                                            .insert(id.to_owned(), text[start..end].to_owned());
+                                            .insert(id.into_owned(), text[start..end].to_owned());
                                     }
                                 }
                             }
@@ -126,14 +130,15 @@ impl NumberingIndex {
                                 if let Some((id, _)) =
                                     find_attr(body, body_start, qname.len(), "numId")
                                 {
+                                    let id = decode_xml_attr(id);
                                     if let Ok(n) = id.parse::<i64>() {
                                         self.max_num_id = self.max_num_id.max(n);
                                     }
                                     if is_start {
-                                        cur_num = Some((start, id.to_owned(), None));
+                                        cur_num = Some((start, id.into_owned(), None));
                                     } else {
                                         self.nums.insert(
-                                            id.to_owned(),
+                                            id.into_owned(),
                                             NumEntry {
                                                 raw_xml: text[start..end].to_owned(),
                                                 abstract_num_id: None,
@@ -149,7 +154,7 @@ impl NumberingIndex {
                         && let Some((_, _, ref mut abs_ref)) = cur_num
                         && let Some((val, _)) = find_attr(body, body_start, qname.len(), "val")
                     {
-                        *abs_ref = Some(val.to_owned());
+                        *abs_ref = Some(decode_xml_attr(val).into_owned());
                     }
                     if is_start {
                         depth += 1;
@@ -236,28 +241,14 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                         skip_depth = Some(depth);
                     }
                 } else if skip_depth.is_none() {
-                    out.push('<');
-                    out.push_str(loc);
-                    let mut attrs = Attributes::new(body, qname.len());
-                    let mut pairs: Vec<(&str, &str)> = Vec::new();
-                    while let Ok(Some(attr)) = attrs.read() {
-                        let al = local(attr.name);
-                        if matches!(al, "abstractNumId" | "numId" | "rsid" | "rsidR" | "rsidRPr")
-                            || attr.name == "xmlns"
-                            || attr.name.starts_with("xmlns:")
-                        {
-                            continue;
-                        }
-                        pairs.push((al, attr.value));
-                    }
-                    pairs.sort_cold();
-                    for (k, v) in pairs {
-                        out.push(' ');
-                        out.push_str(k);
-                        out.push('=');
-                        out.push_str(v);
-                    }
-                    out.push('>');
+                    append_canonical_tag(
+                        out,
+                        loc,
+                        body,
+                        qname.len(),
+                        &["abstractNumId", "numId"],
+                        &["rsid"],
+                    );
                 }
                 if is_start {
                     depth += 1;
@@ -272,7 +263,9 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                     out.push_str("</>");
                 }
             }
-            Kind::Text | Kind::CData if skip_depth.is_none() => text_buf.push_str(body),
+            Kind::Text | Kind::CData if skip_depth.is_none() => {
+                text_buf.push_str(&xml_scan::normalize_text(body));
+            }
             Kind::Reference if skip_depth.is_none() => push_xml_ref(&mut text_buf, body),
             _ => {}
         }
@@ -321,11 +314,11 @@ impl NumberingBinder {
     #[inline(never)]
     pub(super) fn plan_bindings(
         &mut self,
-        votes: &[(String, String, usize, usize)],
-        active_new_ids: &[String],
+        votes: &[(&str, &str, usize, usize)],
+        active_new_ids: &[&str],
     ) {
         let mut candidates: Vec<(&str, &str, usize, usize)> = Vec::new();
-        for (new_id, old_id, retained_count, modify_count) in votes {
+        for &(new_id, old_id, retained_count, modify_count) in votes {
             if new_id == "0" || old_id == "0" {
                 continue;
             }
@@ -335,12 +328,7 @@ impl NumberingBinder {
             if self.old_index.effective(Some(old_id)) != EffectiveNum::Defined(new_digest) {
                 continue;
             }
-            candidates.push((
-                new_id.as_str(),
-                old_id.as_str(),
-                *retained_count,
-                *modify_count,
-            ));
+            candidates.push((new_id, old_id, retained_count, modify_count));
         }
         candidates.sort_cold_by(|a, b| {
             (b.0 == b.1)
@@ -356,7 +344,7 @@ impl NumberingBinder {
                 self.claimed_old.insert(old_id.to_owned());
             }
         }
-        for new_id in active_new_ids {
+        for &new_id in active_new_ids {
             if new_id == "0" || self.bound.contains_key(new_id) {
                 continue;
             }
@@ -366,8 +354,8 @@ impl NumberingBinder {
             if !self.claimed_old.contains(new_id)
                 && self.old_index.effective(Some(new_id)) == EffectiveNum::Defined(new_digest)
             {
-                self.bound.insert(new_id.clone(), new_id.clone());
-                self.claimed_old.insert(new_id.clone());
+                self.bound.insert(new_id.to_owned(), new_id.to_owned());
+                self.claimed_old.insert(new_id.to_owned());
             }
         }
     }
@@ -527,7 +515,7 @@ fn references_missing_pic_bullet(abs_xml: &str, existing: &BTreeSet<String>) -> 
                 let (qname, _) = xml_scan::split_name(body);
                 if local(qname) == "lvlPicBulletId"
                     && let Some((val, _)) = find_attr(body, token.body.start, qname.len(), "val")
-                    && !existing.contains(val)
+                    && !existing.contains(decode_xml_attr(val).as_ref())
                 {
                     return true;
                 }

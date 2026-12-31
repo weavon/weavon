@@ -13,7 +13,9 @@ use super::super::output::{Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::super::runs::{Cuts, Group, Markup, Runs};
 use super::super::scan::WordPrefix;
 use super::comments::{CommentBinder, carry_missing_namespaces};
-use super::inspect::{HyperlinkTarget, ParaMeta, RelLookup, find_attr, local, patch_err};
+use super::inspect::{
+    HyperlinkTarget, ParaMeta, RelLookup, decode_xml_attr, find_attr, local, patch_err,
+};
 use super::media::MediaBinder;
 use super::numbering::NumberingBinder;
 use super::rich::wrap_inline_xml_tracked;
@@ -498,16 +500,17 @@ pub(super) fn remap_comment_ids(
                 if matches!(
                     local(qname),
                     "commentRangeStart" | "commentRangeEnd" | "commentReference"
-                ) && let Some((old_id, val_range)) =
+                ) && let Some((raw_id, val_range)) =
                     find_attr(body, body_start, qname.len(), "id")
                 {
-                    let fresh = if let Some(existing) = mapped.get(old_id) {
+                    let old_id = decode_xml_attr(raw_id);
+                    let fresh = if let Some(existing) = mapped.get(old_id.as_ref()) {
                         existing.clone()
                     } else {
-                        let id = comments.bind_comment(old_pkg, old_id, ids, path)?;
+                        let id = comments.bind_comment(old_pkg, old_id.as_ref(), ids, path)?;
                         let mut s = String::new();
                         push_u64(&mut s, u64::from(id));
-                        mapped.insert(old_id.to_owned(), s.clone());
+                        mapped.insert(old_id.into_owned(), s.clone());
                         s
                     };
                     edits.push((val_range, fresh));
@@ -557,7 +560,7 @@ pub(super) fn rewrite_inline_rels(
                         if let Some((rid, val_range)) =
                             find_attr(body, body_start, qname.len(), "id")
                             && let Some((target_str, external)) =
-                                new_rels.hyperlink_target(part_path, rid)
+                                new_rels.hyperlink_target(part_path, decode_xml_attr(rid).as_ref())
                         {
                             let target = HyperlinkTarget {
                                 target: Some(target_str),
@@ -574,7 +577,8 @@ pub(super) fn rewrite_inline_rels(
                     "blip" => {
                         if let Some((rid, val_range)) =
                             find_attr(body, body_start, qname.len(), "embed")
-                            && let Some(target_path) = new_rels.internal_path(part_path, rid)
+                            && let Some(target_path) =
+                                new_rels.internal_path(part_path, decode_xml_attr(rid).as_ref())
                             && let Some(img_bytes) = new_pkg.read_entry(&target_path)?
                         {
                             let digest = Sha256Digest::of(&img_bytes);
