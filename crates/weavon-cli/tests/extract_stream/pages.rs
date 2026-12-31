@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -588,4 +588,66 @@ fn a_stamp_is_furniture_so_read_opens_each_block_locator() {
     for stamp in ["Draft", "Copy"] {
         assert!(stamps.iter().any(|shown| shown == stamp), "{stamps:?}");
     }
+}
+
+#[test]
+fn both_readers_follow_unique_phrases_across_page_layouts() {
+    let work = Work::new();
+    let mut book = objects(6);
+    let mut anchors = Vec::new();
+    for page in 0..6 {
+        let mut content =
+            String::from("BT /F1 15 Tf 120 690 Td (Main heading above this page) Tj ET\n");
+        for column in 0..if page % 2 == 0 { 2 } else { 1 } {
+            for row in 0..4 {
+                let title = ["Copper", "Silver", "Iron", "Gold", "Tin", "Zinc"][page];
+                let side = ["left", "right"][column];
+                let color = ["red", "blue", "green", "white"][row];
+                let phrase = format!("{title} follows the {side} {color} route");
+                let x = 64 + column * 162;
+                let y = 620 - row * 14;
+                content.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({phrase}) Tj ET\n"));
+                anchors.push(phrase);
+            }
+        }
+        content.push_str("BT /F1 10 Tf 208 40 Td (End of page) Tj ET\n");
+        book[6 + 2 * page] = format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        );
+    }
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let score = |text: &str| {
+        let mut tails = Vec::new();
+        for phrase in &anchors {
+            let pos = text
+                .find(phrase)
+                .unwrap_or_else(|| panic!("Missing {phrase} in {text}"));
+            let next = tails.partition_point(|&last| last < pos);
+            if next == tails.len() {
+                tails.push(pos)
+            } else {
+                tails[next] = pos
+            }
+        }
+        tails.len()
+    };
+    let stream = |args: &[&str]| {
+        work.records(args)
+            .iter()
+            .filter(|v| v["record"] == "block")
+            .map(|v| text(&v["block"]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(["book.pdf", "-t", "plain", "--wrap=none"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let plain = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(score(&plain), anchors.len(), "{plain}");
+    assert_eq!(score(&stream(&[])), anchors.len());
+    assert!(score(&stream(&["--pages", "6,5,4,3,2,1"])) <= 8);
 }
