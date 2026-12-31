@@ -32,7 +32,6 @@ mod manifest;
 mod plugin_descriptor;
 mod product;
 mod scan;
-mod sha512;
 mod wvpk;
 
 #[cfg(test)]
@@ -57,10 +56,59 @@ pub use install::{InstallOutcome, PackStore, StageOutcome, StagedPack, install_p
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use plugin_descriptor::{PluginDescriptor, PluginFormat};
 pub use product::{PackProduct, PackRuntime, ProductPolicy};
-pub use sha512::{Sha512Hasher, sha384, sha512};
 pub use wvpk::{
     PackBuilder, UnverifiedPack, VerifiedPack, unverified_plugin_descriptor, verify_pack,
 };
+
+/// Returns the SHA-384 digest of `data`.
+///
+/// ```
+/// let digest = weavon_core::pack::sha384(b"abc");
+/// assert_eq!(digest[..4], [0xcb, 0x00, 0x75, 0x3f]);
+/// ```
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    weavon_base::hash::Sha384::digest(data).into_bytes()
+}
+
+/// Returns the SHA-512 digest of `data`.
+///
+/// ```
+/// let digest = weavon_core::pack::sha512(b"abc");
+/// assert_eq!(digest[..4], [0xdd, 0xaf, 0x35, 0xa1]);
+/// ```
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    weavon_base::hash::Sha512::digest(data).into_bytes()
+}
+
+/// A SHA-512 digest that takes its input in pieces. A domain tag and a
+/// message go in as two pieces, with no copy into one buffer.
+#[derive(Clone, Default)]
+pub struct Sha512Hasher {
+    engine: weavon_base::hash::Sha512,
+}
+
+impl fmt::Debug for Sha512Hasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sha512Hasher").finish_non_exhaustive()
+    }
+}
+
+impl Sha512Hasher {
+    /// Returns the hasher of the empty input.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds `data` to the end of the input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.engine.update(data);
+    }
+
+    /// Returns the digest of the input.
+    pub fn finish(self) -> [u8; 64] {
+        self.engine.finalize().into_bytes()
+    }
+}
 
 /// The domain tag of a pack signature, by rule 4. The signed message is
 /// the tag followed by the manifest.

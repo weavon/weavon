@@ -1,6 +1,6 @@
 //! SHA-256 and SHA-512 against the NIST examples, in one call and in parts.
 
-use weavon_base::hash::{Digest32, Digest64, HexError, Sha256, Sha512};
+use weavon_base::hash::{Digest32, Digest48, Digest64, HexError, Sha256, Sha384, Sha512};
 
 #[test]
 fn nist_short_messages() {
@@ -20,6 +20,24 @@ fn nist_short_messages() {
         Sha512::digest(b"abc").to_string(),
         "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
     );
+    assert_eq!(
+        Sha384::digest(b"").to_string(),
+        "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+    );
+    assert_eq!(
+        Sha384::digest(b"abc").to_string(),
+        "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+    );
+    assert_eq!(
+        Sha384::digest(
+            b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+              hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+        )
+        .to_string(),
+        "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+    );
+    let mid = Sha384::digest(b"abc");
+    assert_eq!(Digest48::from_hex(&mid.to_string()), Ok(mid));
 }
 
 #[test]

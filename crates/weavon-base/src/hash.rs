@@ -97,6 +97,7 @@ macro_rules! digest_type {
 }
 
 digest_type!(Digest32, 32);
+digest_type!(Digest48, 48);
 digest_type!(Digest64, 64);
 
 macro_rules! sha2 {
@@ -175,6 +176,9 @@ macro_rules! sha2 {
                 {
                     dest.copy_from_slice(&word.to_be_bytes());
                 }
+                self.buffer.fill(0);
+                self.state.fill(0);
+                core::hint::black_box((&self.buffer, &self.state));
                 $digest(out)
             }
 
@@ -251,6 +255,47 @@ sha2!(
     [14, 18, 41]
 );
 
+/// The SHA-384 state of an input that arrives in pieces.
+#[derive(Clone)]
+pub struct Sha384(Sha512);
+
+impl Default for Sha384 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha384 {
+    /// Returns the state of the empty input.
+    pub const fn new() -> Self {
+        Self(Sha512 {
+            state: IV384,
+            buffer: [0; 128],
+            bytes: 0,
+        })
+    }
+
+    /// Returns the digest of `data`.
+    pub fn digest(data: &[u8]) -> Digest48 {
+        let mut hash = Self::new();
+        hash.update(data);
+        hash.finalize()
+    }
+
+    /// Adds `data` to the end of the input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// Returns the digest of the input.
+    pub fn finalize(self) -> Digest48 {
+        let full = self.0.finalize().into_bytes();
+        let mut out = [0u8; 48];
+        out.copy_from_slice(&full[..48]);
+        Digest48(out)
+    }
+}
+
 const IV256: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
@@ -263,6 +308,16 @@ const K256: [u32; 64] = [
     0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+const IV384: [u64; 8] = [
+    0xcbbb9d5dc1059ed8,
+    0x629a292a367cd507,
+    0x9159015a3070dd17,
+    0x152fecd8f70e5939,
+    0x67332667ffc00b31,
+    0x8eb44a8768581511,
+    0xdb0c2e0d64f98fa7,
+    0x47b5481dbefa4fa4,
 ];
 const IV512: [u64; 8] = [
     0x6a09e667f3bcc908,
