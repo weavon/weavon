@@ -170,6 +170,32 @@ pub(super) fn write_embedded_pdf_output(
     Ok(Converted::Bytes(pdf_bytes))
 }
 
+#[cold]
+pub(super) fn require_glyphs(context: &Context, json: bool) -> Result<()> {
+    let mut missing = context
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
+        .map(|d| d.message.as_str())
+        .chain(context.log().iter().filter_map(|message| match message {
+            LogMessage::MissingCharacter(detail) => Some(detail.as_str()),
+            _ => None,
+        }))
+        .peekable();
+    if missing.peek().is_none() {
+        return Ok(());
+    }
+    let mut message = String::new();
+    if json || context.state.verbosity < Verbosity::Warning {
+        for detail in missing {
+            message.push_str(detail);
+            message.push('\n');
+        }
+    }
+    message.push_str(cold!("The PDF needs more fonts. Supply a font with -V pdf-font=FILE or use --allow-missing-glyphs for a preview."));
+    Err(Error::MakePdf(message.into_text()).into())
+}
+
 fn report_page_drift(pdf: &[u8], stored: u32, context: &mut Context) {
     let count = |pages: usize| match pages {
         1 => "1 page".to_owned(),

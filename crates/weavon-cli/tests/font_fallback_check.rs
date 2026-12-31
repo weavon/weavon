@@ -116,8 +116,8 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
         .output()
         .unwrap();
     let sb_err = String::from_utf8_lossy(&sb.stderr);
-    assert!(sb.status.success(), "{sb_err}");
-    assert!(out_pdf.exists());
+    assert!(!sb.status.success(), "{sb_err}");
+    assert!(!out_pdf.exists());
     assert!(sb_err.contains("W_PDF_GLYPH_MISSING"), "{sb_err}");
     assert!(sb_err.contains("Arabic"), "{sb_err}");
     assert!(sb_err.contains("U+0627"), "{sb_err}");
@@ -134,7 +134,8 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
         .output()
         .unwrap();
     let json_err = String::from_utf8_lossy(&json_run.stderr);
-    assert!(json_run.status.success(), "{json_err}");
+    assert!(!json_run.status.success(), "{json_err}");
+    assert!(!out_pdf.exists());
     assert!(json_err.contains("W_PDF_GLYPH_MISSING"), "{json_err}");
     assert!(json_err.contains("missing font:"), "{json_err}");
 

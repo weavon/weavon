@@ -701,11 +701,12 @@ test("a stop does not wait for a callback", async () => {
 });
 
 test("PDF output requires glyph coverage unless the caller requests diagnostics", async () => {
-  const options = { input: "漢", from: "markdown", to: "pdf" };
-  const missing = (error) => error instanceof WeavonError && /U\+6F22/.test(error.message) && /font/i.test(error.message);
+  const options = { input: "漢 あ م", from: "markdown", to: "pdf" };
+  const missing = (error) => error instanceof WeavonError && /font/i.test(error.message)
+    && ["U+6F22", "U+3042", "U+0645"].every((code) => error.message.includes(code));
   assert.throws(() => convert(options), missing);
   await assert.rejects(convertAsync(options), missing);
-  const doc = Document.parse("漢", { from: "markdown" });
+  const doc = Document.parse(options.input, { from: "markdown" });
   assert.throws(() => doc.toPdf(), missing);
   assert.throws(() => doc.toFormat("pdf"), missing);
   const preview = getDefaultCore().convertBytesWithLog(options);

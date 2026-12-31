@@ -182,6 +182,8 @@ pub struct NativeSettings {
     /// `--pdf-standard=STANDARD` selects PDF archival/accessibility standards
     /// (for example `a-2u`, `a-2b`, `ua-1`, `a-2u,ua-1`, or `none`).
     pub pdf_standard: Option<String>,
+    /// `--allow-missing-glyphs` permits a PDF preview with replacements.
+    pub allow_missing_glyphs: bool,
     /// `--pdf-fallback=MODE` selects external PDF fallback behavior
     /// (`off|fragment|document`).
     pub pdf_fallback: Option<String>,
@@ -511,6 +513,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Resu
         "docx-live-fields" => native.docx_live_fields = true,
         "pdf-preset" => native.pdf_preset = Some(parse_pdf_preset(&value)?),
         "pdf-standard" => native.pdf_standard = Some(parse_pdf_standard(&value)?),
+        "allow-missing-glyphs" => native.allow_missing_glyphs = true,
         "pdf-fallback" => native.pdf_fallback = Some(parse_pdf_fallback(&value)?),
         "optimize-assets" => native.optimize_assets = true,
         "max-image-width" => native.max_image_width = Some(parse_max_image_width(&value)?),

@@ -179,6 +179,7 @@ fn multilingual_korean_cjk_rtl_math_pdf_warns_without_packs_and_renders_when_pre
 
     let out = run_weavon(
         &[
+            "--allow-missing-glyphs",
             "--data-dir",
             empty_data.to_str().unwrap(),
             "-f",

@@ -30,6 +30,9 @@ pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) 
     if settings.fail_if_warnings && (logged_warning || structured_warning) {
         return Err(Error::FailOnWarning.into());
     }
+    if settings.native.mode.is_native() && !settings.native.allow_missing_glyphs {
+        super::pdf_output::require_glyphs(context, settings.native.json.enabled())?;
+    }
     Ok(())
 }
 

@@ -393,6 +393,8 @@ Select a layout preset with `--pdf-preset` (or `-V pdf-preset`).
 | `resume` | `cv` | US Letter, narrow margins (40 pt), 10 pt, left aligned, no page numbers. |
 | `slides` | `beamer` | 16 by 9 landscape (720 by 405 pt), 20 pt, page break before H1 and H2. |
 
+If a font lacks a visible character, native PDF conversion stops and lists the missing code points. Pass a font with `-V pdf-font=FILE`. For a preview, `--allow-missing-glyphs` lets the embedded engine write question marks and report warnings.
+
 Bundled Croscore Arimo and Cousine subsets cover Latin text with no extra setup. Install optional SHA-256 verified font packs or pass local `.ttf`, `.otf`, `.ttc`, `.otc` (with an optional `#N` face index) fonts. Each font embeds as a subset, also a CID-keyed CFF font or a CFF2 variable font (at its default instance).
 
 ```sh

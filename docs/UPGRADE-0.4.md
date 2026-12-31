@@ -4,6 +4,17 @@ Start with your imports. Then update the code that creates file IDs, reads
 Office documents or builds templates. The C mode numbers and the Pandoc
 document JSON stay the same.
 
+## PDF output from the CLI
+
+In native mode, Weavon stops before it writes a PDF if a font lacks a
+visible character. The error lists the missing Unicode code points.
+Pass a local font with `-V pdf-font=FILE` or install the suggested font pack.
+For a preview, use `--allow-missing-glyphs`. The embedded engine warns and
+puts a question mark in place of each missing character.
+
+With `--compat=pandoc`, missing characters in the TeX log produce warnings.
+Use `--fail-if-warnings` to stop before writing the PDF in either mode.
+
 ## Loss reports
 
 Use the event counts and `status` in `weavon::audit::LossSummary`.
