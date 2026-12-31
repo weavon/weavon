@@ -13,7 +13,7 @@ use super::super::output::{Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::super::runs::{Cuts, Group, Markup, Runs};
 use super::super::scan::WordPrefix;
 use super::comments::{CommentBinder, carry_missing_namespaces};
-use super::inspect::{HyperlinkTarget, ParaMeta, RelLookup, find_attr, local};
+use super::inspect::{HyperlinkTarget, ParaMeta, RelLookup, find_attr, local, patch_err};
 use super::media::MediaBinder;
 use super::numbering::NumberingBinder;
 use super::rich::wrap_inline_xml_tracked;
@@ -40,6 +40,7 @@ impl Sink for VecSink<'_> {
     }
 }
 
+#[inline(never)]
 pub(super) fn render_deleted_paragraph(
     part: &PackagePart,
     meta: &ParaMeta,
@@ -89,6 +90,7 @@ pub(super) fn render_deleted_paragraph(
     clippy::too_many_arguments,
     reason = "renders an inserted tracked paragraph across source and target packages"
 )]
+#[inline(never)]
 pub(super) fn render_inserted_paragraph(
     old_pkg: &mut Package<'_>,
     new_pkg: &mut Package<'_>,
@@ -225,6 +227,7 @@ pub(super) fn render_ppr_only_change(
     clippy::too_many_arguments,
     reason = "builds updated paragraph properties with tracked pPrChange from both packages"
 )]
+#[inline(never)]
 pub(super) fn build_ppr_with_change(
     old_part: &PackagePart,
     new_part: &PackagePart,
@@ -241,9 +244,9 @@ pub(super) fn build_ppr_with_change(
         || old_meta.has_ppr_change
         || new_meta.has_ppr_change
     {
-        return Err(DocxEditError::verify_owned(
-            Some(&old_part.path),
-            "Cannot patch Word comparison: paragraph section properties or existing property revision changed".to_owned(),
+        return Err(patch_err(
+            &old_part.path,
+            "paragraph section properties or existing property revision changed",
         ));
     }
     let mut new_ppr_raw = match &new_meta.ppr_range {
@@ -527,6 +530,7 @@ pub(super) fn remap_comment_ids(
     Ok(out)
 }
 
+#[inline(never)]
 pub(super) fn rewrite_inline_rels(
     part_path: &str,
     xml: &str,
@@ -674,6 +678,7 @@ fn wrap_top_level_drawing_runs(
     Ok(out)
 }
 
+#[inline(never)]
 fn inject_para_mark_change(
     path: &str,
     para_xml: &str,

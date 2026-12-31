@@ -22,6 +22,7 @@ use super::rich_atoms::{
     clippy::too_many_arguments,
     reason = "diffs rich inline paragraph content (formatting, math, links, fields, comments) across both packages"
 )]
+#[inline(never)]
 pub(super) fn render_rich_modified_paragraph(
     old_pkg: &mut Package<'_>,
     new_pkg: &mut Package<'_>,
@@ -198,6 +199,7 @@ pub(super) fn wrap_inline_xml_tracked(
     clippy::too_many_arguments,
     reason = "wraps top-level paragraph inline items in ECMA-376 valid tracked changes"
 )]
+#[inline(never)]
 pub(super) fn wrap_inline_xml_tracked_with_ns(
     path: &str,
     inner_xml: &str,
@@ -344,6 +346,7 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
     clippy::too_many_arguments,
     reason = "renders word-level and inline-level tracked changes across old and new inline atoms"
 )]
+#[inline(never)]
 fn diff_inline_atoms(
     part_path: &str,
     old_atoms: &[InlineAtom],
@@ -446,6 +449,7 @@ enum AtomMode {
     clippy::too_many_arguments,
     reason = "emits coalesced runs, math, links, fields, and images for keep/del/ins hunks"
 )]
+#[inline(never)]
 fn emit_atom_hunk(
     part_path: &str,
     atoms: &[InlineAtom],

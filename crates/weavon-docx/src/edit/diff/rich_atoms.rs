@@ -6,10 +6,12 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
-use super::super::output::{concat_parts, push_parts};
+use super::super::output::push_parts;
 use super::super::scan::WordPrefix;
 use super::comments::carry_missing_namespaces;
-use super::inspect::{HyperlinkTarget, RelLookup, find_attr, local, push_xml_ref};
+use super::inspect::{
+    HyperlinkTarget, RelLookup, find_attr, local, patch_err, patch_err_parts, push_xml_ref,
+};
 use super::plan::tokenize;
 
 #[derive(Debug, Clone)]
@@ -95,6 +97,7 @@ impl InlineAtom {
     }
 }
 
+#[inline(never)]
 pub(super) fn parse_inline_atoms(
     part_path: &str,
     inner_xml: &str,
@@ -145,12 +148,9 @@ pub(super) fn parse_inline_atoms(
                     } else if loc == "r" {
                         continue;
                     } else {
-                        return Err(DocxEditError::verify_owned(
-                            Some(part_path),
-                            concat_parts(&[
-                                "Cannot patch Word comparison: unsupported inline element ",
-                                loc,
-                            ]),
+                        return Err(patch_err_parts(
+                            part_path,
+                            &["unsupported inline element ", loc],
                         ));
                     }
                 }
@@ -194,12 +194,9 @@ pub(super) fn parse_inline_atoms(
                             });
                         }
                         other => {
-                            return Err(DocxEditError::verify_owned(
-                                Some(part_path),
-                                concat_parts(&[
-                                    "Cannot patch Word comparison: unsupported inline element ",
-                                    other,
-                                ]),
+                            return Err(patch_err_parts(
+                                part_path,
+                                &["unsupported inline element ", other],
                             ));
                         }
                     }
@@ -258,6 +255,7 @@ fn parse_hyperlink_atom(
     })
 }
 
+#[inline(never)]
 fn parse_run_atoms(
     part_path: &str,
     run_xml: &str,
@@ -321,12 +319,9 @@ fn parse_run_atoms(
                         }
                         "drawing" => has_drawing = true,
                         other => {
-                            return Err(DocxEditError::verify_owned(
-                                Some(part_path),
-                                concat_parts(&[
-                                    "Cannot patch Word comparison: unsupported run element ",
-                                    other,
-                                ]),
+                            return Err(patch_err_parts(
+                                part_path,
+                                &["unsupported run element ", other],
                             ));
                         }
                     }
@@ -364,12 +359,9 @@ fn parse_run_atoms(
                             });
                         }
                         other => {
-                            return Err(DocxEditError::verify_owned(
-                                Some(part_path),
-                                concat_parts(&[
-                                    "Cannot patch Word comparison: unsupported run element ",
-                                    other,
-                                ]),
+                            return Err(patch_err_parts(
+                                part_path,
+                                &["unsupported run element ", other],
                             ));
                         }
                     }
@@ -401,22 +393,13 @@ fn parse_run_atoms(
 
     if has_drawing {
         if has_non_drawing_content {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                "Cannot patch Word comparison: mixed text and drawing run".to_owned(),
-            ));
+            return Err(patch_err(part_path, "mixed text and drawing run"));
         }
         let Some((embed_val_range, rid)) = blip else {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                "Cannot patch Word comparison: drawing without image relationship".to_owned(),
-            ));
+            return Err(patch_err(part_path, "drawing without image relationship"));
         };
         let Some(target_path) = rels.internal_path(part_path, &rid) else {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                "Cannot patch Word comparison: unresolved drawing image".to_owned(),
-            ));
+            return Err(patch_err(part_path, "unresolved drawing image"));
         };
         let img_bytes = pkg
             .read_entry(&target_path)?
@@ -597,6 +580,7 @@ fn split_leading_fld_data<'a>(
     clippy::too_many_arguments,
     reason = "converts a simple field into complex field runs inside a tracked revision"
 )]
+#[inline(never)]
 pub(super) fn append_tracked_simple_field(
     path: &str,
     open_tag: &str,
@@ -747,14 +731,14 @@ fn append_tracked_field_inner(
                             run_batch,
                         )?;
                     } else if loc == "hyperlink" {
-                        return Err(DocxEditError::verify_owned(
-                            Some(path),
-                            "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
+                        return Err(patch_err(
+                            path,
+                            "simple field contains a hyperlink inside a tracked revision",
                         ));
                     } else if loc == "fldData" {
-                        return Err(DocxEditError::verify_owned(
-                            Some(path),
-                            "Cannot patch Word comparison: simple field contains misplaced or duplicate field data".to_owned(),
+                        return Err(patch_err(
+                            path,
+                            "simple field contains misplaced or duplicate field data",
                         ));
                     } else {
                         let carried =

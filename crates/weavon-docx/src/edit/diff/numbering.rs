@@ -11,7 +11,7 @@ use super::super::index::{Package, PartKind};
 use super::super::output::{Budget, Sink, concat_parts, push_u64};
 use super::super::publish::PartEdit;
 use super::super::scan::{STRICT_WORD_URI, WORD_URI};
-use super::inspect::{find_attr, local, push_xml_ref};
+use super::inspect::{find_attr, local, patch_err, patch_err_parts, push_xml_ref};
 use super::media::MediaBinder;
 
 const NUMBERING_PART: &str = "word/numbering.xml";
@@ -78,6 +78,7 @@ impl NumberingIndex {
         Ok(index)
     }
 
+    #[inline(never)]
     fn parse(&mut self, path: &str, text: &str) -> EditResult<()> {
         let mut scanner = Scanner::new(text.as_bytes());
         let mut depth = 0usize;
@@ -317,30 +318,29 @@ impl NumberingBinder {
         self.old_index.raw_bytes == self.new_index.raw_bytes
     }
 
+    #[inline(never)]
     pub(super) fn plan_bindings(
         &mut self,
-        retained_votes: &BTreeMap<(String, String), usize>,
-        modify_votes: &BTreeMap<(String, String), usize>,
-        active_new_ids: &BTreeSet<String>,
+        votes: &[(String, String, usize, usize)],
+        active_new_ids: &[String],
     ) {
-        let mut pair_keys: BTreeSet<(&str, &str)> = BTreeSet::new();
-        for (new_id, old_id) in retained_votes.keys().chain(modify_votes.keys()) {
-            if new_id != "0" && old_id != "0" {
-                pair_keys.insert((new_id.as_str(), old_id.as_str()));
-            }
-        }
         let mut candidates: Vec<(&str, &str, usize, usize)> = Vec::new();
-        for (new_id, old_id) in pair_keys {
+        for (new_id, old_id, retained_count, modify_count) in votes {
+            if new_id == "0" || old_id == "0" {
+                continue;
+            }
             let EffectiveNum::Defined(new_digest) = self.new_index.effective(Some(new_id)) else {
                 continue;
             };
             if self.old_index.effective(Some(old_id)) != EffectiveNum::Defined(new_digest) {
                 continue;
             }
-            let key = (new_id.to_owned(), old_id.to_owned());
-            let retained_count = retained_votes.get(&key).copied().unwrap_or(0);
-            let modify_count = modify_votes.get(&key).copied().unwrap_or(0);
-            candidates.push((new_id, old_id, retained_count, modify_count));
+            candidates.push((
+                new_id.as_str(),
+                old_id.as_str(),
+                *retained_count,
+                *modify_count,
+            ));
         }
         candidates.sort_cold_by(|a, b| {
             (b.0 == b.1)
@@ -388,6 +388,7 @@ impl NumberingBinder {
         self.bound.get(new_id).map(String::as_str) != Some(old_id)
     }
 
+    #[inline(never)]
     pub(super) fn bind_num(&mut self, new_num_id: &str, part_path: &str) -> EditResult<String> {
         if new_num_id == "0" {
             return Ok("0".to_owned());
@@ -397,13 +398,9 @@ impl NumberingBinder {
         }
         let new_eff = self.new_index.effective(Some(new_num_id));
         let EffectiveNum::Defined(new_digest) = new_eff else {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                concat_parts(&[
-                    "Cannot patch Word comparison: numbering definition for numId ",
-                    new_num_id,
-                    " is missing",
-                ]),
+            return Err(patch_err_parts(
+                part_path,
+                &["numbering definition for numId ", new_num_id, " is missing"],
             ));
         };
         if !self.claimed_old.contains(new_num_id)
@@ -425,9 +422,9 @@ impl NumberingBinder {
             DocxEditError::verify_box(Some(part_path), "missing abstractNum definition")
         })?;
         if references_missing_pic_bullet(abs_xml, &self.old_index.pic_bullets) {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                "Cannot patch Word comparison: picture bullet numbering is unsupported".to_owned(),
+            return Err(patch_err(
+                part_path,
+                "picture bullet numbering is unsupported",
             ));
         }
 

@@ -7,6 +7,7 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
+use super::super::output::concat_parts;
 use super::inspect::{
     CommentRangeMeta, HyperlinkSpan, HyperlinkTarget, ParaImage, ParaMeta, RelLookup, StyleSig,
     find_attr, local, push_xml_ref,
@@ -624,7 +625,7 @@ impl ParaScanState {
                                     self.push_both("<img:missing>");
                                     return Ok(());
                                 };
-                                let marker = format!("<img:{digest}>");
+                                let marker = concat_parts(&["<img:", &digest.to_string(), ">"]);
                                 self.push_both(&marker);
                                 self.images.push(ParaImage {
                                     run_range: r_start..end,
@@ -647,7 +648,7 @@ impl ParaScanState {
                         self.flush_plain_run(&rpr_key, &body_buf);
                     }
                 } else {
-                    let marker = format!("<run:{rpr_key}>{body_buf}</run>");
+                    let marker = concat_parts(&["<run:", &rpr_key, ">", &body_buf, "</run>"]);
                     self.push_both(&marker);
                 }
                 if let Some(last_field) = self.fields.last_mut()
@@ -729,6 +730,7 @@ fn append_canonical_tag(
     clippy::too_many_arguments,
     reason = "single-pass paragraph scanner passes read-only context and mutable caches"
 )]
+#[inline(never)]
 pub(super) fn scan_paragraph(
     source: &str,
     part_path: &str,

@@ -247,3 +247,19 @@ pub(super) fn push_xml_ref(out: &mut String, name: &str) {
         out.push(';');
     }
 }
+
+#[cold]
+#[inline(never)]
+pub(super) fn patch_err(path: &str, detail: &str) -> Box<DocxEditError> {
+    patch_err_parts(path, &[detail])
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn patch_err_parts(path: &str, parts: &[&str]) -> Box<DocxEditError> {
+    let mut detail = String::from("Cannot patch Word comparison: ");
+    for part in parts {
+        detail.push_str(part);
+    }
+    DocxEditError::verify_owned(Some(path), detail)
+}

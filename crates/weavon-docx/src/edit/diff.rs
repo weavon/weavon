@@ -9,7 +9,6 @@ mod rich;
 mod rich_atoms;
 mod scan_para;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use weavon_archive::opc::rels_part_for;
@@ -20,11 +19,11 @@ use weavon_core::revision::Sha256Digest;
 use super::attribution::Attribution;
 use super::error::{DocxEditError, EditResult};
 use super::index::{FreshIds, FreshParaIds, Package};
-use super::output::{Budget, Sink, concat_parts};
+use super::output::{Budget, Sink};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::runs::{Cuts, Markup, Runs, groups};
 use comments::CommentBinder;
-use inspect::{ParaMeta, PartInspection, inspect_part};
+use inspect::{ParaMeta, PartInspection, inspect_part, patch_err, patch_err_parts};
 use media::MediaBinder;
 use numbering::{NumberingBinder, NumberingIndex};
 use plan::{
@@ -99,24 +98,24 @@ fn diff_docx_inner(
     old_pkg.load_unlinked_text_parts()?;
     new_pkg.load_unlinked_text_parts()?;
 
-    let mut new_by_key: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, part) in new_pkg.parts.iter().enumerate() {
-        new_by_key.insert(part.path.to_ascii_lowercase(), idx);
-    }
+    let mut new_by_key: Vec<(String, usize)> = new_pkg
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(idx, part)| (part.path.to_ascii_lowercase(), idx))
+        .collect();
+    new_by_key.sort_cold_by(|a, b| a.0.cmp(&b.0));
     let mut pairs = Vec::with_capacity(old_pkg.parts.len());
     let mut matched_new = vec![false; new_pkg.parts.len()];
     for (old_idx, part) in old_pkg.parts.iter().enumerate() {
         let key = part.path.to_ascii_lowercase();
-        let Some(&new_idx) = new_by_key.get(&key) else {
-            return Err(DocxEditError::verify_owned(
-                Some(&part.path),
-                concat_parts(&[
-                    "Cannot patch Word comparison: part ",
-                    &part.path,
-                    " was removed in the new document",
-                ]),
+        let Ok(pos) = new_by_key.binary_search_by(|(k, _)| k.cmp(&key)) else {
+            return Err(patch_err_parts(
+                &part.path,
+                &["part ", &part.path, " was removed in the new document"],
             ));
         };
+        let new_idx = new_by_key[pos].1;
         if let Some(slot) = matched_new.get_mut(new_idx) {
             *slot = true;
         }
@@ -124,13 +123,9 @@ fn diff_docx_inner(
     }
     for (new_idx, seen) in matched_new.into_iter().enumerate() {
         if !seen && let Some(part) = new_pkg.parts.get(new_idx) {
-            return Err(DocxEditError::verify_owned(
-                Some(&part.path),
-                concat_parts(&[
-                    "Cannot patch Word comparison: part ",
-                    &part.path,
-                    " was added in the new document",
-                ]),
+            return Err(patch_err_parts(
+                &part.path,
+                &["part ", &part.path, " was added in the new document"],
             ));
         }
     }
@@ -183,12 +178,12 @@ fn diff_docx_inner(
         if old_insp.skeleton != new_insp.skeleton
             || old_insp.containers.len() != new_insp.containers.len()
         {
-            return Err(DocxEditError::verify_owned(
-                Some(&part_path),
-                concat_parts(&[
-                    "Cannot patch Word comparison: structural layout (tables, entries, or sections) changed in ",
+            return Err(patch_err_parts(
+                &part_path,
+                &[
+                    "structural layout (tables, entries, or sections) changed in ",
                     &part_path,
-                ]),
+                ],
             ));
         }
         inspections.push(Some((old_insp, new_insp)));
@@ -300,13 +295,14 @@ struct PartPlan {
     new_insp: PartInspection,
     old_texts: Vec<String>,
     new_texts: Vec<String>,
-    old_nested: BTreeMap<usize, Vec<usize>>,
-    new_nested: BTreeMap<usize, Vec<usize>>,
+    old_nested: Vec<Vec<usize>>,
+    new_nested: Vec<Vec<usize>>,
     retained: Vec<(usize, usize)>,
-    actions: BTreeMap<usize, ParaAction>,
+    actions: Vec<Option<ParaAction>>,
     inserts: Vec<PendingInsert>,
 }
 
+#[inline(never)]
 fn plan_part(
     old_pkg: &Package<'_>,
     new_pkg: &Package<'_>,
@@ -327,21 +323,21 @@ fn plan_part(
         .map(|p| p.text.clone())
         .collect();
 
-    let mut old_nested: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut old_nested: Vec<Vec<usize>> = vec![Vec::new(); old_insp.paragraphs.len()];
     for meta in &old_insp.paragraphs {
         if let Some(parent) = meta.nested_in_para {
-            old_nested.entry(parent).or_default().push(meta.index);
+            old_nested[parent].push(meta.index);
         }
     }
-    let mut new_nested: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut new_nested: Vec<Vec<usize>> = vec![Vec::new(); new_insp.paragraphs.len()];
     for meta in &new_insp.paragraphs {
         if let Some(parent) = meta.nested_in_para {
-            new_nested.entry(parent).or_default().push(meta.index);
+            new_nested[parent].push(meta.index);
         }
     }
 
     let mut retained: Vec<(usize, usize)> = Vec::new();
-    let mut actions: BTreeMap<usize, ParaAction> = BTreeMap::new();
+    let mut actions: Vec<Option<ParaAction>> = vec![None; old_insp.paragraphs.len()];
     let mut inserts: Vec<PendingInsert> = Vec::new();
 
     for (old_c, new_c) in old_insp.containers.iter().zip(&new_insp.containers) {
@@ -377,50 +373,67 @@ fn plan_part(
     })
 }
 
+#[inline(never)]
 fn resolve_numbering_across_parts(plans: &mut [PartPlan], numbering: &mut NumberingBinder) {
-    let mut retained_votes: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut modify_votes: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut active_new_ids: BTreeSet<String> = BTreeSet::new();
+    let mut votes: Vec<(String, String, usize, usize)> = Vec::new();
+    let mut active_new_ids: Vec<String> = Vec::new();
+    let mut record_active = |id: &str| {
+        if !active_new_ids.iter().any(|existing| existing == id) {
+            active_new_ids.push(id.to_owned());
+        }
+    };
+    let mut record_vote = |new_id: &str, old_id: &str, is_retained: bool| {
+        if let Some(slot) = votes.iter_mut().find(|v| v.0 == new_id && v.1 == old_id) {
+            if is_retained {
+                slot.2 += 1;
+            } else {
+                slot.3 += 1;
+            }
+        } else {
+            votes.push((
+                new_id.to_owned(),
+                old_id.to_owned(),
+                usize::from(is_retained),
+                usize::from(!is_retained),
+            ));
+        }
+    };
 
     for plan in plans.iter() {
         for &(old_idx, new_idx) in &plan.retained {
             if let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id {
-                active_new_ids.insert(new_id.clone());
+                record_active(new_id);
                 if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
-                    *retained_votes
-                        .entry((new_id.clone(), old_id.clone()))
-                        .or_insert(0) += 1;
+                    record_vote(new_id, old_id, true);
                 }
             }
         }
-        for action in plan.actions.values() {
+        for action in plan.actions.iter().flatten() {
             if let ParaAction::Modify { old_idx, new_idx } = *action
                 && let Some(ref new_id) = plan.new_insp.paragraphs[new_idx].style.num_id
             {
-                active_new_ids.insert(new_id.clone());
+                record_active(new_id);
                 if let Some(ref old_id) = plan.old_insp.paragraphs[old_idx].style.num_id {
-                    *modify_votes
-                        .entry((new_id.clone(), old_id.clone()))
-                        .or_insert(0) += 1;
+                    record_vote(new_id, old_id, false);
                 }
             }
         }
         for ins in &plan.inserts {
             if let Some(ref new_id) = plan.new_insp.paragraphs[ins.new_idx].style.num_id {
-                active_new_ids.insert(new_id.clone());
+                record_active(new_id);
             }
         }
     }
 
-    numbering.plan_bindings(&retained_votes, &modify_votes, &active_new_ids);
+    active_new_ids.sort_cold();
+    numbering.plan_bindings(&votes, &active_new_ids);
 
     for plan in plans.iter_mut() {
         for &(old_idx, new_idx) in &plan.retained {
             let old_num = plan.old_insp.paragraphs[old_idx].style.num_id.as_deref();
             let new_num = plan.new_insp.paragraphs[new_idx].style.num_id.as_deref();
             if numbering.num_id_changes(old_num, new_num) {
-                plan.actions
-                    .insert(old_idx, ParaAction::Modify { old_idx, new_idx });
+                plan.actions[old_idx] = Some(ParaAction::Modify { old_idx, new_idx });
             }
         }
     }
@@ -430,6 +443,7 @@ fn resolve_numbering_across_parts(plans: &mut [PartPlan], numbering: &mut Number
     clippy::too_many_arguments,
     reason = "renders one planned OOXML part across old and new packages using shared binders"
 )]
+#[inline(never)]
 fn render_part(
     old_pkg: &mut Package<'_>,
     new_pkg: &mut Package<'_>,
@@ -441,7 +455,7 @@ fn render_part(
     numbering: &mut NumberingBinder,
     comments: &mut CommentBinder,
 ) -> EditResult<Option<(Vec<u8>, Vec<Origin>)>> {
-    if plan.actions.is_empty() && plan.inserts.is_empty() {
+    if plan.actions.iter().all(Option::is_none) && plan.inserts.is_empty() {
         return Ok(None);
     }
 
@@ -517,7 +531,7 @@ fn render_pending_inserts(
     old_part_path: &str,
     new_metas: &[ParaMeta],
     new_texts: &[String],
-    new_nested: &BTreeMap<usize, Vec<usize>>,
+    new_nested: &[Vec<usize>],
     inserts: Vec<PendingInsert>,
     attribution: &Attribution,
     ids: &mut FreshIds,
@@ -535,11 +549,11 @@ fn render_pending_inserts(
             || new_meta.has_complex_field
             || new_meta.has_complex_drawing
             || new_meta.has_ref_or_object
-            || new_nested.contains_key(&ins.new_idx)
+            || !new_nested[ins.new_idx].is_empty()
         {
-            return Err(DocxEditError::verify_owned(
-                Some(old_part_path),
-                "Cannot patch Word comparison: inserted paragraph contains unsupported fields, sections, or review markup".to_owned(),
+            return Err(patch_err(
+                old_part_path,
+                "inserted paragraph contains unsupported fields, sections, or review markup",
             ));
         }
         let xml = render_inserted_paragraph(
@@ -565,6 +579,7 @@ fn render_pending_inserts(
     clippy::too_many_arguments,
     reason = "applies paragraph-group edits while updating XML splices and text origins"
 )]
+#[inline(never)]
 fn apply_group_edits(
     old_pkg: &mut Package<'_>,
     new_pkg: &mut Package<'_>,
@@ -575,8 +590,8 @@ fn apply_group_edits(
     new_metas: &[ParaMeta],
     old_texts: &[String],
     new_texts: &[String],
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    actions: &BTreeMap<usize, ParaAction>,
+    old_nested: &[Vec<usize>],
+    actions: &[Option<ParaAction>],
     options: &DocxDiffOptions,
     ids: &mut FreshIds,
     media: &mut MediaBinder,
@@ -586,13 +601,13 @@ fn apply_group_edits(
     base_origins: &mut [Origin],
 ) -> EditResult<()> {
     for group in groups(ranges) {
-        if !group.paragraphs.clone().any(|i| actions.contains_key(&i)) {
+        if !group.paragraphs.clone().any(|i| actions[i].is_some()) {
             continue;
         }
         let group_start = group.paragraphs.start;
         let outer_range = ranges[group_start].clone();
         if group.paragraphs.len() == 1
-            && let Some(action) = actions.get(&group_start)
+            && let Some(action) = actions[group_start].as_ref()
             && apply_single_para_action(
                 old_pkg,
                 new_pkg,
@@ -622,14 +637,14 @@ fn apply_group_edits(
         let runs = Runs::read(&old_part.bytes, &old_part.path, &old_part.tree, &group)?;
         let mut owned_cuts: Vec<(usize, Range<usize>, String)> = Vec::new();
         for at in group.paragraphs.clone() {
-            let Some(action) = actions.get(&at) else {
+            let Some(action) = actions[at].as_ref() else {
                 continue;
             };
             match action {
                 ParaAction::Delete { .. } => {
-                    return Err(DocxEditError::verify_owned(
-                        Some(&old_part.path),
-                        "Cannot patch Word comparison: cannot delete a paragraph with nested text boxes".to_owned(),
+                    return Err(patch_err(
+                        &old_part.path,
+                        "cannot delete a paragraph with nested text boxes",
                     ));
                 }
                 ParaAction::Modify { old_idx, new_idx } => {
@@ -646,24 +661,21 @@ fn apply_group_edits(
                         continue;
                     }
                     if old_t.is_empty() {
-                        return Err(DocxEditError::verify_owned(
-                            Some(&old_part.path),
-                            "Cannot patch Word comparison: cannot insert into an empty nested paragraph".to_owned(),
+                        return Err(patch_err(
+                            &old_part.path,
+                            "cannot insert into an empty nested paragraph",
                         ));
                     }
                     let own = at - group_start;
                     for (span, repl) in diff_text(old_t, new_t, options.word_level) {
                         let cut = runs.cut(own, span.clone(), &repl).ok_or_else(|| {
-                            DocxEditError::verify_box(
-                                Some(&old_part.path),
-                                "Cannot patch Word comparison: changed span crosses a nested paragraph boundary",
+                            patch_err(
+                                &old_part.path,
+                                "changed span crosses a nested paragraph boundary",
                             )
                         })?;
                         let xml_range = runs.xml_range(&cut).ok_or_else(|| {
-                            DocxEditError::verify_box(
-                                Some(&old_part.path),
-                                "Cannot patch Word comparison: changed span has no XML range",
-                            )
+                            patch_err(&old_part.path, "changed span has no XML range")
                         })?;
                         old_part
                             .tree
@@ -680,12 +692,9 @@ fn apply_group_edits(
         }
         let mut cuts = Vec::with_capacity(owned_cuts.len());
         for (own, span, repl) in &owned_cuts {
-            let cut = runs.cut(*own, span.clone(), repl.as_str()).ok_or_else(|| {
-                DocxEditError::verify_box(
-                    Some(&old_part.path),
-                    "Cannot patch Word comparison: changed span is not in one segment",
-                )
-            })?;
+            let cut = runs
+                .cut(*own, span.clone(), repl.as_str())
+                .ok_or_else(|| patch_err(&old_part.path, "changed span is not in one segment"))?;
             cuts.push(cut);
         }
         let cuts = Cuts::from(cuts);
@@ -709,6 +718,7 @@ fn apply_group_edits(
     clippy::too_many_arguments,
     reason = "handles standalone delete, pPrChange, rich inline, or empty-fill actions for one paragraph"
 )]
+#[inline(never)]
 fn apply_single_para_action(
     old_pkg: &mut Package<'_>,
     new_pkg: &mut Package<'_>,
@@ -721,7 +731,7 @@ fn apply_single_para_action(
     new_metas: &[ParaMeta],
     old_texts: &[String],
     new_texts: &[String],
-    old_nested: &BTreeMap<usize, Vec<usize>>,
+    old_nested: &[Vec<usize>],
     options: &DocxDiffOptions,
     ids: &mut FreshIds,
     media: &mut MediaBinder,
@@ -740,11 +750,11 @@ fn apply_single_para_action(
                 || meta.has_complex_field
                 || meta.has_complex_drawing
                 || meta.has_ref_or_object
-                || old_nested.contains_key(old_idx)
+                || !old_nested[*old_idx].is_empty()
             {
-                return Err(DocxEditError::verify_owned(
-                    Some(&old_part_path),
-                    "Cannot patch Word comparison: deleted paragraph contains unsupported fields, sections, drawings, or review markup".to_owned(),
+                return Err(patch_err(
+                    &old_part_path,
+                    "deleted paragraph contains unsupported fields, sections, drawings, or review markup",
                 ));
             }
             let old_part = &old_pkg.parts[old_part_idx];
@@ -822,10 +832,7 @@ fn apply_single_para_action(
             if old_texts[*old_idx].is_empty() && !new_texts[*new_idx].is_empty() {
                 verify_plain_modifiable_pair(&old_part_path, old_meta, new_meta, num_changed)?;
                 if !old_meta.field_ranges.is_empty() {
-                    return Err(DocxEditError::verify_owned(
-                        Some(&old_part_path),
-                        "Cannot patch Word comparison: edit overlaps a Word field".to_owned(),
-                    ));
+                    return Err(patch_err(&old_part_path, "edit overlaps a Word field"));
                 }
                 let old_part = &old_pkg.parts[old_part_idx];
                 old_part
@@ -848,6 +855,7 @@ fn apply_single_para_action(
     }
 }
 
+#[inline(never)]
 fn assemble_patched_part(
     old_part: &super::index::PackagePart,
     ranges: &[Range<usize>],
@@ -855,15 +863,14 @@ fn assemble_patched_part(
     base_origins: Vec<Origin>,
     rendered_inserts: Vec<(usize, String, Sha256Digest)>,
 ) -> EditResult<(Vec<u8>, Vec<Origin>)> {
-    let mut inserts_by_before: BTreeMap<Option<usize>, Vec<(usize, Sha256Digest)>> =
-        BTreeMap::new();
+    let mut inserts_by_before: Vec<Vec<(usize, Sha256Digest)>> = vec![Vec::new(); ranges.len() + 1];
     for (anchor_byte, xml, digest) in rendered_inserts {
-        let before_para = ranges.iter().position(|r| r.start >= anchor_byte);
+        let slot = ranges
+            .iter()
+            .position(|r| r.start >= anchor_byte)
+            .unwrap_or(ranges.len());
         splices.push((anchor_byte..anchor_byte, xml.into_bytes()));
-        inserts_by_before
-            .entry(before_para)
-            .or_default()
-            .push((anchor_byte, digest));
+        inserts_by_before[slot].push((anchor_byte, digest));
     }
 
     splices.sort_cold_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
@@ -871,10 +878,7 @@ fn assemble_patched_part(
     let mut cursor = 0usize;
     for (range, replacement) in splices {
         if range.start < cursor {
-            return Err(DocxEditError::verify_box(
-                Some(&old_part.path),
-                "Cannot patch Word comparison: overlapping XML edits",
-            ));
+            return Err(patch_err(&old_part.path, "overlapping XML edits"));
         }
         final_bytes.extend_from_slice(&old_part.bytes[cursor..range.start]);
         final_bytes.extend_from_slice(&replacement);
@@ -882,26 +886,23 @@ fn assemble_patched_part(
     }
     final_bytes.extend_from_slice(&old_part.bytes[cursor..]);
 
-    let mut final_origins = Vec::with_capacity(base_origins.len() + inserts_by_before.len());
+    let mut final_origins = Vec::with_capacity(base_origins.len() + 8);
     for (idx, origin) in base_origins.into_iter().enumerate() {
-        if let Some(before) = inserts_by_before.remove(&Some(idx)) {
-            for (_, digest) in before {
-                final_origins.push(Origin {
-                    source_paragraph: None,
-                    text_sha256: digest,
-                });
-            }
-        }
-        final_origins.push(origin);
-    }
-    if let Some(mut trailing) = inserts_by_before.remove(&None) {
-        trailing.sort_cold_by_key(|(anchor, _)| *anchor);
-        for (_, digest) in trailing {
+        for &(_, digest) in &inserts_by_before[idx] {
             final_origins.push(Origin {
                 source_paragraph: None,
                 text_sha256: digest,
             });
         }
+        final_origins.push(origin);
+    }
+    let trailing = &mut inserts_by_before[ranges.len()];
+    trailing.sort_cold_by_key(|(anchor, _)| *anchor);
+    for &(_, digest) in trailing.iter() {
+        final_origins.push(Origin {
+            source_paragraph: None,
+            text_sha256: digest,
+        });
     }
 
     Ok((final_bytes, final_origins))

@@ -8,7 +8,7 @@ use super::super::index::{FreshIds, Package, PartKind, index_part};
 use super::super::output::{Budget, Sink, concat_parts, push_parts, push_u64};
 use super::super::publish::{Origin, PartEdit};
 use super::super::scan::{STRICT_WORD_URI, WORD_URI};
-use super::inspect::{find_attr, local};
+use super::inspect::{find_attr, local, patch_err_parts};
 use super::media::{MediaBinder, insert_before_root_close};
 use super::numbering::rewrite_first_attr;
 
@@ -46,13 +46,9 @@ impl CommentBinder {
         part_path: &str,
     ) -> EditResult<u32> {
         let Some(raw) = self.new_comments.get(new_comment_id) else {
-            return Err(DocxEditError::verify_owned(
-                Some(part_path),
-                concat_parts(&[
-                    "Cannot patch Word comparison: comment ",
-                    new_comment_id,
-                    " is missing from comments part",
-                ]),
+            return Err(patch_err_parts(
+                part_path,
+                &["comment ", new_comment_id, " is missing from comments part"],
             ));
         };
         let fresh = ids.take()?;
@@ -104,6 +100,7 @@ impl CommentBinder {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn apply_to_edits<'p>(
         self,
         old_pkg: &'p Package<'_>,
@@ -301,6 +298,7 @@ fn parse_comments_part_with_bindings(
     })
 }
 
+#[inline(never)]
 pub(super) fn carry_missing_namespaces(
     path: &str,
     xml: &str,

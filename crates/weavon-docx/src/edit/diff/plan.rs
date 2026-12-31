@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_archive::ooxml::changed_span;
 
-use super::super::error::{DocxEditError, EditResult};
-use super::inspect::{Container, ParaMeta};
+use super::super::error::EditResult;
+use super::inspect::{Container, ParaMeta, patch_err};
 
 const MAX_LCS_CELLS: usize = 65_536;
 const MAX_TOKEN_LCS_CELLS: usize = 16_384;
 
+#[derive(Clone, Copy)]
 pub(super) enum ParaAction {
     Modify { old_idx: usize, new_idx: usize },
     Delete { old_idx: usize },
@@ -29,25 +29,19 @@ pub(super) fn verify_plain_modifiable_pair(
         || old_meta.ppr_digest != new_meta.ppr_digest
         || num_id_changed
     {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: paragraph style or numbering changed".to_owned(),
-        ));
+        return Err(patch_err(path, "paragraph style or numbering changed"));
     }
     if old_meta.inline_structure_digest != new_meta.inline_structure_digest {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: inline structure changed in nested paragraph".to_owned(),
+        return Err(patch_err(
+            path,
+            "inline structure changed in nested paragraph",
         ));
     }
     if old_meta.image_digests() != new_meta.image_digests()
         || old_meta.has_complex_drawing
         || new_meta.has_complex_drawing
     {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: inline drawing or image changed".to_owned(),
-        ));
+        return Err(patch_err(path, "inline drawing or image changed"));
     }
     Ok(())
 }
@@ -60,25 +54,22 @@ pub(super) fn verify_rich_modifiable_pair(
     new_text: &str,
 ) -> EditResult<()> {
     if old_meta.has_existing_revision || new_meta.has_existing_revision {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: edit overlaps an existing tracked revision".to_owned(),
+        return Err(patch_err(
+            path,
+            "edit overlaps an existing tracked revision",
         ));
     }
     if old_meta.has_complex_field || new_meta.has_complex_field {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: edit overlaps a complex Word field".to_owned(),
-        ));
+        return Err(patch_err(path, "edit overlaps a complex Word field"));
     }
     if old_meta.has_complex_drawing
         || new_meta.has_complex_drawing
         || old_meta.has_ref_or_object
         || new_meta.has_ref_or_object
     {
-        return Err(DocxEditError::verify_owned(
-            Some(path),
-            "Cannot patch Word comparison: paragraph contains unsupported drawing, footnote, or object markup".to_owned(),
+        return Err(patch_err(
+            path,
+            "paragraph contains unsupported drawing, footnote, or object markup",
         ));
     }
     if old_meta.has_comment_range && old_text != new_text {
@@ -91,10 +82,7 @@ pub(super) fn verify_rich_modifiable_pair(
             })
         });
         if edited_in_place {
-            return Err(DocxEditError::verify_owned(
-                Some(path),
-                "Cannot patch Word comparison: edit overlaps an existing comment range".to_owned(),
-            ));
+            return Err(patch_err(path, "edit overlaps an existing comment range"));
         }
     }
     Ok(())
@@ -107,20 +95,14 @@ pub(super) fn check_fields_and_hyperlinks(
 ) -> EditResult<()> {
     for field in &meta.field_ranges {
         if xml_range.start < field.end && field.start < xml_range.end {
-            return Err(DocxEditError::verify_owned(
-                Some(path),
-                "Cannot patch Word comparison: edit overlaps a Word field".to_owned(),
-            ));
+            return Err(patch_err(path, "edit overlaps a Word field"));
         }
     }
     for link in &meta.hyperlinks {
         let overlaps = xml_range.start < link.range.end && link.range.start < xml_range.end;
         let inside = link.range.start <= xml_range.start && xml_range.end <= link.range.end;
         if overlaps && !inside {
-            return Err(DocxEditError::verify_owned(
-                Some(path),
-                "Cannot patch Word comparison: edit crosses a hyperlink boundary".to_owned(),
-            ));
+            return Err(patch_err(path, "edit crosses a hyperlink boundary"));
         }
     }
     Ok(())
@@ -130,6 +112,7 @@ pub(super) fn check_fields_and_hyperlinks(
     clippy::too_many_arguments,
     reason = "internal Word diff planner passes read-only part slices and mutable collectors"
 )]
+#[inline(never)]
 pub(super) fn plan_container(
     part_path: &str,
     old_c: &Container,
@@ -138,10 +121,10 @@ pub(super) fn plan_container(
     new_metas: &[ParaMeta],
     old_texts: &[String],
     new_texts: &[String],
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
+    old_nested: &[Vec<usize>],
+    new_nested: &[Vec<usize>],
     retained: &mut Vec<(usize, usize)>,
-    actions: &mut BTreeMap<usize, ParaAction>,
+    actions: &mut [Option<ParaAction>],
     inserts: &mut Vec<PendingInsert>,
 ) -> EditResult<()> {
     let old_ids = &old_c.paragraphs;
@@ -188,7 +171,7 @@ pub(super) fn plan_container(
                     .any(|&idx| new_texts[idx].is_empty() && !new_metas[idx].images.is_empty());
             if has_image_only {
                 for &old_idx in old_hunk {
-                    actions.insert(old_idx, ParaAction::Delete { old_idx });
+                    actions[old_idx] = Some(ParaAction::Delete { old_idx });
                 }
                 for &new_idx in new_hunk {
                     inserts.push(PendingInsert {
@@ -205,10 +188,10 @@ pub(super) fn plan_container(
                         part_path, old_idx, new_idx, old_nested, new_nested, old_metas, new_metas,
                         old_texts, new_texts, retained, actions,
                     )?;
-                    actions.insert(old_idx, ParaAction::Modify { old_idx, new_idx });
+                    actions[old_idx] = Some(ParaAction::Modify { old_idx, new_idx });
                 }
                 for &old_idx in &old_hunk[paired..] {
-                    actions.insert(old_idx, ParaAction::Delete { old_idx });
+                    actions[old_idx] = Some(ParaAction::Delete { old_idx });
                 }
                 for &new_idx in &new_hunk[paired..] {
                     inserts.push(PendingInsert {
@@ -222,10 +205,8 @@ pub(super) fn plan_container(
             let old_idx = old_ids[o_anchor];
             let new_idx = new_ids[n_anchor];
             retained.push((old_idx, new_idx));
-            if let (Some(ok), Some(nk)) = (old_nested.get(&old_idx), new_nested.get(&new_idx)) {
-                for (&o, &n) in ok.iter().zip(nk) {
-                    retained.push((o, n));
-                }
+            for (&o, &n) in old_nested[old_idx].iter().zip(&new_nested[new_idx]) {
+                retained.push((o, n));
             }
         }
         o_pos = o_anchor + 1;
@@ -241,15 +222,15 @@ pub(super) fn plan_container(
 fn nested_equal(
     old_parent: usize,
     new_parent: usize,
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
+    old_nested: &[Vec<usize>],
+    new_nested: &[Vec<usize>],
     old_texts: &[String],
     new_texts: &[String],
     old_metas: &[ParaMeta],
     new_metas: &[ParaMeta],
 ) -> bool {
-    let o_kids = old_nested.get(&old_parent).map_or(&[][..], Vec::as_slice);
-    let n_kids = new_nested.get(&new_parent).map_or(&[][..], Vec::as_slice);
+    let o_kids = old_nested[old_parent].as_slice();
+    let n_kids = new_nested[new_parent].as_slice();
     if o_kids.len() != n_kids.len() {
         return false;
     }
@@ -269,21 +250,21 @@ fn plan_nested_pair(
     part_path: &str,
     old_parent: usize,
     new_parent: usize,
-    old_nested: &BTreeMap<usize, Vec<usize>>,
-    new_nested: &BTreeMap<usize, Vec<usize>>,
+    old_nested: &[Vec<usize>],
+    new_nested: &[Vec<usize>],
     old_metas: &[ParaMeta],
     new_metas: &[ParaMeta],
     old_texts: &[String],
     new_texts: &[String],
     retained: &mut Vec<(usize, usize)>,
-    actions: &mut BTreeMap<usize, ParaAction>,
+    actions: &mut [Option<ParaAction>],
 ) -> EditResult<()> {
-    let o_kids = old_nested.get(&old_parent).map_or(&[][..], Vec::as_slice);
-    let n_kids = new_nested.get(&new_parent).map_or(&[][..], Vec::as_slice);
+    let o_kids = old_nested[old_parent].as_slice();
+    let n_kids = new_nested[new_parent].as_slice();
     if o_kids.len() != n_kids.len() {
-        return Err(DocxEditError::verify_owned(
-            Some(part_path),
-            "Cannot patch Word comparison: nested text box paragraph structure changed".to_owned(),
+        return Err(patch_err(
+            part_path,
+            "nested text box paragraph structure changed",
         ));
     }
     for (&o, &n) in o_kids.iter().zip(n_kids) {
@@ -292,13 +273,10 @@ fn plan_nested_pair(
             || old_metas[o].ppr_digest != new_metas[n].ppr_digest
             || old_metas[o].inline_digest != new_metas[n].inline_digest
         {
-            actions.insert(
-                o,
-                ParaAction::Modify {
-                    old_idx: o,
-                    new_idx: n,
-                },
-            );
+            actions[o] = Some(ParaAction::Modify {
+                old_idx: o,
+                new_idx: n,
+            });
         } else {
             retained.push((o, n));
         }
