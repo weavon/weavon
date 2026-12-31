@@ -1,6 +1,7 @@
 //! ODF style table: paragraph styles, text styles, and list styles.
 
 use std::collections::HashMap;
+use weavon_archive::gather::Put as _;
 
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{ListNumberDelim, ListNumberStyle, SortCold as _};
@@ -116,6 +117,7 @@ pub(super) struct ParagraphFlags {
 }
 
 impl StyleTable {
+    #[inline(never)]
     pub(super) fn from_roots<'a>(
         roots: impl IntoIterator<Item = &'a XmlElement>,
         context: &Context,
@@ -161,7 +163,7 @@ impl StyleTable {
                 }
                 match self.styles.get_mut(position) {
                     Some(slot) => *slot = def,
-                    None => self.styles.push(def),
+                    None => self.styles.put(def),
                 }
             } else if is_el(child, TEXT, "list-style") {
                 self.list_styles
@@ -185,7 +187,7 @@ impl StyleTable {
                     inherited = style.inherited;
                     break;
                 }
-                path.push(position);
+                path.put(position);
                 let parent = style.parent.as_deref();
                 next = parent.and_then(|name| self.positions.get(name).copied());
                 inherited.preformatted = next.is_none() && parent.is_some_and(is_preformatted);
@@ -272,6 +274,7 @@ fn is_preformatted(name: &str) -> bool {
     matches!(name, "Preformatted_20_Text" | "Preformatted_Text")
 }
 
+#[inline(never)]
 fn parse_style_def(el: &XmlElement) -> StyleDef {
     let mut def = StyleDef {
         parent: el.attr(STYLE, "parent-style-name").map(str::to_owned),
@@ -316,6 +319,7 @@ fn parse_style_def(el: &XmlElement) -> StyleDef {
     def
 }
 
+#[inline(never)]
 fn parse_latin_language(el: &XmlElement) -> Option<String> {
     if matches!(el.attr(STYLE, "script-type"), Some("asian" | "complex")) {
         return Some(String::new());
@@ -341,6 +345,7 @@ fn parse_latin_language(el: &XmlElement) -> Option<String> {
     Some(tag)
 }
 
+#[inline(never)]
 fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
     if let Some(weight) = el.attr(FO, "font-weight") {
         let w = weight.trim();
@@ -391,6 +396,7 @@ fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
     }
 }
 
+#[inline(never)]
 fn parse_list_style(el: &XmlElement) -> ListStyle {
     let mut levels = ListStyle::new();
     for child in el.elements() {
@@ -433,7 +439,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         } else {
             continue;
         };
-        levels.push((level, kind));
+        levels.put((level, kind));
     }
     levels.sort_cold_by_key(|(level, _)| *level);
     levels.dedup_by(|later, earlier| {

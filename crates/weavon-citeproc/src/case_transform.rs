@@ -5,7 +5,9 @@
 //! of punctuation. A state machine tracks the place in the sentence, and
 //! the transformer changes each run of letters and digits.
 
+use crate::gather::one;
 use weavon_ast::{Attr, Inline};
+use weavon_core::shared::{str_from, str_range, text_from};
 
 use crate::haskell;
 use crate::lang::Lang;
@@ -38,14 +40,10 @@ pub fn add_text_case(
     let turkish = lang.is_some_and(|lang| lang.language == "tr");
     let transform = match case {
         TextCase::PreserveCase => {
-            return Ok(vec![Inline::span(
-                Attr::new(
-                    "",
-                    vec![weavon_core::shared::text_from("nocase")],
-                    Vec::new(),
-                ),
+            return Ok(one(Inline::span(
+                Attr::new("", one(text_from("nocase")), Vec::new()),
                 inlines,
-            )]);
+            )));
         }
         TextCase::Lowercase => lowercase_all,
         TextCase::Uppercase => uppercase_all,
@@ -55,7 +53,7 @@ pub fn add_text_case(
         TextCase::TitleCase => title_case,
     };
     if let Err(error) = crate::deep::check_inlines(&inlines, max_depth) {
-        crate::deep::drop_inlines(inlines);
+        weavon_ast::drop_deep(inlines);
         return Err(error);
     }
     let mut walk = Walk {
@@ -187,37 +185,14 @@ impl Walk {
 /// The concatenated text of the `Str` elements in an inline (`query fromStr`).
 fn str_text(inline: &Inline) -> String {
     let mut out = String::new();
-    let mut pending = vec![inline];
+    let mut pending = one(inline);
     while let Some(inline) = pending.pop() {
-        let parts = match inline {
-            Inline::Str(text) => {
-                out.push_str(text);
-                continue;
-            }
-            Inline::Emph(parts)
-            | Inline::Underline(parts)
-            | Inline::Strong(parts)
-            | Inline::Strikeout(parts)
-            | Inline::Superscript(parts)
-            | Inline::Subscript(parts)
-            | Inline::SmallCaps(parts)
-            | Inline::Quoted(_, parts) => parts,
-            Inline::Cite(b) => {
-                let (_, parts) = &**b;
-                parts
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &**b;
-                parts
-            }
-            Inline::Span(b) => {
-                let (_, parts) = &**b;
-                parts
-            }
-            // `query` also reaches the text of a note; CSL output has no notes.
-            _ => continue,
-        };
-        pending.extend(parts.iter().rev());
+        // `query` also reaches the text of a note; CSL output has no notes.
+        if let Inline::Str(text) = inline {
+            out.push_str(text);
+        } else if let Some(parts) = crate::output::children(inline) {
+            pending.extend(parts.iter().rev());
+        }
     }
     out
 }
@@ -240,7 +215,7 @@ fn split_up(text: &str) -> Vec<&str> {
         match first {
             Some(f) if same(f, c) => {}
             Some(_) => {
-                runs.push(weavon_core::shared::str_range(text, start, at));
+                runs.push(str_range(text, start, at));
                 start = at;
                 first = Some(c);
             }
@@ -248,7 +223,7 @@ fn split_up(text: &str) -> Vec<&str> {
         }
     }
     if start < text.len() {
-        runs.push(weavon_core::shared::str_from(text, start));
+        runs.push(str_from(text, start));
     }
     runs
 }
@@ -270,9 +245,10 @@ const NEW_CASED_LETTERS: [(char, char); 5] = [
 ];
 
 fn known(c: char) -> bool {
-    !NEW_CASED_LETTERS
-        .iter()
-        .any(|(low, high)| (*low..=*high).contains(&c))
+    c.is_ascii()
+        || !NEW_CASED_LETTERS
+            .iter()
+            .any(|(low, high)| (*low..=*high).contains(&c))
 }
 
 fn is_alpha_num(c: char) -> bool {

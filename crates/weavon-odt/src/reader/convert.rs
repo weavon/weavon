@@ -11,17 +11,17 @@ mod tables_and_lists;
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
-use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
+use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc, is_name};
 use weavon_core::shared::{IdentifierSet, auto_identifier};
 use weavon_core::{Context, ReaderOptions};
 
 use self::inlines::{
     apply_text_props, is_effectively_empty, normalize_inlines, strip_leading_caption_separator,
 };
-use crate::ns::{DRAW, OFFICE, TABLE, TEXT, is_el};
+use crate::ns::{DRAW, OFFICE, TABLE, TEXT, is_el, text_name};
 use crate::reader::Body;
 use crate::reader::styles::StyleTable;
 
@@ -192,8 +192,9 @@ impl<'a, 'b> Converter<'a, 'b> {
 
     /// Iterative pre-pass assigning Pandoc's sequential `"anchor"`, `"anchor-1"`, ...
     /// identifiers to all `<text:bookmark>` and `<text:bookmark-start>` elements.
+    #[inline(never)]
     fn collect_bookmarks(&mut self, root: &XmlElement) -> Result<()> {
-        let mut stack: Vec<(&XmlElement, usize)> = vec![(root, 0)];
+        let mut stack: Vec<(&XmlElement, usize)> = one((root, 0));
         while let Some((el, depth)) = stack.pop() {
             self.check_depth(depth)?;
             if is_ignored_container(el) {
@@ -212,7 +213,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.bookmark_ids.insert(name.to_owned(), id);
             }
             for child in el.elements().collect::<Vec<_>>().into_iter().rev() {
-                stack.push((child, depth + 1));
+                stack.put((child, depth + 1));
             }
         }
         Ok(())
@@ -305,7 +306,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             image.2.title = title.into();
             let caption = Caption {
                 short: None,
-                long: vec![Block::Plain(image.1.clone())],
+                long: one(Block::Plain(image.1.clone())),
             };
             let content = vec![Block::Plain(inlines)];
             out.push(RawBlock::Block(Block::figure(
@@ -344,7 +345,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let block = if attributes.is_empty() {
                 para
             } else {
-                Block::div(Attr::new("", Vec::new(), attributes), vec![para])
+                Block::div(Attr::new("", Vec::new(), attributes), one(para))
             };
             out.push(RawBlock::Block(block));
         }
@@ -397,7 +398,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     _ => return Ok(None),
                 }
             } else {
-                after_nodes.push(node);
+                after_nodes.put(node);
             }
         }
         let Some(inner_frame) = inner_frame else {
@@ -448,28 +449,21 @@ impl<'a, 'b> Converter<'a, 'b> {
             Attr::default(),
             Caption {
                 short: None,
-                long: vec![Block::Plain(caption_inlines)],
+                long: one(Block::Plain(caption_inlines)),
             },
-            vec![Block::Plain(vec![image])],
+            one(Block::Plain(one(image))),
         )))
     }
 }
 
 /// Elements under `<office:text>` that Pandoc's ODT reader ignores completely.
 fn is_ignored_container(el: &XmlElement) -> bool {
-    is_el(el, TEXT, "sequence-decls")
-        || is_el(el, TEXT, "variable-decls")
-        || is_el(el, TEXT, "user-field-decls")
-        || is_el(el, TEXT, "tracked-changes")
-        || is_el(el, TEXT, "table-of-content")
-        || is_el(el, TEXT, "illustration-index")
-        || is_el(el, TEXT, "table-index")
-        || is_el(el, TEXT, "object-index")
-        || is_el(el, TEXT, "user-index")
-        || is_el(el, TEXT, "alphabetical-index")
-        || is_el(el, TEXT, "bibliography")
-        || is_el(el, OFFICE, "forms")
-        || is_el(el, OFFICE, "annotation")
+    let is_index_or_list = is_name! { text_name(el),
+        "sequence-decls" | "variable-decls" | "user-field-decls" | "tracked-changes"
+        | "table-of-content" | "illustration-index" | "table-index" | "object-index"
+        | "user-index" | "alphabetical-index" | "bibliography"
+    };
+    is_index_or_list || is_el(el, OFFICE, "forms") || is_el(el, OFFICE, "annotation")
 }
 
 /// Linear-time merging of `RawBlock`s:

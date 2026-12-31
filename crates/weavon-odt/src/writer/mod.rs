@@ -1,6 +1,8 @@
 //! Renders OpenDocument content and assembles ODT and FODT files.
 
 use weavon_ast::slicing::CellExt as _;
+use weavon_core::shared::{text_from, text_owned};
+use weavon_data::concat2;
 
 #[cfg(test)]
 mod default_styles_tests;
@@ -21,7 +23,7 @@ use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
 use weavon_ast::ucd::{is_letter, is_mark, is_number};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
-    Pandoc,
+    Pandoc, is_name, join_text,
 };
 use weavon_citeproc::{Lang, parse_lang};
 use weavon_core::shared::meta_context::meta_to_context;
@@ -33,7 +35,7 @@ use weavon_layout::{Doc, cr, hcat, nest, text, vcat};
 use weavon_templates::{Template, Val};
 
 use self::package::Resources;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 
 const BODY: &str = "Text_20_body";
 const FIRST: &str = "First_20_paragraph";
@@ -74,7 +76,7 @@ fn write_opendocument(
         Format::Fragment,
         Resources::default(),
     )
-    .map(|(content, _)| weavon_core::shared::text_owned(content))
+    .map(|(content, _)| text_owned(content))
 }
 
 struct OdtWriter;
@@ -134,7 +136,7 @@ fn render(
         None if language()
             .and_then(|value| parse_lang(&value).ok())
             .is_some_and(|lang| {
-                weavon_ast::is_name!(
+                is_name!(
                     lang.language.as_str(),
                     "ar" | "ckb" | "dv" | "fa" | "he" | "sd" | "ur" | "yi"
                 )
@@ -244,6 +246,7 @@ fn render(
 /// Pandoc's default template writes a `text:table-of-content` that ODF 1.3
 /// does not permit. Native mode adds the name and the body that the schema
 /// requires. The caller can give the default template as a template option.
+#[inline(never)]
 fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
     let source = weavon_data::default_template("opendocument");
     let native = context.compat_mode().is_native();
@@ -252,26 +255,25 @@ fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
     {
         return Ok(template.clone());
     }
-    let source = source.ok_or_else(|| {
-        Error::App(weavon_core::shared::text_from(
-            "The OpenDocument template is missing.",
-        ))
-    })?;
+    let source =
+        source.ok_or_else(|| Error::App(text_from("The OpenDocument template is missing.")))?;
     let source = if native {
         let named = "<text:table-of-content text:name=\"Table of Contents\">";
         let end = "</text:table-of-content>";
         let source = source.replacen("<text:table-of-content>", named, 1);
-        Cow::Owned(source.replacen(end, &weavon_data::concat2("<text:index-body />\n", end), 1))
+        Cow::Owned(source.replacen(end, &concat2("<text:index-body />\n", end), 1))
     } else {
         Cow::Borrowed(source)
     };
     let depth = context.limits.max_nesting_depth;
     Template::compile("default.opendocument", &source, depth, &mut |path| {
-        Err(Error::App(weavon_core::shared::text_owned(
-            weavon_ast::join_text!("The OpenDocument template partial ", path, " is missing."),
-        )))
+        Err(Error::App(text_owned(join_text!(
+            "The OpenDocument template partial ",
+            path,
+            " is missing."
+        ))))
     })
-    .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))
+    .map_err(|error| Error::App(text_owned(error.to_string())))
 }
 
 impl Renderer<'_> {
@@ -286,8 +288,7 @@ impl Renderer<'_> {
                     out.extend_from_slice(text);
                 }
                 Block::Header(b) => {
-                    let (_, _, text) = &**b;
-                    out.extend_from_slice(text);
+                    out.extend_from_slice(&b.2);
                 }
                 Block::LineBlock(lines) => {
                     for (index, line) in lines.iter().enumerate() {
@@ -297,24 +298,16 @@ impl Renderer<'_> {
                         out.extend_from_slice(line);
                     }
                 }
-                Block::CodeBlock(b) => {
-                    let (attr, text) = &**b;
-                    out.push(Inline::code(attr.clone(), text.clone()))
-                }
-                Block::RawBlock(b) => {
-                    let (format, text) = &**b;
-                    out.push(Inline::raw_inline(format.clone(), text.clone()))
-                }
+                Block::CodeBlock(b) => out.push(Inline::code(b.0.clone(), b.1.clone())),
+                Block::RawBlock(b) => out.push(Inline::raw_inline(b.0.clone(), b.1.clone())),
                 Block::BlockQuote(blocks) => {
                     self.title_inlines(blocks, out, depth + 1)?;
                 }
                 Block::Div(b) => {
-                    let (_, blocks) = &**b;
-                    self.title_inlines(blocks, out, depth + 1)?;
+                    self.title_inlines(&b.1, out, depth + 1)?;
                 }
                 Block::Figure(b) => {
-                    let (_, _, blocks) = &**b;
-                    self.title_inlines(blocks, out, depth + 1)?;
+                    self.title_inlines(&b.2, out, depth + 1)?;
                 }
                 Block::BulletList(items) => {
                     for item in items {
@@ -322,18 +315,14 @@ impl Renderer<'_> {
                     }
                 }
                 Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    for item in items {
+                    for item in &b.1 {
                         self.title_inlines(item, out, depth + 1)?;
                     }
                 }
                 Block::DefinitionList(items) => {
                     for (term, definitions) in items {
                         out.extend_from_slice(term);
-                        out.extend([
-                            Inline::Str(weavon_core::shared::text_from(":")),
-                            Inline::Space,
-                        ]);
+                        out.extend([Inline::Str(text_from(":")), Inline::Space]);
                         for definition in definitions {
                             self.title_inlines(definition, out, depth + 1)?;
                         }
@@ -369,7 +358,7 @@ impl Renderer<'_> {
 
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth {
-            return Err(Error::App(weavon_core::shared::text_from(
+            return Err(Error::App(text_from(
                 "The OpenDocument content is nested too deeply.",
             )));
         }
@@ -389,31 +378,25 @@ impl Renderer<'_> {
         for block in blocks {
             match block {
                 Block::Header(b) => {
-                    let (_, attr, _) = &**b;
-                    self.set_reference(&attr.id, "bookmark");
+                    self.set_reference(&b.1.id, "bookmark");
                 }
                 Block::Figure(b) => {
-                    let (attr, caption, children) = &**b;
-                    self.set_reference(&attr.id, "sequence");
-                    self.collect_references(children, depth + 1)?;
-                    self.collect_references(&caption.long, depth + 1)?;
+                    self.set_reference(&b.0.id, "sequence");
+                    self.collect_references(&b.2, depth + 1)?;
+                    self.collect_references(&b.1.long, depth + 1)?;
                 }
                 Block::Table(table) => {
                     self.set_reference(&table.attr.id, "sequence");
                 }
                 Block::BlockQuote(children) => self.collect_references(children, depth + 1)?,
-                Block::Div(b) => {
-                    let (_, children) = &**b;
-                    self.collect_references(children, depth + 1)?
-                }
+                Block::Div(b) => self.collect_references(&b.1, depth + 1)?,
                 Block::BulletList(items) => {
                     for item in items {
                         self.collect_references(item, depth + 1)?;
                     }
                 }
                 Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    for item in items {
+                    for item in &b.1 {
                         self.collect_references(item, depth + 1)?;
                     }
                 }
@@ -477,12 +460,12 @@ impl Renderer<'_> {
             Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
                 let level = level.clamp(&1, &10);
-                let parent = weavon_ast::join_text!("Heading_20_", level);
+                let parent = join_text!("Heading_20_", level);
                 let style = self.directional_style(&parent);
                 let content = self.inlines(inlines, depth + 1)?;
                 tag(
                     "text:h",
-                    &weavon_ast::join_text!(
+                    &join_text!(
                         " text:style-name=\"",
                         style,
                         "\" text:outline-level=\"",
@@ -537,7 +520,7 @@ impl Renderer<'_> {
                     "Quotations".into()
                 } else {
                     let margin = self.quote_depth as f64 * 0.5;
-                    self.paragraph_style("Quotations", &weavon_ast::join_text!("fo:margin-left=\"", margin, "in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
+                    self.paragraph_style("Quotations", &join_text!("fo:margin-left=\"", margin, "in\" fo:margin-right=\"0in\" fo:text-indent=\"0in\" style:auto-text-indent=\"false\""))
                 };
                 self.quote_depth += 1;
                 let body = self.blocks(blocks, Some(&style), depth + 1, true);
@@ -548,15 +531,9 @@ impl Renderer<'_> {
             Block::RawBlock(b) if b.0.0 == FormatId::Opendocument => text(&b.1),
             Block::RawBlock(..) => Doc::default(),
             Block::BulletList(items) => self.list(items, None, depth + 1)?,
-            Block::OrderedList(b) => {
-                let (attributes, items) = &**b;
-                self.list(items, Some(attributes), depth + 1)?
-            }
+            Block::OrderedList(b) => self.list(&b.1, Some(&b.0), depth + 1)?,
             Block::DefinitionList(items) => self.definitions(items, depth + 1)?,
-            Block::CodeBlock(b) => {
-                let (attr, code) = &**b;
-                self.code_block(attr, code)
-            }
+            Block::CodeBlock(b) => self.code_block(&b.0, &b.1),
             Block::LineBlock(lines) => {
                 let mut body = Doc::default();
                 for (index, line) in lines.iter().enumerate() {
@@ -603,7 +580,7 @@ impl Renderer<'_> {
         index: usize,
         depth: usize,
     ) -> Result<Doc> {
-        let style = weavon_ast::join_text!(label, "Caption");
+        let style = join_text!(label, "Caption");
         if self.has(Extension::NativeNumbering)
             && let Some((Block::Para(inlines) | Block::Plain(inlines), rest)) =
                 caption.long.split_first()
@@ -646,7 +623,7 @@ impl Renderer<'_> {
     }
 
     fn add_paragraph_style(&mut self, parent: &str, properties: &str) -> String {
-        let name = weavon_ast::join_text!("P", self.paragraph_styles.len() + 1);
+        let name = join_text!("P", self.paragraph_styles.len() + 1);
         let parent = escaped(parent);
         self.paragraph_styles.push(format!("<style:style style:name=\"{name}\" style:family=\"paragraph\" style:parent-style-name=\"{parent}\">\n  <style:paragraph-properties {properties} />\n</style:style>"));
         name
@@ -677,7 +654,7 @@ impl Renderer<'_> {
             let mut item = Doc::default();
             for block in blocks {
                 let style = if matches!(block, Block::Plain(_)) {
-                    weavon_ast::join_text!(family, "_20_Tight")
+                    join_text!(family, "_20_Tight")
                 } else {
                     family.to_owned()
                 };
@@ -712,7 +689,7 @@ impl Renderer<'_> {
             self.list_index.push((key, next));
             next
         };
-        let name = weavon_ast::join_text!("Pandoc_5f_Numbering_5f_", index);
+        let name = join_text!("Pandoc_5f_Numbering_5f_", index);
         if index == next {
             let number = match attrs.style {
                 LowerAlpha => "a",
@@ -760,6 +737,7 @@ impl Renderer<'_> {
         name
     }
 
+    #[inline(never)]
     fn definitions(
         &mut self,
         items: &[(Vec<weavon_ast::Inline>, Vec<Vec<Block>>)],
@@ -801,6 +779,7 @@ impl Renderer<'_> {
         Ok(vcat(out))
     }
 
+    #[inline(never)]
     fn code_block(&mut self, attr: &Attr, code: &str) -> Doc {
         let tab_stop = self.options.tab_stop.clamp(1, 1024) as usize;
         let highlighter = self
@@ -824,10 +803,7 @@ impl Renderer<'_> {
                             let mut spans = cr();
                             for (kind, value) in line {
                                 let content = code_text(value, tab_stop, true);
-                                spans += span(
-                                    &weavon_ast::join_text!(kind.name(), "Tok"),
-                                    text(content),
-                                );
+                                spans += span(&join_text!(kind.name(), "Tok"), text(content));
                             }
                             para("Preformatted_20_Text", spans + cr())
                         })
@@ -835,9 +811,8 @@ impl Renderer<'_> {
                 )
             }
             Some(Err(message)) => {
-                self.context.report(LogMessage::CouldNotHighlight(
-                    weavon_core::shared::text_owned(message),
-                ));
+                self.context
+                    .report(LogMessage::CouldNotHighlight(text_owned(message)));
                 plain_code(code, tab_stop)
             }
             None => plain_code(code, tab_stop),
@@ -845,6 +820,7 @@ impl Renderer<'_> {
     }
 }
 
+#[inline(never)]
 fn highlight_registry(options: &WriterOptions) -> Result<Option<weavon_highlight::Registry>> {
     if options.syntax_definitions.is_empty() || options.highlight_style.is_none() {
         return Ok(None);
@@ -901,11 +877,7 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
                 spaces -= 1;
             }
             if spaces > 0 {
-                out.push_str(&weavon_ast::join_text!(
-                    "<text:s text:c=\"",
-                    spaces,
-                    "\" />"
-                ));
+                out.push_str(&join_text!("<text:s text:c=\"", spaces, "\" />"));
             }
             spaces = 0;
         }
@@ -951,9 +923,7 @@ fn attribute(name: &str, value: &str) -> String {
 }
 
 fn tag(name: &str, attributes: &str, content: Doc) -> Doc {
-    text(weavon_ast::join_text!("<", name, "", attributes, ">"))
-        + content
-        + text(weavon_ast::join_text!("</", name, ">"))
+    text(join_text!("<", name, "", attributes, ">")) + content + text(join_text!("</", name, ">"))
 }
 
 fn structure(name: &str, attributes: &str, content: Doc) -> Doc {
@@ -973,16 +943,9 @@ fn bookmark(id: &str, content: Doc) -> Doc {
         return content;
     }
     let id = escaped(id);
-    text(weavon_ast::join_text!(
-        "<text:bookmark-start text:name=\"",
-        id,
-        "\" />"
-    )) + content
-        + text(weavon_ast::join_text!(
-            "<text:bookmark-end text:name=\"",
-            id,
-            "\" />"
-        ))
+    text(join_text!("<text:bookmark-start text:name=\"", id, "\" />"))
+        + content
+        + text(join_text!("<text:bookmark-end text:name=\"", id, "\" />"))
 }
 
 #[cfg(test)]

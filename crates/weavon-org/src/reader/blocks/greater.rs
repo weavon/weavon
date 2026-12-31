@@ -1,7 +1,9 @@
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, one};
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue};
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue, is_name, match_name};
+use weavon_core::shared::{is_haskell_alphanum, str_from, str_to, text_from, text_owned};
+use weavon_data::{concat2, parse_i64};
 
 use super::{Boundaries, comment, fixed, heading, lookup_pos};
 use crate::reader::Parser;
@@ -41,10 +43,9 @@ impl Parser<'_> {
             ));
         }
         if let Some(Inline::Image(b)) = inlines.first_mut() {
-            let (attr, _, target) = &mut **b;
-            *attr = affiliated.attr();
+            b.0 = affiliated.attr();
             if !affiliated.id.is_empty() {
-                target.title = weavon_core::shared::text_from(affiliated.id);
+                b.2.title = text_from(affiliated.id);
             }
         }
         Ok(Block::Para(inlines))
@@ -57,9 +58,9 @@ impl Parser<'_> {
             .iter()
             .map(|line| {
                 let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
-                weavon_core::shared::str_from(line, leading.min(indent))
+                str_from(line, leading.min(indent))
             })
-            .collect();
+            .gather();
         self.blocks(&body, depth)
     }
 
@@ -86,7 +87,7 @@ impl Parser<'_> {
                 };
                 Block::raw_block(
                     Format::new(format),
-                    weavon_core::shared::text_owned(block_text(lines, false, false)),
+                    text_owned(block_text(lines, false, false)),
                 )
             }
             "src" | "example" => {
@@ -96,25 +97,18 @@ impl Parser<'_> {
                     return Ok(vec![]);
                 }
                 if attr.id.is_empty() {
-                    attr.id = weavon_core::shared::text_from(affiliated.id);
+                    attr.id = text_from(affiliated.id);
                 }
-                let code = Block::code_block(
-                    attr,
-                    weavon_core::shared::text_owned(block_text(lines, preserve, true)),
-                );
+                let code = Block::code_block(attr, text_owned(block_text(lines, preserve, true)));
                 if affiliated.caption.is_empty() {
                     code
                 } else {
                     let title = Block::div(
-                        Attr::new("", vec![weavon_core::shared::text_from("caption")], vec![]),
+                        Attr::new("", one(text_from("caption")), vec![]),
                         self.caption(affiliated, depth)?.long,
                     );
                     Block::div(
-                        Attr::new(
-                            "",
-                            vec![weavon_core::shared::text_from("captioned-content")],
-                            vec![],
-                        ),
+                        Attr::new("", one(text_from("captioned-content")), vec![]),
                         vec![title, code],
                     )
                 }
@@ -129,12 +123,9 @@ impl Parser<'_> {
                     if indent > 0 && !inlines.is_empty() {
                         match inlines.first_mut() {
                             Some(Inline::Str(str)) => str.insert_str(0, &"\u{a0}".repeat(indent)),
-                            _ => inlines.insert(
-                                0,
-                                Inline::Str(weavon_core::shared::text_owned(
-                                    "\u{a0}".repeat(indent),
-                                )),
-                            ),
+                            _ => {
+                                inlines.insert(0, Inline::Str(text_owned("\u{a0}".repeat(indent))))
+                            }
                         }
                     }
                     verse.push(inlines);
@@ -153,26 +144,21 @@ impl Parser<'_> {
                     attr.classes = class.split_whitespace().map(Into::into).collect();
                     attr.attributes.retain(|(key, _)| key != "class");
                 }
-                if weavon_ast::is_name!(
+                if is_name!(
                     kind.as_str(),
                     "note" | "tip" | "important" | "caution" | "warning"
                 ) {
-                    let title = weavon_data::concat2(
-                        &(weavon_core::shared::str_to(&kind, 1).to_ascii_uppercase()),
-                        weavon_core::shared::str_from(&kind, 1),
-                    );
+                    let title = concat2(&str_to(&kind, 1).to_ascii_uppercase(), str_from(&kind, 1));
                     body.insert_at(
                         0,
                         Block::div(
-                            Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),
-                            vec![Block::Para(vec![Inline::Str(
-                                weavon_core::shared::text_owned(title),
-                            )])],
+                            Attr::new("", one(text_from("title")), vec![]),
+                            one(Block::Para(one(Inline::Str(text_owned(title))))),
                         ),
                     );
-                    attr.classes.push(weavon_core::shared::text_owned(kind));
+                    attr.classes.push(text_owned(kind));
                 } else {
-                    attr.classes.push(weavon_core::shared::text_from(name));
+                    attr.classes.push(text_from(name));
                     attr.attributes.extend(block_parameters(args));
                 }
                 Block::div(attr, body)
@@ -183,10 +169,7 @@ impl Parser<'_> {
 }
 
 pub(super) fn raw_org(line: &str) -> Block {
-    Block::raw_block(
-        Format::new("org"),
-        weavon_core::shared::text_from(line.trim_start()),
-    )
+    Block::raw_block(Format::new("org"), text_from(line.trim_start()))
 }
 
 /// Returns the lines of the results of a source block: the element after a
@@ -304,7 +287,7 @@ fn block_text(lines: &[&str], preserve: bool, unescape: bool) -> String {
     let mut text = String::new();
     for line in lines {
         let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
-        let line = weavon_core::shared::str_from(line, leading.min(indent));
+        let line = str_from(line, leading.min(indent));
         if unescape {
             text.push_str(&code_line(line, false));
         } else {
@@ -318,13 +301,10 @@ fn block_text(lines: &[&str], preserve: bool, unescape: bool) -> String {
 /// Adds the classes and attributes for the language of a source block.
 pub(in crate::reader) fn language(lang: &str, attr: &mut Attr) {
     if let Some(lang) = lang.strip_prefix("jupyter-") {
-        attr.classes.extend([
-            weavon_core::shared::text_from(lang),
-            weavon_core::shared::text_from("code"),
-        ]);
+        attr.classes.extend([text_from(lang), text_from("code")]);
         return;
     }
-    let mapped = weavon_ast::match_name! { lang,
+    let mapped = match_name! { lang,
         "C" => "c",
         "R" => "r",
         "emacs-lisp" | "lisp" => "commonlisp",
@@ -333,12 +313,10 @@ pub(in crate::reader) fn language(lang: &str, attr: &mut Attr) {
         "sqlite" => "sql",
         _ => lang,
     };
-    attr.classes.push(weavon_core::shared::text_from(mapped));
+    attr.classes.push(text_from(mapped));
     if mapped != lang {
-        attr.attributes.push((
-            weavon_core::shared::text_from("org-language"),
-            weavon_core::shared::text_from(lang),
-        ));
+        attr.attributes
+            .push((text_from("org-language"), text_from(lang)));
     }
 }
 
@@ -369,21 +347,17 @@ pub(super) fn code_attributes(
     }
     if let Some(flag) = args.next_if(|word| matches!(*word, "-n" | "+n")) {
         let start = args
-            .next_if(|word| weavon_data::parse_i64(word).is_some())
+            .next_if(|word| parse_i64(word).is_some())
             .unwrap_or_default();
         if !start.is_empty() && args.peek().is_some() {
             return None;
         }
-        attr.classes
-            .push(weavon_core::shared::text_from("numberLines"));
+        attr.classes.push(text_from("numberLines"));
         if flag == "+n" {
-            attr.classes
-                .push(weavon_core::shared::text_from("continuedSourceBlock"));
+            attr.classes.push(text_from("continuedSourceBlock"));
         }
-        attr.attributes.push((
-            weavon_core::shared::text_from("startFrom"),
-            weavon_core::shared::text_from(start),
-        ));
+        attr.attributes
+            .push((text_from("startFrom"), text_from(start)));
     }
     if args.peek().is_some_and(|word| !word.starts_with(':')) {
         return None;
@@ -396,7 +370,7 @@ pub(super) fn code_attributes(
         }
     }
     if !affiliated.id.is_empty() {
-        attr.id = weavon_core::shared::text_from(affiliated.id);
+        attr.id = text_from(affiliated.id);
     }
     let mut rest_args = String::new();
     for (index, arg) in args.enumerate() {

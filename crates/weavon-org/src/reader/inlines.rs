@@ -1,4 +1,5 @@
-use weavon_core::shared::is_haskell_alphanum;
+use crate::gather::{exact, one};
+use weavon_core::shared::{is_haskell_alphanum, str_from, str_range, str_to, text_from};
 mod entities;
 mod index;
 mod latex;
@@ -148,7 +149,7 @@ impl Parser<'_> {
         while matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
             output.pop();
         }
-        Ok(output)
+        Ok(exact(output))
     }
 
     #[allow(
@@ -200,11 +201,11 @@ impl Parser<'_> {
             && previous != Some('<')
             && let Some(close) = index.find(pos + 2, ">>")
         {
-            let target = weavon_core::shared::str_range(text, pos + 2, close);
+            let target = str_range(text, pos + 2, close);
             if valid_target(target) {
                 return Ok(token(
                     text.len()
-                        - weavon_core::shared::str_from(text, close + 2)
+                        - str_from(text, close + 2)
                             .trim_start_matches([' ', '\t'])
                             .len(),
                     Inline::span(Attr::new(target, vec![], vec![]), vec![]),
@@ -214,7 +215,7 @@ impl Parser<'_> {
         if tail.starts_with("[fn:")
             && let Some(close) = index.group(pos)
         {
-            let inside = weavon_core::shared::str_range(text, pos + 4, close);
+            let inside = str_range(text, pos + 4, close);
             return self.footnote(inside, tail, pos, close, depth);
         }
         if c == '['
@@ -227,27 +228,25 @@ impl Parser<'_> {
         if tail.starts_with("{{{")
             && let Some(end) = index.macro_end(pos)
         {
-            let expression = weavon_core::shared::str_range(text, pos + 3, end);
+            let expression = str_range(text, pos + 3, end);
             if let Some(result) = self.expand(expression, depth)? {
                 return Ok(token(end + 3, Inline::span(Attr::default(), result)));
             }
             return Ok(token(
                 end + 3,
-                Inline::Str(weavon_core::shared::text_from(
-                    weavon_core::shared::str_range(text, pos, end + 3),
-                )),
+                Inline::Str(text_from(str_range(text, pos, end + 3))),
             ));
         }
         if c == '<'
             && let Some(end) = index.find(one, ">")
         {
-            let url = weavon_core::shared::str_range(text, one, end);
+            let url = str_range(text, one, end);
             if standard_uri(url) && !url.chars().any(|c| c.is_whitespace() || c == '<') {
                 return Ok(token(
                     end + 1,
                     Inline::link(
                         Attr::default(),
-                        vec![Inline::Str(weavon_core::shared::text_from(url))],
+                        vec![Inline::Str(text_from(url))],
                         Target::new(url, ""),
                     ),
                 ));
@@ -271,7 +270,7 @@ impl Parser<'_> {
         let one = pos + c.len_utf8();
         if let Some(close) = index.code_end(c, pos, can_open) {
             let attr = if c == '=' {
-                Attr::new("", vec![weavon_core::shared::text_from("verbatim")], vec![])
+                Attr::new("", vec![text_from("verbatim")], vec![])
             } else {
                 Attr::default()
             };
@@ -279,9 +278,7 @@ impl Parser<'_> {
                 close + 1,
                 Inline::code(
                     attr,
-                    weavon_ast::Text::from(
-                        weavon_core::shared::str_range(text, one, close).replace('\n', " "),
-                    ),
+                    weavon_ast::Text::from(str_range(text, one, close).replace('\n', " ")),
                 ),
             ));
         }
@@ -290,7 +287,7 @@ impl Parser<'_> {
             && self.setting("*", "t") != "nil"
             && let Some(close) = index.markup(pos)
         {
-            let body = self.inlines(weavon_core::shared::str_range(text, one, close), depth + 1)?;
+            let body = self.inlines(str_range(text, one, close), depth + 1)?;
             let item = match c {
                 '*' => Inline::Strong(body),
                 '/' => Inline::Emph(body),
@@ -339,24 +336,18 @@ impl Parser<'_> {
                 pos + url.len(),
                 Inline::link(
                     Attr::default(),
-                    vec![Inline::Str(weavon_core::shared::text_from(url))],
+                    one(Inline::Str(text_from(url))),
                     Target::new(url.replace('[', "%5B").replace(']', "%5D"), ""),
                 ),
             );
         }
         if let Some((end, format, raw)) = raw_inline(text, index, pos) {
-            return token(
-                end,
-                Inline::raw_inline(Format::new(format), weavon_core::shared::text_from(raw)),
-            );
+            return token(end, Inline::raw_inline(Format::new(format), text_from(raw)));
         }
         if c == '$'
             && let Some((end, content, kind)) = index.math(text, pos)
         {
-            return token(
-                end,
-                Inline::Math(kind, weavon_core::shared::text_from(content)),
-            );
+            return token(end, Inline::Math(kind, text_from(content)));
         }
         if c == '\\'
             && let Some(result) = self.backslash(text, index, pos)
@@ -367,10 +358,7 @@ impl Parser<'_> {
             for (source, result) in [("---", "—"), ("--", "–"), ("...", "…"), ("\\-", "\u{ad}")]
             {
                 if tail.starts_with(source) {
-                    return token(
-                        pos + source.len(),
-                        Inline::Str(weavon_core::shared::text_from(result)),
-                    );
+                    return token(pos + source.len(), Inline::Str(text_from(result)));
                 }
             }
         }
@@ -397,8 +385,7 @@ impl Parser<'_> {
         ) == "t";
         if smart && matches!(c, '\'' | '"') {
             if can_open && let Some(close) = index.quote(pos) {
-                let content =
-                    self.inlines(weavon_core::shared::str_range(text, one, close), depth + 1)?;
+                let content = self.inlines(str_range(text, one, close), depth + 1)?;
                 let kind = if c == '\'' {
                     QuoteType::SingleQuote
                 } else {
@@ -407,7 +394,7 @@ impl Parser<'_> {
                 return Ok(token(close + 1, Inline::Quoted(kind, content)));
             }
             if c == '\'' {
-                return Ok(token(one, Inline::Str(weavon_core::shared::text_from("’"))));
+                return Ok(token(one, Inline::Str(text_from("’"))));
             }
         }
         Ok(None)
@@ -423,10 +410,8 @@ impl Parser<'_> {
         let mut position = 0;
         let mut seen_pre = false;
         while let Some(c) = next(text, position) {
-            let tail = weavon_core::shared::str_from(text, position);
-            let previous = weavon_core::shared::str_to(text, position)
-                .chars()
-                .next_back();
+            let tail = str_from(text, position);
+            let previous = str_to(text, position).chars().next_back();
             let can_open = previous.is_none_or(pre_char) || !seen_pre;
             let end = if let Some(close) = index.code_end(c, position, can_open) {
                 close + 1
@@ -435,10 +420,7 @@ impl Parser<'_> {
                 && self.setting("*", "t") != "nil"
                 && let Some(close) = index.markup(position)
             {
-                self.collect_inline_definitions(
-                    weavon_core::shared::str_range(text, position + 1, close),
-                    depth + 1,
-                );
+                self.collect_inline_definitions(str_range(text, position + 1, close), depth + 1);
                 close + 1
             } else if tail.starts_with("[[")
                 && let Some((end, _, description)) = index.link(text, position + 2)
@@ -450,7 +432,7 @@ impl Parser<'_> {
             } else if tail.starts_with("[fn:")
                 && let Some(end) = index.group(position)
             {
-                let body = weavon_core::shared::str_range(text, position + 4, end);
+                let body = str_range(text, position + 4, end);
                 let label_end = body.find(|c| !label_char(c)).unwrap_or(body.len());
                 if label_end > 0
                     && let Some(content) =
@@ -469,12 +451,10 @@ impl Parser<'_> {
                 && !tail.starts_with("<<<")
                 && previous != Some('<')
                 && let Some(close) = index.find(position + 2, ">>")
-                && valid_target(weavon_core::shared::str_range(text, position + 2, close))
+                && valid_target(str_range(text, position + 2, close))
             {
-                self.targets.insert(
-                    weavon_core::shared::str_range(text, position + 2, close).into(),
-                    String::new(),
-                );
+                self.targets
+                    .insert(str_range(text, position + 2, close).into(), String::new());
                 close + 2
             } else if let Some((end, _, _)) = raw_inline(text, &index, position) {
                 end
@@ -489,13 +469,12 @@ impl Parser<'_> {
             } else {
                 position + c.len_utf8()
             };
-            seen_pre |= weavon_core::shared::str_range(text, position, end)
-                .chars()
-                .any(pre_char);
+            seen_pre |= str_range(text, position, end).chars().any(pre_char);
             position = end;
         }
     }
 
+    #[inline(never)]
     fn expand(&mut self, expression: &str, depth: usize) -> Result<Option<Vec<Inline>>> {
         let (name, args) = expression
             .split_once('(')
@@ -510,7 +489,7 @@ impl Parser<'_> {
         let Some(body) = self.macros.get(name) else {
             return Ok(None);
         };
-        let mut arguments = vec![String::new()];
+        let mut arguments = one(String::new());
         let mut chars = args.chars().peekable();
         let mut nested = 0usize;
         while let Some(c) = chars.next() {
@@ -547,7 +526,7 @@ impl Parser<'_> {
                     arguments
                         .get(usize::from(digit - b'1'))
                         .map_or("", |arg| arg.trim()),
-                    weavon_core::shared::str_from(part, 1),
+                    str_from(part, 1),
                 )
             });
             if (expanded
@@ -556,9 +535,9 @@ impl Parser<'_> {
                 .saturating_add(rest.len()) as u64)
                 > limit
             {
-                return Err(crate::BoxError::from(Error::Parse(
-                    weavon_core::shared::text_from("Org macro expansion exceeds the size limit."),
-                )));
+                return Err(crate::BoxError::from(Error::Parse(text_from(
+                    "Org macro expansion exceeds the size limit.",
+                ))));
             }
             expanded.push_str(value);
             expanded.push_str(rest);
@@ -594,11 +573,11 @@ fn token(end: usize, inline: Inline) -> Token {
 }
 
 fn raw_inline<'a>(text: &'a str, index: &Index, pos: usize) -> Option<(usize, &'a str, &'a str)> {
-    if !weavon_core::shared::str_from(text, pos).starts_with("@@") {
+    if !str_from(text, pos).starts_with("@@") {
         return None;
     }
     let end = index.find(pos + 2, "@@")?;
-    let (format, raw) = weavon_core::shared::str_range(text, pos + 2, end).split_once(':')?;
+    let (format, raw) = str_range(text, pos + 2, end).split_once(':')?;
     (!format.is_empty()
         && format
             .bytes()
@@ -608,29 +587,30 @@ fn raw_inline<'a>(text: &'a str, index: &Index, pos: usize) -> Option<(usize, &'
 
 /// Reads an inline source block `src_LANG[HEADERS]{BODY}`. A block that
 /// exports no code gives nothing.
+#[inline(never)]
 fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenItem)> {
     let start = pos + "src_".len();
     let lang_end = index.word_end(text, start);
-    let lang = weavon_core::shared::str_range(text, start, lang_end);
+    let lang = str_range(text, start, lang_end);
     if lang.is_empty() {
         return None;
     }
     let mut headers = "";
     let mut open = lang_end;
-    if weavon_core::shared::str_from(text, open).starts_with('[') {
+    if str_from(text, open).starts_with('[') {
         let close = index.next_match(open + 1, "]")?;
-        headers = weavon_core::shared::str_range(text, open + 1, close).trim();
+        headers = str_range(text, open + 1, close).trim();
         if !headers.is_empty() && !headers.starts_with(':') {
             return None;
         }
         open = close + 1;
     }
-    if !weavon_core::shared::str_from(text, open).starts_with('{') {
+    if !str_from(text, open).starts_with('{') {
         return None;
     }
     let close = index.next_match(open + 1, "}")?;
     let end = close + 1 - pos;
-    let body = weavon_core::shared::str_range(text, open + 1, close);
+    let body = str_range(text, open + 1, close);
     let mut attr = Attr::default();
     super::blocks::language(lang, &mut attr);
     attr.attributes
@@ -638,10 +618,7 @@ fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenI
     if matches!(attr.get("exports"), Some("none" | "results")) {
         return Some((end, TokenItem::Skip));
     }
-    Some((
-        end,
-        TokenItem::Inline(Inline::code(attr, weavon_core::shared::text_from(body))),
-    ))
+    Some((end, TokenItem::Inline(Inline::code(attr, text_from(body)))))
 }
 
 /// Returns the end of the text from `start` that the token tests can skip.

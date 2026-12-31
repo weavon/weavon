@@ -1,6 +1,7 @@
 //! The values of the properties of a packet, as RDF gives them (ISO
 //! 16684-1, 7).
 
+use crate::gather::{Gather as _, Put as _};
 use crate::pdfx::xml::{Attribute, QName, RDF, XML, XMLNS};
 use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
@@ -126,9 +127,10 @@ impl Builder {
                 self.attribute(&mut frame, attribute, is_top);
             }
         }
-        self.stack.push(frame);
+        self.stack.put(frame);
     }
 
+    #[inline(never)]
     fn attribute(&mut self, frame: &mut Frame, attribute: &Attribute, is_top: bool) {
         let Attribute { name, value, .. } = attribute;
         let text = || Value::Text(value.clone());
@@ -171,6 +173,7 @@ impl Builder {
 
     /// Ends the last element. Returns the value of a property of the
     /// resource that the packet describes.
+    #[inline(never)]
     pub(super) fn close(&mut self) -> Option<Value> {
         let mut frame = self.stack.pop()?;
         let value = match frame.kind {
@@ -200,7 +203,7 @@ impl Builder {
                     self.refuse("a property has two values");
                 }
             }
-            Kind::Array(_) => parent.items.push(Item {
+            Kind::Array(_) => parent.items.put(Item {
                 value,
                 has_language: frame.has_language,
             }),
@@ -212,7 +215,7 @@ impl Builder {
     /// A node with a `rdf:value` is that value with qualifiers (ISO 16684-1,
     /// 7.8).
     fn structure(&mut self, mut fields: Vec<(QName, Value)>) -> Value {
-        if repeated(fields.iter().map(|(name, _)| name).collect()).is_some() {
+        if repeated(fields.iter().map(|(name, _)| name).gather()).is_some() {
             self.refuse("a structure has the same field two times");
         }
         match fields.iter().position(|(name, _)| name.is(RDF, "value")) {

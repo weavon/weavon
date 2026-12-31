@@ -1,5 +1,6 @@
 //! The bounded ZIP archive reader.
 
+use crate::gather::Gather as _;
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use weavon_ast::slicing::SliceExt as _;
@@ -241,7 +242,7 @@ impl<'a> Archive<'a> {
 
     /// Returns all addressable entry names in archive order.
     pub fn entry_names(&self) -> Vec<&str> {
-        self.entries.iter().filter_map(|entry| entry.name).collect()
+        self.entries.iter().filter_map(|entry| entry.name).gather()
     }
 
     /// Returns the DOS modification time of the entry as Unix seconds.

@@ -1,3 +1,4 @@
+use crate::gather::{Gather as _, Put as _, one};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::str::FromStr;
@@ -90,7 +91,7 @@ impl FromStr for PageRange {
         let mut spans = Vec::new();
         let mut at = 0;
         for item in text.split(',') {
-            spans.push(parse_span(item, at)?);
+            spans.put(parse_span(item, at)?);
             at += item.len() + 1;
         }
         Ok(PageRange(spans))
@@ -135,10 +136,10 @@ fn page_number(text: &str, at: usize) -> Result<NonZeroUsize, PageRangeError> {
 impl PageRange {
     /// Returns the list of all pages, `1-`.
     pub fn all() -> Self {
-        PageRange(vec![Span {
+        PageRange(one(Span {
             first: NonZeroUsize::MIN,
             last: None,
-        }])
+        }))
     }
 
     /// Returns the 0-based page indexes of the list, in its order, for a
@@ -180,6 +181,6 @@ impl PageRange {
         Ok(indexes
             .into_iter()
             .filter_map(|index| Some((index + 1, items.get(index)?)))
-            .collect())
+            .gather())
     }
 }

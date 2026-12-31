@@ -1,6 +1,8 @@
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead};
+use weavon_core::shared::str_from;
 
 use super::Parser;
 use super::directives::Affiliated;
@@ -37,7 +39,7 @@ impl Parser<'_> {
                 }
             } else {
                 self.charge_table_cells(columns)?;
-                rows.push(cells(text).take(columns).collect::<Vec<_>>());
+                rows.put(cells(text).take(columns).gather());
             }
         }
         let total = cookies
@@ -77,6 +79,17 @@ impl Parser<'_> {
                 body.push(row);
             }
         }
+        self.make_table(affiliated, depth, col_specs, headers, body)
+    }
+
+    fn make_table(
+        &mut self,
+        affiliated: &Affiliated<'_>,
+        depth: usize,
+        col_specs: Vec<ColSpec>,
+        headers: Vec<Row>,
+        body: Vec<Row>,
+    ) -> Result<Block> {
         Ok(Block::Table(Box::new(Table {
             attr: affiliated.attr(),
             caption: self.caption(affiliated, depth)?,
@@ -85,10 +98,10 @@ impl Parser<'_> {
                 rows: headers,
                 ..TableHead::default()
             },
-            bodies: vec![TableBody {
+            bodies: one(TableBody {
                 body,
                 ..TableBody::default()
-            }],
+            }),
             ..Table::default()
         })))
     }
@@ -106,7 +119,7 @@ impl Parser<'_> {
             .chars()
             .enumerate()
             .filter_map(|(index, c)| (c == '+').then_some(index))
-            .collect::<Vec<_>>();
+            .gather();
         let columns = bounds.len().saturating_sub(1);
         self.charge_table_cells(columns)?;
         let separator = lines
@@ -131,12 +144,12 @@ impl Parser<'_> {
         let mut current = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(1) {
             if !grid_border(line) {
-                current.push(line.chars().collect::<Vec<_>>());
+                current.put(line.chars().collect::<Vec<_>>());
                 continue;
             }
             if !current.is_empty() {
                 self.charge_table_cells(columns)?;
-                rows.push(self.grid_row(&std::mem::take(&mut current), &bounds, depth)?);
+                rows.put(self.grid_row(&std::mem::take(&mut current), &bounds, depth)?);
             }
             if separator == Some(index) {
                 head = rows.len();
@@ -159,22 +172,9 @@ impl Parser<'_> {
             cells,
             ..Row::default()
         });
-        let headers = rows.by_ref().take(head).collect();
+        let headers = rows.by_ref().take(head).gather();
         let body = rows.collect();
-        Ok(Block::Table(Box::new(Table {
-            attr: affiliated.attr(),
-            caption: self.caption(affiliated, depth)?,
-            col_specs,
-            head: TableHead {
-                rows: headers,
-                ..TableHead::default()
-            },
-            bodies: vec![TableBody {
-                body,
-                ..TableBody::default()
-            }],
-            ..Table::default()
-        })))
+        self.make_table(affiliated, depth, col_specs, headers, body)
     }
 
     /// Reads the cells of one grid table row. A column boundary without a bar
@@ -216,7 +216,7 @@ impl Parser<'_> {
             let text = text
                 .iter()
                 .map(|line| line.get(indent..).unwrap_or_default())
-                .collect::<Vec<_>>();
+                .gather();
             let mut content = self.blocks(&text, depth + 1)?;
             if let [Block::Para(inlines)] = content.as_mut_slice() {
                 content = vec![Block::Plain(std::mem::take(inlines))];
@@ -266,18 +266,9 @@ fn cookie(cell: &str) -> Option<(Alignment, Option<usize>)> {
     }
     let value = cell.strip_prefix('<')?.strip_suffix('>')?;
     let (align, tail) = match value.as_bytes().first() {
-        Some(b'l') => (
-            Alignment::AlignLeft,
-            weavon_core::shared::str_from(value, 1),
-        ),
-        Some(b'c') => (
-            Alignment::AlignCenter,
-            weavon_core::shared::str_from(value, 1),
-        ),
-        Some(b'r') => (
-            Alignment::AlignRight,
-            weavon_core::shared::str_from(value, 1),
-        ),
+        Some(b'l') => (Alignment::AlignLeft, str_from(value, 1)),
+        Some(b'c') => (Alignment::AlignCenter, str_from(value, 1)),
+        Some(b'r') => (Alignment::AlignRight, str_from(value, 1)),
         _ => (Alignment::AlignDefault, value),
     };
     if tail.is_empty() {
@@ -329,5 +320,5 @@ fn segments(border: &str, bounds: &[usize]) -> Vec<Alignment> {
                 (false, false) => Alignment::AlignDefault,
             }
         })
-        .collect()
+        .gather()
 }

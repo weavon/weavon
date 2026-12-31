@@ -144,7 +144,7 @@ impl<'a> Tree<'a> {
             if !regular || nodes > MAX_STRUCT_NODES {
                 return false;
             }
-            stack.extend(self.children(elem).rev());
+            stack.put_all(self.children(elem).rev());
         }
         true
     }

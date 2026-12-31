@@ -1,6 +1,7 @@
 mod pixels;
 
 use std::iter::FusedIterator;
+use weavon_archive::gather::Gather as _;
 
 use weavon_ast::Block;
 use weavon_core::byte_source::ByteSource;
@@ -128,7 +129,7 @@ impl<'a> PdfPages<'a> {
         let nodes = document.page_nodes()?;
         let order = (1..=nodes.len())
             .filter_map(|number| u32::try_from(number).ok().and_then(PageNumber::new))
-            .collect();
+            .gather();
         Ok(PdfPages {
             document,
             nodes,
@@ -198,6 +199,7 @@ impl<'a> PdfPages<'a> {
         Some(result.map(|blocks| (number, blocks)).map_err(Into::into))
     }
 
+    #[inline(never)]
     fn read_blocks(
         &mut self,
         number: PageNumber,

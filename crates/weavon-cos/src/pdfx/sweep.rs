@@ -2,6 +2,7 @@
 
 use super::{Check, Generation, PdfXRuleId, Place, follow, list_of, show, value_of};
 use crate::error::{Result, skip_damage};
+use crate::gather::{Gather as _, one};
 use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::syntax::is_one_of;
@@ -18,19 +19,20 @@ const ACTIONS_THAT_CHANGE_A_PAGE: &str = "\
     Movie Hide ResetForm ImportData SetOCGState Rendition GoTo3DView \
     RichMediaExecute";
 
+#[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
     let mut seen = CosSet::new();
     let trailer = check.doc.trailer();
     let mut next: Vec<ObjRef> = [b"Root".as_slice(), b"Info"]
         .iter()
         .filter_map(|key| trailer.get_ref(key))
-        .collect();
+        .gather();
     while let Some(r) = next.pop() {
         if !seen.insert(r) {
             continue;
         }
         let place = Place::object(Some(r));
-        match skip_damage(check.doc.get_object(r))? {
+        match skip_damage(check.doc.load_object(r))? {
             Some(Indirect::Object(object)) => value(check, &object, place, &mut next)?,
             Some(Indirect::Stream(found)) => {
                 stream(check, &found, place)?;
@@ -105,11 +107,12 @@ fn action(check: &mut Check<'_, '_>, name: &[u8], place: Place) {
     }
 }
 
+#[inline(never)]
 fn stream(check: &mut Check<'_, '_>, stream: &StreamRef, place: Place) -> Result<()> {
     let doc = check.doc;
     let dict = &stream.dict;
     let filters = match value_of(doc, dict, b"Filter")? {
-        Some(filter @ Object::Name(_)) => vec![filter],
+        Some(filter @ Object::Name(_)) => one(filter),
         Some(Object::Array(items)) => items,
         _ => Vec::new(),
     };

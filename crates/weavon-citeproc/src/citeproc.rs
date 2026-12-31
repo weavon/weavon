@@ -6,12 +6,12 @@
 //! gives the inlines of each citation and of each bibliography entry.
 //! [`evaluate`] gives the output trees before rendering.
 
+use crate::gather::{Gather as _, Put as _, one};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use weavon_ast::SortCold as _;
-use weavon_ast::slicing::EditExt as _;
-
-use weavon_ast::Inline;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
+use weavon_ast::{Inline, SortCold as _};
+use weavon_data::{concat2, concat3, prefix_i64_padded};
 
 use crate::abbreviations::Abbreviations;
 use crate::collate::Collator;
@@ -114,6 +114,7 @@ pub fn citeproc(options: RenderOptions, input: Input) -> Result<CiteprocResult, 
     citeproc_until(options, input, None)
 }
 
+#[inline(never)]
 pub(crate) fn citeproc_until(
     options: RenderOptions,
     input: Input,
@@ -122,46 +123,41 @@ pub(crate) fn citeproc_until(
     let locale = input.locale;
     let max_depth = input.max_depth;
     let citations_in = input.citations;
-    let evaluated = evaluate_with_budget(input, eval::EvalBudget::new(deadline))?;
     let render_budget = eval::EvalBudget::new(deadline);
     let render = |options: RenderOptions, x: &Output| -> Result<Vec<Inline>, EvalError> {
         render_budget.check_deadline()?;
         let inlines = output::render_output(options, locale, x, max_depth)?;
         Ok(output::finish(locale, inlines, max_depth)?)
     };
-    let mut citations = Vec::with_capacity(evaluated.citations.len());
-    for x in &evaluated.citations {
-        citations.push(render(options, x)?);
-    }
+    let mut citations = Vec::with_capacity(citations_in.len());
+    let budget = eval::EvalBudget::new(deadline);
+    let (entries, mut warnings) = evaluate_each(input, budget, &mut |x| {
+        citations.push(render(options, &x)?);
+        Ok(())
+    })?;
     let bib_options = RenderOptions {
         link_citations: false,
         ..options
     };
-    let mut bibliography = Vec::with_capacity(evaluated.bibliography.len());
-    for (id, x) in &evaluated.bibliography {
-        bibliography.push((id.clone(), render(bib_options, x)?));
+    let mut bibliography = Vec::with_capacity(entries.len());
+    for (id, x) in entries {
+        let inlines = render(bib_options, &x)?;
+        bibliography.push((id, inlines));
     }
     let mut no_form = Vec::new();
     for (citation, inlines) in citations_in.iter().zip(&citations) {
         if inlines.is_empty() {
-            let ids: Vec<&str> = citation.items.iter().map(|i| i.id.as_str()).collect();
-            no_form.push(weavon_data::concat2(
-                "Citation with no printed form: ",
-                &ids.join(","),
-            ));
+            let ids: Vec<&str> = citation.items.iter().map(|i| i.id.as_str()).gather();
+            no_form.push(concat2("Citation with no printed form: ", &ids.join(",")));
         }
     }
     for (id, inlines) in &bibliography {
         if inlines.is_empty() {
-            no_form.push(weavon_data::concat2(
-                "Bibliography entry with no printed form: ",
-                id,
-            ));
+            no_form.push(concat2("Bibliography entry with no printed form: ", id));
         }
     }
     no_form.sort_cold();
     no_form.dedup();
-    let mut warnings = evaluated.warnings;
     warnings.extend(no_form);
     Ok(CiteprocResult {
         citations,
@@ -205,10 +201,29 @@ pub(crate) struct Engine<'a> {
 
 /// `evalStyle`: the output trees of the citations and of the bibliography.
 pub fn evaluate(input: Input) -> Result<Evaluated, EvalError> {
-    evaluate_with_budget(input, eval::EvalBudget::new(None))
+    let mut citations = Vec::with_capacity(input.citations.len());
+    let budget = eval::EvalBudget::new(None);
+    let (bibliography, warnings) = evaluate_each(input, budget, &mut |x| {
+        citations.push(x);
+        Ok(())
+    })?;
+    Ok(Evaluated {
+        citations,
+        bibliography,
+        warnings,
+    })
 }
 
-fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evaluated, EvalError> {
+/// The bibliography entries with their identifiers, and the warnings.
+type Entries = (Vec<(String, Output)>, Vec<String>);
+
+/// Evaluates a document. Calls `citation` with the output of each citation as
+/// soon as it is complete, so that the trees are not all in memory.
+fn evaluate_each(
+    input: Input,
+    budget: eval::EvalBudget,
+    citation: &mut dyn FnMut(Output) -> Result<(), EvalError>,
+) -> Result<Entries, EvalError> {
     budget.check_deadline()?;
     let style = input.style;
     let (refs, index) = reference_map(input.references);
@@ -287,8 +302,6 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         .map(|citation| sort_citation_items(citation, &engine.index, &cite_sort_keys))
         .collect();
 
-    let outputs =
-        crate::disambiguate::disambiguate_citations(&mut engine, &bib_sort_keys, &sorted)?;
     let layout = &style.citation.options;
     let group_delimiter = style
         .options
@@ -296,8 +309,8 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         .clone()
         .or_else(|| layout.collapse.map(|_| ", ".to_owned()));
     let is_note = style.options.is_note_style;
-    let mut out = Vec::with_capacity(outputs.len());
-    for x in outputs {
+    let depth = engine.max_depth;
+    crate::disambiguate::disambiguate_citations(&mut engine, &bib_sort_keys, &sorted, &mut |x| {
         let x = match &group_delimiter {
             None => x,
             Some(delimiter) => crate::collapse::group_and_collapse(
@@ -306,13 +319,13 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
                 layout.after_collapse_delimiter.as_deref(),
                 layout.collapse,
                 x,
-                engine.max_depth,
+                depth,
             )?,
         };
         let mut x = eval::handle_author_only(x, is_note);
-        eval::remove_names_if_suppress_author(&mut x, engine.max_depth)?;
-        out.push(x);
-    }
+        eval::remove_names_if_suppress_author(&mut x, depth)?;
+        citation(x)
+    })?;
 
     let mut bibliography = Vec::new();
     if let Some(layout) = &style.bibliography {
@@ -320,7 +333,7 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         for (group, &r) in (1..).zip(&order) {
             let id = engine.refs.get(r).map_or("", |reference| &reference.id);
             let citation = Citation {
-                items: vec![CitationItem::new(id)],
+                items: one(CitationItem::new(id)),
                 ..Citation::default()
             };
             entries.push(engine.eval_layout(layout, group, &citation, None)?);
@@ -338,15 +351,12 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
     }
     engine.warnings.sort_cold();
     engine.warnings.dedup();
-    Ok(Evaluated {
-        citations: out,
-        bibliography,
-        warnings: engine.warnings,
-    })
+    Ok((bibliography, engine.warnings))
 }
 
 /// `makeReferenceMap`: the last reference with an identifier wins and
 /// takes that place.
+#[inline(never)]
 fn reference_map(
     references: Vec<Reference<Vec<Inline>>>,
 ) -> (Vec<Reference<Vec<Inline>>>, HashMap<String, usize>) {
@@ -361,8 +371,7 @@ fn reference_map(
                     && date.parts.is_empty()
                     && let Some(literal) = &date.literal
                     && let Some((start, end)) = literal.split_once('_')
-                    && let Some(range) =
-                        crate::reference::raw_date_edtf(&weavon_data::concat3(start, "/", end))
+                    && let Some(range) = crate::reference::raw_date_edtf(&concat3(start, "/", end))
                 {
                     *date = range;
                 }
@@ -443,12 +452,13 @@ impl<'a> Engine<'a> {
     ) -> Result<Vec<SortWords>, EvalError> {
         let mut out = Vec::with_capacity(layout.sort_keys.len());
         for key in &layout.sort_keys {
-            out.push(self.sort_key_words(layout, key, reference)?);
+            out.put(self.sort_key_words(layout, key, reference)?);
         }
         Ok(out)
     }
 
     /// `evalSortKey`.
+    #[inline(never)]
     fn sort_key_words(
         &mut self,
         layout: &Layout,
@@ -461,8 +471,7 @@ impl<'a> Engine<'a> {
                 let elements = match self.style.macro_elements(name) {
                     Some(elements) => elements,
                     None => {
-                        self.warnings
-                            .push(weavon_data::concat2("undefined macro ", name));
+                        self.warnings.push(concat2("undefined macro ", name));
                         &[]
                     }
                 };
@@ -509,14 +518,14 @@ impl<'a> Engine<'a> {
                 let words = match value.as_deref() {
                     None => None,
                     Some(Val::Text(t)) => Some(sort::normalize_sort_key(t)),
-                    Some(Val::Num(n)) => Some(vec![weavon_data::prefix_i64_padded("", *n, 9)]),
+                    Some(Val::Num(n)) => Some(one(prefix_i64_padded("", *n, 9))),
                     Some(Val::Fancy(x)) => Some(sort::normalize_sort_key(&output::stringify(x))),
                     Some(Val::Names(names)) => {
                         let demote = self.style.options.demote_non_dropping_particle;
                         let joined: Vec<String> = names
                             .iter()
                             .map(|n| name_sort_order(demote, n).join(" "))
-                            .collect();
+                            .gather();
                         Some(sort::normalize_sort_key(&joined.join(",")))
                     }
                     Some(Val::Date(date)) => Some(vec![sort::date_to_text(date).to_lowercase()]),
@@ -538,15 +547,12 @@ impl<'a> Engine<'a> {
         note: Option<i64>,
         item: &CitationItem,
         position_in_group: i64,
+        previous: Option<&Cited>,
     ) -> Vec<Position> {
         let options = &self.style.options;
-        let Ok(prev_idx) = self
-            .last_cited
-            .binary_search_by(|(k, _)| k.as_str().cmp(item.id.as_str()))
-        else {
-            return vec![Position::First];
+        let Some(previous) = previous else {
+            return one(Position::First);
         };
-        let previous = &self.last_cited[prev_idx].1;
         let near_note_distance = options.near_note_distance.unwrap_or(5);
         let note_number = note.unwrap_or(group);
         let previous_note_number = previous.note.unwrap_or(previous.group);
@@ -599,6 +605,7 @@ impl<'a> Engine<'a> {
         citation: &Citation,
         item: &CitationItem,
         position_in_group: i64,
+        place: Result<usize, usize>,
     ) {
         if let Some(note) = citation.note_number {
             match self.notes.binary_search_by_key(&note, |&(n, _)| n) {
@@ -613,11 +620,8 @@ impl<'a> Engine<'a> {
                 Err(i) => self.notes.insert_at(i, (note, Some(item.id.clone()))),
             }
         }
-        let prev_pos = self
-            .last_cited
-            .binary_search_by(|(k, _)| k.as_str().cmp(item.id.as_str()));
         if self.style.options.is_note_style
-            && prev_pos.is_err()
+            && place.is_err()
             && let Some(&n) = self.index.get(&item.id)
             && let Some(reference) = self.refs.get_mut(n)
         {
@@ -642,7 +646,7 @@ impl<'a> Engine<'a> {
             label: item.label.clone(),
             locator: item.locator.clone(),
         };
-        match prev_pos {
+        match place {
             Ok(i) => {
                 if let Some(slot) = self.last_cited.get_mut(i) {
                     slot.1 = cited;
@@ -661,12 +665,10 @@ impl<'a> Engine<'a> {
     /// The value of [`eval::FIRST_NOTE`]. Only a note style changes it, so a
     /// different style gives `None`.
     pub(crate) fn first_note(&self, reference: usize) -> Option<&Val<Vec<Inline>>> {
-        let reference = self.refs.get(reference)?;
-        let is_note = self.style.options.is_note_style;
-        reference
-            .variables
-            .get(eval::FIRST_NOTE)
-            .filter(|_| is_note)
+        if !self.style.options.is_note_style {
+            return None;
+        }
+        self.refs.get(reference)?.variables.get(eval::FIRST_NOTE)
     }
 
     /// Calls `eval` with each item of a citation and its positions, and
@@ -686,9 +688,14 @@ impl<'a> Engine<'a> {
             _ => 1,
         };
         for (position_in_group, item) in (first_position..).zip(items) {
-            let positions = self.position(group, citation.note_number, item, position_in_group);
+            let place = self
+                .last_cited
+                .binary_search_by(|(id, _)| id.as_str().cmp(&item.id));
+            let previous = place.ok().map(|place| &self.last_cited.at(place).1);
+            let note = citation.note_number;
+            let positions = self.position(group, note, item, position_in_group, previous);
             eval(self, item, positions)?;
-            self.update_history(group, citation, item, position_in_group);
+            self.update_history(group, citation, item, position_in_group, place);
         }
         Ok(())
     }
@@ -764,8 +771,8 @@ impl<'a> Engine<'a> {
     ) -> Result<(Vec<Output>, eval::Used), EvalError> {
         let Some(&n) = self.index.get(&item.id) else {
             self.warnings
-                .push(weavon_data::concat3("citation ", &item.id, " not found"));
-            let name = output::from_text(&weavon_data::concat2(&item.id, "?"));
+                .push(concat3("citation ", &item.id, " not found"));
+            let name = output::from_text(&concat2(&item.id, "?"));
             let bold = output::add_font_weight(crate::types::FontWeight::Bold, name);
             return Ok((vec![Output::Literal(bold)], eval::Used::default()));
         };
@@ -805,7 +812,7 @@ impl<'a> Engine<'a> {
                         link_titles(x, &url, self.max_depth)?;
                     }
                 } else {
-                    xs = vec![Output::Linked(url, xs)];
+                    xs = one(Output::Linked(url, xs));
                 }
             }
         }
@@ -849,7 +856,7 @@ fn name_sort_order(
     let text = |x: &Option<String>| x.clone().unwrap_or_default();
     let join = |x: &Option<String>, y: &Option<String>| match (x, y) {
         (None, None) => String::new(),
-        _ => weavon_data::concat2(&text(x), &text(y)),
+        _ => concat2(&text(x), &text(y)),
     };
     if let Some(literal) = &name.literal {
         return vec![literal.clone()];
@@ -917,7 +924,7 @@ mod tests {
         let mut budget = eval::EvalBudget::new(None);
         budget.remaining = 3;
         assert!(matches!(
-            evaluate_with_budget(input, budget),
+            evaluate_each(input, budget, &mut |_| Ok(())),
             Err(EvalError::WorkLimit)
         ));
     }

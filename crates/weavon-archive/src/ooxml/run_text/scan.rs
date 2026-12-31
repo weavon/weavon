@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -63,7 +64,7 @@ fn read_runs(
     }
     let mut scan = Scan::new(dialect.vocabulary());
     if let Some(bindings) = bindings {
-        scan.bindings.extend(
+        scan.bindings.put_all(
             bindings
                 .iter()
                 .map(|&(prefix, uri)| (prefix, Cow::Borrowed(uri))),
@@ -248,7 +249,7 @@ impl<'s> Scan<'s> {
             } else {
                 outer
             };
-            self.runs.push(Run {
+            self.runs.put(Run {
                 bytes: start..start,
                 start_tag: start..end,
                 end_tag: end..end,
@@ -284,7 +285,7 @@ impl<'s> Scan<'s> {
         } else {
             Role::Other
         };
-        self.stack.push(Open {
+        self.stack.put(Open {
             name: qname,
             start,
             start_tag_end: end,
@@ -336,13 +337,13 @@ impl<'s> Scan<'s> {
                 None if attribute.name == "xmlns" => "",
                 Some(("xmlns", prefix)) => prefix,
                 _ => {
-                    others.push(attribute);
+                    others.put(attribute);
                     continue;
                 }
             };
             let uri = decode(attribute.value)
                 .ok_or_else(|| syntax(body_start + attribute.at, "the attribute is not valid"))?;
-            self.bindings.push((prefix, uri));
+            self.bindings.put((prefix, uri));
         }
         Ok(others)
     }

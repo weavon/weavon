@@ -15,12 +15,13 @@ mod values;
 use std::collections::{HashMap, HashSet};
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_archive::media::image_size_and_mime;
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Meta, Pandoc};
-use weavon_core::shared::stringify;
+use weavon_core::shared::{stringify, stringify_blocks, text_from, text_owned};
 use weavon_core::{BinaryWriter, Context, Error, HtmlMathMethod, Term, WriterOptions};
+use weavon_data::{concat2, concat3, concat4, data_file, push2, push3};
 use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
@@ -50,7 +51,7 @@ impl BinaryWriter for EpubWriter {
         options: &WriterOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Vec<u8>> {
-        (write(doc, options, context, self.0)).map_err(Into::into)
+        write(doc, options, context, self.0).map_err(Into::into)
     }
 }
 
@@ -108,12 +109,8 @@ fn write(
     let css_meta = doc.meta.get("css").map(|value| {
         Val::from_meta_value(
             value,
-            &mut |blocks| {
-                weavon_core::TemplateDoc::literal(weavon_core::shared::stringify_blocks(blocks))
-            },
-            &mut |inlines| {
-                weavon_core::TemplateDoc::literal(weavon_core::shared::stringify(inlines))
-            },
+            &mut |blocks| weavon_core::TemplateDoc::literal(stringify_blocks(blocks)),
+            &mut |inlines| weavon_core::TemplateDoc::literal(stringify(inlines)),
         )
     });
     let styles = resources::styles(
@@ -145,7 +142,7 @@ fn write(
     };
     let mut chapters = render_chapters(
         &pages,
-        &chapters,
+        chapters,
         &metadata.title,
         options,
         context,
@@ -294,6 +291,7 @@ fn merge(fields: &mut TemplateContext, more: &TemplateContext) {
 
 /// Returns the template fields of each page, and the fields that Pandoc
 /// writes only on the title page and the cover page.
+#[inline(never)]
 fn page_fields(
     meta: &Meta,
     language: &str,
@@ -329,6 +327,7 @@ fn page_fields(
     Ok((base, document_fields))
 }
 
+#[inline(never)]
 fn render_cover(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -355,6 +354,7 @@ fn render_cover(
     Ok(page)
 }
 
+#[inline(never)]
 fn render_title_page(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -380,9 +380,10 @@ fn render_title_page(
     Ok((page, has_title))
 }
 
+#[inline(never)]
 fn render_chapters(
     pages: &Pages<'_>,
-    chapters: &[Chapter],
+    chapters: Vec<Chapter>,
     book_title: &str,
     options: &WriterOptions,
     context: &mut Context,
@@ -392,7 +393,7 @@ fn render_chapters(
     let mut rendered = Vec::new();
     let mut chapter_fields = pages.context("", None, "../");
     let native = context.compat_mode().is_native();
-    for (index, chapter) in chapters.iter().enumerate() {
+    for (index, chapter) in chapters.into_iter().enumerate() {
         if !native {
             if chapters::has_bibliography(&chapter.blocks) {
                 chapter_fields.insert("csl-css", Val::Bool(true));
@@ -437,14 +438,15 @@ fn render_chapters(
             }
         }
         resources.charge(output.len())?;
-        let mut page = Page::new(&weavon_data::concat2("text/", &name), output);
+        let mut page = Page::new(&concat2("text/", &name), output);
         page.math = html.has_math;
         page.svg = html.has_svg;
-        rendered.push(page);
+        rendered.put(page);
     }
     Ok(rendered)
 }
 
+#[inline(never)]
 fn nav_page(
     pages: &Pages<'_>,
     nav_body: &str,
@@ -504,6 +506,7 @@ struct Files<'a> {
 }
 
 impl Files<'_> {
+    #[inline(never)]
     fn package_document(
         &self,
         metadata: &Metadata,
@@ -555,6 +558,7 @@ impl Files<'_> {
         opf.finish(direction, self.cover_page.is_some())
     }
 
+    #[inline(never)]
     fn write_package(
         self,
         context: &Context,
@@ -562,10 +566,10 @@ impl Files<'_> {
         subdir: &str,
         opf: &str,
     ) -> Result<Vec<u8>> {
-        let container = weavon_data::concat4(
+        let container = concat4(
             XML,
             "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n  <rootfiles>\n    <rootfile full-path=\"",
-            &(path::join(subdir, "content.opf")),
+            &path::join(subdir, "content.opf"),
             "\" media-type=\"application/oebps-package+xml\" />\n  </rootfiles>\n</container>\n",
         );
 
@@ -614,6 +618,7 @@ impl Files<'_> {
     }
 }
 
+#[inline(never)]
 fn default_template(version: EpubVersion, depth: usize) -> Result<Template> {
     let format = if version == EpubVersion::Epub3 {
         "epub3"
@@ -621,19 +626,14 @@ fn default_template(version: EpubVersion, depth: usize) -> Result<Template> {
         "epub2"
     };
     let source = weavon_data::default_template(format)
-        .ok_or_else(|| Error::NoTemplate(weavon_core::shared::text_from(format)))?;
-    (Template::compile(
-        &weavon_data::concat2("default.", format),
-        source,
-        depth,
-        &mut |name| {
-            weavon_data::data_file(&weavon_data::concat2("templates/", name))
-                .and_then(|data| std::str::from_utf8(data).ok())
-                .map(str::to_owned)
-                .ok_or_else(|| Error::CouldNotFindDataFile(weavon_core::shared::text_from(name)))
-        },
-    )
-    .map_err(|error| Error::Template(weavon_core::shared::text_owned(error.to_string()))))
+        .ok_or_else(|| Error::NoTemplate(text_from(format)))?;
+    (Template::compile(&concat2("default.", format), source, depth, &mut |name| {
+        data_file(&concat2("templates/", name))
+            .and_then(|data| std::str::from_utf8(data).ok())
+            .map(str::to_owned)
+            .ok_or_else(|| Error::CouldNotFindDataFile(text_from(name)))
+    })
+    .map_err(|error| Error::Template(text_owned(error.to_string()))))
     .map_err(Into::into)
 }
 
@@ -657,7 +657,7 @@ impl Pages<'_> {
             Val::List(
                 self.styles
                     .iter()
-                    .map(|style| Val::text(weavon_data::concat2(&*prefix, &(style.href))))
+                    .map(|style| Val::text(concat2(prefix, &style.href)))
                     .gather(),
             ),
         );
@@ -701,7 +701,7 @@ impl Pages<'_> {
                 && !after.contains(MARK)
                 && page.len() + text.len() <= self.page_limit
             {
-                let mut page = weavon_data::concat3(before, text, after);
+                let mut page = concat3(before, text, after);
                 strip_illegal_chars(&mut page);
                 return Ok(page);
             }
@@ -766,7 +766,7 @@ impl<'a> PackageZip<'a> {
 
 #[cold]
 fn app_error(error: &dyn std::fmt::Display) -> crate::BoxError {
-    Error::App(weavon_core::shared::text_owned(error.to_string())).into()
+    Error::App(text_owned(error.to_string())).into()
 }
 
 /// Appends the template with a value in place of each `{}`.
@@ -820,7 +820,7 @@ impl<'a> PackageDocument<'a> {
             ],
         );
         if self.modern && !props.is_empty() && props != "cover-image" {
-            weavon_data::push3(&mut self.manifest, " properties=\"", props, "\"");
+            push3(&mut self.manifest, " properties=\"", props, "\"");
         }
         self.manifest.push_str(" />\n");
     }
@@ -834,7 +834,7 @@ impl<'a> PackageDocument<'a> {
         ] {
             if has {
                 let space = if properties.is_empty() { "" } else { " " };
-                weavon_data::push2(&mut properties, space, name);
+                push2(&mut properties, space, name);
             }
         }
         self.item(id, &page.path, XHTML, &properties);
@@ -856,6 +856,7 @@ impl<'a> PackageDocument<'a> {
         );
     }
 
+    #[inline(never)]
     fn finish(self, direction: Option<&str>, cover: bool) -> String {
         let version = if self.modern { "3.0" } else { "2.0" };
         let prefix = if self.modern {
@@ -864,9 +865,9 @@ impl<'a> PackageDocument<'a> {
             ""
         };
         let language = if self.modern {
-            weavon_data::concat3(
+            concat3(
                 " xml:lang=\"",
-                &(escape_package(&self.metadata.language)),
+                &escape_package(&self.metadata.language),
                 "\"",
             )
         } else {

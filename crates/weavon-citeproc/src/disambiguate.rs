@@ -5,6 +5,7 @@
 //! The searches that upstream makes over all pairs of items use maps here,
 //! with the same result.
 
+use crate::gather::{Gather as _, Put as _, one};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,14 +31,16 @@ type Group = Vec<Rc<DisambData>>;
 
 type States = Vec<DisambiguationData>;
 
-/// `disambiguateCitations`: the outputs of the citations after
-/// disambiguation.
+/// `disambiguateCitations`: calls `finish` with the output of each citation
+/// after disambiguation.
+#[inline(never)]
 pub(crate) fn disambiguate_citations(
     engine: &mut Engine,
     bib_sort_keys: &SortKeys,
     citations: &[Citation],
-) -> Result<Vec<Output>, EvalError> {
-    let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).collect();
+    finish: &mut dyn FnMut(Output) -> Result<(), EvalError>,
+) -> Result<(), EvalError> {
+    let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).gather();
     ids.sort_cold();
     let clean = |citation: &Citation| {
         let remove_affixes = |item: &CitationItem| CitationItem {
@@ -51,10 +54,10 @@ pub(crate) fn disambiguate_citations(
             [i1, i2, rest @ ..]
                 if i1.kind == ItemType::AuthorOnly && i2.kind == ItemType::SuppressAuthor =>
             {
-                let mut items = vec![CitationItem {
+                let mut items = one(CitationItem {
                     kind: ItemType::NormalCite,
                     ..remove_affixes(i2)
-                }];
+                });
                 items.extend(rest.iter().map(remove_affixes));
                 items
             }
@@ -65,9 +68,9 @@ pub(crate) fn disambiguate_citations(
             ..citation.clone()
         }
     };
-    let mut all: Vec<Citation> = citations.iter().map(clean).collect();
-    all.extend(ids.iter().map(|id| Citation {
-        items: vec![CitationItem::new(id)],
+    let mut all: Vec<Citation> = citations.iter().map(clean).gather();
+    all.put_all(ids.iter().map(|id| Citation {
+        items: one(CitationItem::new(id)),
         ..Citation::default()
     }));
     let mut cache = ItemCache::new(engine, citations);
@@ -108,11 +111,10 @@ pub(crate) fn disambiguate_citations(
     }
     engine.clear_history();
     let layout = &engine.style.citation;
-    let mut outputs = Vec::with_capacity(citations.len());
     for (group, citation) in (1..).zip(citations) {
-        outputs.push(engine.eval_layout(layout, group, citation, Some(&mut cache))?);
+        finish(engine.eval_layout(layout, group, citation, Some(&mut cache))?)?;
     }
-    Ok(outputs)
+    Ok(())
 }
 
 /// `renderAll`: each citation with an empty cite history at the start.
@@ -131,7 +133,7 @@ fn analyze_all(
             &citation.items,
             &mut |engine, item, positions| {
                 let analysis = analyze_item(engine, cache, citation, item, &positions, seen.len())?;
-                seen.push((item.kind, positions, analysis));
+                seen.put((item.kind, positions, analysis));
                 Ok(())
             },
         )?;
@@ -140,12 +142,12 @@ fn analyze_all(
             items: Vec::with_capacity(seen.len()),
         };
         for (kind, positions, analysis) in seen {
-            rendered.positions.push(positions);
+            rendered.positions.put(positions);
             rendered
                 .items
                 .extend(analysis.map(|analysis| (kind, analysis)));
         }
-        out.push(rendered);
+        out.put(rendered);
     }
     Ok(out)
 }
@@ -200,7 +202,7 @@ fn group_ambiguities(rendered: &[Rendered]) -> Vec<Group> {
             .iter()
             .filter(|d| seen.insert(d.item.as_str()))
             .map(|d| Rc::clone(d))
-            .collect();
+            .gather();
         if unique.len() >= 2 {
             out.push(unique);
         }
@@ -210,6 +212,7 @@ fn group_ambiguities(rendered: &[Rendered]) -> Vec<Group> {
 
 /// The names map of a global given-name rule: the hints of the names
 /// whose short forms are equal.
+#[inline(never)]
 fn global_names_map(
     rendered: &[Rendered],
     rule: GivenNameDisambiguationRule,
@@ -228,7 +231,7 @@ fn global_names_map(
             } else {
                 names
             };
-            relevant.extend(names.iter().filter(|name| name.family.is_some()));
+            relevant.put_all(names.iter().filter(|name| name.family.is_some()));
         }
     }
     fn short(name: &Name) -> (&Option<String>, &Option<String>) {
@@ -243,7 +246,7 @@ fn global_names_map(
         }
         // The names of a group are distinct, so another name with the same
         // initials exists when two names of the group have them.
-        let initials: Vec<Option<String>> = names.iter().map(|n| initials(lang, n)).collect();
+        let initials: Vec<Option<String>> = names.iter().map(|n| initials(lang, n)).gather();
         for (name, init) in names.iter().zip(&initials) {
             let initials_match =
                 init.is_some() && initials.iter().filter(|other| *other == init).count() > 1;
@@ -255,7 +258,7 @@ fn global_names_map(
                 (false, _) if primary_only => NameHint::AddInitialsIfPrimary,
                 (false, _) => NameHint::AddInitials,
             };
-            map.push(((*name).clone(), hint));
+            map.put(((*name).clone(), hint));
         }
     }
     map.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
@@ -281,6 +284,7 @@ struct Disambiguation<'e, 'a, 'k> {
 
 impl Disambiguation<'_, '_, '_> {
     /// `analyzeAmbiguities`.
+    #[inline(never)]
     fn analyze(&mut self, ambiguities: Vec<Group>) -> Result<(), EvalError> {
         let strategy = self.engine.style.options.disambiguation;
         let mut ambiguities = ambiguities;
@@ -350,7 +354,7 @@ impl Disambiguation<'_, '_, '_> {
             if new != old {
                 self.cache.forget(n);
             }
-            changed.push(new != old);
+            changed.put(new != old);
         }
         self.states = self.engine.disamb.clone();
         changed
@@ -367,6 +371,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `tryAddNames`. The key of an item stands for its first `n` names in
     /// the form of the rule: each step extends the key of the step before
     /// by one name, so a step costs one name for each item.
+    #[inline(never)]
     fn try_add_names(
         &mut self,
         rule: Option<GivenNameDisambiguationRule>,
@@ -394,7 +399,7 @@ impl Disambiguation<'_, '_, '_> {
                     let name = d.names.get(n - 1)?;
                     Some((key, name_in_form(self.lang, rule, n - 1, name)))
                 })
-                .collect();
+                .gather();
             extended.sort_cold();
             for same in extended.chunk_by_mut(|a, b| a == b) {
                 last_key += 1;
@@ -423,7 +428,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `tryAddGivenNames`: for each name position, the names that another
     /// name of the position shares the family name with get a hint.
     fn try_add_given_names(&mut self, group: &[Rc<DisambData>]) {
-        let mut remaining: Vec<&str> = group.iter().map(|d| d.item.as_str()).collect();
+        let mut remaining: Vec<&str> = group.iter().map(|d| d.item.as_str()).gather();
         let longest = group.iter().map(|d| d.names.len()).max().unwrap_or(0);
         for position in 0..longest {
             if remaining.is_empty() {
@@ -431,7 +436,7 @@ impl Disambiguation<'_, '_, '_> {
             }
             // `transpose` drops the missing names; `zip` pairs the column
             // with the items by place.
-            let column: Vec<&Name> = group.iter().filter_map(|d| d.names.get(position)).collect();
+            let column: Vec<&Name> = group.iter().filter_map(|d| d.names.get(position)).gather();
             let pairs: Vec<(&str, &Name)> = group
                 .iter()
                 .map(|d| d.item.as_str())
@@ -445,7 +450,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `addNameHint` for each pair of a column.
     fn add_name_hints<'s>(&mut self, column: &[&Name], pairs: &[(&'s str, &Name)]) -> Vec<&'s str> {
         let col_initials: Vec<Option<String>> =
-            column.iter().map(|n| initials(self.lang, n)).collect();
+            column.iter().map(|n| initials(self.lang, n)).gather();
         let mut hinted: Vec<&'s str> = Vec::new();
         for ((item, name), init) in pairs.iter().zip(&col_initials) {
             let family = (&name.family, &name.non_dropping_particle);
@@ -491,6 +496,7 @@ impl Disambiguation<'_, '_, '_> {
 
     /// `addYearSuffixes`: the items of each set of companion groups in the
     /// order of the bibliography, the groups in the order of upstream's set.
+    #[inline(never)]
     fn add_year_suffixes(&mut self, groups: &[Group]) {
         let mut membership: Vec<(&Rc<DisambData>, Vec<usize>)> = Vec::new();
         for (n, group) in groups.iter().enumerate() {
@@ -500,7 +506,7 @@ impl Disambiguation<'_, '_, '_> {
                         entry.push(n);
                     }
                 } else {
-                    membership.push((d, vec![n]));
+                    membership.put((d, one(n)));
                 }
             }
         }
@@ -513,13 +519,13 @@ impl Disambiguation<'_, '_, '_> {
             if done.contains(&slice) {
                 continue;
             }
-            done.push(slice);
+            done.put(slice);
             let mut list: Group = indices
                 .iter()
                 .filter_map(|n| groups.get(*n))
                 .flatten()
                 .cloned()
-                .collect();
+                .gather();
             list.sort_cold_by(|a, b| keys.compare(place(a), place(b)));
             companions.push(list);
         }
@@ -573,6 +579,7 @@ fn name_in_form(
 /// `isDisambiguated` for each item: an item is disambiguated when each
 /// other item with the same key (the same first names in the form of the
 /// rule) is equal to it.
+#[inline(never)]
 fn disambiguated(items: &[(&DisambData, usize)]) -> Vec<bool> {
     let max_key = items.iter().map(|&(_, k)| k).max().unwrap_or(0);
     let mut state: Vec<Option<(usize, bool)>> = vec![None; max_key + 1];
@@ -596,6 +603,7 @@ fn disambiguated(items: &[(&DisambData, usize)]) -> Vec<bool> {
 
 /// `subsequentAuthorSubstitutes`: an entry whose names match the names of
 /// the entry before it shows the substitute text in their place.
+#[inline(never)]
 pub(crate) fn subsequent_author_substitutes(
     text: &str,
     rule: SubsequentAuthorSubstituteRule,
@@ -681,7 +689,7 @@ fn replace_names(
                         Output::Tagged(Tag::Name(_), o) => Some(output::output_to_text(o)),
                         _ => None,
                     })
-                    .collect()
+                    .gather()
             };
             let (a, b) = (rendered_names(raw), rendered_names(r));
             let same = if a.is_empty() && b.is_empty() {

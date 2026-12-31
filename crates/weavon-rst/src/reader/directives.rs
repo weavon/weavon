@@ -1,11 +1,15 @@
+use crate::gather::{Gather as _, Put as _, one};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{str_from, str_to, text_from, text_owned};
 
 use std::rc::Rc;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Target, Text};
+use weavon_ast::{
+    Attr, Block, Caption, Format, Inline, MathType, Target, Text, is_name, match_name,
+};
 use weavon_core::{LogMessage, SourcePos};
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
@@ -31,10 +35,10 @@ pub(super) fn field_line(text: &str) -> Option<(&str, &str)> {
     let text = text.strip_prefix(':')?;
     for (i, c) in text.char_indices() {
         if c == ':' && i > 0 {
-            let value = weavon_core::shared::str_from(text, i + 1);
+            let value = str_from(text, i + 1);
             if value.is_empty() || value.starts_with(' ') {
-                return (!weavon_core::shared::str_to(text, i).contains('`'))
-                    .then_some((weavon_core::shared::str_to(text, i), value.trim_start()));
+                return (!str_to(text, i).contains('`'))
+                    .then_some((str_to(text, i), value.trim_start()));
             }
         }
     }
@@ -69,9 +73,9 @@ fn target_line(text: &str) -> Option<(&str, &str)> {
     text.char_indices().find_map(|(i, c)| {
         let was_escaped = escaped;
         escaped = c == '\\' && !escaped;
-        let after = weavon_core::shared::str_from(text, i + c.len_utf8());
+        let after = str_from(text, i + c.len_utf8());
         (c == ':' && !was_escaped && (after.is_empty() || after.starts_with(' ')))
-            .then_some((weavon_core::shared::str_to(text, i), after))
+            .then_some((str_to(text, i), after))
     })
 }
 
@@ -84,17 +88,12 @@ fn attributes(kind: Option<&str>, fields: &Options) -> Attr {
                 .split_whitespace(),
         )
         .map(Text::new)
-        .collect();
+        .gather();
     let id = field(fields, "name").unwrap_or_default();
     let rest = fields
         .iter()
         .filter(|(k, _)| k != "class" && k != "name")
-        .map(|(k, v)| {
-            (
-                weavon_core::shared::text_from(k),
-                weavon_core::shared::text_from(v),
-            )
-        })
+        .map(|(k, v)| (text_from(k), text_from(v)))
         .collect();
     Attr::new(id, classes, rest)
 }
@@ -103,21 +102,19 @@ fn code(arg: &str, fields: &Options, body: String) -> Block {
     let mut attr = attributes(None, fields);
     let mut classes = Vec::new();
     if !arg.is_empty() {
-        classes.push(weavon_core::shared::text_from(arg));
+        classes.push(text_from(arg));
     }
     if field(fields, "number-lines").is_some() {
-        classes.push(weavon_core::shared::text_from("numberLines"));
+        classes.push(text_from("numberLines"));
     }
     classes.append(&mut attr.classes);
     attr.classes = classes;
     attr.attributes.retain(|(key, _)| key != "number-lines");
     if let Some(start) = field(fields, "number-lines").filter(|text| !text.is_empty()) {
-        attr.attributes.push((
-            weavon_core::shared::text_from("startFrom"),
-            weavon_core::shared::text_from(start),
-        ));
+        attr.attributes
+            .push((text_from("startFrom"), text_from(start)));
     }
-    Block::code_block(attr, weavon_core::shared::text_owned(body))
+    Block::code_block(attr, text_owned(body))
 }
 
 fn unicode(arg: &str) -> String {
@@ -145,7 +142,7 @@ fn unicode(arg: &str) -> String {
 fn alignment_classes(class: &str, fields: &Options) -> impl Iterator<Item = Text> {
     let value = field(fields, "align").map_or_else(
         || class.to_owned(),
-        |align| crate::concat_slices(&[class, "align-", align]),
+        |align| [class, "align-", align].concat(),
     );
     value
         .split_whitespace()
@@ -154,21 +151,19 @@ fn alignment_classes(class: &str, fields: &Options) -> impl Iterator<Item = Text
         .into_iter()
 }
 
+/// The least indent of the lines with text.
+pub(super) fn margin(lines: &[Line<'_>]) -> usize {
+    let indents = lines.iter().filter(|line| !line.blank());
+    indents.map(|line| line.indent()).min().unwrap_or(0)
+}
+
+fn dedent<'a>(lines: &[Line<'a>], margin: usize) -> Vec<Line<'a>> {
+    let cut = |line: &Line<'a>| line.cut(line.indent().min(margin));
+    lines.iter().map(cut).gather()
+}
+
 fn code_body(body: &[Line<'_>]) -> String {
-    let margin = body
-        .iter()
-        .filter(|line| !line.blank())
-        .map(|line| line.indent())
-        .min()
-        .unwrap_or(0);
-    let mut out = String::new();
-    for (index, line) in body.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        out.push_str(line.cut(line.indent().min(margin)).text);
-    }
-    out
+    joined(&dedent(body, margin(body)))
 }
 
 fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline {
@@ -187,10 +182,7 @@ fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline 
     let mut sizes = Vec::new();
     for k in ["width", "height"] {
         if let Some(val) = field(fields, k).and_then(|v| image_size(v, scale)) {
-            sizes.push((
-                weavon_core::shared::text_from(k),
-                weavon_core::shared::text_owned(val),
-            ));
+            sizes.push((text_from(k), text_owned(val)));
         }
     }
     let img = Inline::image(
@@ -199,11 +191,12 @@ fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline 
         Target::new(arg.replace(' ', "%20").replace('\n', "%0A"), ""),
     );
     match field(fields, "target") {
-        Some(url) => Inline::link(Attr::default(), vec![img], Target::new(url, "")),
+        Some(url) => Inline::link(Attr::default(), one(img), Target::new(url, "")),
         None => img,
     }
 }
 
+#[inline(never)]
 fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
     let integer_len = text.bytes().take_while(u8::is_ascii_digit).count();
     if integer_len == 0 {
@@ -226,29 +219,23 @@ fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
             let pixels = (integer.parse::<f64>().ok()? * scale).round_ties_even();
             return pixels
                 .is_finite()
-                .then(|| crate::concat_slices(&[&crate::i64_str(pixels as i64), "px"]));
+                .then(|| [&(pixels as i64).to_string(), "px"].concat());
         }
         let integer = integer.trim_start_matches('0');
-        return Some(crate::concat_slices(&[
-            if integer.is_empty() { "0" } else { integer },
-            "px",
-        ]));
+        return Some([if integer.is_empty() { "0" } else { integer }, "px"].concat());
     }
     let value = if fraction.is_empty() {
         integer.parse::<f64>().ok()?
     } else {
-        weavon_core::shared::str_to(text, integer_len + fraction_len)
+        str_to(text, integer_len + fraction_len)
             .parse::<f64>()
             .ok()?
     } * scale.unwrap_or(1.0);
     if !value.is_finite() {
         return None;
     }
-    weavon_ast::match_name! { unit,
-        "%" => Some(crate::concat_slices(&[
-            &weavon_ast::json::show_double(value),
-            "%",
-        ])),
+    match_name! { unit,
+        "%" => Some([&weavon_ast::json::show_double(value), "%"].concat()),
         "cm" | "mm" | "in" | "inch" | "pt" | "pc" | "em" => {
             let unit = if unit == "inch" { "in" } else { unit };
             let rounded = (value * 1e5).round_ties_even() / 1e5;
@@ -275,6 +262,7 @@ struct DirectiveHead {
     content_start: usize,
 }
 
+#[inline(never)]
 fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
     let mut arg = arg.trim().to_owned();
     let mut fields = Vec::new();
@@ -313,7 +301,7 @@ fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
             }
             start = end;
         }
-        fields.push((key.to_ascii_lowercase(), value));
+        fields.put((key.to_ascii_lowercase(), value));
     }
     DirectiveHead {
         arg,
@@ -322,33 +310,22 @@ fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
     }
 }
 
+#[inline(never)]
 fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
-    let margin = body
-        .iter()
-        .filter(|line| !line.blank())
-        .map(|line| line.indent())
-        .min()
-        .unwrap_or(0);
-    let mut argument = String::new();
-    for (index, line) in arg.lines().enumerate() {
-        if index > 0 {
-            argument.push('\n');
-        }
-        argument.push_str(line.trim());
-    }
+    let margin = margin(body);
+    let argument = arg.lines().map(str::trim).gather().join("\n");
     let mut eqs = Vec::new();
     if !argument.is_empty() {
         eqs.push(argument);
     }
     for part in body.split(|line| line.blank()) {
         if !part.is_empty() {
-            let mut s = String::new();
-            for (index, line) in part.iter().enumerate() {
-                if index > 0 {
-                    s.push('\n');
-                }
-                s.push_str(line.cut(margin.min(line.indent())).text.trim_end());
-            }
+            let lines = dedent(part, margin);
+            let s = lines
+                .iter()
+                .map(|line| line.text.trim_end())
+                .gather()
+                .join("\n");
             let trimmed = s.trim_start();
             if !trimmed.is_empty() {
                 eqs.push(trimmed.to_owned());
@@ -358,20 +335,17 @@ fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
     let mut inlines = Vec::with_capacity(eqs.len());
     for eq in eqs {
         let text = if eq.contains("\\\\\n") && !eq.starts_with("\\begin{") {
-            crate::concat_slices(&["\\begin{aligned}\n", &eq, "\n\\end{aligned}"])
+            ["\\begin{aligned}\n", &eq, "\n\\end{aligned}"].concat()
         } else {
             eq
         };
-        inlines.push(Inline::Math(
-            MathType::DisplayMath,
-            weavon_core::shared::text_owned(text),
-        ));
+        inlines.push(Inline::Math(MathType::DisplayMath, text_owned(text)));
     }
     let a = attributes(None, fields);
     Block::Para(if a.is_empty() {
         inlines
     } else {
-        vec![Inline::span(a, inlines)]
+        one(Inline::span(a, inlines))
     })
 }
 
@@ -436,7 +410,7 @@ impl Parser<'_> {
             };
             return Ok((Vec::new(), end));
         }
-        let code = weavon_ast::is_name!(kind, "code" | "code-block" | "sourcecode" | "raw");
+        let code = is_name!(kind, "code" | "code-block" | "sourcecode" | "raw");
         let DirectiveHead {
             arg,
             fields,
@@ -449,16 +423,7 @@ impl Parser<'_> {
         let body = if code {
             body
         } else {
-            let margin = body
-                .iter()
-                .filter(|line| !line.blank())
-                .map(|line| line.indent())
-                .min()
-                .unwrap_or(0);
-            adjusted = body
-                .iter()
-                .map(|line| line.cut(line.indent().min(margin)))
-                .collect::<Vec<_>>();
+            adjusted = dedent(body, margin(body));
             &adjusted
         };
         if kind == "class" {
@@ -466,10 +431,10 @@ impl Parser<'_> {
             if !body.is_empty() {
                 let blocks = self.blocks(body, depth + 1)?;
                 return Ok((
-                    vec![Block::div(
+                    one(Block::div(
                         Attr::new("", names.collect(), Vec::new()),
                         blocks,
-                    )],
+                    )),
                     end,
                 ));
             }
@@ -497,6 +462,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn target_definition(
         &mut self,
         name: &str,
@@ -511,16 +477,14 @@ impl Parser<'_> {
         } else {
             String::new()
         };
-        let value = crate::concat_slices(&[value, &continuation]);
+        let value = [value, &continuation].concat();
         if name == "_" {
             self.anonymous.push_back(target(&value));
         } else if value.is_empty() {
-            targets.push(weavon_core::shared::text_from(name.as_str()));
+            targets.push(text_from(name.as_str()));
             self.ids.register(&name);
-            self.targets.insert(
-                key(&name),
-                TargetDef::Url(crate::concat_slices(&["#", &name])),
-            );
+            self.targets
+                .insert(key(&name), TargetDef::Url(["#", &name].concat()));
             return TargetEnd::Line;
         } else {
             for alias in targets.drain(..) {
@@ -532,6 +496,7 @@ impl Parser<'_> {
         TargetEnd::Block
     }
 
+    #[inline(never)]
     fn note_definition<'a>(
         &mut self,
         label: &str,
@@ -545,7 +510,7 @@ impl Parser<'_> {
         }
         let content = self.blocks(&body, depth + 1)?;
         if !is_note(label) {
-            self.citations.push((label.to_owned(), content));
+            self.citations.put((label.to_owned(), content));
         } else if label == "#" || label == "*" {
             self.auto_notes[usize::from(label == "*")].push_back(content);
         } else {
@@ -554,6 +519,7 @@ impl Parser<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn include_directive(
         &mut self,
         d: &Directive<'_>,
@@ -578,7 +544,7 @@ impl Parser<'_> {
         }
         let pos = SourcePos::new(
             if line.column > 1 {
-                crate::concat_slices(&[line.source, "_chunk"])
+                [line.source, "_chunk"].concat()
             } else {
                 line.source.to_owned()
             },
@@ -593,6 +559,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let Directive {
@@ -611,21 +578,16 @@ impl Parser<'_> {
                 return Ok(Vec::new());
             }
             "bibliography" => Block::div(super::attr("refs", &[]), Vec::new()),
-            "raw" => Block::raw_block(
-                Format::new(arg),
-                weavon_core::shared::text_owned(joined(body)),
-            ),
+            "raw" => Block::raw_block(Format::new(arg), text_owned(joined(body))),
             "image" | "figure" => self.image_directive(d, depth)?,
-            "rubric" => Block::Para(vec![Inline::Strong(self.inlines(arg, &pos))]),
+            "rubric" => Block::Para(one(Inline::Strong(self.inlines(arg, &pos)))),
             "epigraph" | "highlights" | "pull-quote" => {
                 Block::BlockQuote(self.blocks(body, depth)?)
             }
             "compound" => return self.blocks(body, depth),
-            "line-block" => Block::LineBlock(
-                body.iter()
-                    .map(|l| self.inlines(l.text, &l.pos()))
-                    .collect(),
-            ),
+            "line-block" => {
+                Block::LineBlock(body.iter().map(|l| self.inlines(l.text, &l.pos())).gather())
+            }
             "math" => math(arg, fields, body),
             "role" => {
                 let (name, base) = arg
@@ -639,7 +601,7 @@ impl Parser<'_> {
                 if let Some((_, slot)) = self.roles.iter_mut().find(|(k, _)| k == name) {
                     *slot = role;
                 } else {
-                    self.roles.push((name.to_owned(), role));
+                    self.roles.put((name.to_owned(), role));
                 }
                 return Ok(Vec::new());
             }
@@ -653,7 +615,7 @@ impl Parser<'_> {
                 return Ok(Vec::new());
             }
             "replace" if substitution.is_some() => {
-                let mut replacement = vec![line.with(arg)];
+                let mut replacement = one(line.with(arg));
                 if arg.is_empty()
                     || body
                         .first()
@@ -673,9 +635,10 @@ impl Parser<'_> {
             }
             _ => self.generic_directive(d, depth)?,
         };
-        Ok(vec![single])
+        Ok(one(single))
     }
 
+    #[inline(never)]
     fn image_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
             line,
@@ -695,7 +658,7 @@ impl Parser<'_> {
             if kind == "figure" {
                 self.inlines(text, &line.pos())
             } else {
-                vec![str_inline(text)]
+                one(str_inline(text))
             }
         } else if let Some(Block::Plain(inlines)) = caption.first() {
             inlines.clone()
@@ -723,13 +686,14 @@ impl Parser<'_> {
                     short: None,
                     long: caption,
                 },
-                vec![Block::Plain(vec![inline])],
+                one(Block::Plain(one(inline))),
             )
         } else {
-            Block::Para(vec![inline])
+            Block::Para(one(inline))
         })
     }
 
+    #[inline(never)]
     fn generic_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
             line,
@@ -746,9 +710,9 @@ impl Parser<'_> {
             if let Some(first) = title.get_mut(..1) {
                 first.make_ascii_uppercase();
             }
-            content.push(Block::div(
+            content.put(Block::div(
                 super::attr("", &["title"]),
-                vec![Block::Para(vec![str_inline(title)])],
+                one(Block::Para(one(str_inline(title)))),
             ));
         }
         if kind == "container" {
@@ -757,13 +721,13 @@ impl Parser<'_> {
         } else if !arg.is_empty() {
             let title = if kind == "sidebar" {
                 field(fields, "subtitle")
-                    .map_or_else(|| arg.to_owned(), |s| crate::concat_slices(&[arg, ": ", s]))
+                    .map_or_else(|| arg.to_owned(), |s| [arg, ": ", s].concat())
             } else {
                 arg.to_owned()
             };
             let inlines = self.inlines(&title, &line.pos());
             content.push(Block::Para(if matches!(kind, "topic" | "sidebar") {
-                vec![Inline::Strong(inlines)]
+                one(Inline::Strong(inlines))
             } else {
                 inlines
             }));
@@ -772,6 +736,7 @@ impl Parser<'_> {
         Ok(Block::div(attr, content))
     }
 
+    #[inline(never)]
     fn include(
         &mut self,
         arg: &str,
@@ -792,7 +757,7 @@ impl Parser<'_> {
         let file = self.load(arg, Some(relative_to))?;
         if file.is_none() {
             self.context.report(LogMessage::CouldNotLoadIncludeFile(
-                weavon_core::shared::text_from(arg),
+                text_from(arg),
                 pos.clone(),
             ));
         }
@@ -827,12 +792,12 @@ impl Parser<'_> {
                     let value = if value.is_empty() || matches!(key.as_str(), "name" | "class") {
                         value.clone()
                     } else {
-                        crate::concat_slices(&[value, "\n\n"])
+                        [value, "\n\n"].concat()
                     };
                     (key.clone(), value)
                 })
                 .collect();
-            Ok(vec![code(language, &code_fields, text)])
+            Ok(one(code(language, &code_fields, text)))
         } else if let Some((path_key, _)) = file {
             if self
                 .include_stack
@@ -849,11 +814,11 @@ impl Parser<'_> {
             {
                 let suffix = if pos.source == source { "" } else { "_chunk" };
                 return Err(crate::BoxError::from(include_loop(
-                    &crate::concat_slices(&[&resolved, suffix]),
+                    &[&resolved, suffix].concat(),
                     root_pos,
                 )));
             }
-            self.include_stack.push(IncludeFrame {
+            self.include_stack.put(IncludeFrame {
                 name: resolved.clone(),
                 path_key,
                 source: source.into(),
@@ -940,7 +905,7 @@ impl Parser<'_> {
                 let cached_bytes = self.cached_bytes.saturating_add(text.len());
                 if self.file_cache.len() < 256 && cached_bytes <= 8 * 1024 * 1024 {
                     self.file_cache
-                        .push((cache_key.clone(), (Rc::clone(&text), bytes.len())));
+                        .put((cache_key.clone(), (Rc::clone(&text), bytes.len())));
                     self.cached_bytes = cached_bytes;
                 }
                 (text, bytes.len())

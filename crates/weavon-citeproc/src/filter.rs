@@ -8,6 +8,7 @@
 mod citations;
 mod notes;
 
+use crate::gather::{Put as _, one};
 use std::collections::{HashMap, HashSet};
 use weavon_ast::join_text;
 
@@ -239,8 +240,7 @@ fn process_citations_inner(
         } = visit
             && let Some(new) = contents.next()
         {
-            let (_, content) = &mut **b;
-            *content = new;
+            b.1 = new;
         }
     });
     let after_punctuation = meta_flag(doc, "notes-after-punctuation").unwrap_or(is_note);
@@ -276,6 +276,7 @@ fn process_citations_inner(
     Ok(())
 }
 
+#[inline(never)]
 fn filter_cited_references(
     doc: &Pandoc,
     mut nocite: Vec<String>,
@@ -285,8 +286,7 @@ fn filter_cited_references(
     if let Some(value) = doc.meta.get("nocite") {
         walk::query_inlines(value, |inline| {
             if let Inline::Cite(b) = inline {
-                let (citations, _) = &**b;
-                nocite.extend(citations.iter().map(|c| c.id.to_string()));
+                nocite.put_all(b.0.iter().map(|c| c.id.to_string()));
             }
         });
     }
@@ -318,6 +318,7 @@ fn filter_cited_references(
 /// Replaces each alias from the variable `other-ids` in the citations by the
 /// identifier of its reference. The first reference with an alias wins, and
 /// an alias wins over an equal identifier (oracle).
+#[inline(never)]
 fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
     let key = Variable::new("other-ids");
     let mut aliases: HashMap<String, usize> = HashMap::new();
@@ -342,12 +343,13 @@ fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citat
 /// Puts the bibliography into the div `refs`, or at the end of the
 /// document after the `reference-section-title` heading. In native mode, each
 /// JATS reference list gets its own entries.
+#[inline(never)]
 fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, native: bool) {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;
     let mut classes: Vec<weavon_ast::Text> = vec![tf("references"), tf("csl-bib-body")];
     if style.options.hanging_indent {
-        classes.push(tf("hanging-indent"));
+        classes.put(tf("hanging-indent"));
     }
     let mut attributes: Vec<(weavon_ast::Text, weavon_ast::Text)> = Vec::new();
     let options = &style.options;
@@ -356,7 +358,7 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
         ("line-spacing", options.line_spacing),
     ] {
         if let Some(n) = spacing {
-            attributes.push((tf(key), to(n.to_string())));
+            attributes.put((tf(key), to(n.to_string())));
         }
     }
     let mut owners = std::collections::HashMap::new();
@@ -369,7 +371,7 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
                 for id in ids.split_whitespace() {
                     owners.entry(id.to_owned()).or_insert(groups.len());
                 }
-                groups.push(Vec::new());
+                groups.put(Vec::new());
             }
         });
     }
@@ -378,7 +380,7 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
             if let Block::Div(b) = entry
                 && let Some(id) = b.0.id.strip_prefix("ref-")
             {
-                groups[owners.get(id).copied().unwrap_or(0)].push(entry);
+                groups[owners.get(id).copied().unwrap_or(0)].put(entry);
             }
         }
     }
@@ -396,10 +398,10 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
             } else {
                 None
             };
-            attr.classes.extend(classes.iter().cloned());
-            attr.attributes.extend(attributes.iter().cloned());
+            attr.classes.put_all(classes.iter().cloned());
+            attr.attributes.put_all(attributes.iter().cloned());
             if let Some(source) = source {
-                content.extend(source.into_iter().cloned());
+                content.put_all(source.into_iter().cloned());
             } else {
                 content.extend(entries.iter().cloned());
             }
@@ -418,12 +420,12 @@ fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, nat
         if let Some(title) = &title {
             let title = match title {
                 MetaValue::MetaInlines(inlines) => inlines.clone(),
-                MetaValue::MetaString(text) => vec![Inline::Str(text.clone())],
-                other => vec![Inline::Str(stringify_meta(other))],
+                MetaValue::MetaString(text) => one(Inline::Str(text.clone())),
+                other => one(Inline::Str(stringify_meta(other))),
             };
-            doc.blocks.push(Block::header(
+            doc.blocks.put(Block::header(
                 1,
-                Attr::new("bibliography", vec![tf("unnumbered")], Vec::new()),
+                Attr::new("bibliography", one(tf("unnumbered")), Vec::new()),
                 title,
             ));
         }

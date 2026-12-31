@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use weavon_ast::{is_name, join_text, match_name};
 
 use super::private_use::{FontId, PrivateUseFonts, TextState};
 use super::tables::{MAX_STEPS, children};
@@ -140,7 +141,7 @@ fn each_element(
                     doc.limited = true;
                     return false;
                 }
-                stack.extend(kids.iter().rev().cloned());
+                stack.put_all(kids.iter().rev().cloned());
             }
             Object::Dict(dict) => {
                 if let Ok(Object::Name(tag)) = doc.lookup(&dict, "S") {
@@ -158,7 +159,11 @@ fn each_element(
     true
 }
 
-pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_struct_tree_root(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    _: &[Page],
+) -> Verdict {
     let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
@@ -196,7 +201,11 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
 
 /// Checks the structure tree of a file of level A (ISO 19005-2, 6.7.3 and
 /// 6.7.4). The tree can be empty.
-pub(super) fn check_archive_structure(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_archive_structure(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    _: &[Page],
+) -> Verdict {
     let Ok(Object::Dict(root)) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
@@ -254,7 +263,7 @@ fn element_defect(
 }
 
 pub(super) fn numbered_heading_level(tag: &str) -> Option<u8> {
-    weavon_ast::match_name! { tag,
+    match_name! { tag,
         "H1" => Some(1),
         "H2" => Some(2),
         "H3" => Some(3),
@@ -301,7 +310,11 @@ pub(super) fn incomplete(doc: &mut Document<'_>, audit: &str) -> String {
     )
 }
 
-pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_heading_hierarchy(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    _: &[Page],
+) -> Verdict {
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
@@ -316,7 +329,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
             heading_count += 1;
             match prev_level {
                 Some(prev) if level > prev + 1 => {
-                    skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
+                    skips.push(join_text!("H", prev, " -> H", level));
                 }
                 None if level > 1 => skips.push(say!("first heading is H{} (expected H1)", level)),
                 _ => {}
@@ -349,7 +362,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
 
 /// Checks that a table of contents has only entries, lists of entries and a
 /// caption (ISO 14289-1, 7.2).
-pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict, _: &[Page]) -> Verdict {
     const AUDIT: &str = "table of contents";
     let mut budget = MAX_STEPS;
     let mut issues: Vec<String> = Vec::new();
@@ -362,7 +375,7 @@ pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> Ve
                 return;
             }
             for (tag, _) in children(doc, role_map, contents, &mut budget) {
-                if !weavon_ast::is_name!(tag, "TOC" | "TOCI" | "Caption") {
+                if !is_name!(tag, "TOC" | "TOCI" | "Caption") {
                     list(&mut issues, tag.to_owned());
                 }
             }
@@ -531,7 +544,7 @@ impl MarkedContent {
                                 named_stream(doc, resources, "Pattern", &name)
                                 && self.visited.insert((id, Rules::Languages, None))
                             {
-                                let place = weavon_ast::join_text!(place, " pattern /", name);
+                                let place = join_text!(place, " pattern /", name);
                                 let scope = Scope::languages(level + 1);
                                 self.scan_stream(doc, &stream, None, &place, scope);
                             }
@@ -629,7 +642,7 @@ impl MarkedContent {
             Some(true) => true,
         };
         self.form_uses_inherited_font.insert(form, true);
-        let place = weavon_ast::join_text!(place, " form /", name);
+        let place = join_text!(place, " form /", name);
         let uses_inherited_font = self.scan_stream(doc, stream, None, &place, scope);
         self.form_uses_inherited_font
             .insert(form, uses_inherited_font);
@@ -697,7 +710,7 @@ impl MarkedContent {
             && let Some(glyphs) = font.get("CharProcs")
         {
             let own = own_resources(doc, font);
-            let place = weavon_ast::join_text!(place, " glyph");
+            let place = join_text!(place, " glyph");
             self.scan_each(doc, glyphs, own.as_ref(), &place, level);
         }
     }
@@ -719,7 +732,7 @@ impl MarkedContent {
             };
             for key in ["N", "R", "D"] {
                 if let Some(entry) = appearance.get(key) {
-                    let place = weavon_ast::join_text!(place, " appearance /", key);
+                    let place = join_text!(place, " appearance /", key);
                     self.scan_each(doc, entry, None, &place, 1);
                 }
             }
@@ -793,7 +806,7 @@ impl MarkedContent {
             ..Self::default()
         };
         for (page_idx, page) in pages.iter().enumerate() {
-            let place = weavon_ast::join_text!("page ", page_idx + 1);
+            let place = join_text!("page ", page_idx + 1);
             marked.page_resources = Rc::clone(&page.resources);
             let scope = Scope {
                 rules,
@@ -803,9 +816,7 @@ impl MarkedContent {
                 Ok(content) => {
                     marked.scan(doc, &content, &page.resources, &place, scope);
                 }
-                Err(reason) => marked
-                    .issues
-                    .push(weavon_ast::join_text!(place, ": ", reason)),
+                Err(reason) => marked.issues.push(join_text!(place, ": ", reason)),
             }
             marked.scan_appearances(doc, page, &place);
         }
@@ -813,7 +824,11 @@ impl MarkedContent {
     }
 }
 
-pub(super) fn check_balanced_marked_content(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_balanced_marked_content(
+    doc: &mut Document<'_>,
+    _: &Dict,
+    pages: &[Page],
+) -> Verdict {
     let rules = Rules::TagsAndLanguages;
     let issues = MarkedContent::scan_pages(Rulebook::PdfUa1, rules, doc, pages);
     if issues.is_empty() {
@@ -834,7 +849,7 @@ pub(super) fn check_balanced_marked_content(doc: &mut Document<'_>, pages: &[Pag
 
 /// Checks the languages of the marked content (ISO 19005-2, 6.7.4) and the
 /// private use characters of the text (6.2.11.7.3).
-pub(super) fn check_archive_content(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_archive_content(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     let issues = MarkedContent::scan_pages(Rulebook::PdfA2a, Rules::Languages, doc, pages);
     if issues.is_empty() {
         let message = cold!(

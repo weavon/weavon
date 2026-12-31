@@ -61,6 +61,7 @@ pub(super) fn display_to_user_transform(
 /// Builds per-page diagonal watermark and legal Bates stamp overlays for every
 /// page across the assembled PDF (prepended, body, and appended), recording all
 /// required glyphs in `rendered.fonts` before font subsetting.
+#[inline(never)]
 pub(super) fn build_page_stamps(
     rendered: &mut layout::Rendered,
     attachments: &pdf::AssemblyDocs,
@@ -194,7 +195,7 @@ pub(super) fn build_page_stamps(
             ops.push(DrawOp::Restore);
             ops.push(DrawOp::End);
         }
-        overlays.push(ops);
+        overlays.put(ops);
     }
 
     Ok(pdf::PageStamps {

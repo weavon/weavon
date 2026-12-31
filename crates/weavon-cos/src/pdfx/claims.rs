@@ -1,9 +1,10 @@
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use super::xml::decode;
 use super::xmp::Xmp;
 use crate::doc::CosDoc;
-use crate::error::{Result, skip_damage};
+use crate::error::{CosResult, Result, skip_damage};
 use crate::incremental::IncrementalWriter;
 use crate::limits::CosLimits;
 use crate::object::{Dict, ObjRef};
@@ -88,14 +89,14 @@ impl StandardClaims {
     ///
     /// The errors of [`CosDoc::get_object`], and a limit or a stop of the
     /// read.
-    pub fn of(doc: &CosDoc<'_>) -> Result<Self> {
+    pub fn of(doc: &CosDoc<'_>) -> CosResult<Self> {
         let overlay = Overlay::new(doc);
         let metadata = overlay.stream(doc.catalog()?.get(b"Metadata"))?;
         let Some((_, packet)) = metadata else {
             return Ok(StandardClaims::default());
         };
         match skip_damage(overlay.decode(&packet))? {
-            Some(data) => StandardClaims::in_packet(&data, doc.limits()),
+            Some(data) => Ok(StandardClaims::in_packet(&data, doc.limits())?),
             None => Ok(StandardClaims {
                 pdfa: Some(PdfAClaim::default()),
                 pdfua: Some(String::new()),
@@ -104,7 +105,7 @@ impl StandardClaims {
     }
 
     fn in_packet(data: &[u8], limits: &CosLimits) -> Result<Self> {
-        let xmp = decode(data).and_then(|text| Xmp::parse(&text, limits));
+        let xmp = decode(data).and_then(|text| Xmp::read(&text, limits));
         let xmp = skip_damage(xmp)?;
         let part = |namespace| match &xmp {
             Some(xmp) => xmp.claimed_part(namespace),
@@ -137,7 +138,7 @@ impl StandardClaims {
     fn namespaces(&self) -> Vec<&'static str> {
         let pdfa = self.pdfa.as_ref().map(|_| PDFA_ID);
         let pdfua = self.pdfua.as_ref().map(|_| PDFUA_ID);
-        pdfa.into_iter().chain(pdfua).collect()
+        pdfa.into_iter().chain(pdfua).gather()
     }
 }
 
@@ -149,7 +150,11 @@ impl StandardClaims {
 ///
 /// The errors of [`CosDoc::get_object`], [`IncrementalWriter::new`] and
 /// [`IncrementalWriter::write_to`], and a limit or a stop of the read.
-pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Write) -> Result<()> {
+pub fn remove_claims(
+    doc: &CosDoc<'_>,
+    broken: &StandardClaims,
+    out: &mut dyn Write,
+) -> CosResult<()> {
     let mut writer = IncrementalWriter::new(doc)?;
     if let Some((r, mut dict, text)) = packet_without(doc, broken)? {
         dict.remove(b"Filter");
@@ -166,7 +171,7 @@ pub fn remove_claims(doc: &CosDoc<'_>, broken: &StandardClaims, out: &mut dyn Wr
 /// # Errors
 ///
 /// The errors of [`StandardClaims::of`].
-pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> Result<StandardClaims> {
+pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> CosResult<StandardClaims> {
     let own = StandardClaims::of(doc)?;
     let claims = StandardClaims::of(other)?;
     let channels = intent_channels(other)?;
@@ -182,6 +187,7 @@ pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> Result<StandardC
 }
 
 /// A PDF/UA claim needs a PDF that is `tagged` as a whole.
+#[inline(never)]
 pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
     others: impl Iterator<Item = &'d CosDoc<'s>>,

@@ -1,12 +1,17 @@
+use crate::gather::one;
 use weavon_ast::slicing::EditExt as _;
+use weavon_data::{concat_slices, concat2, debug_str_suffix, i64_str, usize_str};
 
 mod lists;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Meta, MetaValue, Pandoc};
-use weavon_core::shared::{IdentifierSet, auto_identifier};
-use weavon_core::{Context, Error, ReaderOptions, Sources};
-use weavon_core::{Extension, Extensions};
+use weavon_ast::{
+    Attr, Block, Caption, Format, Inline, MathType, Meta, MetaValue, Pandoc, is_name, match_name,
+};
+use weavon_core::shared::{
+    IdentifierSet, auto_identifier, str_from, str_range, str_to, text_from, text_owned,
+};
+use weavon_core::{Context, Error, Extension, Extensions, ReaderOptions, Sources};
 
 use crate::inline::behavior_switch;
 use crate::scan::{Region, Scan, Tag, attrs, line_end};
@@ -103,7 +108,7 @@ impl Parser<'_> {
         } else {
             "\n\n"
         };
-        let text = weavon_data::concat2(self.source, newlines);
+        let text = concat2(self.source, newlines);
         self.unexpected(&text, text.len(), "end of input")
     }
 
@@ -113,45 +118,35 @@ impl Parser<'_> {
             .and_then(|start| start.checked_add(at))
             .filter(|&end| end <= self.source.len() && self.source.is_char_boundary(end));
         let (text, end) = source_at.map_or((fragment, at), |end| (self.source, end));
-        let start = weavon_core::shared::str_to(text, end)
-            .rfind('\n')
-            .map_or(0, |start| start + 1);
-        let line = weavon_core::shared::str_to(text, start)
-            .bytes()
-            .filter(|&c| c == b'\n')
-            .count()
-            + 1;
-        let column = weavon_core::shared::str_range(text, start, end)
-            .chars()
-            .fold(1, |column, ch| {
-                if ch == '\t' {
-                    column + 8 - (column - 1) % 8
-                } else {
-                    column + 1
-                }
-            });
+        let start = str_to(text, end).rfind('\n').map_or(0, |start| start + 1);
+        let line = str_to(text, start).bytes().filter(|&c| c == b'\n').count() + 1;
+        let column = str_range(text, start, end).chars().fold(1, |column, ch| {
+            if ch == '\t' {
+                column + 8 - (column - 1) % 8
+            } else {
+                column + 1
+            }
+        });
         let name = if self.name.is_empty() {
             String::new()
         } else {
-            weavon_data::debug_str_suffix(self.name, " ")
+            debug_str_suffix(self.name, " ")
         };
-        let content = weavon_core::shared::str_range(text, start, line_end(text, end));
-        Error::Parse(weavon_core::shared::text_owned(weavon_data::concat_slices(
-            &[
-                "Error at ",
-                &name,
-                "(line ",
-                &weavon_data::usize_str(line),
-                ", column ",
-                &weavon_data::i64_str((column) as i64),
-                "):\nunexpected ",
-                token,
-                "\n",
-                content,
-                "\n",
-                &(" ".repeat(column - 1) + "^"),
-            ],
-        )))
+        let content = str_range(text, start, line_end(text, end));
+        Error::Parse(text_owned(concat_slices(&[
+            "Error at ",
+            &name,
+            "(line ",
+            &usize_str(line),
+            ", column ",
+            &i64_str(column as i64),
+            "):\nunexpected ",
+            token,
+            "\n",
+            content,
+            "\n",
+            &(" ".repeat(column - 1) + "^"),
+        ])))
     }
 
     pub(crate) fn blocks(&mut self, text: &str, depth: usize) -> Result<Vec<Block>> {
@@ -177,8 +172,7 @@ impl Parser<'_> {
             }
             let new_line =
                 at == start || scan.text.as_bytes().get(at - 1).copied().unwrap_or(0) == b'\n';
-            let line =
-                weavon_core::shared::str_range(scan.text, at, line_end_at).trim_end_matches('\r');
+            let line = str_range(scan.text, at, line_end_at).trim_end_matches('\r');
             let trim = line.trim_start();
             let first = at + line.len() - trim.len();
             let after = line_end_at.saturating_add(1).min(end);
@@ -238,8 +232,7 @@ impl Parser<'_> {
         depth: usize,
         new_line: bool,
     ) -> Result<Option<usize>> {
-        let line =
-            weavon_core::shared::str_range(scan.text, at, line_end_at).trim_end_matches('\r');
+        let line = str_range(scan.text, at, line_end_at).trim_end_matches('\r');
         let trim = line.trim_start();
         let after = line_end_at.saturating_add(1).min(end);
         let next_at;
@@ -299,7 +292,7 @@ impl Parser<'_> {
         while stop < end && scan.text.as_bytes().get(stop).copied().unwrap_or(0) == b'\n' {
             let next = stop + 1;
             let next_end = line_end(scan.text, next).min(end);
-            let line = weavon_core::shared::str_range(scan.text, next, next_end);
+            let line = str_range(scan.text, next, next_end);
             if self.block_start(scan, next, end, line) {
                 break;
             }
@@ -314,6 +307,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     fn header(
         &mut self,
         scan: &Scan<'_>,
@@ -325,7 +319,7 @@ impl Parser<'_> {
     ) -> Result<Block> {
         let start = at + (label.as_ptr() as usize - line.as_ptr() as usize);
         let content = if self.wiki == Wiki::Creole {
-            vec![Inline::Str(weavon_core::shared::text_from(label))]
+            one(Inline::Str(text_from(label)))
         } else {
             self.inlines(scan, start, start + label.len(), depth)?
         };
@@ -403,7 +397,7 @@ impl Parser<'_> {
                     || line.starts_with(' ') && !line.starts_with(" <!--"))
                     || scan.tables.contains_key(&first)
                     || scan.tags.get(&first).is_some_and(|tag| {
-                        weavon_ast::is_name!(
+                        is_name!(
                             tag.name.to_ascii_lowercase().as_str(),
                             "blockquote"
                                 | "div"
@@ -421,9 +415,10 @@ impl Parser<'_> {
             Wiki::Doku => {
                 quote_marker(line).is_some()
                     || line.starts_with("  ")
-                    || scan.tags.get(&first).is_some_and(|tag| {
-                        weavon_ast::is_name!(tag.name, "code" | "file" | "HTML" | "PHP")
-                    })
+                    || scan
+                        .tags
+                        .get(&first)
+                        .is_some_and(|tag| is_name!(tag.name, "code" | "file" | "HTML" | "PHP"))
             }
             Wiki::Jira => {
                 line.starts_with("bq.")
@@ -443,17 +438,14 @@ impl Parser<'_> {
         end: usize,
         depth: usize,
     ) -> Result<ParsedBlock> {
-        let tail = weavon_core::shared::str_range(scan.text, at, end);
+        let tail = str_range(scan.text, at, end);
         let region = scan.region(at, end);
         if self.wiki == Wiki::Media {
             if tail.starts_with("<!--")
                 && let Some(r) = region
             {
                 let eol = line_end(scan.text, r.end).min(end);
-                if weavon_core::shared::str_range(scan.text, r.end, eol)
-                    .trim()
-                    .is_empty()
-                {
+                if str_range(scan.text, r.end, eol).trim().is_empty() {
                     return Ok(Some((None, r.end)));
                 }
             }
@@ -463,10 +455,8 @@ impl Parser<'_> {
             {
                 return Ok(Some((
                     Some(Block::raw_block(
-                        Format(weavon_core::shared::text_from("mediawiki")),
-                        weavon_core::shared::text_from(weavon_core::shared::str_range(
-                            scan.text, at, r.end,
-                        )),
+                        Format(text_from("mediawiki")),
+                        text_from(str_range(scan.text, at, r.end)),
                     )),
                     r.end,
                 )));
@@ -476,13 +466,10 @@ impl Parser<'_> {
             && tail.starts_with("{{{\n")
             && let Some(r) = region
         {
-            let body = weavon_core::shared::str_range(scan.text, r.body + 1, r.close);
+            let body = str_range(scan.text, r.body + 1, r.close);
             let text = body.strip_suffix('\n').unwrap_or(body);
             return Ok(Some((
-                Some(Block::code_block(
-                    Attr::default(),
-                    weavon_core::shared::text_from(text),
-                )),
+                Some(Block::code_block(Attr::default(), text_from(text))),
                 r.end,
             )));
         }
@@ -505,55 +492,45 @@ impl Parser<'_> {
         depth: usize,
         region: Option<Region>,
     ) -> Result<ParsedBlock> {
-        let tail = weavon_core::shared::str_range(scan.text, at, end);
+        let tail = str_range(scan.text, at, end);
         if let Some(body) = tail.strip_prefix("bq. ") {
             let stop = line_end(scan.text, at).min(end);
             let content = self.inlines(scan, at + 4, stop, depth + 1)?;
             return Ok(Some((
-                Some(Block::BlockQuote(vec![Block::Para(content)])),
+                Some(Block::BlockQuote(one(Block::Para(content)))),
                 stop.min(at + 4 + body.len()),
             )));
         }
         if let Some(r) = region
             && tail.starts_with('{')
         {
-            let spec = weavon_core::shared::str_range(scan.text, at + 1, r.body - 1);
+            let spec = str_range(scan.text, at + 1, r.body - 1);
             let (name, args) = spec.split_once(':').unwrap_or((spec, ""));
-            let body = weavon_core::shared::str_range(scan.text, r.body, r.close);
+            let body = str_range(scan.text, r.body, r.close);
             let block = match name {
                 "code" | "noformat" => {
                     let mut attr = Attr::default();
                     if name == "code" {
-                        attr.classes.push(weavon_core::shared::text_from("java"));
+                        attr.classes.push(text_from("java"));
                     }
                     for (index, part) in args.split('|').enumerate() {
                         if let Some((key, value)) = part.split_once('=') {
-                            attr.attributes.push((
-                                weavon_core::shared::text_from(key),
-                                weavon_core::shared::text_from(value),
-                            ));
+                            attr.attributes.push((text_from(key), text_from(value)));
                         } else if index == 0 && !part.is_empty() {
-                            attr.classes = vec![weavon_core::shared::text_from(part)];
+                            attr.classes = one(text_from(part));
                         }
                     }
-                    Block::code_block(
-                        attr,
-                        weavon_core::shared::text_from(body.strip_prefix('\n').unwrap_or(body)),
-                    )
+                    Block::code_block(attr, text_from(body.strip_prefix('\n').unwrap_or(body)))
                 }
                 "quote" => Block::BlockQuote(self.block_range(scan, r.body, r.close, depth + 1)?),
                 "panel" => {
-                    let mut attr =
-                        Attr::new("", vec![weavon_core::shared::text_from("panel")], vec![]);
+                    let mut attr = Attr::new("", vec![text_from("panel")], vec![]);
                     let mut title = None;
                     for (key, value) in args.split('|').filter_map(|arg| arg.split_once('=')) {
                         if key == "title" {
                             title = Some(value);
                         } else {
-                            attr.attributes.push((
-                                weavon_core::shared::text_from(key),
-                                weavon_core::shared::text_from(value),
-                            ));
+                            attr.attributes.push((text_from(key), text_from(value)));
                         }
                     }
                     let mut blocks = self.block_range(scan, r.body, r.close, depth + 1)?;
@@ -563,12 +540,8 @@ impl Parser<'_> {
                         blocks.insert_at(
                             0,
                             Block::div(
-                                Attr::new(
-                                    "",
-                                    vec![weavon_core::shared::text_from("panelheader")],
-                                    vec![],
-                                ),
-                                vec![Block::Plain(vec![Inline::Strong(title)])],
+                                Attr::new("", one(text_from("panelheader")), vec![]),
+                                one(Block::Plain(one(Inline::Strong(title)))),
                             ),
                         );
                     }
@@ -580,14 +553,7 @@ impl Parser<'_> {
                         inlines.insert(0, Inline::LineBreak);
                     }
                     Block::div(
-                        Attr::new(
-                            "",
-                            vec![],
-                            vec![(
-                                weavon_core::shared::text_from("color"),
-                                weavon_core::shared::text_from(args),
-                            )],
-                        ),
+                        Attr::new("", vec![], one((text_from("color"), text_from(args)))),
                         blocks,
                     )
                 }
@@ -616,10 +582,8 @@ impl Parser<'_> {
         {
             return Ok(Some((
                 Some(Block::raw_block(
-                    Format(weavon_core::shared::text_from("html")),
-                    weavon_core::shared::text_from(weavon_core::shared::str_range(
-                        scan.text, at, tag.end,
-                    )),
+                    Format(text_from("html")),
+                    text_from(str_range(scan.text, at, tag.end)),
                 )),
                 tag.end,
             )));
@@ -627,9 +591,9 @@ impl Parser<'_> {
         if !tag.close
             && let Some(r) = region
         {
-            let body = weavon_core::shared::str_range(scan.text, r.body, r.close);
+            let body = str_range(scan.text, r.body, r.close);
             let block = if self.wiki == Wiki::Media {
-                weavon_ast::match_name! { name.as_str(),
+                match_name! { name.as_str(),
                     "pre" | "source" | "syntaxhighlight" | "haskell" => {
                         let tags = attrs(tag.attrs);
                         let mut attr = Attr::default();
@@ -637,21 +601,21 @@ impl Parser<'_> {
                             .get("lang")
                             .or((name == "haskell").then_some("haskell"))
                         {
-                            attr.classes.push(weavon_core::shared::text_from(lang));
+                            attr.classes.push(text_from(lang));
                         }
                         if tags.get("line").is_some() {
                             attr.classes
-                                .push(weavon_core::shared::text_from("numberLines"));
+                                .push(text_from("numberLines"));
                         }
                         if let Some(start) = tags.get("start") {
                             attr.attributes.push((
-                                weavon_core::shared::text_from("startFrom"),
-                                weavon_core::shared::text_from(start),
+                                text_from("startFrom"),
+                                text_from(start),
                             ));
                         }
                         Block::code_block(
                             attr,
-                            weavon_core::shared::text_from(body.trim_matches('\n')),
+                            text_from(body.trim_matches('\n')),
                         )
                     },
                     "blockquote" => {
@@ -667,21 +631,16 @@ impl Parser<'_> {
                     "code" | "file" => {
                         let mut attr = Attr::default();
                         if let Some(lang) = tag.attrs.split_whitespace().next() {
-                            attr.classes.push(weavon_core::shared::text_from(lang));
+                            attr.classes.push(text_from(lang));
                         }
-                        Block::code_block(
-                            attr,
-                            weavon_core::shared::text_from(body.strip_prefix('\n').unwrap_or(body)),
-                        )
+                        Block::code_block(attr, text_from(body.strip_prefix('\n').unwrap_or(body)))
                     }
-                    "php" if tag.name == "PHP" => Block::raw_block(
-                        Format(weavon_core::shared::text_from("html")),
-                        crate::inline::php(body).into(),
-                    ),
-                    "html" if tag.name == "HTML" => Block::raw_block(
-                        Format(weavon_core::shared::text_from("html")),
-                        weavon_core::shared::text_from(body),
-                    ),
+                    "php" if tag.name == "PHP" => {
+                        Block::raw_block(Format(text_from("html")), crate::inline::php(body).into())
+                    }
+                    "html" if tag.name == "HTML" => {
+                        Block::raw_block(Format(text_from("html")), text_from(body))
+                    }
                     _ => return Ok(None),
                 }
             };
@@ -690,6 +649,7 @@ impl Parser<'_> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn indented(
         &mut self,
         scan: &Scan<'_>,
@@ -702,9 +662,7 @@ impl Parser<'_> {
         let prefix = if self.wiki == Wiki::Media { " " } else { "  " };
         while at < end {
             let stop = self.logical_line(scan, at, end);
-            let Some(line) =
-                weavon_core::shared::str_range(scan.text, at, stop).strip_prefix(prefix)
-            else {
+            let Some(line) = str_range(scan.text, at, stop).strip_prefix(prefix) else {
                 break;
             };
             if line.trim().is_empty() {
@@ -716,7 +674,7 @@ impl Parser<'_> {
         let block = if self.wiki == Wiki::Doku {
             let mut text = String::new();
             for (start, end) in lines {
-                text.push_str(weavon_core::shared::str_range(scan.text, start, end));
+                text.push_str(str_range(scan.text, start, end));
                 text.push('\n');
             }
             Block::code_block(Attr::default(), text.into())
@@ -737,7 +695,7 @@ impl Parser<'_> {
     }
 
     fn display_math(&self, scan: &Scan<'_>, at: usize, end: usize) -> Option<(Block, usize)> {
-        let tail = weavon_core::shared::str_range(scan.text, at, end);
+        let tail = str_range(scan.text, at, end);
         let body = tail.trim_start_matches(':');
         let start = end - body.len();
         let tag = scan.tags.get(&start)?;
@@ -745,16 +703,14 @@ impl Parser<'_> {
             return None;
         }
         let region = scan.region(start, end)?;
-        let text = weavon_core::shared::str_range(scan.text, region.body, region.close).trim();
+        let text = str_range(scan.text, region.body, region.close).trim();
         Some((
-            Block::Para(vec![Inline::Math(
-                MathType::DisplayMath,
-                weavon_core::shared::text_from(text),
-            )]),
+            Block::Para(one(Inline::Math(MathType::DisplayMath, text_from(text)))),
             region.end,
         ))
     }
 
+    #[inline(never)]
     fn doku_quote(
         &mut self,
         scan: &Scan<'_>,
@@ -766,9 +722,7 @@ impl Parser<'_> {
         let mut delimiters = self.quote_delimiters(scan, start, blank, end);
         let mut lines = Vec::new();
         let mut at = start;
-        while let Some((level, text)) =
-            quote_marker(weavon_core::shared::str_range(scan.text, at, blank))
-        {
+        while let Some((level, text)) = quote_marker(str_range(scan.text, at, blank)) {
             let text = at + text;
             let depth = depth + level - 1;
             if scan
@@ -805,6 +759,7 @@ impl Parser<'_> {
 
     /// Nests the quote lines by level. Lines of one level join with line
     /// breaks, and a code block drops the text lines before it, as in Pandoc.
+    #[inline(never)]
     fn quote_levels(&self, lines: Vec<(usize, QuoteLine)>, depth: usize) -> Result<Block> {
         let mut open: Vec<QuoteLevel> = Vec::new();
         for (level, line) in lines {
@@ -877,11 +832,11 @@ fn close_quote_level(open: &mut Vec<QuoteLevel>) {
 pub(crate) fn quote_marker(line: &str) -> Option<(usize, usize)> {
     let level = line.bytes().take_while(|&b| b == b'>').count();
     let text = level
-        + weavon_core::shared::str_from(line, level)
+        + str_from(line, level)
             .bytes()
             .take_while(|&b| b == b' ' || b == b'\t')
             .count();
-    let rest = weavon_core::shared::str_from(line, text);
+    let rest = str_from(line, text);
     (level > 0 && !rest.is_empty() && !rest.starts_with(['\n', '\r'])).then_some((level, text))
 }
 
@@ -892,8 +847,7 @@ pub(crate) fn append_paragraph(wiki: Wiki, blocks: &mut Vec<Block>, mut inlines:
     if wiki == Wiki::Media
         && let [Inline::Image(b)] = inlines.as_mut_slice()
     {
-        let (_, alt, _) = &mut **b;
-        let caption = std::mem::take(alt);
+        let caption = std::mem::take(&mut b.1);
         blocks.push(Block::figure(
             Attr::default(),
             Caption {
@@ -916,10 +870,7 @@ fn heading(wiki: Wiki, line: &str) -> Option<(i64, &str)> {
         let [b'h', level @ b'1'..=b'6', b'.', b' ', ..] = line.as_bytes() else {
             return None;
         };
-        return Some((
-            i64::from(level - b'0'),
-            weavon_core::shared::str_from(line, 4).trim(),
-        ));
+        return Some((i64::from(level - b'0'), str_from(line, 4).trim()));
     }
     let line = line.trim_end();
     let open = line.bytes().take_while(|&c| c == b'=').count();
@@ -933,7 +884,7 @@ fn heading(wiki: Wiki, line: &str) -> Option<(i64, &str)> {
     let level = if wiki == Wiki::Doku { 7 - open } else { open };
     Some((
         level as i64,
-        weavon_core::shared::str_range(line, open, line.len() - close).trim(),
+        str_range(line, open, line.len() - close).trim(),
     ))
 }
 

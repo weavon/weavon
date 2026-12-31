@@ -4,6 +4,7 @@ mod extension;
 mod types;
 mod value;
 
+use crate::gather::{Gather as _, Put as _};
 use std::ops::Range;
 
 use self::types::Structures;
@@ -12,7 +13,7 @@ use super::claims::{PDFA_ID, PDFUA_ID};
 use super::follow;
 use super::xml::{Attribute, Event, Grammar, QName, RDF, XML, XMLNS, decode, read};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
 use crate::redact::is_inline_element;
@@ -73,6 +74,7 @@ struct Reader {
 }
 
 impl Reader {
+    #[inline(never)]
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Open(name, attributes, place) => self.open(name, attributes, place),
@@ -126,7 +128,7 @@ impl Reader {
 
     fn text(&mut self, value: &str, place: Range<usize>, is_editable: bool) {
         if !value.trim().is_empty() {
-            self.xmp.texts.push(Text {
+            self.xmp.texts.put(Text {
                 value: value.to_owned(),
                 place,
                 is_editable,
@@ -189,7 +191,7 @@ impl Reader {
                     text: attribute.value,
                     place: attribute.place,
                 });
-            self.xmp.properties.extend(properties);
+            self.xmp.properties.put_all(properties);
         } else if is_property {
             self.property = Some(Property {
                 name: name.clone(),
@@ -207,6 +209,7 @@ impl Reader {
         }
     }
 
+    #[inline(never)]
     fn close(&mut self, value: Option<Value>, place: Range<usize>) {
         if self.level == self.rdf {
             self.rdf = 0;
@@ -218,7 +221,7 @@ impl Reader {
             property.text = property.text.trim().to_owned();
             property.value = value;
             property.place.end = place.end;
-            self.xmp.properties.push(property);
+            self.xmp.properties.put(property);
             return;
         }
         if self.level == self.rdf + 4 {
@@ -235,7 +238,11 @@ impl Xmp {
     ///
     /// [`CosError::Malformed`] when the packet is not well-formed XML with
     /// namespaces. The other errors are a limit or a stop of the read.
-    pub fn parse(packet: &str, limits: &CosLimits) -> Result<Self> {
+    pub fn parse(packet: &str, limits: &CosLimits) -> CosResult<Self> {
+        Ok(Self::read(packet, limits)?)
+    }
+
+    pub(crate) fn read(packet: &str, limits: &CosLimits) -> Result<Self> {
         let mut reader = Reader::default();
         let visit = &mut |event: Event<'_>| reader.event(event);
         read(packet, Grammar::Packet, limits, visit)?;
@@ -256,18 +263,20 @@ impl Xmp {
         let Indirect::Stream(stream) = found else {
             return Ok(Err("the value is not a stream"));
         };
-        let Some(bytes) = skip_damage(doc.decode_stream(&stream))? else {
+        let Some(bytes) = skip_damage(doc.stream_data(&stream))? else {
             return Ok(Err("the stream data is damaged"));
         };
-        match decode(&bytes).and_then(|packet| Xmp::parse(&packet, doc.limits())) {
+        match decode(&bytes).and_then(|packet| Xmp::read(&packet, doc.limits())) {
             Ok(xmp) => Ok(Ok(xmp)),
-            Err(CosError::Malformed { reason, .. }) => Ok(Err(reason)),
-            Err(error) => Err(error),
+            Err(error) => match *error {
+                CosError::Malformed { reason, .. } => Ok(Err(reason)),
+                _ => Err(error),
+            },
         }
     }
 
     pub(super) fn without(text: &str, namespaces: &[&str], limits: &CosLimits) -> Result<String> {
-        let xmp = Xmp::parse(text, limits)?;
+        let xmp = Xmp::read(text, limits)?;
         let cuts = xmp.properties.into_iter();
         let cuts = cuts.filter(|property| namespaces.contains(&&*property.name.namespace));
         let cuts = cuts.map(|cut| (cut.place, String::new())).collect();
@@ -329,7 +338,7 @@ impl Xmp {
         if let Some(defect) = self.rdf_defect {
             return Some(defect.to_owned());
         }
-        let name = value::repeated(self.properties.iter().map(|item| &item.name).collect())?;
+        let name = value::repeated(self.properties.iter().map(|item| &item.name).gather())?;
         Some(format!("the property {} occurs two times", name.local))
     }
 

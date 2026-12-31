@@ -59,26 +59,81 @@ pub enum CosError {
     Invalid(&'static str),
 }
 
-impl CosError {
+/// The error of the functions in this crate. One pointer passes through each
+/// `?` in a register, where a [`CosError`] has five words.
+#[derive(Debug)]
+pub(crate) struct Fault(Box<CosError>);
+
+impl Fault {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn malformed(offset: u64, reason: &'static str) -> Self {
-        CosError::Malformed { offset, reason }
+        CosError::Malformed { offset, reason }.into()
     }
 
-    pub(crate) fn after(self, base: u64) -> Self {
-        match self {
-            CosError::Malformed { offset, reason } => CosError::malformed(base + offset, reason),
-            error => error,
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn limit(limit: Limit) -> Self {
+        CosError::Limit(limit).into()
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn invalid(reason: &'static str) -> Self {
+        CosError::Invalid(reason).into()
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn overflow(reason: &'static str) -> Self {
+        CosError::Overflow(reason).into()
+    }
+
+    pub(crate) fn after(mut self, base: u64) -> Self {
+        if let CosError::Malformed { offset, .. } = &mut *self.0 {
+            *offset += base;
         }
+        self
+    }
+
+    pub(crate) fn is_malformed(&self) -> bool {
+        matches!(**self, CosError::Malformed { .. })
+    }
+}
+
+impl std::ops::Deref for Fault {
+    type Target = CosError;
+
+    fn deref(&self) -> &CosError {
+        &self.0
+    }
+}
+
+impl From<CosError> for Fault {
+    #[cold]
+    #[inline(never)]
+    fn from(error: CosError) -> Self {
+        Fault(Box::new(error))
+    }
+}
+
+impl From<Fault> for CosError {
+    #[cold]
+    #[inline(never)]
+    fn from(fault: Fault) -> Self {
+        *fault.0
     }
 }
 
 pub(crate) fn skip_damage<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(CosError::Malformed { .. } | CosError::UnsupportedFilter(_) | CosError::Cycle(_)) => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
+        Err(error) => match *error {
+            CosError::Malformed { .. } | CosError::UnsupportedFilter(_) | CosError::Cycle(_) => {
+                Ok(None)
+            }
+            _ => Err(error),
+        },
     }
 }
 
@@ -141,6 +196,28 @@ impl From<io::Error> for CosError {
     }
 }
 
+impl From<PageRangeError> for Fault {
+    fn from(error: PageRangeError) -> Self {
+        CosError::Pages(error).into()
+    }
+}
+
+impl From<io::Error> for Fault {
+    #[cold]
+    #[inline(never)]
+    fn from(error: io::Error) -> Self {
+        CosError::from(error).into()
+    }
+}
+
+impl From<Fault> for io::Error {
+    #[cold]
+    #[inline(never)]
+    fn from(fault: Fault) -> Self {
+        CosError::from(fault).into()
+    }
+}
+
 /// Puts `error` in an `io::Error`, from which `CosError::from` takes it
 /// back.
 impl From<CosError> for io::Error {
@@ -149,4 +226,6 @@ impl From<CosError> for io::Error {
     }
 }
 
-pub(crate) type Result<T> = std::result::Result<T, CosError>;
+pub(crate) type Result<T> = std::result::Result<T, Fault>;
+
+pub(crate) type CosResult<T> = std::result::Result<T, CosError>;

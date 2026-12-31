@@ -8,7 +8,7 @@ use weavon_core::{
 
 use super::conform::Content;
 use super::{accessibility, escape_package as escape, fill};
-use crate::gather::Keep as _;
+use weavon_archive::gather::{Keep as _, Put as _, one};
 
 #[derive(Clone, Copy)]
 pub(super) struct Form {
@@ -102,7 +102,7 @@ impl Metadata {
                 });
             }
             if stringify(&title_inlines).trim().is_empty() {
-                title_inlines = vec![Inline::Str(title.as_str().into_text())];
+                title_inlines = one(Inline::Str(title.as_str().into_text()));
             }
         }
         let (language, languages) = publication_languages(
@@ -219,6 +219,7 @@ impl Metadata {
         })
     }
 
+    #[inline(never)]
     pub(super) fn append_package_metadata(
         &mut self,
         meta: &Meta,
@@ -600,6 +601,7 @@ fn onix_code(kind: &str) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn extra_metadata(options: &WriterOptions, context: &Context) -> Result<Vec<XmlElement>> {
     let mut entries = Vec::new();
     let Some(text) = &options.epub_metadata else {
@@ -621,7 +623,7 @@ fn extra_metadata(options: &WriterOptions, context: &Context) -> Result<Vec<XmlE
         if let XmlNode::Element(element) = node
             && element.name.prefix.as_deref() == Some("dc")
         {
-            entries.push(element);
+            entries.put(element);
         }
     }
     Ok(entries)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::{Put as _, one};
 use weavon_ast::SortCold as _;
 
 impl<'a> Eval<'a, '_> {
@@ -54,7 +55,7 @@ impl<'a> Eval<'a, '_> {
         };
         let mut parts: Vec<Cow<DatePart>> = Vec::with_capacity(base.len());
         for old in base.iter().filter(|part| shown(part)) {
-            parts.push(match first_part[date_part_index(old.name)] {
+            parts.put(match first_part[date_part_index(old.name)] {
                 Some(new) => Cow::Owned(DatePart {
                     formatting: old.formatting.combine(&new.formatting),
                     ..new.clone()
@@ -67,7 +68,7 @@ impl<'a> Eval<'a, '_> {
             if parts.is_empty() || parts.iter().any(|p| p.name == DatePartName::Year) {
                 return Ok(output::formatted(
                     formatting,
-                    vec![Output::Literal(output::from_text(text))],
+                    one(Output::Literal(output::from_text(text))),
                 ));
             }
             self.update_var_count(0, -1);
@@ -103,6 +104,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `formatDateParts`: one date, or a range that shows the parts that
     /// are equal once.
+    #[inline(never)]
     fn date_parts(
         &mut self,
         specs: &[Cow<DatePart>],

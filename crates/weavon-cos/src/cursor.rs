@@ -1,8 +1,9 @@
+use crate::gather::Put as _;
 use std::io;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::revision::{Anomaly, AnomalyKind};
 use crate::syntax::{Lexer, Token, is_whitespace};
@@ -43,6 +44,7 @@ pub(crate) struct Mark {
 }
 
 impl<'a> Cursor<'a> {
+    #[inline(never)]
     pub(crate) fn new(src: &'a dyn ByteSource, pos: u64, limits: &'a CosLimits) -> Self {
         Cursor {
             src,
@@ -82,9 +84,9 @@ impl<'a> Cursor<'a> {
             return Ok(());
         };
         if notes.len() == self.limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
-        notes.push(Anomaly { span, kind });
+        notes.put(Anomaly { span, kind });
         Ok(())
     }
 
@@ -228,7 +230,7 @@ impl<'a> Cursor<'a> {
                 return result.map_err(|error| error.after(at));
             }
             if len >= max_window {
-                return Err(CosError::Limit(Limit::StringLen));
+                return Err(Fault::limit(Limit::StringLen));
             }
             self.fill(if from == 0 {
                 (len * 4).min(max_window)
@@ -305,6 +307,7 @@ impl<'a> RangeReader<'a> {
 }
 
 impl io::Read for RangeReader<'_> {
+    #[inline(never)]
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let rest = self.end.saturating_sub(self.pos);
         let want = usize::try_from(rest).map_or(buf.len(), |rest| rest.min(buf.len()));

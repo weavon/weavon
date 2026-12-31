@@ -1,5 +1,6 @@
 use super::Check;
 use crate::error::Result;
+use crate::gather::{Gather as _, one};
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef};
 use crate::overlay::Overlay;
@@ -62,7 +63,7 @@ impl Check<'_> {
                     paint_bounds.intersection(area)
                 }
             })
-            .collect();
+            .gather();
         if hits.is_empty() {
             return Ok(());
         }
@@ -106,7 +107,7 @@ impl Check<'_> {
             match tiling.tile_matrices(hit, base_ctm) {
                 TileSpan::Tiles(matrices) => {
                     for tile_ctm in matrices {
-                        let prev_areas = std::mem::replace(&mut self.active_areas, vec![hit]);
+                        let prev_areas = std::mem::replace(&mut self.active_areas, one(hit));
                         stack.push(r);
                         let inner =
                             self.glyphs(overlay, &data, &[r], &pat_resources, tile_ctm, stack)?;
@@ -161,7 +162,7 @@ impl Check<'_> {
             .iter()
             .map(|glyph| glyph.bounds)
             .chain(inner.painted)
-            .collect();
+            .gather();
         if elements.is_empty() {
             if pat_resources.get(b"Pattern").is_some() {
                 self.unchecked.insert(r);

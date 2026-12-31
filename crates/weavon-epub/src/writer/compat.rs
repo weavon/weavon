@@ -1,9 +1,10 @@
+use weavon_archive::gather::Put as _;
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::shared::{Quotes, escape_html_into, xml_scan};
 use weavon_tagsoup::{BorrowedTokenKind, tokenize_borrowed};
 
-use super::conform::{MAX_DEPTH, lowercase_names, split_body};
+use super::conform::{MAX_DEPTH, is_empty_element, lowercase_names, split_body};
 use super::elements::is_void;
 use super::page::{Page, attribute};
 
@@ -261,9 +262,7 @@ fn collect_inherited_ns_prefixes(head: &str) -> Vec<String> {
     for (index, token) in tokens.tokens.iter().enumerate() {
         match &token.kind {
             BorrowedTokenKind::Open(name, attr_range) => {
-                let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
-                    next.bytes == token.bytes && matches!(next.kind, BorrowedTokenKind::Close(_))
-                });
+                let empty = is_empty_element(&tokens, index);
                 previous = empty.then_some(token.bytes);
                 if name.starts_with('?') || name.starts_with('!') {
                     continue;
@@ -582,9 +581,7 @@ fn repair_xhtml_body(body: &str, inherited_ns: &[String]) -> String {
                     }
                     continue;
                 }
-                let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
-                    next.bytes == token.bytes && matches!(next.kind, BorrowedTokenKind::Close(_))
-                });
+                let empty = is_empty_element(&tokens, index);
                 previous = empty.then_some(token.bytes);
                 write_repaired_open(
                     name,
@@ -680,7 +677,7 @@ fn write_repaired_open<'a>(
         ns_prefixes.truncate(ns_base);
     } else {
         out.push('>');
-        open.push((name, ns_base, foreign));
+        open.put((name, ns_base, foreign));
     }
 }
 

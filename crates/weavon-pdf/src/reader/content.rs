@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_cos::{Token, read::Counted};
 use weavon_pages::{PathOp, Rect, Transform2D};
@@ -28,12 +29,12 @@ mod text_ops;
 mod widgets;
 
 use bidi::normalize_rtl_runs;
+#[cfg(test)]
+use bidi::visual_rtl_to_logical_with_base;
 pub(crate) use bidi::{
     is_digit_char, is_rtl_lang, is_strong_ltr, is_strong_rtl, rtl_visual_groups,
     segment_is_rtl_base,
 };
-#[cfg(test)]
-use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use function::{Function, Functions};
 use graphics::matrix_of;
 use items::{Geometry, PageGeometry, Paint, Painting, Place, Recorder, Segment};
@@ -479,7 +480,7 @@ impl Interpreter<'_, '_> {
         match operator {
             b"q" => {
                 if self.stack.len() < MAX_STATE_DEPTH {
-                    self.stack.push(self.state.clone());
+                    self.stack.put(self.state.clone());
                 } else {
                     self.overflow += 1;
                 }
@@ -653,6 +654,7 @@ impl Interpreter<'_, '_> {
 
     /// The marked content id and the actual text of the property list of a
     /// `BDC` operator: an inline dictionary or a named resource.
+    #[inline(never)]
     fn marked_properties(
         &mut self,
         operands: &[Object],
@@ -711,15 +713,9 @@ impl Interpreter<'_, '_> {
             number(4),
             number(5),
         ) {
-            let p1 = transform(&self.state.ctm, x1, y1);
-            let p2 = transform(&self.state.ctm, x2, y2);
-            let p3 = transform(&self.state.ctm, x3, y3);
-            extend_bbox(&mut self.path.bbox, p1.0, p1.1);
-            extend_bbox(&mut self.path.bbox, p2.0, p2.1);
-            extend_bbox(&mut self.path.bbox, p3.0, p3.1);
-            self.path.cur = Some(p3);
-            self.path.has_curve = true;
-            self.record_segment(Segment::Cubic([p1, p2, p3]));
+            let points =
+                [(x1, y1), (x2, y2), (x3, y3)].map(|(x, y)| transform(&self.state.ctm, x, y));
+            self.curve_to(&points, Some(points));
         }
     }
 
@@ -730,24 +726,29 @@ impl Interpreter<'_, '_> {
         if let (Some(x1), Some(y1), Some(x2), Some(y2)) =
             (number(0), number(1), number(2), number(3))
         {
-            let p1 = transform(&self.state.ctm, x1, y1);
-            let p2 = transform(&self.state.ctm, x2, y2);
-            let current = self.path.cur;
-            extend_bbox(&mut self.path.bbox, p1.0, p1.1);
-            extend_bbox(&mut self.path.bbox, p2.0, p2.1);
-            self.path.cur = Some(p2);
-            self.path.has_curve = true;
+            let points = [(x1, y1), (x2, y2)].map(|(x, y)| transform(&self.state.ctm, x, y));
+            let [p1, p2] = points;
             let controls = if first_is_current {
-                current.map(|current| [current, p1, p2])
+                self.path.cur.map(|current| [current, p1, p2])
             } else {
                 Some([p1, p2, p2])
             };
-            if let Some(controls) = controls {
-                self.record_segment(Segment::Cubic(controls));
-            }
+            self.curve_to(&points, controls);
         }
     }
 
+    fn curve_to(&mut self, points: &[(f64, f64)], controls: Option<[(f64, f64); 3]>) {
+        for &(x, y) in points {
+            extend_bbox(&mut self.path.bbox, x, y);
+        }
+        self.path.cur = points.last().copied();
+        self.path.has_curve = true;
+        if let Some(controls) = controls {
+            self.record_segment(Segment::Cubic(controls));
+        }
+    }
+
+    #[inline(never)]
     fn path_rect(&mut self, operands: &[Object]) {
         let number = |index: usize| operands.get(index).and_then(Object::as_f64);
         if let (Some(x), Some(y), Some(w), Some(h)) = (number(0), number(1), number(2), number(3)) {
@@ -764,7 +765,7 @@ impl Interpreter<'_, '_> {
                 extend_bbox(&mut self.path.bbox, cx, cy);
             }
             if all_finite && self.path.rects.len() < MAX_PATH_ITEMS {
-                self.path.rects.push(corners);
+                self.path.rects.put(corners);
             }
             self.path.cur = Some(corners[0]);
             self.path.start = Some(corners[0]);
@@ -795,7 +796,7 @@ impl Interpreter<'_, '_> {
         if artifact && let Some(geometry) = &mut self.geometry {
             geometry.begin_artifact();
         }
-        self.marked.push(Marked {
+        self.marked.put(Marked {
             artifact,
             mcid,
             actual_text,
@@ -816,6 +817,7 @@ impl Interpreter<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn finish_marked(&mut self, frame: Marked) {
         if self.stopped || frame.actual_emitted {
             return;
@@ -1096,9 +1098,10 @@ mod tests {
         // already carry logical brackets and must not be double-mirrored.
         let actual_parens = ")نيسوق نيب صن(";
         assert_eq!(
-            visual_rtl_to_logical_with_actual(
+            visual_rtl_to_logical_with_base(
                 actual_parens,
-                &[0..1, actual_parens.len() - 1..actual_parens.len()]
+                &[0..1, actual_parens.len() - 1..actual_parens.len()],
+                false
             ),
             "(نص بين قوسين)"
         );

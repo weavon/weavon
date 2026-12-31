@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::{Put as _, one};
 
 impl<'a> Eval<'a, '_> {
     /// `eNames`: the names of the variables, or the first `substitute`
@@ -77,7 +78,7 @@ impl<'a> Eval<'a, '_> {
                 "editortranslator" => "editor",
                 folded => folded,
             };
-            contributions.push((name, self.ask_variable(asked)));
+            contributions.put((name, self.ask_variable(asked)));
         }
         if contributions.iter().all(|(_, value)| value.is_none()) {
             if substitute.is_empty() || self.substitute_names_form.is_some() {
@@ -90,7 +91,7 @@ impl<'a> Eval<'a, '_> {
             let found = found?;
             return Ok(match found {
                 Some(found @ Output::Tagged(Tag::Names { .. }, _)) => {
-                    output::formatted(formatting, vec![found])
+                    output::formatted(formatting, one(found))
                 }
                 found => output::formatted(
                     formatting,
@@ -158,6 +159,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `formatNames`: the names of one variable with their delimiters, `and`,
     /// `et-al` and the label. The second value counts the names shown.
+    #[inline(never)]
     fn format_names(
         &mut self,
         names_format: &NamesFormat,
@@ -258,6 +260,7 @@ impl<'a> Eval<'a, '_> {
         }
     }
 
+    #[inline(never)]
     fn last_name_delimiter(
         &self,
         name_format: &NameOptions,
@@ -311,6 +314,7 @@ impl<'a> Eval<'a, '_> {
         weavon_data::concat2(before_last, &and_delimiter)
     }
 
+    #[inline(never)]
     fn et_al_output(
         &mut self,
         names_format: &NamesFormat,
@@ -337,14 +341,14 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(before_et_al),
                     ..Formatting::default()
                 }),
-                vec![Output::Literal(output::from_text("\u{2026} "))],
+                one(Output::Literal(output::from_text("\u{2026} "))),
             ),
             None => Output::Formatted(
                 Box::new(Formatting {
                     prefix: Some(before_et_al),
                     ..Formatting::default()
                 }),
-                vec![self.term(term_named("et-al"), depth)?],
+                one(self.term(term_named("et-al"), depth)?),
             ),
         };
         Ok(Output::Tagged(
@@ -353,6 +357,7 @@ impl<'a> Eval<'a, '_> {
         ))
     }
 
+    #[inline(never)]
     fn join_names(
         &mut self,
         formatted_names: Vec<Output>,
@@ -367,7 +372,7 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(prefix),
                     ..Formatting::default()
                 },
-                vec![name],
+                one(name),
             )
         };
         let names_before_et_al = cut.names_before_et_al;
@@ -408,6 +413,7 @@ impl<'a> Eval<'a, '_> {
     }
 
     /// `formatName`: a literal name, or the parts of a personal name.
+    #[inline(never)]
     fn format_name(
         &self,
         name_format: &NameOptions,
@@ -448,10 +454,10 @@ impl<'a> Eval<'a, '_> {
                 let literal = Output::Literal(output::from_text(text));
                 output::formatted(
                     formatting.clone(),
-                    vec![match name_format.family_formatting {
+                    one(match name_format.family_formatting {
                         Some(f) => Output::Formatted(Box::new(f.clone()), vec![literal]),
                         None => literal,
-                    }],
+                    }),
                 )
             }
             None => self.display_name(name_format, formatting, order, name),
@@ -461,6 +467,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `getDisplayName`: the parts of a personal name in the order of the
     /// name options.
+    #[inline(never)]
     fn display_name(
         &self,
         name_format: &NameOptions,
@@ -502,7 +509,7 @@ impl<'a> Eval<'a, '_> {
                 suffix: None,
                 ..f.clone()
             });
-            output::formatted(f, vec![Output::Literal(output::from_text(&text))])
+            output::formatted(f, one(Output::Literal(output::from_text(&text))))
         };
         let family_affixes = |parts| affixes(name_format.family_formatting, parts);
         let given_affixes = |parts| affixes(name_format.given_formatting, parts);
@@ -539,8 +546,8 @@ impl<'a> Eval<'a, '_> {
                 {
                     sort_join(
                         sort_join(
-                            family_affixes(vec![join(non_dropping(), family())]),
-                            given_affixes(vec![join(given(), dropping())]),
+                            family_affixes(one(join(non_dropping(), family()))),
+                            given_affixes(one(join(given(), dropping()))),
                         ),
                         suffix(),
                     )
@@ -552,40 +559,40 @@ impl<'a> Eval<'a, '_> {
                 {
                     sort_join(
                         sort_join(
-                            family_affixes(vec![family()]),
-                            given_affixes(vec![join(join(given(), dropping()), non_dropping())]),
+                            family_affixes(one(family())),
+                            given_affixes(one(join(join(given(), dropping()), non_dropping()))),
                         ),
                         suffix(),
                     )
                 }
                 NameForm::Long if name.comma_suffix => join(
-                    given_affixes(vec![given()]),
-                    family_affixes(vec![sort_join(
+                    given_affixes(one(given())),
+                    family_affixes(one(sort_join(
                         join(join(dropping(), non_dropping()), family()),
                         suffix(),
-                    )]),
+                    ))),
                 ),
                 NameForm::Long => join(
-                    given_affixes(vec![given()]),
-                    family_affixes(vec![join(
+                    given_affixes(one(given())),
+                    family_affixes(one(join(
                         join(join(dropping(), non_dropping()), family()),
                         suffix(),
-                    )]),
+                    ))),
                 ),
-                NameForm::Short => family_affixes(vec![join(non_dropping(), family())]),
+                NameForm::Short => family_affixes(one(join(non_dropping(), family()))),
                 NameForm::Count => Output::Null,
             }
         } else {
             match form {
                 NameForm::Long => output::plain(vec![
-                    family_affixes(vec![family()]),
-                    given_affixes(vec![given()]),
+                    family_affixes(one(family())),
+                    given_affixes(one(given())),
                 ]),
-                NameForm::Short => family_affixes(vec![family()]),
+                NameForm::Short => family_affixes(one(family())),
                 NameForm::Count => Output::Null,
             }
         };
-        output::formatted(formatting.clone(), vec![output])
+        output::formatted(formatting.clone(), one(output))
     }
 }
 
@@ -695,7 +702,7 @@ pub(crate) fn initialize_name(
         match chars.next() {
             Some('-') => match chars.next() {
                 Some(c) if is_upper(c) && use_hyphen => {
-                    weavon_data::concat2("-", &(to_upper(turkish, c.encode_utf8(&mut [0; 4]))))
+                    weavon_data::concat2("-", &to_upper(turkish, c.encode_utf8(&mut [0; 4])))
                 }
                 Some(c) if is_upper(c) => to_upper(turkish, c.encode_utf8(&mut [0; 4])),
                 _ => String::new(),
@@ -711,8 +718,8 @@ pub(crate) fn initialize_name(
                             && tail.as_str().chars().all(is_lower) =>
                     {
                         weavon_data::concat2(
-                            (c).encode_utf8(&mut [0; 4]),
-                            &(to_lower(turkish, d.encode_utf8(&mut [0; 4]))),
+                            c.encode_utf8(&mut [0; 4]),
+                            &to_lower(turkish, d.encode_utf8(&mut [0; 4])),
                         )
                     }
                     _ => c.to_string(),

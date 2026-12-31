@@ -17,7 +17,7 @@ use std::fmt;
 use weavon_core::byte_source::ByteSource;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
@@ -147,7 +147,7 @@ impl PdfXReport {
 /// tree, [`CosError::Limit`] when the document passes a limit, and the errors
 /// of the source. Other damage is a finding, for example of
 /// [`PdfXRuleId::Unreadable`].
-pub fn check_pdfx(doc: &CosDoc<'_>, profile: PdfXProfile) -> Result<PdfXReport> {
+pub fn check_pdfx(doc: &CosDoc<'_>, profile: PdfXProfile) -> CosResult<PdfXReport> {
     let mut check = Check {
         doc,
         profile,
@@ -174,7 +174,7 @@ pub fn check_pdfx_source(
     source: &dyn ByteSource,
     limits: CosLimits,
     profile: PdfXProfile,
-) -> Result<PdfXReport> {
+) -> CosResult<PdfXReport> {
     match CosDoc::open(source, limits) {
         Ok(doc) => check_pdfx(&doc, profile),
         Err(CosError::Encrypted) => {
@@ -202,6 +202,7 @@ struct Check<'a, 's> {
 }
 
 impl Check<'_, '_> {
+    #[inline(never)]
     fn report(&mut self, rule: PdfXRuleId, place: Place, message: impl Into<String>) {
         self.report_inner(rule, place, message.into());
     }

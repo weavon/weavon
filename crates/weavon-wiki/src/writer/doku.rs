@@ -2,6 +2,7 @@
 //! after it, and [`Writer::doku_separator`] goes between two blocks.
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::{Alignment, Attr, Block, Format, Inline, MathType, QuoteType, Table, Target};
 use weavon_core::shared::{blocks_to_inlines, stringify};
 use weavon_core::{Extension, FormatId, WrapOption};
@@ -115,12 +116,11 @@ impl Writer<'_> {
                 out.push_str(end);
             }
             Block::Header(b) => {
-                let (level, _, items) = &**b;
-                let count = usize::try_from(7i64.saturating_sub(*level).max(0));
+                let count = usize::try_from(7i64.saturating_sub(b.0).max(0));
                 let count = count.unwrap_or(usize::MAX);
                 self.output_size(count.saturating_mul(2))?;
                 let marks = "=".repeat(count);
-                let text = escape(&stringify(items));
+                let text = escape(&stringify(&b.2));
                 weavon_data::push_slices(out, &[&marks, " ", &text, " ", &marks, "\n"]);
             }
             Block::HorizontalRule => out.push_str("\n----\n"),
@@ -179,6 +179,7 @@ impl Writer<'_> {
         }
     }
 
+    #[inline(never)]
     fn doku_list(&mut self, list: List<'_>, depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
         // A list has one indent less in a cell of a table that is not in a list.
@@ -298,6 +299,7 @@ impl Writer<'_> {
         div.is_some_and(|blocks| self.body_wraps(unwrap_div(blocks), depth + 1)) | wraps
     }
 
+    #[inline(never)]
     fn doku_table(&mut self, table: &Table, depth: usize, out: &mut String) -> Result<()> {
         self.depth(depth)?;
         let caption =
@@ -338,9 +340,9 @@ impl Writer<'_> {
                         *width = (*width).max(offset + pad);
                         (text, offset)
                     })
-                    .collect()
+                    .gather()
             })
-            .collect();
+            .gather();
         for cells in rows {
             let mark = if std::mem::take(&mut heading) {
                 "^"
@@ -456,6 +458,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn doku_link(
         &mut self,
         items: &[Inline],
@@ -479,6 +482,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn doku_image(
         &mut self,
         attr: &Attr,

@@ -34,6 +34,7 @@ impl Time {
 /// Reads an integer as the Haskell function `read` does. The number can have
 /// parentheses and white space around it, a `-` sign, and a `0x` or `0o`
 /// prefix.
+#[inline(never)]
 fn read_integer(text: &str) -> Option<i64> {
     let mut text = text.trim();
     while let Some(inner) = text
@@ -110,6 +111,7 @@ const NO_FLAGS: Flags = Flags {
 };
 
 impl Flags {
+    #[inline(never)]
     fn parse(text: &str) -> Option<(Flags, char, &str)> {
         let mut rest = text;
         let modifier = match take_if(&mut rest, |ch| matches!(ch, '-' | '_' | '0' | '^' | '#')) {
@@ -154,7 +156,7 @@ impl Flags {
         if value < 0 {
             out.push('-');
         }
-        let digits = crate::u64_str(value.unsigned_abs());
+        let digits = value.unsigned_abs().to_string();
         out.extend(std::iter::repeat_n(pad, width.saturating_sub(digits.len())));
         out.push_str(&digits);
     }
@@ -176,7 +178,7 @@ impl Flags {
 
     /// As in `formatTime`, the width cuts or pads the digits on the right.
     fn fraction(&self, out: &mut String, picoseconds: u64, point: bool) {
-        let all = crate::u64_str(picoseconds % 1_000_000_000_000 + 1_000_000_000_000);
+        let all = (picoseconds % 1_000_000_000_000 + 1_000_000_000_000).to_string();
         let digits = str_from(&all, 1).trim_end_matches('0');
         let (pad, width) = match self.modifier {
             Modifier::NoPad => (' ', self.width),

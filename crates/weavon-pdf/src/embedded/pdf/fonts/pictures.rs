@@ -41,7 +41,7 @@ pub(super) fn write_picture_font(
                 let url = format!("data:image/png;base64,{}", base64_encode(image.png));
                 if let Some(graphic) = images.image(context, &url, "")? {
                     while image_ids.len() <= graphic.index {
-                        image_ids.push((painter.file.alloc(), None));
+                        image_ids.put((painter.file.alloc(), None));
                     }
                     if let Some(&(id, _)) = image_ids.get(graphic.index) {
                         push_matrix(&mut content, &image.placement);

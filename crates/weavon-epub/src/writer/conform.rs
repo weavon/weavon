@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use weavon_archive::gather::Put as _;
 
 use weavon_core::shared::{Quotes, escape_html_into};
 use weavon_core::{Context, LogMessage};
@@ -99,10 +100,7 @@ impl Conform {
         for (index, token) in tokens.tokens.iter().enumerate() {
             match &token.kind {
                 BorrowedTokenKind::Open(name, attributes) => {
-                    let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
-                        next.bytes == token.bytes
-                            && matches!(next.kind, BorrowedTokenKind::Close(_))
-                    });
+                    let empty = is_empty_element(&tokens, index);
                     writer.start(
                         name,
                         tokens.attrs(*attributes),
@@ -175,6 +173,16 @@ impl Conform {
             ));
         }
         page.text.push_str(text.get(rest..).unwrap_or_default());
+    }
+}
+
+/// Tells whether the token at `index` is both the start and the end of an element.
+pub(super) fn is_empty_element(tokens: &BorrowedTokens<'_>, index: usize) -> bool {
+    match tokens.tokens.get(index..) {
+        Some([start, end, ..]) => {
+            start.bytes == end.bytes && matches!(end.kind, BorrowedTokenKind::Close(_))
+        }
+        _ => false,
     }
 }
 
@@ -722,7 +730,7 @@ impl<'a> Writer<'a, '_> {
         }
         let start = self.page.text.len();
         self.attribute(name, &weavon_data::concat2(target, &fragment));
-        self.page.links.push(Link {
+        self.page.links.put(Link {
             start,
             end: self.page.text.len(),
             name,
@@ -840,6 +848,7 @@ pub(super) fn is_xml_name(name: &str) -> bool {
     }
 }
 
+#[inline(never)]
 fn list_label(number: u64, style: &str) -> String {
     let is = |letter: &str, name: &str| style.eq_ignore_ascii_case(letter) || style.contains(name);
     let mut label = String::new();

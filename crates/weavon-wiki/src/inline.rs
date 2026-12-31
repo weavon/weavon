@@ -1,13 +1,17 @@
-use weavon_core::shared::is_haskell_alphanum;
+use crate::gather::{exact, one};
+use weavon_core::shared::{
+    is_haskell_alphanum, named_entity, numeric_entity, str_from, str_range, str_to, stringify,
+    text_from,
+};
+use weavon_data::{concat2, concat3};
 mod delimiters;
 mod links;
 mod urls;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Format, Inline, MathType, QuoteType, Target, Text};
+use weavon_ast::{Attr, Block, Format, Inline, MathType, QuoteType, Target, Text, match_name};
 use weavon_core::Extension;
-use weavon_core::shared::{named_entity, numeric_entity, stringify};
 
 use crate::Wiki;
 use crate::reader::Parser;
@@ -31,6 +35,7 @@ impl Parser<'_> {
         self.inline_range(scan, start, end, depth, &delimiters)
     }
 
+    #[inline(never)]
     pub(crate) fn preformatted_line(
         &mut self,
         scan: &Scan<'_>,
@@ -93,9 +98,8 @@ impl Parser<'_> {
         depth: usize,
         delimiters: &Delimiters,
     ) -> Result<Vec<Inline>> {
-        Ok(self
-            .inline_run(scan, start, end, depth, delimiters, None)?
-            .0)
+        let (items, _) = self.inline_run(scan, start, end, depth, delimiters, None)?;
+        Ok(exact(items))
     }
 
     fn inline_run(
@@ -122,9 +126,7 @@ impl Parser<'_> {
             if letters > 0
                 && !(starts_word(scan.text, start, at) && wiki_url_start(self.wiki, tail))
             {
-                result
-                    .word
-                    .push_str(weavon_core::shared::str_to(tail, letters));
+                result.word.push_str(str_to(tail, letters));
                 at += letters;
                 continue;
             }
@@ -179,13 +181,13 @@ impl Parser<'_> {
                 at = next;
                 if matches!(result.items.last(), Some(Inline::LineBreak)) {
                     if self.wiki == Wiki::Jira
-                        && weavon_core::shared::str_range(scan.text, at, end)
+                        && str_range(scan.text, at, end)
                             .trim_start_matches([' ', '\t', '\r'])
                             .starts_with('\n')
                     {
                         result.push(Inline::LineBreak);
                     }
-                    let rest = weavon_core::shared::str_range(scan.text, at, end);
+                    let rest = str_range(scan.text, at, end);
                     at += if line.is_some() && !rest.starts_with('\n') {
                         rest.bytes()
                             .take_while(|&b| matches!(b, b' ' | b'\t'))
@@ -198,19 +200,18 @@ impl Parser<'_> {
                 && close <= end
             {
                 let body = at + mark.len();
-                let close_end = if close == end
-                    || !weavon_core::shared::str_range(scan.text, close, end).starts_with(mark)
-                {
-                    close
-                } else {
-                    close + mark.len()
-                };
+                let close_end =
+                    if close == end || !str_range(scan.text, close, end).starts_with(mark) {
+                        close
+                    } else {
+                        close + mark.len()
+                    };
                 let item = if mark == "%%" {
-                    result.literal_words(weavon_core::shared::str_range(scan.text, body, close));
+                    result.literal_words(str_range(scan.text, body, close));
                     at = close_end;
                     continue;
                 } else if mark == "??" {
-                    result.push(Inline::Str(weavon_core::shared::text_from("—")));
+                    result.push(Inline::Str(text_from("—")));
                     result.space(Inline::Space);
                     Inline::Emph(self.inline_range(scan, body, close, depth + 1, delimiters)?)
                 } else if mark.starts_with('$') {
@@ -220,15 +221,13 @@ impl Parser<'_> {
                         } else {
                             MathType::InlineMath
                         },
-                        weavon_core::shared::text_from(weavon_core::shared::str_range(
-                            scan.text, body, close,
-                        )),
+                        text_from(str_range(scan.text, body, close)),
                     )
                 } else {
                     let mut content =
                         self.inline_range(scan, body, close, depth + 1, delimiters)?;
                     if self.wiki == Wiki::Creole {
-                        let text = weavon_core::shared::str_range(scan.text, body, close);
+                        let text = str_range(scan.text, body, close);
                         if text.starts_with(char::is_whitespace) {
                             content.insert(0, Inline::Space);
                         }
@@ -280,9 +279,7 @@ impl Parser<'_> {
             } else {
                 char_len(escaped)
             };
-            result
-                .word
-                .push_str(weavon_core::shared::str_to(escaped, len));
+            result.word.push_str(str_to(escaped, len));
             at += 1 + len;
         } else if self.wiki == Wiki::Jira
             && starts_word()
@@ -311,11 +308,11 @@ impl Parser<'_> {
             at += len;
         } else if wiki_url_start(self.wiki, tail) && starts_word() {
             let len = url_end_with_pipe(tail, self.wiki == Wiki::Media);
-            let url = weavon_core::shared::str_to(tail, len);
+            let url = str_to(tail, len);
             let target = url.replace('|', "%7C");
             result.push(link(
                 Attr::default(),
-                vec![Inline::Str(weavon_core::shared::text_from(url))],
+                one(Inline::Str(text_from(url))),
                 &target,
                 "",
             ));
@@ -368,7 +365,7 @@ impl Parser<'_> {
         let Some(region) = scan.region(at, end) else {
             return Ok(None);
         };
-        let tail = weavon_core::shared::str_range(scan.text, at, end);
+        let tail = str_range(scan.text, at, end);
         if matches!(self.wiki, Wiki::Media | Wiki::Doku)
             && let Some(tag) = scan.tags.get(&at)
         {
@@ -417,17 +414,10 @@ impl Parser<'_> {
         region: Region,
         depth: usize,
     ) -> Result<Parsed> {
-        let color = weavon_core::shared::str_range(scan.text, at + 7, region.body - 1);
+        let color = str_range(scan.text, at + 7, region.body - 1);
         let content = self.inlines(scan, region.body, region.close, depth)?;
         let node = Inline::span(
-            Attr::new(
-                "",
-                vec![],
-                vec![(
-                    weavon_core::shared::text_from("color"),
-                    weavon_core::shared::text_from(color),
-                )],
-            ),
+            Attr::new("", vec![], one((text_from("color"), text_from(color)))),
             content,
         );
         Ok(Some((region.end, Some(node))))
@@ -441,12 +431,12 @@ impl Parser<'_> {
         depth: usize,
     ) -> Result<Parsed> {
         let content = self.inlines(scan, region.body, region.close, depth)?;
-        let node = weavon_ast::match_name! { name,
+        let node = match_name! { name,
             "sup" => Inline::Superscript(content),
             "sub" => Inline::Subscript(content),
             "u" => Inline::Underline(content),
             "mark" | "kbd" => Inline::span(
-                Attr::new("", vec![weavon_core::shared::text_from(name)], vec![]),
+                Attr::new("", vec![text_from(name)], vec![]),
                 content,
             ),
             _ => Inline::Strikeout(content),
@@ -455,14 +445,13 @@ impl Parser<'_> {
     }
 
     fn special(&mut self, scan: &Scan<'_>, at: usize, end: usize) -> Result<Parsed> {
-        let tail = weavon_core::shared::str_range(scan.text, at, end);
+        let tail = str_range(scan.text, at, end);
         let region = scan.region(at, end);
         if tail.starts_with("\\\\")
             && self.wiki != Wiki::Media
-            && (self.wiki != Wiki::Jira
-                || !weavon_core::shared::str_from(tail, 2).trim().is_empty())
+            && (self.wiki != Wiki::Jira || !str_from(tail, 2).trim().is_empty())
             && (self.wiki != Wiki::Doku
-                || weavon_core::shared::str_from(tail, 2).starts_with(char::is_whitespace)
+                || str_from(tail, 2).starts_with(char::is_whitespace)
                 || tail.len() == 2)
         {
             return Ok(Some((at + 2, Some(Inline::LineBreak))));
@@ -481,8 +470,8 @@ impl Parser<'_> {
                 at + address.len() + 2,
                 Some(link(
                     Attr::default(),
-                    vec![Inline::Str(weavon_core::shared::text_from(address))],
-                    &weavon_data::concat2("mailto:", address),
+                    one(Inline::Str(text_from(address))),
+                    &concat2("mailto:", address),
                     "",
                 )),
             )));
@@ -500,27 +489,27 @@ impl Parser<'_> {
                 return Ok(Some((region.end, Some(Inline::Space))));
             }
             if tail.starts_with('<')
-                && let Some(tag) = scan.tags.get(&at).copied().or_else(|| {
-                    crate::scan::tag_at(weavon_core::shared::str_to(scan.text, end), at)
-                })
+                && let Some(tag) = scan
+                    .tags
+                    .get(&at)
+                    .copied()
+                    .or_else(|| crate::scan::tag_at(str_to(scan.text, end), at))
                 && tag.end <= end
             {
                 return self.tag_inline(scan, at, tag, region);
             }
         }
         if let Some(r) = region {
-            let inner = weavon_core::shared::str_range(scan.text, r.body, r.close);
+            let inner = str_range(scan.text, r.body, r.close);
             if tail.starts_with("{{") {
                 let node = match self.wiki {
                     Wiki::Media => Inline::raw_inline(
-                        Format(weavon_core::shared::text_from("mediawiki")),
-                        weavon_core::shared::text_from(weavon_core::shared::str_range(
-                            scan.text, at, r.end,
-                        )),
+                        Format(text_from("mediawiki")),
+                        text_from(str_range(scan.text, at, r.end)),
                     ),
                     Wiki::Doku => return Ok(None),
                     Wiki::Creole if r.body == at + 3 => {
-                        Inline::code(Attr::default(), weavon_core::shared::text_from(inner))
+                        Inline::code(Attr::default(), text_from(inner))
                     }
                     Wiki::Creole => creole_image(inner),
                     Wiki::Jira => Inline::code(Attr::default(), decode_entities(inner).into()),
@@ -530,21 +519,21 @@ impl Parser<'_> {
         }
         if self.wiki == Wiki::Jira {
             if tail.starts_with("{anchor:")
-                && let Some(close) = weavon_core::shared::str_from(tail, 8).find(['}', '{', '\n'])
+                && let Some(close) = str_from(tail, 8).find(['}', '{', '\n'])
                 && tail.as_bytes().get(8 + close) == Some(&b'}')
             {
-                let id = weavon_core::shared::str_range(tail, 8, 8 + close);
+                let id = str_range(tail, 8, 8 + close);
                 return Ok(Some((
                     at + 9 + close,
                     Some(Inline::span(Attr::new(id, vec![], vec![]), vec![])),
                 )));
             }
             if tail.starts_with('!')
-                && let Some(close) = weavon_core::shared::str_from(tail, 1).find(['!', '\n'])
+                && let Some(close) = str_from(tail, 1).find(['!', '\n'])
                 && close > 0
                 && tail.as_bytes().get(close + 1) == Some(&b'!')
             {
-                let inner = weavon_core::shared::str_range(tail, 1, close + 1);
+                let inner = str_range(tail, 1, close + 1);
                 let (url, parameters) = inner.split_once('|').unwrap_or((inner, ""));
                 let mut attr = Attr::default();
                 for parameter in parameters
@@ -553,12 +542,9 @@ impl Parser<'_> {
                     .filter(|p| !p.is_empty())
                 {
                     if let Some((key, value)) = parameter.split_once('=') {
-                        attr.attributes.push((
-                            weavon_core::shared::text_from(key),
-                            weavon_core::shared::text_from(value),
-                        ));
+                        attr.attributes.push((text_from(key), text_from(value)));
                     } else {
-                        attr.classes.push(weavon_core::shared::text_from(parameter));
+                        attr.classes.push(text_from(parameter));
                     }
                 }
                 return Ok(Some((
@@ -577,7 +563,7 @@ impl Parser<'_> {
         attr: Attr,
         depth: usize,
     ) -> Result<Option<Vec<Inline>>> {
-        let body = weavon_core::shared::str_range(scan.text, region.body, region.close);
+        let body = str_range(scan.text, region.body, region.close);
         if !["''", "[[", "<br"].iter().any(|mark| body.contains(mark)) {
             return Ok(None);
         }
@@ -597,7 +583,8 @@ impl Parser<'_> {
         if self.wiki == Wiki::Media && tag.close && name == "ref" {
             return Err(crate::BoxError::from(self.ref_error(scan.text, tag.end)));
         }
-        if !(self.wiki == Wiki::Media && matches!(name.as_str(), "s" | "u")) && !tag.close {
+        let is_media_strike = self.wiki == Wiki::Media && matches!(name.as_str(), "s" | "u");
+        if !is_media_strike && !tag.close {
             match name.as_str() {
                 "br" => return Ok(Some((tag.end, Some(Inline::LineBreak)))),
                 "nowiki" if tag.single => return Ok(Some((tag.end, None))),
@@ -610,50 +597,41 @@ impl Parser<'_> {
                 _ => {}
             }
             if let Some(r) = region {
-                let body = weavon_core::shared::str_range(scan.text, r.body, r.close);
+                let body = str_range(scan.text, r.body, r.close);
                 let node = match name.as_str() {
                     "nowiki" => {
                         let content = if self.wiki == Wiki::Media {
                             decode_entities(body).into()
                         } else {
-                            weavon_core::shared::text_from(body)
+                            text_from(body)
                         };
                         Inline::Str(content)
                     }
-                    "php" if self.wiki == Wiki::Doku => Inline::raw_inline(
-                        Format(weavon_core::shared::text_from("html")),
-                        php(body).into(),
-                    ),
-                    "html" if self.wiki == Wiki::Doku => Inline::raw_inline(
-                        Format(weavon_core::shared::text_from("html")),
-                        weavon_core::shared::text_from(body),
-                    ),
-                    "latex" if self.wiki == Wiki::Doku => Inline::raw_inline(
-                        Format(weavon_core::shared::text_from("latex")),
-                        weavon_core::shared::text_from(body),
-                    ),
-                    "math" => Inline::Math(
-                        MathType::InlineMath,
-                        weavon_core::shared::text_from(body.trim()),
-                    ),
+                    "php" if self.wiki == Wiki::Doku => {
+                        Inline::raw_inline(Format(text_from("html")), php(body).into())
+                    }
+                    "html" if self.wiki == Wiki::Doku => {
+                        Inline::raw_inline(Format(text_from("html")), text_from(body))
+                    }
+                    "latex" if self.wiki == Wiki::Doku => {
+                        Inline::raw_inline(Format(text_from("latex")), text_from(body))
+                    }
+                    "math" => Inline::Math(MathType::InlineMath, text_from(body.trim())),
                     "code" | "tt" | "hask" | "samp" | "var" => {
                         let mut attr = attrs(tag.attrs);
-                        if let Some(class) = weavon_ast::match_name! { name.as_str(),
+                        if let Some(class) = match_name! { name.as_str(),
                             "hask" => Some("haskell"),
                             "samp" => Some("sample"),
                             "var" => Some("variable"),
                             _ => None,
                         } {
-                            attr.classes.push(weavon_core::shared::text_from(class));
+                            attr.classes.push(text_from(class));
                         }
                         let code = Inline::code(attr, decode_entities(body).into());
                         let s = body.trim();
                         if let Some(value) = s.strip_prefix("''").and_then(|x| x.strip_suffix("''"))
                         {
-                            Inline::Emph(vec![Inline::code(
-                                Attr::default(),
-                                weavon_core::shared::text_from(value),
-                            )])
+                            Inline::Emph(one(Inline::code(Attr::default(), text_from(value))))
                         } else {
                             code
                         }
@@ -673,10 +651,8 @@ impl Parser<'_> {
             return Ok(Some((
                 tag.end,
                 Some(Inline::raw_inline(
-                    Format(weavon_core::shared::text_from("html")),
-                    weavon_core::shared::text_from(weavon_core::shared::str_range(
-                        scan.text, at, tag.end,
-                    )),
+                    Format(text_from("html")),
+                    text_from(str_range(scan.text, at, tag.end)),
                 )),
             )));
         }
@@ -691,12 +667,11 @@ fn container_tag(name: &str) -> Option<&'static str> {
 }
 
 fn preserve_edge_space(items: &mut Vec<Inline>, text: &str) {
-    let leading = weavon_core::shared::str_to(
+    let leading = str_to(
         text,
         text.len() - text.trim_start_matches([' ', '\t', '\r', '\n']).len(),
     );
-    let trailing =
-        weavon_core::shared::str_from(text, text.trim_end_matches([' ', '\t', '\r', '\n']).len());
+    let trailing = str_from(text, text.trim_end_matches([' ', '\t', '\r', '\n']).len());
     if !leading.is_empty() {
         items.insert(
             0,
@@ -777,7 +752,7 @@ pub(crate) fn code_runs(items: Vec<Inline>, attr: &Attr) -> Vec<Inline> {
 
 /// Wraps DokuWiki PHP content for HTML output.
 pub(super) fn php(body: &str) -> String {
-    weavon_data::concat3("<?php ", body, " ?>")
+    concat3("<?php ", body, " ?>")
 }
 
 pub(crate) fn link(attr: Attr, content: Vec<Inline>, url: &str, title: &str) -> Inline {
@@ -793,7 +768,7 @@ fn letter_run(text: &str) -> usize {
     let bytes = text.as_bytes();
     let letters = bytes
         .iter()
-        .take_while(|b| b.is_ascii_alphanumeric())
+        .take_while(|b| matches!(b, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z'))
         .count();
     letters + usize::from(letters > 0 && bytes.get(letters) == Some(&b','))
 }
@@ -854,18 +829,10 @@ fn entity(text: &str) -> Option<(usize, String)> {
         .iter()
         .take(34)
         .position(|&byte| byte == b';')?;
-    let name = weavon_core::shared::str_range(text, 1, close);
+    let name = str_range(text, 1, close);
     let value = if let Some(number) = name.strip_prefix('#') {
         let hex = number.starts_with(['x', 'X']);
-        numeric_entity(
-            if hex {
-                weavon_core::shared::str_from(number, 1)
-            } else {
-                number
-            },
-            hex,
-        )?
-        .to_string()
+        numeric_entity(if hex { str_from(number, 1) } else { number }, hex)?.to_string()
     } else {
         named_entity(text.at(1..=close))?.into()
     };
@@ -876,7 +843,7 @@ pub(crate) fn decode_entities(text: &str) -> String {
     let mut result = String::new();
     let mut at = 0;
     while at < text.len() {
-        let tail = weavon_core::shared::str_from(text, at);
+        let tail = str_from(text, at);
         if tail.starts_with('&')
             && let Some((len, value)) = entity(tail)
         {
@@ -884,7 +851,7 @@ pub(crate) fn decode_entities(text: &str) -> String {
             at += len;
         } else {
             let len = char_len(tail);
-            result.push_str(weavon_core::shared::str_to(tail, len));
+            result.push_str(str_to(tail, len));
             at += len;
         }
     }
@@ -955,7 +922,7 @@ impl InlineBuffer {
 }
 
 fn wrap(mark: &str, content: Vec<Inline>) -> Inline {
-    weavon_ast::match_name! { mark,
+    match_name! { mark,
         "''" | "//" | "_" | "{_}" => Inline::Emph(content),
         "__" | "+" | "{+}" => Inline::Underline(content),
         "-" | "{-}" => Inline::Strikeout(content),

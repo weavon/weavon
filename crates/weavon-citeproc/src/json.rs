@@ -4,10 +4,13 @@
 //! code point order, and reports a decoding error with a path such as
 //! `$[0]['date-parts'][0]`.
 
+use crate::gather::Gather as _;
 use std::fmt;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::json::{JsonKind, JsonValue};
+use weavon_core::shared::{str_from, str_to};
+use weavon_data::{concat_slices, concat2, concat4, push_hex};
 
 /// A JSON value.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,10 +59,7 @@ impl Decimal {
             None => (false, text),
         };
         let (mantissa, exponent) = match text.find(['e', 'E']) {
-            Some(at) => (
-                weavon_core::shared::str_to(text, at),
-                weavon_core::shared::str_from(text, at + 1),
-            ),
+            Some(at) => (str_to(text, at), str_from(text, at + 1)),
             None => (text, "0"),
         };
         let exponent = exponent.strip_prefix('+').unwrap_or(exponent);
@@ -166,7 +166,7 @@ impl Number {
         match self {
             Number::Int(value) => Ok(*value),
             Number::Decimal(decimal) => decimal.to_i64().ok_or_else(|| {
-                DecodeError::new(weavon_data::concat2(
+                DecodeError::new(concat2(
                     "parsing Int failed, value is either floating or will cause over or underflow ",
                     &decimal.show(),
                 ))
@@ -192,7 +192,7 @@ impl Json {
             JsonKind::Bool(flag) => Json::Bool(flag),
             JsonKind::Number(text) => Json::Number(Number::parse(text)),
             JsonKind::String(text) => Json::String(text.to_owned()),
-            JsonKind::Array => Json::Array(value.items().map(Json::from_value).collect()),
+            JsonKind::Array => Json::Array(value.items().map(Json::from_value).gather()),
             JsonKind::Object => {
                 let mut entries: Vec<(String, Json)> = value
                     .entries()
@@ -256,7 +256,7 @@ impl DecodeError {
     #[cold]
     #[inline(never)]
     pub fn mismatch_in(parser: &str, expected: &str, value: &Json) -> DecodeError {
-        DecodeError::new_string(weavon_data::concat_slices(&[
+        DecodeError::new_string(concat_slices(&[
             "parsing ",
             parser,
             " failed, expected ",
@@ -270,7 +270,7 @@ impl DecodeError {
     #[cold]
     #[inline(never)]
     pub fn mismatch(expected: &str, value: &Json) -> DecodeError {
-        DecodeError::new_string(weavon_data::concat4(
+        DecodeError::new_string(concat4(
             "expected ",
             expected,
             ", but encountered ",
@@ -362,7 +362,7 @@ pub fn write_string(out: &mut String, text: &str) {
             '\t' => out.push_str("\\t"),
             c if u32::from(c) < 0x20 => {
                 out.push_str("\\u");
-                weavon_data::push_hex(out, u64::from(u32::from(c)), 4, false);
+                push_hex(out, u64::from(u32::from(c)), 4, false);
             }
             c => out.push(c),
         }

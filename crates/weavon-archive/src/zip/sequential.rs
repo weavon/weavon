@@ -7,6 +7,7 @@
 //! local entry at the central offset. The reader ignores the CRC, the
 //! encryption flag, the central sizes and the fields of the end record.
 
+use crate::gather::Put as _;
 use flate2::{FlushDecompress, Status};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
@@ -35,6 +36,7 @@ struct Local {
 /// Returns the entries of `bytes` in central directory order, and the
 /// position of the end record. The `header_start` and `end` of each entry
 /// hold its data range.
+#[inline(never)]
 pub(super) fn entries<'a>(
     bytes: &'a [u8],
     limits: &ArchiveLimits,
@@ -44,7 +46,7 @@ pub(super) fn entries<'a>(
     let mut locals = Vec::new();
     while signature(bytes, pos)? == LOCAL_SIG {
         let (data, next) = local_entry(bytes, pos, limits, inflater)?;
-        locals.push(Local { offset: pos, data });
+        locals.put(Local { offset: pos, data });
         count_entry(locals.len(), limits)?;
         pos = next;
     }
@@ -106,6 +108,7 @@ fn check_method(method: u16) -> Result<(), ArchiveOpenError> {
 
 /// Reads the local entry at `pos`. Returns its data range and the position
 /// after the entry and its data descriptor.
+#[inline(never)]
 fn local_entry(
     bytes: &[u8],
     pos: usize,

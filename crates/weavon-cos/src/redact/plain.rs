@@ -1,5 +1,6 @@
 //! The text of data that has no format of its own in PDF.
 
+use crate::gather::{Gather as _, Put as _, one};
 use std::borrow::Cow;
 
 use crate::map::CosSet;
@@ -40,7 +41,7 @@ pub(super) fn read(data: &[u8]) -> Option<Plain> {
         Some(text) => readings(text),
         None => {
             let names = names.texts.iter();
-            names.flat_map(|name| readings(name)).collect()
+            names.flat_map(|name| readings(name)).gather()
         }
     };
     let encoding = whole.is_some().then(|| Encoding::of_xml(data));
@@ -109,7 +110,7 @@ fn is_run(text: &str) -> bool {
 
 pub(super) fn with_markup(text: &str) -> Vec<String> {
     let found = shown(text);
-    let mut texts = vec![found.text.into_owned()];
+    let mut texts = one(found.text.into_owned());
     texts.extend(found.markup.into_iter().map(str::to_owned));
     texts
 }
@@ -167,7 +168,7 @@ fn runs(data: &[u8], known: Option<Encoding>, known_places: &[Range<usize>]) -> 
     let mut add = |view: &str| {
         for text in readings(view) {
             let runs = text.split(is_control).filter(|run| is_run(run));
-            found.extend(runs.map(str::to_owned));
+            found.put_all(runs.map(str::to_owned));
         }
     };
     let mut view = String::with_capacity(data.len());

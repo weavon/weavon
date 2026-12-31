@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::collections::VecDeque;
 use std::ops::Range;
 
@@ -5,7 +6,7 @@ use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{Cursor, read_range};
 use crate::doc::{CosDoc, encrypts};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -27,9 +28,9 @@ pub(crate) struct Scan {
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     let mut index = CosMap::new();
-    let trailer = headers_and_trailer(src, limits, |r, offset| {
+    let trailer = headers_and_trailer(src, limits, &mut |r, offset| {
         if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
-            return Err(CosError::Limit(Limit::Objects));
+            return Err(Fault::limit(Limit::Objects));
         }
         index.insert(
             r.num,
@@ -46,7 +47,7 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
 pub(crate) fn headers_and_trailer(
     src: &dyn ByteSource,
     limits: &CosLimits,
-    mut visit: impl FnMut(ObjRef, u64) -> Result<()>,
+    visit: &mut dyn FnMut(ObjRef, u64) -> Result<()>,
 ) -> Result<Option<Dict>> {
     let mut trailers = VecDeque::with_capacity(MAX_TRAILERS);
     let mut window: Vec<u8> = Vec::new();
@@ -90,7 +91,7 @@ pub(crate) fn headers_and_trailer(
     let mut newest = None;
     for &at in trailers.iter().rev() {
         match read_trailer(src, at, limits)? {
-            Some(trailer) if encrypts(&trailer) => return Err(CosError::Encrypted),
+            Some(trailer) if encrypts(&trailer) => return Err(CosError::Encrypted.into()),
             Some(trailer) => {
                 newest.get_or_insert(trailer);
             }
@@ -147,6 +148,7 @@ fn back(bytes: &[u8], end: usize, test: fn(u8) -> bool) -> usize {
 /// of the space that ends at an offset. The caller checks the byte before the
 /// object number, the space before `obj` and the number of digits. An `at`
 /// past the end of `bytes` counts as the end.
+#[inline(never)]
 pub fn object_header(
     bytes: &[u8],
     at: usize,
@@ -172,6 +174,7 @@ pub(crate) struct Findings {
     xref_dict: Option<Dict>,
 }
 
+#[inline(never)]
 pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
     let objects: Vec<(u64, ObjRef)> = doc
         .index()
@@ -180,7 +183,7 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
             XrefEntry::InUse { offset, generation } => Some((offset, ObjRef::new(num, generation))),
             _ => None,
         })
-        .collect();
+        .gather();
     let mut findings = Findings {
         compressed: CosMap::new(),
         catalog: None,
@@ -188,13 +191,13 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
     };
     for (_, r) in sorted_by(objects, Ord::cmp) {
         doc.limits().check()?;
-        match skip_damage(doc.get_object(r))? {
+        match skip_damage(doc.load_object(r))? {
             Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"ObjStm") => {
                 findings.add_compressed(doc, r.num)?;
             }
             Some(Indirect::Stream(stream)) if stream.dict.has_name(b"Type", b"XRef") => {
                 if encrypts(&stream.dict) {
-                    return Err(CosError::Encrypted);
+                    return Err(CosError::Encrypted.into());
                 }
                 findings.xref_dict = Some(stream.dict)
             }
@@ -218,7 +221,7 @@ impl Findings {
                 continue;
             }
             if found.len() + self.compressed.len() >= doc.limits().max_objects as usize {
-                return Err(CosError::Limit(Limit::Objects));
+                return Err(Fault::limit(Limit::Objects));
             }
             self.compressed
                 .insert(num, XrefEntry::Compressed { stream, index });
@@ -235,8 +238,8 @@ pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> R
     if !has_root(&trailer) {
         let catalog = findings
             .catalog
-            .ok_or_else(|| CosError::malformed(0, "the repair scan found no catalog"))?;
-        trailer.insert("Root", Object::Ref(catalog));
+            .ok_or_else(|| Fault::malformed(0, "the repair scan found no catalog"))?;
+        trailer.set("Root", Object::Ref(catalog));
     }
     for key in [
         "Prev",
@@ -250,6 +253,6 @@ pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> R
     ] {
         trailer.remove(key.as_bytes());
     }
-    trailer.insert("Size", Object::Int(size));
+    trailer.set("Size", Object::Int(size));
     Ok(trailer)
 }

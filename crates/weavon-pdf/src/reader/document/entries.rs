@@ -1,4 +1,5 @@
 use super::Entry;
+use weavon_archive::gather::Gather as _;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -51,7 +52,7 @@ impl Entries {
     }
 
     pub(super) fn ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self.sparse.keys().collect();
+        let mut ids: Vec<u32> = self.sparse.keys().gather();
         for (id, entry) in (0..=u32::MAX).zip(&self.dense) {
             if entry.is_some() {
                 ids.push(id);

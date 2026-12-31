@@ -1,8 +1,10 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, Text};
-use weavon_core::shared::blocks_to_inlines;
+use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, Text, is_name};
+use weavon_core::shared::{blocks_to_inlines, text_from};
 use weavon_core::{Error, Extension, FormatId, LogMessage};
+use weavon_data::{concat2, concat3, concat4, i64_str, push2, push3, wrap_i64};
 use weavon_layout::real_length;
 
 use super::{Render, too_deep};
@@ -21,6 +23,7 @@ impl Render<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
         match block {
             Block::Plain(text) => {
@@ -33,8 +36,7 @@ impl Render<'_> {
             }
             Block::Para(text) => self.inlines(text, depth + 1)?,
             Block::Header(b) => {
-                let (level, attr, content) = &**b;
-                self.header(*level, attr, content, depth)?;
+                self.header(b.0, &b.1, &b.2, depth)?;
                 self.out.cr();
                 return Ok(());
             }
@@ -119,28 +121,29 @@ impl Render<'_> {
 
     fn anchor(&mut self, attr: &Attr) {
         if !attr.id.is_empty() {
-            self.out.text(&weavon_data::concat3("<<", &attr.id, ">>"));
+            self.out.text(&concat3("<<", &attr.id, ">>"));
             self.out.cr();
         }
     }
 
     fn fenced(&mut self, class: &str, body: &[Block], depth: usize) -> Result<()> {
-        self.out.text(&weavon_data::concat2("#+begin_", class));
+        self.out.text(&concat2("#+begin_", class));
         self.out.cr();
         let start = self.out.start();
         self.blocks(body, depth + 1)?;
         self.out.chomp(start);
         self.out.cr();
-        self.out.text(&weavon_data::concat2("#+end_", class));
+        self.out.text(&concat2("#+end_", class));
         Ok(())
     }
 
+    #[inline(never)]
     fn header(&mut self, level: i64, attr: &Attr, content: &[Inline], depth: usize) -> Result<()> {
         let level = usize::try_from(level.max(1)).unwrap_or(usize::MAX);
         if level as u64 > self.context.limits.max_input_size || level > 1_000_000 {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from("The Org heading exceeds the size limit."),
-            )));
+            return Err(crate::BoxError::from(Error::Parse(text_from(
+                "The Org heading exceeds the size limit.",
+            ))));
         }
         let mut end = content.len();
         let mut tags = Vec::new();
@@ -161,8 +164,7 @@ impl Render<'_> {
         // Pandoc drops the spaces at the end of a heading. It keeps each
         // other space and soft break, also at either end.
         let outer = self.out.begin();
-        self.out
-            .text(&weavon_data::concat2(&"*".repeat(level), " "));
+        self.out.text(&concat2(&"*".repeat(level), " "));
         self.unwrapped(content.get(..end).unwrap_or_default(), depth)?;
         let mut title = self.out.end_text(outer);
         if !tags.is_empty() {
@@ -187,7 +189,7 @@ impl Render<'_> {
             }
             title.push_str(":PROPERTIES:");
             if !attr.id.is_empty() {
-                weavon_data::push2(&mut title, "\n:CUSTOM_ID: ", &attr.id);
+                push2(&mut title, "\n:CUSTOM_ID: ", &attr.id);
             }
             if !attr.classes.is_empty() {
                 title.push_str("\n:CLASS: ");
@@ -199,7 +201,7 @@ impl Render<'_> {
                 }
             }
             for (key, value) in &attr.attributes {
-                weavon_data::push3(&mut title, "\n:", key, ": ");
+                push3(&mut title, "\n:", key, ": ");
                 title.push_str(value);
             }
             title.push_str("\n:END:");
@@ -242,17 +244,14 @@ impl Render<'_> {
                 } else {
                     ". "
                 };
-                weavon_data::concat2(
-                    &weavon_data::i64_str(attr.start.saturating_add(i as i64)),
-                    mark,
-                )
+                concat2(&i64_str(attr.start.saturating_add(i as i64)), mark)
             } else {
                 "- ".into()
             };
             let indent = marker.len();
             let mut prefix = marker;
             if let Some(attr) = attr.filter(|attr| i == 0 && attr.start != 1) {
-                prefix.push_str(&weavon_data::wrap_i64("[@", attr.start, "] "));
+                prefix.push_str(&wrap_i64("[@", attr.start, "] "));
             }
             // A number loses its space before text that is empty.
             let numbered =
@@ -326,6 +325,7 @@ impl Render<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn div(&mut self, attr: &Attr, blocks: &[Block], depth: usize) -> Result<()> {
         if let Some(((code_attr, text), rest)) = notebook_cell(attr, blocks) {
             self.out.text(&code_block(code_attr, text, "jupyter-"));
@@ -345,9 +345,9 @@ impl Render<'_> {
             return Ok(());
         }
         if let Some(name) = drawer(attr) {
-            let mut start = weavon_data::concat3(":", name, ":");
+            let mut start = concat3(":", name, ":");
             for (key, value) in &attr.attributes {
-                start.push_str(&weavon_data::concat4("\n:", key, ": ", value));
+                start.push_str(&concat4("\n:", key, ": ", value));
                 start.truncate(start.trim_end_matches(' ').len());
             }
             self.out.text(&start);
@@ -367,7 +367,7 @@ impl Render<'_> {
             self.out.blankline();
             return Ok(());
         };
-        let admonition = weavon_ast::is_name!(
+        let admonition = is_name!(
             class.as_str(),
             "note" | "tip" | "important" | "caution" | "warning"
         );
@@ -380,7 +380,7 @@ impl Render<'_> {
         };
         self.out.blankline();
         if !attr.id.is_empty() {
-            self.out.text(&weavon_data::concat2("#+name: ", &attr.id));
+            self.out.text(&concat2("#+name: ", &attr.id));
             self.out.cr();
         }
         let (mut others, named): (Vec<&str>, Vec<&str>) = (attr.classes.iter())
@@ -393,11 +393,10 @@ impl Render<'_> {
             .then_some(("class", others.as_str()))
             .into_iter()
             .chain(attributes.map(|(key, value)| (key.as_str(), value.as_str())))
-            .map(|(key, value)| weavon_data::concat4(":", key, " ", value))
-            .collect::<Vec<_>>();
+            .map(|(key, value)| concat4(":", key, " ", value))
+            .gather();
         if !pairs.is_empty() {
-            self.out
-                .text(&weavon_data::concat2("#+attr_html: ", &pairs.join(" ")));
+            self.out.text(&concat2("#+attr_html: ", &pairs.join(" ")));
             self.out.cr();
         }
         self.fenced(class, blocks, depth)?;
@@ -408,7 +407,7 @@ impl Render<'_> {
 
 /// Reports whether Pandoc writes the class as an Org block.
 fn is_block_class(class: &str) -> bool {
-    weavon_ast::is_name!(
+    is_name!(
         class.to_ascii_lowercase().as_str(),
         "note" | "tip" | "important" | "caution" | "warning" | "center" | "quote"
     )
@@ -491,7 +490,7 @@ fn code_block(attr: &Attr, code: &str, language_prefix: &str) -> String {
     let mut head = if attr.id.is_empty() {
         String::new()
     } else {
-        weavon_data::concat3("#+name: ", &attr.id, "\n")
+        concat3("#+name: ", &attr.id, "\n")
     };
     let lang = attr.classes.iter().find(|name| name.as_str() != "example");
     let kind = if let Some(lang) = lang {
@@ -502,7 +501,7 @@ fn code_block(attr: &Attr, code: &str, language_prefix: &str) -> String {
             "bash" => "sh",
             lang => lang,
         };
-        head.push_str(&weavon_data::concat3("#+begin_src ", language_prefix, lang));
+        head.push_str(&concat3("#+begin_src ", language_prefix, lang));
         "src"
     } else {
         head.push_str("#+begin_example");
@@ -522,7 +521,7 @@ fn code_block(attr: &Attr, code: &str, language_prefix: &str) -> String {
         }
         for (key, value) in &attr.attributes {
             if !matches!(key.as_str(), "startFrom" | "org-language") {
-                head.push_str(&weavon_data::concat4(" :", key, " ", value));
+                head.push_str(&concat4(" :", key, " ", value));
             }
         }
     }
@@ -531,6 +530,6 @@ fn code_block(attr: &Attr, code: &str, language_prefix: &str) -> String {
         head.push_str(&code_line(line, true));
         head.push('\n');
     }
-    head.push_str(&weavon_data::concat2("#+end_", kind));
+    head.push_str(&concat2("#+end_", kind));
     head
 }

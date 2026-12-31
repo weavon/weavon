@@ -1,5 +1,6 @@
 //! The extension schemas of a packet (ISO 19005-2, 6.6.2.3.3).
 
+use crate::gather::Put as _;
 use crate::map::CosMap;
 
 use super::types::{self, Structure, Structures};
@@ -61,6 +62,7 @@ fn description<'v>(
 /// Reads the value of `pdfaExtension:schemas`. Returns `None` when a
 /// description does not have the fields of ISO 19005-2, Tables 5 to 9. The key
 /// of a schema is its namespace.
+#[inline(never)]
 pub(super) fn read(value: &Value) -> Option<Structures> {
     let Value::Array(b'B', items) = value else {
         return None;
@@ -74,6 +76,7 @@ pub(super) fn read(value: &Value) -> Option<Structures> {
     Some(schemas)
 }
 
+#[inline(never)]
 fn schema(value: &Value) -> Option<Structure> {
     let texts = "namespaceURI schema prefix";
     let found = description(value, SCHEMA, texts, "property", "valueType")?;
@@ -89,7 +92,7 @@ fn schema(value: &Value) -> Option<Structure> {
             fields: CosMap::new(),
             types: Structures::new(),
         });
-        lists.push((name, found.list));
+        lists.put((name, found.list));
     }
     for (structure, list) in lists {
         for item in list {

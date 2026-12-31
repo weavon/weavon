@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use weavon_archive::gather::Put as _;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlOptions, XmlParseError, XmlPos};
 use weavon_core::shared::xml_scan::{
@@ -119,6 +120,7 @@ struct Declarations<'a> {
 }
 
 impl<'a> Declarations<'a> {
+    #[inline(never)]
     fn of(text: &'a str) -> Self {
         let mut declarations = Self {
             text,
@@ -133,7 +135,7 @@ impl<'a> Declarations<'a> {
             };
             let (name, rest) = split_name(rest);
             if let Some(value) = entity_value(trim_space(rest), at) {
-                table.entry(name).or_default().push(value);
+                table.entry(name).or_default().put(value);
             }
         }
         declarations
@@ -144,6 +146,7 @@ impl<'a> Declarations<'a> {
 
     /// Returns the bytes of the entities that the text can use. References in
     /// comments and scripts count too.
+    #[inline(never)]
     fn scan_references(&self) -> Result<usize, XmlParseError> {
         for name in references(self.text, '%') {
             for value in self.parameters.get(name).into_iter().flatten() {

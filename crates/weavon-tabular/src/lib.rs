@@ -7,8 +7,10 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableHead};
-use weavon_core::shared::show_char as quoted_character;
+use weavon_ast::{
+    Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableHead, join_text,
+};
+use weavon_core::shared::{show_char as quoted_character, str_from, str_range, str_to, text_from};
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Result, Sources, Writer,
 };
@@ -85,6 +87,7 @@ pub fn read_table(input: &str, options: CsvOptions, limits: &Limits) -> Result<O
     read_table_with_control(input, options, limits, || Ok(()))
 }
 
+#[inline(never)]
 fn read_table_with_control(
     input: &str,
     options: CsvOptions,
@@ -107,11 +110,7 @@ fn read_table_with_control(
         }
         padding = padding
             .checked_sub(width - row.cells.len())
-            .ok_or_else(|| {
-                Error::App(weavon_core::shared::text_from(
-                    "the table exceeds the padding cell limit",
-                ))
-            })?;
+            .ok_or_else(|| Error::App(text_from("the table exceeds the padding cell limit")))?;
         row.cells.resize_with(width, Cell::default);
         body.body.push(row);
     }
@@ -163,9 +162,7 @@ where
 }
 
 fn input_limit() -> Error {
-    Error::App(weavon_core::shared::text_from(
-        "the table exceeds the input size limit",
-    ))
+    Error::App(text_from("the table exceeds the input size limit"))
 }
 
 struct Scanner<'a> {
@@ -185,9 +182,7 @@ impl<'a> Scanner<'a> {
                 .quote
                 .is_some_and(|quote| invalid(quote) || quote == options.delimiter)
         {
-            return Err(Error::App(weavon_core::shared::text_from(
-                "invalid delimited text options",
-            )));
+            return Err(Error::App(text_from("invalid delimited text options")));
         }
         let mut ends_unquoted_field = [false; 256];
         for byte in [options.delimiter, b'\n', line_end] {
@@ -208,7 +203,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn rest(&self) -> &'a str {
-        weavon_core::shared::str_from(self.input, self.pos)
+        str_from(self.input, self.pos)
     }
 
     #[inline(always)]
@@ -287,8 +282,7 @@ impl<'a> Scanner<'a> {
         loop {
             if fields.len() >= max_fields {
                 return Err(Error::App(
-                    weavon_ast::join_text!("row exceeds the maximum field limit of ", max_fields)
-                        .into(),
+                    join_text!("row exceeds the maximum field limit of ", max_fields).into(),
                 ));
             }
             fields.push(match self.options.quote {
@@ -335,7 +329,7 @@ impl<'a> Scanner<'a> {
         {
             self.pos += 1;
         }
-        Cow::Borrowed(weavon_core::shared::str_range(self.input, start, self.pos))
+        Cow::Borrowed(str_range(self.input, start, self.pos))
     }
 
     /// Two quotes in a quoted field stand for one quote.
@@ -349,7 +343,7 @@ impl<'a> Scanner<'a> {
                 return Err(self.error(None, true));
             };
             self.pos += end + 1;
-            let text = weavon_core::shared::str_to(rest, end);
+            let text = str_to(rest, end);
             if self.byte() != Some(quote) {
                 return Ok(if decoded.is_empty() {
                     Cow::Borrowed(text)
@@ -374,7 +368,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn error(&self, expected: Option<&str>, quoted_eof: bool) -> Error {
-        let before = weavon_core::shared::str_to(self.input, self.pos);
+        let before = str_to(self.input, self.pos);
         let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
         let line = line + usize::from(quoted_eof);
         let column = before
@@ -426,14 +420,22 @@ fn cell(text: &str) -> Cell {
             pos += 1;
         }
         if !blank {
-            let word = Inline::Str(weavon_core::shared::text_from(
-                weavon_core::shared::str_range(text, start, pos),
-            ));
-            if parts.is_empty() && pos == bytes.len() {
-                parts = vec![word];
-            } else {
-                parts.push(word);
+            let word = Inline::Str(text_from(str_range(text, start, pos)));
+            if parts.is_empty() {
+                if pos == bytes.len() {
+                    parts = vec![word];
+                    break;
+                }
+                let spaces = bytes
+                    .get(pos..)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|&&next| next == b' ')
+                    .count()
+                    .min(64);
+                parts.reserve_exact(2 * spaces + 1);
             }
+            parts.push(word);
         } else if bytes.get(pos) != Some(&b'\n') && !matches!(parts.last(), Some(Inline::LineBreak))
         {
             parts.push(Inline::Space);

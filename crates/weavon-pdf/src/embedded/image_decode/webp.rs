@@ -110,6 +110,7 @@ pub(in super::super) fn decode_webp(
     skip(note!("the WebP file contains no supported image stream"))
 }
 
+#[inline(never)]
 fn decode_webp_alph(
     chunk: &[u8],
     w: u32,

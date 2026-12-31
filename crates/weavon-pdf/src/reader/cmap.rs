@@ -7,6 +7,7 @@
 //! give the bold, italic and monospace style.
 
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_cos::read::{CmapEvent, MAX_CMAP_ENTRIES, visit_cmap};
 use weavon_cos::{BaseEncoding, glyph_text};
@@ -126,6 +127,7 @@ impl CMap {
             .map(|i| self.map[i].1.as_str())
     }
 
+    #[inline(never)]
     fn finish(&mut self) {
         weavon_ast::SortCold::sort_cold_by_key(self.map.as_mut_slice(), |&(k, _)| k);
         self.map.dedup_by(|later, earlier| {
@@ -734,7 +736,7 @@ fn differences(
                             break;
                         }
                         *text_left -= size;
-                        out.extend(text.map(|text| (byte, text)));
+                        out.put_all(text.map(|text| (byte, text)));
                     }
                     code = Some(current.saturating_add(1));
                 }

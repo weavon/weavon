@@ -1,7 +1,8 @@
 use crate::CrateResult as Result;
-use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use crate::gather::{Put as _, one};
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{Block, ListAttributes};
+use weavon_core::shared::{str_from, str_range, str_to};
 
 use super::Parser;
 use crate::Wiki;
@@ -82,8 +83,7 @@ impl Parser<'_> {
         self.depth(depth)?;
         let mut lines = Vec::new();
         let mut at = start;
-        while at < end && weavon_core::shared::str_range(scan.text, at, end).starts_with([':', ';'])
-        {
+        while at < end && str_range(scan.text, at, end).starts_with([':', ';']) {
             let stop = self.logical_line(scan, at, end);
             lines.push((at, stop));
             at = stop.saturating_add(1).min(end);
@@ -102,7 +102,7 @@ impl Parser<'_> {
         let mut current = 0;
         while let Some(&(start, end)) = lines.get(current) {
             let mut term = Vec::new();
-            if weavon_core::shared::str_range(scan.text, start, end).starts_with(';') {
+            if str_range(scan.text, start, end).starts_with(';') {
                 let fields = scan.split(start + 1, end, ":");
                 term = self.inlines(scan, start + 1, fields.at(0).1, depth)?;
                 if fields.len() > 1 {
@@ -134,18 +134,17 @@ impl Parser<'_> {
             }
             let mut content = Vec::new();
             if run == level {
-                content = if weavon_core::shared::str_range(scan.text, content_start, end)
-                    .starts_with("{{")
+                content = if str_range(scan.text, content_start, end).starts_with("{{")
                     && scan.region(content_start, end).is_some()
                 {
                     self.block_range(scan, content_start, end, depth)?
                 } else {
-                    vec![Block::Plain(self.inlines(
+                    one(Block::Plain(self.inlines(
                         scan,
                         content_start,
                         end,
                         depth,
-                    )?)]
+                    )?))
                 };
                 *current += 1;
             }
@@ -163,6 +162,7 @@ impl Parser<'_> {
         Ok(items)
     }
 
+    #[inline(never)]
     pub(super) fn lists(
         &mut self,
         scan: &Scan<'_>,
@@ -175,7 +175,7 @@ impl Parser<'_> {
         let mut entries = Vec::new();
         while at < end {
             let stop = self.logical_line(scan, at, end);
-            let line = weavon_core::shared::str_range(scan.text, at, stop);
+            let line = str_range(scan.text, at, stop);
             let next = stop.saturating_add(1).min(end);
             if let Some(marker) = list_marker(self.wiki, line) {
                 let level = if self.wiki == Wiki::Doku {
@@ -192,7 +192,7 @@ impl Parser<'_> {
                 {
                     return (Err(error), next);
                 }
-                entries.push(ListEntry {
+                entries.put(ListEntry {
                     extras: vec![],
                     marker,
                     level,
@@ -257,10 +257,8 @@ impl Parser<'_> {
                 let mut body = Vec::new();
                 if entry.level == level {
                     if self.wiki == Wiki::Media
-                        && weavon_core::shared::str_range(scan.text, entry.start, entry.end)
-                            .starts_with("{{")
-                        && !weavon_core::shared::str_range(scan.text, entry.start, entry.end)
-                            .starts_with("{{{")
+                        && str_range(scan.text, entry.start, entry.end).starts_with("{{")
+                        && !str_range(scan.text, entry.start, entry.end).starts_with("{{{")
                         && scan.region(entry.start, entry.end).is_some()
                     {
                         body = self.block_range(scan, entry.start, entry.end, depth + level)?;
@@ -338,7 +336,7 @@ impl Parser<'_> {
 }
 
 fn definition_marker(text: &str, start: usize, end: usize) -> (usize, usize) {
-    let mut line = weavon_core::shared::str_range(text, start, end);
+    let mut line = str_range(text, start, end);
     let mut level = 0;
     while let Some(body) = line.strip_prefix(':') {
         level += 1;
@@ -384,19 +382,18 @@ fn list_marker(wiki: Wiki, line: &str) -> Option<Marker<'_>> {
     if wiki == Wiki::Doku {
         if leading < 2
             || !matches!(initial, b'*' | b'-')
-            || !weavon_core::shared::str_from(trimmed, 1).starts_with(char::is_whitespace)
+            || !str_from(trimmed, 1).starts_with(char::is_whitespace)
         {
             return None;
         }
         return Some(Marker {
             run: if initial == b'-' { "d-" } else { "*" },
             level: leading / 2,
-            body: weavon_core::shared::str_from(trimmed, 1).trim_start(),
+            body: str_from(trimmed, 1).trim_start(),
         });
     }
-    if wiki != Wiki::Creole && leading != 0
-        || !matches!(initial, b'*' | b'#') && !(wiki == Wiki::Jira && initial == b'-')
-    {
+    let is_marker = matches!(initial, b'*' | b'#') || wiki == Wiki::Jira && initial == b'-';
+    if wiki != Wiki::Creole && leading != 0 || !is_marker {
         return None;
     }
     let run = if wiki == Wiki::Creole {
@@ -411,7 +408,7 @@ fn list_marker(wiki: Wiki, line: &str) -> Option<Marker<'_>> {
             })
             .count()
     };
-    let body = weavon_core::shared::str_from(trimmed, run);
+    let body = str_from(trimmed, run);
     if wiki == Wiki::Jira && !body.starts_with(char::is_whitespace) {
         return None;
     }
@@ -419,7 +416,7 @@ fn list_marker(wiki: Wiki, line: &str) -> Option<Marker<'_>> {
         return None;
     }
     Some(Marker {
-        run: weavon_core::shared::str_to(trimmed, run),
+        run: str_to(trimmed, run),
         level: run,
         body: body.trim_start(),
     })

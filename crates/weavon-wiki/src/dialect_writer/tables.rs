@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Put as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Row, Table};
 use weavon_layout::real_length;
@@ -7,6 +8,7 @@ use super::{Dialect, Renderer};
 use crate::cell_error;
 
 impl Renderer<'_> {
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         table: &Table,
@@ -162,7 +164,7 @@ pub(super) fn table_rows<'t>(table: &'t Table) -> Vec<(&'t Row, usize)> {
     // Row spans stop at the end of their row group.
     let mut add = |group: &'t [Row]| {
         let end = rows.len() + group.len();
-        rows.extend(group.iter().map(|row| (row, end)));
+        rows.put_all(group.iter().map(|row| (row, end)));
     };
     add(&table.head.rows);
     for body in &table.bodies {

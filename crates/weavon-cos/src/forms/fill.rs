@@ -1,7 +1,8 @@
+use crate::gather::{Gather as _, Put as _, one};
 use std::io::Write;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearance};
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
@@ -118,6 +119,15 @@ pub fn fill_form(
     values: &[(&str, FillValue)],
     options: &FillOptions,
     out: &mut dyn Write,
+) -> CosResult<()> {
+    Ok(fill(doc, values, options, out)?)
+}
+
+fn fill(
+    doc: &CosDoc<'_>,
+    values: &[(&str, FillValue)],
+    options: &FillOptions,
+    out: &mut dyn Write,
 ) -> Result<()> {
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
@@ -126,9 +136,11 @@ pub fn fill_form(
     let mut drawn = CosSet::new();
     for (name, value) in values {
         overlay.limits().check()?;
-        let refuse = |reason| CosError::Field {
-            name: (*name).to_owned(),
-            reason,
+        let refuse = |reason| {
+            Fault::from(CosError::Field {
+                name: (*name).to_owned(),
+                reason,
+            })
         };
         if !named.insert(*name) {
             return Err(refuse("the list names the field twice"));
@@ -156,9 +168,9 @@ pub fn fill_form(
             options.flatten,
             &mut fallback,
         )
-        .map_err(|error| match error {
+        .map_err(|error| match *error {
             CosError::Invalid(reason) => refuse(reason),
-            error => error,
+            _ => error,
         })?;
         drawn.insert(field.r);
     }
@@ -182,6 +194,7 @@ pub fn fill_form(
     overlay.write_rewrite(&rewrite, out).map(drop)
 }
 
+#[inline(never)]
 fn fill_field(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -194,13 +207,13 @@ fn fill_field(
         (FieldKind::Text, FillValue::Text(text)) => {
             let max_len = field.inherited.get_int(b"MaxLen");
             if max_len.is_some_and(|max| text.chars().count() as i64 > max) {
-                return Err(CosError::Invalid(
+                return Err(Fault::invalid(
                     "the text is longer than the /MaxLen of the field",
                 ));
             }
             if field.is_password() {
                 if !flatten {
-                    return Err(CosError::Invalid(
+                    return Err(Fault::invalid(
                         "a password field takes a value only with a flatten",
                     ));
                 }
@@ -221,7 +234,7 @@ fn fill_field(
                     None => chosen = Some(state),
                     Some(prev) if *prev == state => {}
                     Some(_) => {
-                        return Err(CosError::Invalid(
+                        return Err(Fault::invalid(
                             "the buttons of the field have more than one on state",
                         ));
                     }
@@ -229,7 +242,7 @@ fn fill_field(
             }
             match chosen {
                 Some(state) => set_state(overlay, field, Some(state)),
-                None => Err(CosError::Invalid(
+                None => Err(Fault::invalid(
                     "the buttons of the field have more than one on state",
                 )),
             }
@@ -242,7 +255,7 @@ fn fill_field(
         }
         (FieldKind::Choice, FillValue::Text(text)) if field.flag(COMBO) && field.flag(EDIT) => {
             update(overlay, field.r, |dict| {
-                dict.insert("V", Object::String(text_string(text)));
+                dict.set("V", Object::String(text_string(text)));
                 dict.remove(b"I");
             })?;
             refresh(overlay, tree, field, fallback)
@@ -256,13 +269,13 @@ fn fill_field(
             select(overlay, tree, field, choices, fallback)
         }
         (FieldKind::Choice, FillValue::SelectMany(_)) => {
-            Err(CosError::Invalid("the list box takes one selection"))
+            Err(Fault::invalid("the list box takes one selection"))
         }
-        (FieldKind::Button, _) => Err(CosError::Invalid("a push button holds no value")),
-        (FieldKind::Signature, _) => Err(CosError::Invalid(
-            "fill_form does not sign a signature field",
-        )),
-        _ => Err(CosError::Invalid(
+        (FieldKind::Button, _) => Err(Fault::invalid("a push button holds no value")),
+        (FieldKind::Signature, _) => {
+            Err(Fault::invalid("fill_form does not sign a signature field"))
+        }
+        _ => Err(Fault::invalid(
             "the value does not fit the type of the field",
         )),
     }
@@ -275,7 +288,7 @@ fn set_state(
 ) -> Result<()> {
     let radio = field.kind == FieldKind::Radio;
     if radio && state.is_none() && field.flag(NO_TOGGLE_TO_OFF) {
-        return Err(CosError::Invalid("the radio group keeps one button on"));
+        return Err(Fault::invalid("the radio group keeps one button on"));
     }
     let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
@@ -285,16 +298,14 @@ fn set_state(
             None => add_check_appearances(overlay, widget, &dict)?,
         };
         let on = state.as_deref() == Some(own.as_str());
-        buttons.push((widget, own, on));
+        buttons.put((widget, own, on));
     }
     let on = buttons.iter().filter(|(_, _, on)| *on).count();
     if state.is_some() && on == 0 {
-        return Err(CosError::Invalid(
-            "no button of the field has this on state",
-        ));
+        return Err(Fault::invalid("no button of the field has this on state"));
     }
     if radio && on > 1 && !field.flag(RADIOS_IN_UNISON) {
-        return Err(CosError::Invalid(
+        return Err(Fault::invalid(
             "more than one radio button has this on state, and they do not turn on in unison",
         ));
     }
@@ -308,6 +319,7 @@ fn set_state(
     overlay.set_entry(field.r, "V", Object::Name(value))
 }
 
+#[inline(never)]
 fn add_check_appearances(
     overlay: &mut Overlay<'_, '_>,
     widget: ObjRef,
@@ -321,10 +333,10 @@ fn add_check_appearances(
     let on = overlay.add(Node::Stream(on))?;
     let off = overlay.add(Node::Stream(off))?;
     let mut states = Dict::new();
-    states.insert("Yes", Object::Ref(on));
-    states.insert("Off", Object::Ref(off));
+    states.set("Yes", Object::Ref(on));
+    states.set("Off", Object::Ref(off));
     let mut appearances = Dict::new();
-    appearances.insert("N", Object::Dict(states));
+    appearances.set("N", Object::Dict(states));
     overlay.set_entry(widget, "AP", Object::Dict(appearances))?;
     Ok("Yes".to_owned())
 }
@@ -350,9 +362,7 @@ fn select(
             }
             None if field.flag(COMBO) && field.flag(EDIT) => exports.push(choice.clone()),
             None => {
-                return Err(CosError::Invalid(
-                    "the choice is not an option of the field",
-                ));
+                return Err(Fault::invalid("the choice is not an option of the field"));
             }
         }
     }
@@ -364,7 +374,7 @@ fn select(
         many => Object::Array(
             many.iter()
                 .map(|text| Object::String(text_string(text)))
-                .collect(),
+                .gather(),
         ),
     };
     update(overlay, field.r, |dict| {
@@ -378,8 +388,8 @@ fn select(
             let items = indices
                 .iter()
                 .map(|&index| Object::Int(index as i64))
-                .collect();
-            dict.insert("I", Object::Array(items));
+                .gather();
+            dict.set("I", Object::Array(items));
         }
     })?;
     refresh(overlay, tree, field, fallback)
@@ -396,12 +406,12 @@ pub(crate) fn refresh(
         .object(own.get(b"V"))?
         .or_else(|| field.inherited.get(b"V").cloned());
     let texts: Vec<String> = match &value {
-        Some(Object::String(text)) => vec![text::decode(&text.bytes)],
+        Some(Object::String(text)) => one(text::decode(&text.bytes)),
         Some(Object::Array(items)) => items
             .iter()
             .filter_map(Object::as_string)
             .map(|text| text::decode(&text.bytes))
-            .collect(),
+            .gather(),
         _ => Vec::new(),
     };
     draw(overlay, tree, field, &texts, fallback)
@@ -451,7 +461,7 @@ fn draw(
                 .enumerate()
                 .filter(|(_, option)| texts.contains(&option.export))
                 .map(|(index, _)| index)
-                .collect();
+                .gather();
             let own = overlay.dict_at(field.r)?;
             let top = own
                 .get_int(b"TI")
@@ -472,15 +482,16 @@ fn draw(
         let stream = text_appearance(overlay, tree, field, &dict, &shown, fallback)?;
         let normal = overlay.add(Node::Stream(stream))?;
         let mut appearances = Dict::new();
-        appearances.insert("N", Object::Ref(normal));
+        appearances.set("N", Object::Ref(normal));
         update(overlay, widget, |dict| {
-            dict.insert("AP", Object::Dict(appearances));
+            dict.set("AP", Object::Dict(appearances));
             dict.remove(b"AS");
         })?;
     }
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn update(
     overlay: &mut Overlay<'_, '_>,
     r: ObjRef,

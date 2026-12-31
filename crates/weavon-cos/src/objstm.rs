@@ -1,5 +1,6 @@
 //! Object streams (ISO 32000-1, 7.5.7) and the cache of decoded ones.
 
+use crate::gather::{Gather as _, Put as _};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -7,10 +8,10 @@ use std::sync::Arc;
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
-use crate::parser::parse_object;
+use crate::parser::parse;
 use crate::sort::sorted_by;
 use crate::syntax::{Lexer, ParsePolicy, Token};
 
@@ -64,7 +65,7 @@ impl PackedIndex {
             return Err(PackedFault::Header);
         }
         let mut lexer = Lexer::new(header, 0, ParsePolicy::Repair);
-        let mut next = || lexer.next_token().ok().flatten();
+        let mut next = || lexer.read_token().ok().flatten();
         let mut pairs = Vec::new();
         for i in 0..count {
             if i >= limit {
@@ -74,7 +75,7 @@ impl PackedIndex {
                 break;
             };
             let Ok(at) = u32::try_from(at) else { break };
-            pairs.push((num, at));
+            pairs.put((num, at));
         }
         pairs.shrink_to_fit();
         let by_number = sorted_by(pairs.clone(), |a, b| a.0.cmp(&b.0));
@@ -121,7 +122,7 @@ impl ObjStm {
         offset: u64,
         limits: &CosLimits,
     ) -> Result<Self> {
-        let malformed = |reason| CosError::malformed(offset, reason);
+        let malformed = |reason| Fault::malformed(offset, reason);
         if !dict.has_name(b"Type", b"ObjStm") {
             return Err(malformed(
                 "a compressed object names a stream that is not an object stream",
@@ -137,7 +138,7 @@ impl ObjStm {
             return Err(malformed("an object stream has no valid /N or /First"));
         };
         if count > limits.max_objects {
-            return Err(CosError::Limit(Limit::Objects));
+            return Err(Fault::limit(Limit::Objects));
         }
         let repair = limits.policy == ParsePolicy::Repair;
         let src = SliceSource(data.as_slice());
@@ -149,7 +150,7 @@ impl ObjStm {
                 Err(_) if repair => break,
                 Err(reason) => return Err(malformed(reason)),
             };
-            header.push((num, first.saturating_add(at)));
+            header.put((num, first.saturating_add(at)));
         }
         if !repair && (cur.pos() > first as u64 || first > data.len()) {
             return Err(malformed(
@@ -167,7 +168,7 @@ impl ObjStm {
                     repair.then_some((num, start.min(data.len())..data.len()))
                 }
             })
-            .collect::<Option<_>>()
+            .gather_all()
             .ok_or_else(|| malformed("the offsets of an object stream go down or past its end"))?;
         Ok(ObjStm {
             data,
@@ -177,13 +178,13 @@ impl ObjStm {
     }
 
     pub(crate) fn get(&self, num: u32, index: u32, limits: &CosLimits) -> Result<Object> {
-        parse_object(&self.data[self.range(num, index)?], limits)
+        parse(&self.data[self.range(num, index)?], limits)
     }
 
     pub(crate) fn range(&self, num: u32, index: u32) -> Result<Range<usize>> {
         match self.objects.get(index as usize) {
             Some((found, range)) if *found == num => Ok(range.clone()),
-            _ => Err(CosError::malformed(
+            _ => Err(Fault::malformed(
                 self.offset,
                 "the place of a compressed object in its object stream holds another object",
             )),

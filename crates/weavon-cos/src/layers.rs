@@ -1,7 +1,8 @@
 //! The optional content of a new file (ISO 32000-1, 8.11.4).
 
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
+use crate::gather::{Gather as _, Put as _, one};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -10,6 +11,7 @@ use crate::sort::insert_all;
 
 const PLAIN_KEYS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
+#[inline(never)]
 pub(crate) fn optional_content<'a, 's>(
     copier: &mut Copier<'a, 's>,
     sources: &[Source<'a, 's>],
@@ -53,16 +55,16 @@ pub(crate) fn optional_content<'a, 's>(
                 }
             }
         }
-        all.extend(layers.order.iter().map(|&(_, to)| Object::Ref(to)));
+        all.put_all(layers.order.iter().map(|&(_, to)| Object::Ref(to)));
     }
     if all.is_empty() {
         return Ok(None);
     }
     let mut properties = Dict::new();
-    properties.insert("OCGs", Object::Array(all));
-    properties.insert("D", Object::Dict(default.into_dict()));
+    properties.set("OCGs", Object::Array(all));
+    properties.set("D", Object::Dict(default.into_dict()));
     if !alternates.is_empty() {
-        properties.insert("Configs", Object::Array(alternates));
+        properties.set("Configs", Object::Array(alternates));
     }
     Ok(Some(Object::Dict(properties)))
 }
@@ -73,6 +75,7 @@ struct Layers {
 }
 
 impl Layers {
+    #[inline(never)]
     fn read<'a, 's>(
         copier: &mut Copier<'a, 's>,
         source: Source<'a, 's>,
@@ -131,11 +134,11 @@ impl Config {
             [] => {}
             [intent] if intent.as_bytes() == b"View" => {}
             [intent] => {
-                dict.insert("Intent", Object::Name(intent.clone()));
+                dict.set("Intent", Object::Name(intent.clone()));
             }
             intents => {
-                let intents = intents.iter().cloned().map(Object::Name).collect();
-                dict.insert("Intent", Object::Array(intents));
+                let intents = intents.iter().cloned().map(Object::Name).gather();
+                dict.set("Intent", Object::Array(intents));
             }
         }
         for (key, list) in [
@@ -170,12 +173,12 @@ impl Reader<'_> {
             }
         }
         let intents = match self.plain(own.get(b"Intent"))? {
-            Some(Object::Name(intent)) => vec![intent],
+            Some(Object::Name(intent)) => one(intent),
             Some(Object::Array(intents)) => intents
                 .into_iter()
                 .filter_map(|intent| intent.as_name().cloned())
-                .collect(),
-            _ => vec![Name::from("View")],
+                .gather(),
+            _ => one(Name::from("View")),
         };
         for intent in intents {
             if !config.intents.contains(&intent) {
@@ -212,7 +215,7 @@ impl Reader<'_> {
             }
             None => config
                 .order
-                .extend(self.layers.order.iter().map(|&(_, to)| Object::Ref(to))),
+                .put_all(self.layers.order.iter().map(|&(_, to)| Object::Ref(to))),
         }
         if let Some(Object::Array(groups)) = resolve_readable(self.doc, own.get(b"RBGroups"))? {
             for group in &groups {
@@ -255,9 +258,10 @@ impl Reader<'_> {
             .refs(value)?
             .into_iter()
             .filter_map(|layer| Some(Object::Ref(*self.layers.new.get(&layer)?)))
-            .collect())
+            .gather())
     }
 
+    #[inline(never)]
     fn usage(&self, usage: &Object) -> Result<Option<Object>> {
         let Some(Object::Dict(usage)) = resolve_readable(self.doc, Some(usage))? else {
             return Ok(None);
@@ -268,12 +272,12 @@ impl Reader<'_> {
         }
         let mut copy = Dict::new();
         if let Some(event) = self.plain(usage.get(b"Event"))? {
-            copy.insert("Event", event);
+            copy.set("Event", event);
         }
         if let Some(category) = self.plain(usage.get(b"Category"))? {
-            copy.insert("Category", category);
+            copy.set("Category", category);
         }
-        copy.insert("OCGs", Object::Array(layers));
+        copy.set("OCGs", Object::Array(layers));
         Ok(Some(Object::Dict(copy)))
     }
 
@@ -287,7 +291,7 @@ impl Reader<'_> {
             Some(label @ Object::String(_)) => Some(label),
             Some(Object::Array(items)) => {
                 if depth >= self.limits.max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 let mut kept = Vec::with_capacity(items.len());
                 for item in &items {

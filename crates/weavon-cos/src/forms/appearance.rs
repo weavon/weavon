@@ -1,7 +1,8 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::{FieldTree, TerminalField};
+use crate::gather::{Gather as _, one};
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
@@ -90,6 +91,7 @@ impl Style {
 /// in WinAnsiEncoding, else the font of `fallback`. In a file that needs
 /// embedded fonts, the font of `fallback` comes before a font whose glyphs
 /// are not all in the file.
+#[inline(never)]
 fn style(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -117,7 +119,7 @@ fn style(
                 }
             }
             b"g" | b"rg" | b"k" if operands.iter().all(|value| value.as_number().is_some()) => {
-                color = vec![item];
+                color = one(item);
             }
             _ => {}
         }
@@ -154,7 +156,7 @@ fn style(
         (Some(named), Some(_)) if is_embedded || !fallback.needs_embedded_fonts => named,
         (_, Some((given, metrics))) => (Object::Ref(fallback.embed(overlay, given)?), metrics),
         (None, None) => {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "no font of the form has a glyph for each character of the value",
             ));
         }
@@ -185,6 +187,7 @@ fn has_whole_program(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<bool> {
             .any(|key| descriptor.get(key).is_some()))
 }
 
+#[inline(never)]
 pub(crate) fn text_appearance(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -334,7 +337,7 @@ pub(crate) fn text_appearance(
         out.extend_from_slice(b"ET\n");
         let mut fonts = Dict::new();
         fonts.insert(style.name, style.resource);
-        resources.insert("Font", Object::Dict(fonts));
+        resources.set("Font", Object::Dict(fonts));
     }
     out.extend_from_slice(b"Q\nEMC\n");
     let matrix = match turn {
@@ -353,16 +356,17 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
     let mut dict = Dict::new();
     dict.insert_name("Type", "XObject");
     dict.insert_name("Subtype", "Form");
-    dict.insert("BBox", Object::Array(bbox.to_objects()));
+    dict.set("BBox", Object::Array(bbox.to_objects()));
     if let Some(matrix) = matrix {
-        dict.insert("Matrix", Object::Array(matrix.to_objects()));
+        dict.set("Matrix", Object::Array(matrix.to_objects()));
     }
-    dict.insert("Resources", Object::Dict(resources));
+    dict.set("Resources", Object::Dict(resources));
     dict
 }
 
 /// Returns the on appearance and the off appearance of a check box. The
 /// check mark is a line, so it needs no font.
+#[inline(never)]
 pub(crate) fn check_appearances(rect: Bounds) -> (Stream, Stream) {
     let size = rect.height().min(rect.width()) * 0.6;
     let left = (rect.width() - size) / 2.0;
@@ -411,7 +415,7 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
                 .filter(|value| value.is_finite())
                 .map(number)
         })
-        .collect::<Option<_>>()?;
+        .gather_all()?;
     let operator: &[u8] = match (numbers.len(), stroke) {
         (1, false) => b"g",
         (1, true) => b"G",
@@ -424,6 +428,7 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
     Some(content::op_bytes(operator, &numbers))
 }
 
+#[inline(never)]
 fn wrap(style: &Style, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
     let fits = |bytes: &[u8]| style.font.text_width(bytes) * size / 1000.0 <= width;
     let mut lines = Vec::new();

@@ -1,12 +1,16 @@
 use crate::CrateResult as Result;
 use std::{borrow::Cow, ops::Range};
+use weavon_archive::gather::{Put as _, one};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
 use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
+use weavon_core::shared::{text_from, text_owned};
 use weavon_core::{Context, Error, ReaderOptions, Sources};
+use weavon_data::{concat2, parse_i64, prefix_i64, prefix_i64_padded, push_u64_padded};
 
 use crate::{Fields, document, joined, names, sorted, string};
 
+#[inline(never)]
 pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     // Check the root after parsing all top-level nodes. This also detects text
     // before or after the root with the same error as a second root.
@@ -33,11 +37,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             XmlNode::Text(_) => has_extra_content = true,
         }
     }
-    let root = root.ok_or_else(|| {
-        invalid_xml(weavon_core::shared::text_from(
-            "XML document has no root element",
-        ))
-    })?;
+    let root = root.ok_or_else(|| invalid_xml(text_from("XML document has no root element")))?;
     // Consume the DOM with an explicit stack.
     let mut pending = vec![XmlNode::Element(root)];
     let mut references = Vec::new();
@@ -49,11 +49,11 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             }
             drop_nodes(element.children);
         } else {
-            pending.extend(element.children.into_iter().rev());
+            pending.put_all(element.children.into_iter().rev());
         }
     }
     if has_extra_content {
-        return Err(invalid_xml(weavon_core::shared::text_from(
+        return Err(invalid_xml(text_from(
             "unexpected content after the root XML element",
         )));
     }
@@ -69,6 +69,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     Ok(document(references, false, context))
 }
 
+#[inline(never)]
 fn records(input: &str) -> Vec<Range<usize>> {
     let mut scanner = Scanner::new(input.as_bytes());
     let mut records = Vec::new();
@@ -93,7 +94,7 @@ fn records(input: &str) -> Vec<Range<usize>> {
         }
         depth = (depth + opens).saturating_sub(usize::from(kind == Kind::End));
         if depth == 0 {
-            records.push(start..scanner.position());
+            records.put(start..scanner.position());
         }
     }
 }
@@ -114,7 +115,7 @@ fn drop_nodes(mut nodes: Vec<XmlNode>) {
 }
 
 fn invalid_xml(message: Text) -> crate::BoxError {
-    let file = weavon_core::shared::text_from("'EndNote references'");
+    let file = text_from("'EndNote references'");
     Error::Xml { file, message }.into()
 }
 
@@ -124,10 +125,7 @@ fn xml_message(error: &XmlError) -> Text {
             .strip_prefix("unclosed element <")
             .and_then(|rest| rest.strip_suffix('>'))
     {
-        return weavon_core::shared::text_owned(weavon_data::concat2(
-            "Missing close tag for ",
-            name,
-        ));
+        return text_owned(concat2("Missing close tag for ", name));
     }
     error.format_pandoc()
 }
@@ -163,7 +161,7 @@ fn text(element: &XmlElement) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     let mut value = String::new();
-    let mut pending = vec![element.children.iter()];
+    let mut pending = one(element.children.iter());
     while let Some(children) = pending.last_mut() {
         match children.next() {
             Some(XmlNode::Text(text)) => value.push_str(text),
@@ -176,6 +174,7 @@ fn text(element: &XmlElement) -> Cow<'_, str> {
     Cow::Owned(value)
 }
 
+#[inline(never)]
 fn reference(record: &XmlElement) -> MetaValue {
     let mut fields = Fields::new();
     let id = descendant(record, "key").or_else(|| descendant(record, "rec-number"));
@@ -200,10 +199,7 @@ fn reference(record: &XmlElement) -> MetaValue {
         .map(|author| names::ris(&text(author)))
         .collect();
     if !authors.is_empty() {
-        fields.insert(
-            weavon_core::shared::text_from("author"),
-            MetaValue::MetaList(authors),
-        );
+        fields.insert(text_from("author"), MetaValue::MetaList(authors));
     }
     for dates in children(record, "dates") {
         for year in children(dates, "year") {
@@ -238,7 +234,7 @@ fn inline_fields(fields: &mut Fields, parent: &XmlElement, tag: &str, key: &str)
         let mut parts = Vec::new();
         while !rest.is_empty() {
             let (word, next) = rest.split_at(rest.find(space).unwrap_or(rest.len()));
-            parts.push(Inline::Str(weavon_core::shared::text_from(word)));
+            parts.push(Inline::Str(text_from(word)));
             rest = next.trim_start_matches(space);
             let gap = next.strip_suffix(rest).unwrap_or_default();
             if gap.contains('\n') {
@@ -247,10 +243,7 @@ fn inline_fields(fields: &mut Fields, parent: &XmlElement, tag: &str, key: &str)
                 parts.push(Inline::Space);
             }
         }
-        fields.insert(
-            weavon_core::shared::text_from(key),
-            MetaValue::MetaInlines(parts),
-        );
+        fields.insert(text_from(key), MetaValue::MetaInlines(parts));
     }
 }
 
@@ -258,16 +251,16 @@ fn issued(year: &str) -> String {
     if year.starts_with('+') {
         return String::new();
     }
-    match weavon_data::parse_i64(year) {
-        Some(year @ 1..=9999) => weavon_data::prefix_i64_padded("", year, 4),
+    match parse_i64(year) {
+        Some(year @ 1..=9999) => prefix_i64_padded("", year, 4),
         Some(-1) => "-001".into(),
         Some(year @ -10000..=-2) => {
             let mut out = String::from("-");
-            weavon_data::push_u64_padded(&mut out, (-(year + 1)) as u64, 4);
+            push_u64_padded(&mut out, (-(year + 1)) as u64, 4);
             out
         }
-        Some(year) if year > 9999 => weavon_data::prefix_i64("y", year),
-        Some(year) if year < -10000 => weavon_data::prefix_i64("y", year + 1),
+        Some(year) if year > 9999 => prefix_i64("y", year),
+        Some(year) if year < -10000 => prefix_i64("y", year + 1),
         _ => String::new(),
     }
 }

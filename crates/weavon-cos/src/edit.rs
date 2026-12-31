@@ -1,9 +1,10 @@
 mod reading_order;
 
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::geometry::number;
 use crate::incremental::IncrementalWriter;
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -172,8 +173,8 @@ pub fn rotate_pages(
     pages: &PageRange,
     turn: Turn,
     out: &mut dyn Write,
-) -> Result<()> {
-    update_pages(doc, pages, out, |page, number| {
+) -> CosResult<()> {
+    let edited = update_pages(doc, pages, out, |page, number| {
         let rotation = match turn {
             Turn::To(rotation) => rotation,
             Turn::By(delta) => rotation_of(doc, page)?
@@ -184,7 +185,8 @@ pub fn rotate_pages(
                 .turned(delta),
         };
         Ok(("Rotate", Object::Int(rotation.degrees())))
-    })
+    });
+    Ok(edited?)
 }
 
 /// Writes `doc` to `out` with an incremental update that sets the
@@ -207,10 +209,10 @@ pub fn crop_pages(
     pages: &PageRange,
     crop: Rect,
     out: &mut dyn Write,
-) -> Result<()> {
-    update_pages(doc, pages, out, |page, number| {
+) -> CosResult<()> {
+    let edited = update_pages(doc, pages, out, |page, number| {
         let media = match page.get(b"MediaBox") {
-            Some(media) => rect_of(doc, media)?,
+            Some(media) => rect_at(doc, media)?,
             None => None,
         }
         .ok_or(CosError::Page {
@@ -222,7 +224,8 @@ pub fn crop_pages(
             reason: "the crop box does not overlap the /MediaBox",
         })?;
         Ok(("CropBox", rect.to_object()))
-    })
+    });
+    Ok(edited?)
 }
 
 /// Writes `doc` to `out` with an incremental update that puts the pages in
@@ -240,8 +243,8 @@ pub fn crop_pages(
 /// page two times, [`CosError::Invalid`] when `order` leaves out a page,
 /// and the errors of [`CosDoc::pages`], [`IncrementalWriter::new`] and
 /// [`IncrementalWriter::write_to`].
-pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -> Result<()> {
-    let all = doc.pages()?;
+pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -> CosResult<()> {
+    let all = doc.page_list()?;
     let order = order.resolve(all.len())?;
     if order.len() != all.len() {
         return Err(CosError::Invalid("the page order leaves out a page"));
@@ -249,14 +252,14 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
     let catalog = doc.catalog()?;
     let root = catalog
         .get_ref(b"Pages")
-        .ok_or_else(|| CosError::malformed(0, "the catalog has no /Pages reference"))?;
+        .ok_or_else(|| Fault::malformed(0, "the catalog has no /Pages reference"))?;
     let mut node = live_dict(doc, root)?
-        .ok_or_else(|| CosError::malformed(0, "the /Pages root is not a dictionary"))?;
-    node.insert(
+        .ok_or_else(|| Fault::malformed(0, "the /Pages root is not a dictionary"))?;
+    node.set(
         "Kids",
-        Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).collect()),
+        Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).gather()),
     );
-    node.insert("Count", Object::Int(all.len() as i64));
+    node.set("Count", Object::Int(all.len() as i64));
     let mut writer = IncrementalWriter::new(doc)?;
     writer.set_object(root, Object::Dict(node));
     if let Some(tree) = catalog.get(b"StructTreeRoot") {
@@ -268,7 +271,7 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
         .filter(|page| page.dict.get_ref(b"Parent") != Some(root))
     {
         let mut dict = page.materialized();
-        dict.insert("Parent", Object::Ref(root));
+        dict.set("Parent", Object::Ref(root));
         writer.set_object(page.r, Object::Dict(dict));
     }
     writer.write_to(out)
@@ -288,11 +291,12 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
 ///
 /// The errors of [`IncrementalWriter::new`], [`CosDoc::get_object`] and
 /// [`IncrementalWriter::write_to`].
+#[inline(never)]
 pub fn set_info(
     doc: &CosDoc<'_>,
     entries: &[(InfoKey, Option<&str>)],
     out: &mut dyn Write,
-) -> Result<()> {
+) -> CosResult<()> {
     let mut writer = IncrementalWriter::new(doc)?;
     let (r, mut dict) = match doc.trailer().get(b"Info") {
         Some(Object::Ref(r)) => match live_dict(doc, *r)? {
@@ -338,13 +342,14 @@ fn live_dict(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Dict>> {
         .cloned())
 }
 
+#[inline(never)]
 fn update_pages(
     doc: &CosDoc<'_>,
     pages: &PageRange,
     out: &mut dyn Write,
     mut entry: impl FnMut(&Page, usize) -> Result<(&'static str, Object)>,
 ) -> Result<()> {
-    let all = doc.pages()?;
+    let all = doc.page_list()?;
     let mut writer = IncrementalWriter::new(doc)?;
     for (number, page) in pages.select(&all)? {
         doc.limits().check()?;
@@ -353,14 +358,14 @@ fn update_pages(
         dict.insert(key, value);
         writer.set_object(page.r, Object::Dict(dict));
     }
-    writer.write_to(out)
+    Ok(writer.write_to(out)?)
 }
 
 pub(crate) fn rotation_of(doc: &CosDoc<'_>, page: &Page) -> Result<Option<Rotation>> {
     let Some(value) = page.get(b"Rotate") else {
         return Ok(Some(Rotation::Deg0));
     };
-    Ok(match doc.resolve(value)? {
+    Ok(match doc.resolve_value(value)? {
         Indirect::Object(Object::Int(degrees)) => Rotation::from_degrees(degrees),
         _ => None,
     })
@@ -372,8 +377,12 @@ pub(crate) fn rotation_of(doc: &CosDoc<'_>, page: &Page) -> Result<Option<Rotati
 /// # Errors
 ///
 /// Returns the errors of [`CosDoc::resolve`].
-pub fn rect_of(doc: &CosDoc<'_>, value: &Object) -> Result<Option<Rect>> {
-    let Indirect::Object(Object::Array(items)) = doc.resolve(value)? else {
+pub fn rect_of(doc: &CosDoc<'_>, value: &Object) -> CosResult<Option<Rect>> {
+    Ok(rect_at(doc, value)?)
+}
+
+pub(crate) fn rect_at(doc: &CosDoc<'_>, value: &Object) -> Result<Option<Rect>> {
+    let Indirect::Object(Object::Array(items)) = doc.resolve_value(value)? else {
         return Ok(None);
     };
     if items.len() != 4 {
@@ -381,7 +390,11 @@ pub fn rect_of(doc: &CosDoc<'_>, value: &Object) -> Result<Option<Rect>> {
     }
     let mut numbers = Vec::with_capacity(4);
     for item in &items {
-        numbers.push(doc.resolve(item)?.as_object().and_then(Object::as_number));
+        numbers.put(
+            doc.resolve_value(item)?
+                .as_object()
+                .and_then(Object::as_number),
+        );
     }
     Ok(match numbers.as_slice() {
         [Some(x1), Some(y1), Some(x2), Some(y2)] => Rect::new(*x1, *y1, *x2, *y2),

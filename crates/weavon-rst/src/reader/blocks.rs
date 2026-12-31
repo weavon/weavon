@@ -1,11 +1,11 @@
 use crate::CrateResult as Result;
-use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use crate::gather::{Gather as _, Put as _, one};
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim as Delim, ListNumberStyle as Style,
 };
 use weavon_core::Extension;
-use weavon_core::shared::{auto_identifier, stringify};
+use weavon_core::shared::{auto_identifier, str_from, stringify, text_from, text_owned};
 
 use super::directives::field_line;
 use super::{Line, Parser, TargetDef, attr, key};
@@ -41,7 +41,7 @@ pub(super) fn indented<'a>(
         .unwrap_or_default()
         .iter()
         .map(|line| line.cut(indent))
-        .collect();
+        .gather();
     (body, last)
 }
 
@@ -62,6 +62,7 @@ fn adornment(text: &str) -> Option<(char, usize)> {
     (c.is_ascii_punctuation() && text.bytes().all(|b| b == c as u8)).then_some((c, text.len()))
 }
 
+#[inline(never)]
 fn heading<'a>(input: &[Line<'a>], i: usize) -> Option<((char, bool), Line<'a>, usize)> {
     let line = *input.get(i)?;
     let second = *input.get(i + 1)?;
@@ -289,10 +290,7 @@ impl Parser<'_> {
                     .get(i + 1)
                     .filter(|l| !l.blank() && l.indent() > 0)
                     .map_or(i + 1, |_| indented(input, i + 1, 1).1);
-                let url = crate::concat_slices(&[
-                    url,
-                    &(joined(input.get(i + 1..end).unwrap_or_default())),
-                ]);
+                let url = [url, &joined(input.get(i + 1..end).unwrap_or_default())].concat();
                 self.anonymous.push_back(super::directives::target(&url));
                 i = end;
                 continue;
@@ -339,11 +337,11 @@ impl Parser<'_> {
                             "",
                             self.highlight
                                 .iter()
-                                .map(|s| weavon_core::shared::text_from(s.as_str()))
-                                .collect(),
+                                .map(|s| text_from(s.as_str()))
+                                .gather(),
                             Vec::new(),
                         ),
-                        weavon_core::shared::text_owned(code),
+                        text_owned(code),
                     )
                 } else {
                     Block::Para(inlines)
@@ -355,6 +353,7 @@ impl Parser<'_> {
         Ok(out)
     }
 
+    #[inline(never)]
     fn heading_block(
         &mut self,
         style: (char, bool),
@@ -367,7 +366,7 @@ impl Parser<'_> {
             .iter()
             .position(|s| *s == style)
             .unwrap_or_else(|| {
-                self.adornments.push(style);
+                self.adornments.put(style);
                 self.adornments.len() - 1
             });
         let auto = if self.enabled(Extension::AutoIdentifiers) {
@@ -376,7 +375,7 @@ impl Parser<'_> {
         } else {
             weavon_ast::Text::default()
         };
-        let target = TargetDef::Url(crate::concat_slices(&["#", &auto]));
+        let target = TargetDef::Url(["#", &auto].concat());
         self.targets.insert(key(title.text), target.clone());
         self.targets.insert(key(&stringify(&label)), target);
         let id = targets.pop().unwrap_or(auto);
@@ -386,6 +385,7 @@ impl Parser<'_> {
         Block::header(level as i64 + 1, attr(id, &[]), label)
     }
 
+    #[inline(never)]
     fn line_block(&mut self, input: &[Line<'_>], start: usize) -> (Block, usize) {
         let mut i = start;
         let mut rows = Vec::new();
@@ -397,10 +397,11 @@ impl Parser<'_> {
             else {
                 break;
             };
-            let content = crate::concat_slices(&[
+            let content = [
                 &("\u{a0}".repeat(content.len() - content.trim_start_matches(' ').len())),
                 content.trim_start_matches(' '),
-            ]);
+            ]
+            .concat();
             let mut inlines = self.inlines(&content, &row.pos());
             i += 1;
             while let Some(&next) = input.get(i).filter(|l| !l.blank() && l.indent() > 0) {
@@ -413,6 +414,7 @@ impl Parser<'_> {
         (Block::LineBlock(rows), i)
     }
 
+    #[inline(never)]
     fn field_list_block(
         &mut self,
         input: &[Line<'_>],
@@ -432,7 +434,7 @@ impl Parser<'_> {
             if definition.len() == 1 {
                 plain_first(&mut definition);
             }
-            fields.push((self.inlines(name, &row.pos()), vec![definition]));
+            fields.put((self.inlines(name, &row.pos()), one(definition)));
             i = skip_blanks(input, end);
         }
         let block = if self.options.standalone
@@ -449,6 +451,7 @@ impl Parser<'_> {
         Ok((block, i))
     }
 
+    #[inline(never)]
     fn definition_block(
         &mut self,
         input: &[Line<'_>],
@@ -468,22 +471,17 @@ impl Parser<'_> {
                 if !description.is_empty() {
                     body.insert(0, line.with(description));
                 }
-                (
-                    vec![Inline::code(
-                        Attr::default(),
-                        weavon_core::shared::text_from(name),
-                    )],
-                    body,
-                )
+                (one(Inline::code(Attr::default(), text_from(name))), body)
             } else {
                 (self.inlines(line.text, &line.pos()), body)
             };
-            items.push((term, vec![self.blocks(&body, depth + 1)?]));
+            items.put((term, one(self.blocks(&body, depth + 1)?)));
             i = skip_blanks(input, end);
         }
         Ok((Block::DefinitionList(items), i))
     }
 
+    #[inline(never)]
     fn paragraph_block(
         &mut self,
         input: &[Line<'_>],
@@ -533,7 +531,7 @@ impl Parser<'_> {
             });
             let from = offsets.copy_at(start);
             self.paragraph(
-                weavon_core::shared::str_from(source, from),
+                str_from(source, from),
                 offsets.copy_at(i) - from - 1,
                 &line.pos(),
                 |close| {
@@ -552,6 +550,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn list(
         &mut self,
         input: &[Line<'_>],
@@ -580,7 +579,8 @@ impl Parser<'_> {
                 }
                 end += 1;
             }
-            let mut body = vec![row.cut(m.len)];
+            let mut body = Vec::with_capacity(end - i);
+            body.push(row.cut(m.len));
             if let Some(line) = input
                 .get(i + 1)
                 .filter(|l| !l.blank() && l.indent_capped(m.len + 1) == m.len)
@@ -675,13 +675,12 @@ impl Parser<'_> {
             !classes.is_empty() && (!targets.is_empty() || !matches!(block, Block::Header(..)));
         self.check_depth(depth + targets.len() + usize::from(class_div))?;
         for id in targets.drain(..).rev() {
-            block = Block::div(attr(id, &[]), vec![block]);
+            block = Block::div(attr(id, &[]), one(block));
         }
         if !classes.is_empty() {
             let classes = std::mem::take(classes);
             if let Block::Header(b) = &mut block {
-                let (_, attr, _) = &mut **b;
-                attr.classes.extend(classes);
+                b.1.classes.extend(classes);
             } else {
                 block = Block::div(Attr::new("", classes, Vec::new()), vec![block]);
             }
@@ -720,8 +719,5 @@ fn bird_tracks(content: &[Line<'_>]) -> Block {
         }
         body.push_str(line.text.get(1 + margin..).unwrap_or_default());
     }
-    Block::code_block(
-        attr("", &["haskell", "literate"]),
-        weavon_core::shared::text_owned(body),
-    )
+    Block::code_block(attr("", &["haskell", "literate"]), text_owned(body))
 }

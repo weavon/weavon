@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Inline, MathType, QuoteType};
 use weavon_citeproc::parse_lang;
@@ -121,10 +122,10 @@ impl Renderer<'_> {
             idx
         } else {
             self.text_style_index
-                .push(((styles, self.languages.clone()), next));
+                .put(((styles, self.languages.clone()), next));
             next
         };
-        let name = weavon_data::prefix_u64("T", (index) as u64);
+        let name = weavon_data::prefix_u64("T", index as u64);
         if index == next {
             // Pandoc writes the properties in the order of their names.
             let lang = self.languages.last();
@@ -184,17 +185,14 @@ impl Renderer<'_> {
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
             Inline::SoftBreak => space(),
             Inline::LineBreak => text("<text:line-break />"),
-            Inline::Code(b) => {
-                let (_, value) = &**b;
-                span(
-                    "Source_20_Text",
-                    text(code_text(
-                        value,
-                        self.options.tab_stop.clamp(1, 1024) as usize,
-                        true,
-                    )),
-                )
-            }
+            Inline::Code(b) => span(
+                "Source_20_Text",
+                text(code_text(
+                    &b.1,
+                    self.options.tab_stop.clamp(1, 1024) as usize,
+                    true,
+                )),
+            ),
             Inline::Quoted(kind, inlines) => {
                 let (start, end) = match kind {
                     QuoteType::SingleQuote => ("‘", "’"),
@@ -202,10 +200,7 @@ impl Renderer<'_> {
                 };
                 text(start) + self.inline_run(inlines, styles, depth + 1)? + text(end)
             }
-            Inline::Cite(b) => {
-                let (_, inlines) = &**b;
-                self.inline_run(inlines, styles, depth + 1)?
-            }
+            Inline::Cite(b) => self.inline_run(&b.1, styles, depth + 1)?,
             Inline::RawInline(b) if b.0.0 == FormatId::Opendocument => text(&b.1),
             Inline::RawInline(..) => Doc::default(),
             Inline::Span(b) => {
@@ -267,8 +262,8 @@ impl Renderer<'_> {
                 } else {
                     let attrs = weavon_data::concat3(
                         " xlink:type=\"simple\"",
-                        &(attribute("xlink:href", &self.href(&target.url))),
-                        &(attribute("office:name", &target.title)),
+                        &attribute("xlink:href", &self.href(&target.url)),
+                        &attribute("office:name", &target.title),
                     );
                     tag(
                         "text:a",
@@ -277,10 +272,7 @@ impl Renderer<'_> {
                     )
                 }
             }
-            Inline::Image(b) => {
-                let (attr, alt, target) = &**b;
-                self.image(attr, alt, target, depth)?
-            }
+            Inline::Image(b) => self.image(&b.0, &b.1, &b.2, depth)?,
             Inline::Note(blocks) => {
                 let id = self.note_count;
                 self.note_count += 1;
@@ -294,12 +286,12 @@ impl Renderer<'_> {
                     "text:note",
                     &weavon_data::wrap_u64(
                         " text:id=\"ftn",
-                        (id) as u64,
+                        id as u64,
                         "\" text:note-class=\"footnote\"",
                     ),
                     text(weavon_data::wrap_u64(
                         "<text:note-citation>",
-                        (number) as u64,
+                        number as u64,
                         "</text:note-citation>",
                     )) + tag("text:note-body", "", content),
                 )
@@ -315,6 +307,7 @@ impl Renderer<'_> {
         })
     }
 
+    #[inline(never)]
     fn math(&mut self, kind: MathType, tex: &str, styles: u8, depth: usize) -> Result<Doc> {
         let max_depth = self.context.limits.max_nesting_depth;
         if self.format != Format::Fragment {
@@ -355,5 +348,5 @@ fn literal_math(kind: MathType, tex: &str) -> Doc {
     } else {
         "$"
     };
-    text(weavon_data::concat3(delim, &(escaped(tex)), delim))
+    text(weavon_data::concat3(delim, &escaped(tex), delim))
 }

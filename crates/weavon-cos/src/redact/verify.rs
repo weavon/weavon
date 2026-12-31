@@ -1,6 +1,7 @@
 mod patterns;
 mod remaining;
 
+use crate::gather::{Gather as _, Put as _, one};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -10,7 +11,9 @@ use crate::content::{self, Item, Unused};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
-use crate::error::{CosError, Result, skip_damage};
+#[cfg(doc)]
+use crate::error::CosError;
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
 use crate::map::{CosMap, CosSet};
@@ -145,7 +148,7 @@ pub fn verify_redaction(
     source: &dyn ByteSource,
     targets: &[RedactTarget],
     limits: CosLimits,
-) -> Result<RedactionReport> {
+) -> CosResult<RedactionReport> {
     let mut compiled = Vec::new();
     let mut texts = Vec::new();
     let mut forms = Vec::new();
@@ -153,16 +156,16 @@ pub fn verify_redaction(
     for (index, target) in targets.iter().enumerate() {
         match target {
             RedactTarget::Text { text, .. } => {
-                compiled.push(Pattern::new(text, true).ok_or(CosError::Invalid(
-                    "a text target has no character other than whitespace",
-                ))?);
-                forms.push(needles(text));
+                compiled.push(Pattern::new(text, true).ok_or_else(|| {
+                    Fault::invalid("a text target has no character other than whitespace")
+                })?);
+                forms.put(needles(text));
                 texts.push(index);
             }
             RedactTarget::Region { page, rect } => {
                 areas
                     .get_or_default(*page)
-                    .push((index, Bounds::of_rect(*rect)));
+                    .put((index, Bounds::of_rect(*rect)));
             }
         }
     }
@@ -178,11 +181,11 @@ pub fn verify_redaction(
         check.earlier_pages(&doc)?;
         check.bytes(source, &forms, doc.limits())?;
         let mut headers = Vec::new();
-        repair::headers_and_trailer(source, doc.limits(), |r, offset| {
+        repair::headers_and_trailer(source, doc.limits(), &mut |r, offset| {
             if headers.len() >= doc.limits().max_objects as usize {
-                return Err(CosError::Limit(Limit::Objects));
+                return Err(Fault::limit(Limit::Objects));
             }
-            headers.push((r, offset));
+            headers.put((r, offset));
             Ok(())
         })?;
         for revision in doc.revisions() {
@@ -220,6 +223,7 @@ pub fn verify_redaction(
     })
 }
 
+#[inline(never)]
 fn needles(text: &str) -> Vec<Vec<u8>> {
     let mut forms = CosSet::new();
     for case in [text.to_owned(), text.to_lowercase(), text.to_uppercase()] {
@@ -286,6 +290,7 @@ impl Check<'_> {
         self.leaks.insert(RedactionLeak { target, place })
     }
 
+    #[inline(never)]
     fn bytes(
         &mut self,
         source: &dyn ByteSource,
@@ -304,7 +309,7 @@ impl Check<'_> {
                 break;
             }
             at += chunk.len() as u64;
-            window.extend(chunk.iter().map(u8::to_ascii_lowercase));
+            window.put_all(chunk.iter().map(u8::to_ascii_lowercase));
             for (pattern, forms) in needles.iter().enumerate() {
                 for needle in forms {
                     for found in find_all(&window, needle) {
@@ -338,6 +343,7 @@ impl Check<'_> {
         }
     }
 
+    #[inline(never)]
     fn stream(
         &mut self,
         doc: &CosDoc<'_>,
@@ -423,6 +429,7 @@ impl Check<'_> {
         }
     }
 
+    #[inline(never)]
     fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&CosSet<ObjRef>> {
         if self.reachable.is_none() {
             let overlay = Overlay::new(doc);
@@ -441,13 +448,13 @@ impl Check<'_> {
 
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         let overlay = Overlay::new(doc);
-        let pages = doc.pages()?;
+        let pages = doc.page_list()?;
         if self
             .areas
             .keys()
             .any(|page| !(1..=pages.len()).contains(page))
         {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "a region is on a page that the document does not have",
             ));
         }
@@ -473,7 +480,7 @@ impl Check<'_> {
             let mut since_before = Closure::new(old, &revised);
             self.fonts = Fonts::default();
             let mut pages = CosMap::new();
-            let Some(tree) = skip_damage(old.pages())? else {
+            let Some(tree) = skip_damage(old.page_list())? else {
                 // The first part of a linearized file has no catalog.
                 if skip_damage(old.catalog())?.is_some() {
                     self.unchecked.extend(old.root());
@@ -519,7 +526,7 @@ impl Check<'_> {
             };
             join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
         }
-        self.active_areas = areas.iter().map(|&(_, area)| area).collect();
+        self.active_areas = areas.iter().map(|&(_, area)| area).gather();
         let shown = self.glyphs(
             overlay,
             &data,
@@ -546,7 +553,7 @@ impl Check<'_> {
                     Some(found) => streams.push(found),
                     None => {
                         for (_, state) in overlay.dict(Some(value))?.unwrap_or_default().iter() {
-                            streams.extend(overlay.stream(Some(state))?);
+                            streams.put_all(overlay.stream(Some(state))?);
                         }
                     }
                 }
@@ -573,7 +580,7 @@ impl Check<'_> {
     ) -> Result<()> {
         self.work = FormWork::default();
         self.forms.clear();
-        let stack = &mut vec![r];
+        let stack = &mut one(r);
         let prev = std::mem::take(&mut self.active_areas);
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
         self.active_areas = prev;
@@ -599,6 +606,7 @@ impl Check<'_> {
 
     /// The content and the own resources of a form, read one time for each
     /// page.
+    #[inline(never)]
     fn form(&mut self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Option<Form>> {
         if let Some(form) = self.forms.get(&r) {
             return Ok(form.clone());
@@ -712,7 +720,7 @@ impl Check<'_> {
                 Mark::Image(bounds) | Mark::Shading { clip: bounds } => Some(*bounds),
                 _ => None,
             })
-            .collect();
+            .gather();
         if !self.active_areas.is_empty() {
             self.collect_pattern_areas(overlay, resources, &found.marks, ctm, stack, &mut painted)?;
         }
@@ -746,7 +754,7 @@ impl Check<'_> {
             stack.pop();
             let base = out.len();
             out.extend(inner.glyphs);
-            actual_spans.extend(
+            actual_spans.put_all(
                 inner
                     .actual_spans
                     .into_iter()
@@ -779,6 +787,7 @@ impl Check<'_> {
         })
     }
 
+    #[inline(never)]
     fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {
         let Some(&r) = owners.first() else {
             return Ok(());
@@ -789,7 +798,7 @@ impl Check<'_> {
         let mut images = Vec::new();
         for item in items {
             if let Item::Image { dict, data } = item {
-                images.push(inline_image(dict, data, doc)?);
+                images.put(inline_image(dict, data, doc)?);
             }
         }
         for image in images {
@@ -808,6 +817,7 @@ impl Check<'_> {
 
     /// Reads the operands that show no text. The check of the bytes finds
     /// each other text of the content.
+    #[inline(never)]
     fn operands(&mut self, items: &[Item], unused: &Unused, data: &[u8], owners: &[ObjRef]) {
         if let Some(reader) = &mut self.reader {
             if reader.content(items, unused, data).is_none() {
@@ -888,7 +898,7 @@ impl<'c, 's> Closure<'c, 's> {
         if depth >= self.doc.limits().max_ref_depth || self.number_changed(r.num) {
             return Ok(true);
         }
-        let Some(found) = skip_damage(self.doc.get_object(r))? else {
+        let Some(found) = skip_damage(self.doc.load_object(r))? else {
             return Ok(true);
         };
         let changed = match found {

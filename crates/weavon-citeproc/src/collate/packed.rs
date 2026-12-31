@@ -1,5 +1,6 @@
 //! Reads the collation columns that the build script packs.
 
+use crate::gather::Put as _;
 use weavon_ast::SortCold as _;
 
 use super::{ENDS, Element, Node, Table, Tailoring, child_key};
@@ -113,7 +114,7 @@ impl<'a> Entries<'a> {
             };
             let l2 = u16::try_from(self.secondary.varint()?).ok()?;
             let l3 = self.tertiary.byte()?;
-            elements.push(Element::from_weights(l1, l2, l3));
+            elements.put(Element::from_weights(l1, l2, l3));
         }
         Some(Entry {
             code_points,
@@ -124,6 +125,7 @@ impl<'a> Entries<'a> {
 }
 
 /// The parts of the root table up to `last`, with the changes of `tailoring`.
+#[inline(never)]
 pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation.lzma"));
     // The changes are the second block.
@@ -141,12 +143,12 @@ pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> 
         while let Some(entry) = root.read(&mut table.elements) {
             if let &[cp] = entry.sequence() {
                 let node = table.nodes.len() as u32;
-                table.children.push((child_key(0, cp), node));
+                table.children.put((child_key(0, cp), node));
                 table.nodes.push(Node {
                     value: Some(entry.value),
                 });
             } else {
-                sequences.push(entry);
+                sequences.put(entry);
             }
         }
         match Entries::take(&mut data) {

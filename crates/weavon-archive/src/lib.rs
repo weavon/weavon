@@ -11,6 +11,8 @@
 pub mod cfb;
 mod cold_tables;
 pub mod fetch;
+#[doc(hidden)]
+pub mod gather;
 pub mod image;
 pub mod mathml;
 pub mod media;

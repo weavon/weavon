@@ -290,8 +290,8 @@ pub(super) fn audit_resources_recursive(
                         match image_file(doc, &stream, "DCTDecode") {
                             Some(Ok(jpeg)) => surface
                                 .embedded_jpegs
-                                .push((join_text!(loc_prefix, ":image-", name), jpeg)),
-                            Some(Err(reason)) => surface.incomplete_reasons.push(say!(
+                                .put((join_text!(loc_prefix, ":image-", name), jpeg)),
+                            Some(Err(reason)) => surface.incomplete_reasons.put(say!(
                                 "{}: the JPEG data does not decode: {}",
                                 xobj_loc,
                                 reason
@@ -565,6 +565,7 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     Ok(surface)
 }
 
+#[inline(never)]
 fn append_normalized_audit_shadows(surface: &mut PdfAuditSurface) {
     let mut seen: HashSet<String> = surface.hidden_texts.iter().cloned().collect();
     let mut shadows = Vec::new();
@@ -576,23 +577,16 @@ fn append_normalized_audit_shadows(surface: &mut PdfAuditSurface) {
             shadows.push(normalized);
         }
     };
-    for (_, text) in &surface.page_texts {
-        inspect(text);
+    for texts in [&surface.page_texts, &surface.raw_stream_texts] {
+        texts.iter().for_each(|(_, text)| inspect(text));
     }
-    for (_, text) in &surface.raw_stream_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.actual_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.alt_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.info_entries {
-        inspect(text);
-    }
-    for (_, text) in &surface.link_uris {
-        inspect(text);
+    for texts in [
+        &surface.actual_texts,
+        &surface.alt_texts,
+        &surface.info_entries,
+        &surface.link_uris,
+    ] {
+        texts.iter().for_each(|(_, text)| inspect(text));
     }
     for text in &surface.hidden_texts {
         inspect(text);
@@ -724,6 +718,7 @@ fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {
     audit_text(&CosDoc::open(&source, CosLimits::default())?)
 }
 
+#[inline(never)]
 fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
     let audit = match hidden_audit(bytes) {
         Ok(audit) => audit,

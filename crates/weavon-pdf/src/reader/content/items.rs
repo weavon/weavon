@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_archive::gather::Gather as _;
 
 use weavon_pages::{
     Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, PageImage, PageItem, PathOp, Point,
@@ -90,7 +91,7 @@ impl Geometry {
             && start < end
         {
             self.artifacts
-                .push(MarkedContentSpan::new("Artifact", start..end));
+                .put(MarkedContentSpan::new("Artifact", start..end));
         }
     }
 
@@ -349,7 +350,7 @@ impl ShownGlyphs {
             return false;
         }
         self.glyphs
-            .push(Glyph::new(glyph_id, start..end, origin, advance, bbox));
+            .put(Glyph::new(glyph_id, start..end, origin, advance, bbox));
         true
     }
 }
@@ -513,7 +514,7 @@ impl Interpreter<'_, '_> {
 
     fn push_item(&mut self, item: PageItem) {
         if let Some(geometry) = &mut self.geometry {
-            geometry.items.push(item);
+            geometry.items.put(item);
         }
     }
 
@@ -724,7 +725,7 @@ impl Interpreter<'_, '_> {
         let pens = painting.stroke.then(|| Pens::of(&full, &ops));
         let mut lines = Vec::new();
         if let Some(Pens::Each) = pens {
-            for_each_line(&ops, |from, to, first| lines.push((from, to, first)));
+            for_each_line(&ops, |from, to, first| lines.put((from, to, first)));
         }
         let pen = match pens {
             Some(Pens::One(pen)) => Some(pen),
@@ -774,7 +775,7 @@ impl Interpreter<'_, '_> {
             .dash
             .iter()
             .map(|&dash| narrow(dash * pen.dash_scale))
-            .collect::<Option<_>>()?;
+            .gather_all()?;
         stroke.dash_phase = narrow((paint.dash_phase + offset) * pen.dash_scale)?;
         Some(stroke)
     }

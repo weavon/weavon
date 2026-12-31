@@ -30,6 +30,7 @@ pub(crate) struct Names<'p> {
 }
 
 impl<'p> Names<'p> {
+    #[inline(never)]
     pub(crate) fn new(patterns: &'p [Pattern], limits: &'p CosLimits) -> Self {
         Names {
             patterns,
@@ -249,7 +250,7 @@ mod tests {
         token.cancel();
         assert!(matches!(
             names.rename(&Name::from("asecret")),
-            Err(CosError::Cancelled)
+            Err(error) if matches!(*error, CosError::Cancelled)
         ));
     }
 }

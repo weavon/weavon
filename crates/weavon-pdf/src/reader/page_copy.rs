@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io::Write as _;
+use weavon_archive::gather::Gather as _;
 
 use weavon_core::{Context, Password, Result};
 
@@ -167,6 +168,7 @@ fn copy_page(
     Ok(file.out)
 }
 
+#[inline(never)]
 pub(super) fn check_streams(
     document: &mut Document<'_>,
     page: &Page,
@@ -256,7 +258,7 @@ impl PageFile {
     }
 
     fn rectangle(&mut self, key: &str, rectangle: [f64; 4]) {
-        let items: Vec<Object> = rectangle.into_iter().map(Object::Real).collect();
+        let items: Vec<Object> = rectangle.into_iter().map(Object::Real).gather();
         self.entry(key, &Object::Array(items.into()));
     }
 

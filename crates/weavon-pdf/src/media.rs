@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::io;
 use std::path::Path;
+use weavon_archive::gather::{Gather as _, one};
 
 use weavon_archive::media::{
     base64_encode, decode_data_uri, image_size_and_mime, media_key, sha1_hex,
@@ -195,6 +196,7 @@ impl Media<'_, '_> {
 
     /// Rasterizes an SVG image to PNG in pure Rust (native mode), at the
     /// requested resolution. A failure keeps the SVG path and reports it.
+    #[inline(never)]
     fn rasterize_svg(&mut self, svg: &[u8], source: Text) -> Result<Text> {
         let scale = (self.dpi.max(1) as f64 / 96.0).clamp(0.25, 16.0);
         let limits = weavon_vector::SvgLimits {
@@ -213,25 +215,29 @@ impl Media<'_, '_> {
         };
         let name: Text = text_owned(weavon_ast::join_text!(sha1_hex(source.as_bytes()), ".png"));
         let path = join(&self.staging.root, &name);
-        match self.staged.iter().find(|(k, _)| *k == name).map(|(_, v)| v) {
-            Some(None) => return Ok(path),
-            Some(Some(_)) => return Err(staging_collision(&name)),
-            None if self.staging.host.file_exists(&path) => return Err(staging_collision(&name)),
-            None => {}
+        if self.is_staged(&name, &path)? {
+            return Ok(path);
         }
         self.staging.write(&name, &png)?;
         self.staged.push((name, None));
         Ok(path)
     }
 
+    /// Tells whether `name` is a file that this pass made, and fails for another file.
+    fn is_staged(&mut self, name: &str, path: &str) -> Result<bool> {
+        match self.staged.iter().find(|(staged, _)| staged == name) {
+            Some((_, None)) => Ok(true),
+            None if !self.staging.host.file_exists(path) => Ok(false),
+            _ => Err(staging_collision(name)),
+        }
+    }
+
+    #[inline(never)]
     fn convert_svg(&mut self, source: Text, options: &mut PdfOptions<'_>) -> Result<Text> {
         let name: Text = text_owned(weavon_ast::join_text!(sha1_hex(source.as_bytes()), ".pdf"));
         let pdf = join(&self.staging.root, &name);
-        match self.staged.iter().find(|(k, _)| *k == name).map(|(_, v)| v) {
-            Some(None) => return Ok(pdf),
-            Some(Some(_)) => return Err(staging_collision(&name)),
-            None if self.staging.host.file_exists(&pdf) => return Err(staging_collision(&name)),
-            None => {}
+        if self.is_staged(&name, &pdf)? {
+            return Ok(pdf);
         }
 
         let dpi = text_owned(self.dpi.to_string());
@@ -276,6 +282,7 @@ impl Media<'_, '_> {
     }
 }
 
+#[inline(never)]
 fn stage_item(
     staging: &mut Staging<'_>,
     staged: &mut Vec<(Text, Option<Text>)>,
@@ -353,13 +360,13 @@ fn load(
     };
     let mime_src = resource.mime_source(url, mode);
     let candidates: Vec<Text> = if Path::new(path).is_absolute() {
-        vec![text_from(path)]
+        one(text_from(path))
     } else {
         state
             .resource_path
             .iter()
             .map(|dir| join(dir, path.trim_start_matches("./")))
-            .collect()
+            .gather()
     };
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     for candidate in candidates {

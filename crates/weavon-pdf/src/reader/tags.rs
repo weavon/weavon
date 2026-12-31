@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use weavon_archive::gather::{Put as _, one};
 
 use crate::{BoxError, PdfResult as Result};
 use weavon_ast::{
@@ -30,7 +31,7 @@ mod anchors;
 mod builder;
 mod node_text;
 
-use anchors::{collect_heading_anchors, collect_internal_targets, collect_note_anchors};
+use anchors::{AnchorKind, AnchorSearch, Anchors, collect_internal_targets};
 pub(crate) use builder::build;
 use builder::{Piece, Wrap, heading_level, image};
 use node_text::{code_text, collect_runs, is_definition_term, render, strip_marker};
@@ -128,16 +129,17 @@ pub(crate) struct Tree {
 impl Tree {
     /// Collects explicit `/O /Layout /WritingMode` directions inherited by each
     /// marked-content `(page, mcid)` leaf in the structure tree.
+    #[inline(never)]
     pub(crate) fn mcid_directions(&self) -> HashMap<(usize, i64), bool> {
         let mut out = HashMap::new();
-        let mut stack: Vec<(&[Node], Option<bool>)> = vec![(&self.nodes, None)];
+        let mut stack: Vec<(&[Node], Option<bool>)> = one((&self.nodes, None));
         while let Some((nodes, inherited)) = stack.pop() {
             for node in nodes {
                 match node {
                     Node::Elem(elem) => {
                         let dir = elem.writing_mode_rtl.or(inherited);
                         if !elem.kids.is_empty() {
-                            stack.push((&elem.kids, dir));
+                            stack.put((&elem.kids, dir));
                         }
                     }
                     Node::Content { page, mcid } => {
@@ -317,6 +319,7 @@ impl Walker<'_, '_> {
         })))
     }
 
+    #[inline(never)]
     fn spans_and_dir(&mut self, dict: &Dict) -> Walk<(i64, i64, Option<bool>)> {
         let attributes = self.document.lookup(dict, "A")?;
         let mut dicts = Vec::new();
@@ -368,6 +371,7 @@ impl Walker<'_, '_> {
         "Span"
     }
 
+    #[inline(never)]
     fn annot_target(&mut self, annotation: &Dict) -> Result<Option<AnnotTarget>> {
         let action = self.document.lookup_dict(annotation, "A")?;
         if !action.is_empty() {
@@ -419,6 +423,7 @@ impl Walker<'_, '_> {
         Some((page, y))
     }
 
+    #[inline(never)]
     fn read_named_dests(&mut self, catalog: &Dict) -> Result<Vec<(String, usize, Option<f64>)>> {
         const MAX_DESTS: usize = 8192;
         let mut out = Vec::new();

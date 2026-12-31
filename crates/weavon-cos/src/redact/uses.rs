@@ -1,4 +1,5 @@
 use crate::error::Result;
+use crate::gather::{Put as _, one};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::overlay::{Node, Overlay, collect_refs};
@@ -36,7 +37,7 @@ impl Uses {
             {
                 found.files.insert(r);
             }
-            let mut dicts = vec![(top, matches!(node, Node::Object(_)))];
+            let mut dicts = one((top, matches!(node, Node::Object(_))));
             let mut values = Vec::new();
             while let Some((dict, names_programs)) = dicts.pop() {
                 if names_programs {
@@ -48,8 +49,8 @@ impl Uses {
                 values.extend(dict.iter().map(|(_, value)| value));
                 while let Some(value) = values.pop() {
                     match value {
-                        Object::Dict(inner) => dicts.push((inner, true)),
-                        Object::Array(items) => values.extend(items),
+                        Object::Dict(inner) => dicts.put((inner, true)),
+                        Object::Array(items) => values.put_all(items),
                         _ => {}
                     }
                 }

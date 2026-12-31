@@ -2,6 +2,7 @@
 //!
 //! `tools/math-parity/omml_table.py` writes the table from the oracle.
 
+use crate::gather::Put as _;
 use std::sync::OnceLock;
 
 /// The space around a character of a run.
@@ -64,7 +65,7 @@ fn parse() -> Vec<(char, CharTex)> {
         } else {
             Spacing::None
         };
-        table.push((
+        table.put((
             ch,
             CharTex {
                 run,

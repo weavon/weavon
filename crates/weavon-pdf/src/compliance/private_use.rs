@@ -45,7 +45,7 @@ impl PrivateUseFonts {
             doc.cmap_text = text_left;
             return None;
         }
-        self.fonts.push(font);
+        self.fonts.put(font);
         Some(FontId(self.fonts.len() - 1))
     }
 }
@@ -96,7 +96,7 @@ impl TextState {
     pub(super) fn operator(&mut self, word: &[u8]) {
         let shows_private_use = std::mem::take(&mut self.shows_private_use);
         match word {
-            b"q" => self.saved.push(self.selected),
+            b"q" => self.saved.put(self.selected),
             b"Q" => self.selected = self.saved.pop().unwrap_or(self.selected),
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 let is_replaced = self.has_actual_text.last() == Some(&true);

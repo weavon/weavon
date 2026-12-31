@@ -1,7 +1,9 @@
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Cell, ColSpec, ColWidth, Row, Table, TableBody};
 use weavon_core::Error;
+use weavon_core::shared::{str_range, text_from};
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
 use super::directives::field;
@@ -59,7 +61,7 @@ fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
         ..Table::default()
     };
     table.head.rows = rows;
-    table.bodies.push(TableBody {
+    table.bodies.put(TableBody {
         body,
         ..TableBody::default()
     });
@@ -92,7 +94,7 @@ fn grid_cuts(text: &str, points: &[usize]) -> Vec<usize> {
                 _ => text.len(),
             }
         })
-        .collect()
+        .gather()
 }
 
 fn grid_edges(lines: &[Line<'_>], width: usize) -> Vec<bool> {
@@ -149,11 +151,9 @@ impl Parser<'_> {
     fn reserve_cells(&mut self, amount: usize) -> Result<()> {
         self.cells = self.cells.saturating_add(amount);
         if self.cells > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from(
-                    "The reStructuredText document exceeds the table cell limit.",
-                ),
-            )));
+            return Err(crate::BoxError::from(Error::Parse(text_from(
+                "The reStructuredText document exceeds the table cell limit.",
+            ))));
         }
         Ok(())
     }
@@ -267,20 +267,18 @@ impl Parser<'_> {
             for &line in input.get(row_start..row_end).unwrap_or_default() {
                 let offsets = cuts(line.text, &positions);
                 for (cell, range) in contents.iter_mut().zip(offsets.windows(2)) {
-                    let text =
-                        weavon_core::shared::str_range(line.text, range[0], range[1]).trim_end();
+                    let text = str_range(line.text, range[0], range[1]).trim_end();
                     cell.push(line.with(if text.trim() == "\\" { "" } else { text }));
                 }
             }
             let mut cells = Vec::with_capacity(contents.len());
-            for (content, (left, right)) in contents.into_iter().zip(spans) {
-                let margin = content
-                    .iter()
-                    .filter(|line| !line.blank())
-                    .map(|line| line.indent())
-                    .min()
-                    .unwrap_or(0);
-                let content: Vec<_> = content.iter().map(|line| line.cut(margin)).collect();
+            for (mut content, (left, right)) in contents.into_iter().zip(spans) {
+                let margin = super::directives::margin(&content);
+                if margin > 0 {
+                    for line in &mut content {
+                        *line = line.cut(margin);
+                    }
+                }
                 let mut cell = self.parse_cell(&content, depth + 1)?;
                 cell.col_span = (right - left) as i64;
                 cells.push(cell);
@@ -344,7 +342,7 @@ impl Parser<'_> {
             let mut top = band;
             for j in band + 1..=i {
                 if grid_separator(input.at(j).text, &edges, &mut boundaries) {
-                    rows.push(input.at(top..=j));
+                    rows.put(input.at(top..=j));
                     top = j;
                 }
             }
@@ -357,7 +355,7 @@ impl Parser<'_> {
             .iter()
             .enumerate()
             .filter_map(|(i, marked)| marked.then_some(i))
-            .collect();
+            .gather();
         let columns = points.len().saturating_sub(1);
         if columns == 0 {
             return Ok(None);
@@ -380,7 +378,7 @@ impl Parser<'_> {
                 let existing = active.at(left).filter(|&i| all.at(i).end == col);
                 let index = existing.unwrap_or_else(|| {
                     let index = all.len();
-                    all.push(GridCell {
+                    all.put(GridCell {
                         row: row_index,
                         start: left,
                         end: col,
@@ -391,18 +389,15 @@ impl Parser<'_> {
                 });
                 let cell = all.at_mut(index);
                 cell.span += 1;
-                let segment = weavon_core::shared::str_range(
-                    bottom_line.text,
-                    bottom.copy_at(left),
-                    bottom.copy_at(col),
-                );
+                let segment =
+                    str_range(bottom_line.text, bottom.copy_at(left), bottom.copy_at(col));
                 let closed =
                     segment.starts_with('+') && segment.bytes().all(|b| b"+-=".contains(&b));
                 active
                     .get_mut(left..col)
                     .unwrap_or_default()
                     .fill(if closed { None } else { Some(index) });
-                row_cells.push((index, closed));
+                row_cells.put((index, closed));
             }
             for (offset, &line) in row.iter().enumerate().skip(1) {
                 let offsets = grid_cuts(line.text, &points);
@@ -453,7 +448,7 @@ impl Parser<'_> {
                 width: ColWidth::ColWidth((p[1] - p[0]) as f64 / columns as f64),
                 ..ColSpec::default()
             })
-            .collect();
+            .gather();
         Ok(Some((
             Block::Table(Box::new(make_table(cols, rendered, head))),
             next,
@@ -467,6 +462,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     pub(super) fn directive_table(
         &mut self,
         kind: &str,
@@ -543,6 +539,7 @@ impl Parser<'_> {
         Ok(vec![Block::Table(Box::new(table))])
     }
 
+    #[inline(never)]
     fn list_table(&mut self, body: &[Line<'_>], fields: &Options, depth: usize) -> Result<Table> {
         let mut layout = Vec::new();
         let mut i = 0;
@@ -585,6 +582,7 @@ impl Parser<'_> {
         self.directive_rows(layout, usize::from(header_count(fields) > 0))
     }
 
+    #[inline(never)]
     fn csv_table(
         &mut self,
         body: &[Line<'_>],
@@ -597,7 +595,7 @@ impl Parser<'_> {
         let text = if let Some(file) = field(fields, "file") {
             (_, external) = self
                 .load(file, None)?
-                .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(file)))?;
+                .ok_or_else(|| Error::ResourceNotFound(text_from(file)))?;
             external.as_ref()
         } else {
             inline = joined(body);

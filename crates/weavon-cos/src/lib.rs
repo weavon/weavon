@@ -34,6 +34,8 @@ mod font;
 #[cfg(feature = "document")]
 mod forms;
 #[cfg(feature = "document")]
+mod gather;
+#[cfg(feature = "document")]
 mod geometry;
 #[cfg(feature = "document")]
 mod hyphen;

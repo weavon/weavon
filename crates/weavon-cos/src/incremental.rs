@@ -1,12 +1,13 @@
 //! The incremental update (ISO 32000-1, 7.5.6).
 
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
 
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object, PdfString};
@@ -90,7 +91,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     /// [`CosError::DamagedXref`] when a repair scan read `doc`, or when the
     /// source does not end with `startxref`, the offset of its newest
     /// section and `%%EOF` (ISO 32000-1, 7.5.5).
-    pub fn new(doc: &'d CosDoc<'s>) -> Result<Self> {
+    pub fn new(doc: &'d CosDoc<'s>) -> CosResult<Self> {
         let (style, prev) = match doc.revisions()[0].xref {
             XrefKind::Table { offset } | XrefKind::Hybrid { offset, .. } => {
                 (XrefStyle::Table, offset)
@@ -196,7 +197,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     /// [`CosError::Cancelled`] or [`CosError::Timeout`] when the limits of
     /// the document stop the write, also in the last write to `out`. It also
     /// returns the errors of the source and of `out`.
-    pub fn write_to(&self, out: &mut dyn Write) -> Result<()> {
+    pub fn write_to(&self, out: &mut dyn Write) -> CosResult<()> {
         let src = self.doc.source();
         let base_len = src.len();
         let mut update = Vec::new();
@@ -226,7 +227,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         let id = new_id(old_id, source_digest, &update, &rows);
         update.extend(self.section(&rows, size, id, xref_offset));
         out.write_all(&update)?;
-        self.doc.limits().check()
+        Ok(self.doc.limits().check()?)
     }
 
     fn section(
@@ -253,7 +254,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             XrefStyle::Stream => self.next_num + 1,
         };
         u32::try_from(size)
-            .map_err(|_| CosError::Overflow("an object number of the update is above 4294967294"))
+            .map_err(|_| Fault::overflow("an object number of the update is above 4294967294"))
     }
 
     fn check_offsets(&self, rows: &CosMap<u32, Row>) -> Result<()> {
@@ -261,7 +262,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .values()
             .any(|row| matches!(*row, Row::InUse { offset, .. } if offset > MAX_TABLE_OFFSET));
         if matches!(self.style, XrefStyle::Table) && too_far {
-            return Err(CosError::Overflow(
+            return Err(Fault::overflow(
                 "an object offset of the update has more than the 10 digits of a cross-reference table",
             ));
         }
@@ -275,7 +276,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .into_iter()
             .filter(|&(&num, row)| num != 0 && matches!(row, Row::Free { .. }))
             .map(|(&num, _)| num)
-            .collect();
+            .gather();
         let kept: Vec<SourceFree> = source_free_list(self.doc)
             .into_iter()
             .filter(|free| !self.changes.contains_key(&free.num))
@@ -284,7 +285,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .iter()
             .copied()
             .chain(kept.iter().map(|free| free.num))
-            .collect();
+            .gather();
         let next_of = |place: usize| order.get(place + 1).copied().unwrap_or(0);
         for (place, num) in freed.iter().enumerate() {
             if let Some(Row::Free { next, .. }) = rows.get_mut(num) {
@@ -317,17 +318,17 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
 
     fn trailer(&self, size: u32, id: [PdfString; 2]) -> Dict {
         let mut trailer = Dict::new();
-        trailer.insert("Size", Object::Int(i64::from(size)));
-        trailer.insert("Prev", Object::Int(self.prev as i64));
+        trailer.set("Size", Object::Int(i64::from(size)));
+        trailer.set("Prev", Object::Int(self.prev as i64));
         for key in ["Root", "Info"] {
             if let Some(value) = self.doc.trailer().get(key.as_bytes()) {
                 trailer.insert(key, value.clone());
             }
         }
         if let Some(info) = self.info {
-            trailer.insert("Info", Object::Ref(info));
+            trailer.set("Info", Object::Ref(info));
         }
-        trailer.insert("ID", Object::Array(id.map(Object::String).to_vec()));
+        trailer.set("ID", Object::Array(id.map(Object::String).to_vec()));
         trailer
     }
 
@@ -392,17 +393,17 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                     Object::Int(run.len() as i64),
                 ]
             })
-            .collect();
+            .gather();
         let mut dict = self.trailer(size, id);
         dict.insert_name("Type", "XRef");
-        dict.insert("Index", Object::Array(index));
-        dict.insert(
+        dict.set("Index", Object::Array(index));
+        dict.set(
             "W",
             Object::Array(
                 widths
                     .iter()
                     .map(|&width| Object::Int(width as i64))
-                    .collect(),
+                    .gather(),
             ),
         );
         write_stream(num, 0, &dict, &data, out);
@@ -454,7 +455,7 @@ fn source_free_list(doc: &CosDoc<'_>) -> Vec<SourceFree> {
         if !seen.insert(next) {
             break;
         }
-        list.push(SourceFree {
+        list.put(SourceFree {
             num: next,
             next: after,
             generation,
@@ -519,7 +520,7 @@ fn write_header(num: u32, generation: u16, out: &mut Vec<u8>) {
 
 fn write_stream(num: u32, generation: u16, dict: &Dict, data: &[u8], out: &mut Vec<u8>) {
     let mut dict = dict.clone();
-    dict.insert("Length", Object::Int(data.len() as i64));
+    dict.set("Length", Object::Int(data.len() as i64));
     write_header(num, generation, out);
     write_dict(&dict, out);
     out.extend_from_slice(b"\nstream\n");

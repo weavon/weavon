@@ -5,6 +5,7 @@
 //! writes one space for adjacent spaces, and drops a space at each end of a
 //! group.
 
+use crate::gather::{Gather as _, one};
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -108,7 +109,7 @@ fn push_char(ch: char, out: &mut Vec<Tok>) {
     match entry.spacing {
         Spacing::None => out.push(run),
         Spacing::Spaced => out.extend([Tok::Space, run, Tok::Space]),
-        Spacing::Grouped => out.push(Tok::Group(vec![run])),
+        Spacing::Grouped => out.push(Tok::Group(one(run))),
     }
 }
 
@@ -360,7 +361,7 @@ fn special(item: &Exp, pair: (&str, &str), out: &mut Vec<Tok>) -> bool {
                 ("⟨", "⟩") => out.push(lit("\\genfrac{\\langle}{\\rangle}{0pt}{}")),
                 (open, close) => {
                     fenced(open, close, out, &mut |out| {
-                        matrix("matrix", &[vec![num], vec![den]], out);
+                        matrix("matrix", &[one(num), one(den)], out);
                     });
                     return true;
                 }
@@ -479,8 +480,8 @@ fn over(mark: &str, body: &[Exp], out: &mut Vec<Tok>) {
 fn environment(name: &str, rows: &[Vec<Vec<Exp>>], out: &mut Vec<Tok>) {
     let rows: Vec<Vec<&[Exp]>> = rows
         .iter()
-        .map(|row| row.iter().map(Vec::as_slice).collect())
-        .collect();
+        .map(|row| row.iter().map(Vec::as_slice).gather())
+        .gather();
     matrix(name, &rows, out);
 }
 
@@ -519,8 +520,8 @@ fn block(begin: &str, rows: &[Vec<&[Exp]>], end: &str, out: &mut Vec<Tok>) {
 fn eq_array(rows: &[Vec<Exp>], out: &mut Vec<Tok>) {
     let rows: Vec<Vec<&[Exp]>> = rows
         .iter()
-        .map(|row| row.split(|item| *item == Exp::Char('&')).collect())
-        .collect();
+        .map(|row| row.split(|item| *item == Exp::Char('&')).gather())
+        .gather();
     let columns = rows.iter().map(Vec::len).max();
     let (begin, end) = match columns {
         None => ("\\begin{matrix}".to_owned(), "\\end{matrix}"),

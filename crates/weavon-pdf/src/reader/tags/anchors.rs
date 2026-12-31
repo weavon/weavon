@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 
 pub(super) fn collect_internal_targets(
     nodes: &[Node],
@@ -7,7 +8,7 @@ pub(super) fn collect_internal_targets(
 ) {
     for node in nodes {
         match node {
-            Node::Annot(Some(AnnotTarget::Explicit { page, y })) => explicit.push((*page, *y)),
+            Node::Annot(Some(AnnotTarget::Explicit { page, y })) => explicit.put((*page, *y)),
             Node::Annot(Some(AnnotTarget::Named(name))) => {
                 named.insert(name.strip_prefix('#').unwrap_or(name).to_owned());
             }
@@ -70,153 +71,105 @@ pub(super) fn slugify_heading(text: &str, used: &mut HashSet<String>) -> String 
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "anchor collector threads tree, run index, and destination tables"
-)]
-pub(super) fn collect_heading_anchors(
-    nodes: &[Node],
-    runs: &[((usize, i64), Vec<&TextRun>)],
-    named_dests: &[(String, usize, Option<f64>)],
-    explicit_dests: &[(usize, Option<f64>)],
-    named_links: &HashSet<String>,
-    used_slugs: &mut HashSet<String>,
-    claimed_named: &mut HashSet<String>,
-    heading_ids: &mut Vec<(usize, String)>,
-    heading_targets: &mut Vec<(usize, f64, String)>,
-) {
-    for node in nodes {
-        let Node::Elem(elem) = node else { continue };
-        if heading_level(elem.tag).is_some() {
-            let mut found = Vec::new();
-            peek_node_runs(&elem.kids, runs, &mut found);
-            if let Some(&(page, first_run)) = found.first() {
-                let y = first_run.y;
-                let matched_named = named_dests
-                    .iter()
-                    .filter(|(name, p, ny)| {
-                        !claimed_named.contains(name)
-                            && *p == page
-                            && ny.is_none_or(|ny| (ny - y).abs() <= 30.0)
-                    })
-                    .min_by(|(_, _, a), (_, _, b)| {
-                        let da = a.map_or(15.0, |ny| (ny - y).abs());
-                        let db = b.map_or(15.0, |ny| (ny - y).abs());
-                        da.total_cmp(&db)
-                    })
-                    .map(|(name, _, _)| name.clone());
-                let is_explicitly_targeted = explicit_dests
-                    .iter()
-                    .any(|&(p, ty)| p == page && ty.is_none_or(|ty| (ty - y).abs() <= 30.0));
-                let assigned = match matched_named {
-                    Some(name) if is_explicitly_targeted || named_links.contains(&name) => {
-                        claimed_named.insert(name.clone());
-                        Some(name)
-                    }
-                    _ if is_explicitly_targeted => {
-                        let heading_text: String = found
-                            .iter()
-                            .map(|(_, r)| r.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        Some(slugify_heading(&heading_text, used_slugs))
-                    }
-                    _ => None,
-                };
-                if let Some(id) = assigned {
-                    heading_ids.push((std::ptr::from_ref(elem) as usize, id.clone()));
-                    heading_targets.push((page, y, id));
-                }
-            }
-        } else {
-            collect_heading_anchors(
-                &elem.kids,
-                runs,
-                named_dests,
-                explicit_dests,
-                named_links,
-                used_slugs,
-                claimed_named,
-                heading_ids,
-                heading_targets,
-            );
-        }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AnchorKind {
+    Heading,
+    Note,
+}
+
+/// The identifiers of the headings or of the notes.
+#[derive(Default)]
+pub(super) struct Anchors {
+    /// The address of each element with its identifier.
+    pub(super) ids: Vec<(usize, String)>,
+    /// The page and the height of each identifier.
+    pub(super) places: Vec<(usize, f64, String)>,
+}
+
+impl Anchors {
+    pub(super) fn id_of(&self, elem: &Elem) -> Option<&str> {
+        let key = std::ptr::from_ref(elem) as usize;
+        let i = self.ids.binary_search_by_key(&key, |&(k, _)| k).ok()?;
+        self.ids.get(i).map(|(_, id)| id.as_str())
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "note anchor collector threads tree, run index, destination tables, and counter"
-)]
-pub(super) fn collect_note_anchors(
-    nodes: &[Node],
-    runs: &[((usize, i64), Vec<&TextRun>)],
-    named_dests: &[(String, usize, Option<f64>)],
-    explicit_dests: &[(usize, Option<f64>)],
-    named_links: &HashSet<String>,
-    used_slugs: &mut HashSet<String>,
-    claimed_named: &mut HashSet<String>,
-    note_counter: &mut usize,
-    note_ids: &mut Vec<(usize, String)>,
-    note_targets: &mut Vec<(usize, f64, String)>,
-) {
-    for node in nodes {
-        let Node::Elem(elem) = node else { continue };
-        if matches!(elem.tag, "Note" | "FENote") {
-            let mut found = Vec::new();
-            peek_node_runs(&elem.kids, runs, &mut found);
-            if let Some(&(page, first_run)) = found.first() {
-                let y = first_run.y;
-                let matched_named = named_dests
-                    .iter()
-                    .filter(|(name, p, ny)| {
-                        !claimed_named.contains(name)
-                            && *p == page
-                            && ny.is_none_or(|ny| (ny - y).abs() <= 36.0)
-                    })
-                    .min_by(|(_, _, a), (_, _, b)| {
-                        let da = a.map_or(18.0, |ny| (ny - y).abs());
-                        let db = b.map_or(18.0, |ny| (ny - y).abs());
-                        da.total_cmp(&db)
-                    })
-                    .map(|(name, _, _)| name.clone());
-                let is_explicitly_targeted = explicit_dests
-                    .iter()
-                    .any(|&(p, ty)| p == page && ty.is_none_or(|ty| (ty - y).abs() <= 36.0));
-                let assigned = match matched_named {
-                    Some(name) if is_explicitly_targeted || named_links.contains(&name) => {
-                        claimed_named.insert(name.clone());
-                        Some(name)
-                    }
-                    _ if is_explicitly_targeted => {
-                        *note_counter += 1;
-                        let mut candidate = weavon_ast::join_text!("fn", *note_counter);
-                        while !used_slugs.insert(candidate.clone()) {
-                            *note_counter += 1;
-                            candidate = weavon_ast::join_text!("fn", *note_counter);
-                        }
-                        Some(candidate)
-                    }
-                    _ => None,
-                };
-                if let Some(id) = assigned {
-                    note_ids.push((std::ptr::from_ref(elem) as usize, id.clone()));
-                    note_targets.push((page, y, id));
-                }
+pub(super) struct AnchorSearch<'a> {
+    pub(super) runs: &'a [((usize, i64), Vec<&'a TextRun>)],
+    pub(super) named_dests: &'a [(String, usize, Option<f64>)],
+    pub(super) explicit_dests: &'a [(usize, Option<f64>)],
+    pub(super) named_links: &'a HashSet<String>,
+    pub(super) used_slugs: HashSet<String>,
+    pub(super) claimed_named: HashSet<String>,
+    pub(super) note_count: usize,
+}
+
+impl AnchorSearch<'_> {
+    pub(super) fn collect(&mut self, kind: AnchorKind, nodes: &[Node], out: &mut Anchors) {
+        for node in nodes {
+            let Node::Elem(elem) = node else { continue };
+            let is_anchor = match kind {
+                AnchorKind::Heading => heading_level(elem.tag).is_some(),
+                AnchorKind::Note => matches!(elem.tag, "Note" | "FENote"),
+            };
+            if !is_anchor {
+                self.collect(kind, &elem.kids, out);
+                continue;
             }
-        } else {
-            collect_note_anchors(
-                &elem.kids,
-                runs,
-                named_dests,
-                explicit_dests,
-                named_links,
-                used_slugs,
-                claimed_named,
-                note_counter,
-                note_ids,
-                note_targets,
-            );
+            let mut found = Vec::new();
+            peek_node_runs(&elem.kids, self.runs, &mut found);
+            if let Some(&(page, first)) = found.first()
+                && let Some(id) = self.id_at(kind, page, first.y, &found)
+            {
+                out.ids
+                    .push((std::ptr::from_ref(elem) as usize, id.clone()));
+                out.places.put((page, first.y, id));
+            }
+        }
+    }
+
+    /// The identifier of an element at `y`, if a link leads to it. A named
+    /// destination near `y` comes first.
+    fn id_at(
+        &mut self,
+        kind: AnchorKind,
+        page: usize,
+        y: f64,
+        found: &[(usize, &TextRun)],
+    ) -> Option<String> {
+        let reach = match kind {
+            AnchorKind::Heading => 30.0,
+            AnchorKind::Note => 36.0,
+        };
+        let distance = |at: Option<f64>| at.map_or(reach / 2.0, |at| (at - y).abs());
+        let is_near = |on: usize, at: Option<f64>| on == page && distance(at) <= reach;
+        let mut named: Option<&str> = None;
+        let mut least = f64::INFINITY;
+        for (name, on, at) in self.named_dests {
+            if is_near(*on, *at) && !self.claimed_named.contains(name) && distance(*at) < least {
+                (named, least) = (Some(name.as_str()), distance(*at));
+            }
+        }
+        let is_target = self.explicit_dests.iter().any(|&(on, at)| is_near(on, at));
+        if let Some(name) = named
+            && (is_target || self.named_links.contains(name))
+        {
+            self.claimed_named.insert(name.to_owned());
+            return Some(name.to_owned());
+        }
+        if !is_target {
+            return None;
+        }
+        if kind == AnchorKind::Heading {
+            let words: Vec<&str> = found.iter().map(|(_, run)| run.text.as_str()).gather();
+            return Some(slugify_heading(&words.join(" "), &mut self.used_slugs));
+        }
+        loop {
+            self.note_count += 1;
+            let candidate = weavon_ast::join_text!("fn", self.note_count);
+            if self.used_slugs.insert(candidate.clone()) {
+                return Some(candidate);
+            }
         }
     }
 }

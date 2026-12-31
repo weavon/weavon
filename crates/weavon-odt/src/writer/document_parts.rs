@@ -1,12 +1,11 @@
-use weavon_ast::SortCold as _;
+use weavon_ast::{Meta, MetaValue, SortCold as _, is_name};
+use weavon_data::{concat_slices, concat2, concat3, concat5, iso_datetime, push_slices, push3};
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_archive::xml::{self, XmlElement, XmlNode};
-use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};
-use weavon_core::shared::civil_date;
-use weavon_core::shared::stringify;
+use weavon_core::shared::{civil_date, stringify, stringify_blocks, text_from, text_owned};
 use weavon_core::{Context, Error, LogMessage, WriterOptions};
 use weavon_highlight::{Style, TokenType};
 
@@ -22,7 +21,7 @@ const GRDDL: &str = "http://www.w3.org/2003/g/data-view#";
 
 /// Writes `meta.xml` with one line for each element, as Pandoc does.
 pub(super) fn meta_xml(meta: &Meta, stamp: i64) -> String {
-    let mut out = weavon_data::concat_slices(&[
+    let mut out = concat_slices(&[
         XML,
         "<office:document-meta xmlns:office=\"",
         OFFICE,
@@ -39,7 +38,7 @@ pub(super) fn meta_xml(meta: &Meta, stamp: i64) -> String {
         "\" office:version=\"1.3\">\n  <office:meta>\n",
     ]);
     for element in metadata(meta, stamp) {
-        weavon_data::push3(&mut out, "    ", &element, "\n");
+        push3(&mut out, "    ", &element, "\n");
     }
     out.push_str("  </office:meta>\n</office:document-meta>");
     out
@@ -62,10 +61,9 @@ pub(super) fn flat_document(
     };
     for root in [content, styles, meta] {
         for (prefix, uri) in &root.ns_decls {
-            let name = prefix.as_ref().map_or_else(
-                || "xmlns".to_owned(),
-                |prefix| weavon_data::concat2("xmlns:", prefix),
-            );
+            let name = prefix
+                .as_ref()
+                .map_or_else(|| "xmlns".to_owned(), |prefix| concat2("xmlns:", prefix));
             put_if_absent(name, uri.to_string());
         }
         for (name, value) in &root.attrs {
@@ -90,19 +88,19 @@ pub(super) fn flat_document(
             }
             "odf".into()
         });
-    let mime_key = weavon_data::concat2(&office, ":mimetype");
+    let mime_key = concat2(&office, ":mimetype");
     if !attributes.iter().any(|(k, _)| k == &mime_key) {
         attributes.push((mime_key, MIME.into()));
     }
     attributes.sort_cold_by(|a, b| a.0.cmp(&b.0));
     let root = match &content.name.prefix {
-        Some(prefix) => weavon_data::concat2(prefix, ":document"),
+        Some(prefix) => concat2(prefix, ":document"),
         None => "document".into(),
     };
 
-    let mut out = weavon_data::concat3(show::DECLARATION, "<", &root);
+    let mut out = concat3(show::DECLARATION, "<", &root);
     for (name, value) in &attributes {
-        weavon_data::push3(&mut out, " ", name, "=\"");
+        push3(&mut out, " ", name, "=\"");
         show::escape(&mut out, value);
         out.push('"');
     }
@@ -148,7 +146,7 @@ pub(super) fn flat_document(
             show::element(&mut out, element);
         }
     }
-    weavon_data::push3(&mut out, "</", &root, ">");
+    push3(&mut out, "</", &root, ">");
     out
 }
 
@@ -158,7 +156,7 @@ fn section<'a>(root: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
 
 fn qualified_name(name: &xml::QName) -> String {
     match &name.prefix {
-        Some(prefix) => weavon_data::concat3(prefix, ":", &(name.local)),
+        Some(prefix) => concat3(prefix, ":", &name.local),
         None => name.local.to_string(),
     }
 }
@@ -168,9 +166,7 @@ pub(super) fn document_language(meta: &Meta, context: &mut Context) -> Option<La
     match parse_lang(&value) {
         Ok(lang) => Some(lang),
         Err(_) => {
-            context.report(LogMessage::InvalidLang(weavon_core::shared::text_owned(
-                value,
-            )));
+            context.report(LogMessage::InvalidLang(text_owned(value)));
             None
         }
     }
@@ -211,8 +207,8 @@ pub(super) fn styles_xml(
         .map(String::from_utf8)
         .transpose()
         .map_err(|error| Error::Xml {
-            file: weavon_core::shared::text_from("'styles.xml'"),
-            message: weavon_core::shared::text_owned(error.to_string()),
+            file: text_from("'styles.xml'"),
+            message: text_owned(error.to_string()),
         })?;
     let additions = extra_styles(options);
     if let Some(reference) = reference {
@@ -226,8 +222,7 @@ pub(super) fn styles_xml(
             ) {
                 Some(index) => index,
                 None => {
-                    let root_xml =
-                        weavon_data::concat3("<office:styles xmlns:office=\"", OFFICE, "\" />");
+                    let root_xml = concat3("<office:styles xmlns:office=\"", OFFICE, "\" />");
                     root.children.insert(
                         0,
                         XmlNode::Element(parse_xml(&root_xml, "styles.xml", context)?.root),
@@ -241,7 +236,7 @@ pub(super) fn styles_xml(
             for definition in additions {
                 let definition = definition.replacen(
                     "<style:style",
-                    &weavon_data::concat5(
+                    &concat5(
                         "<style:style xmlns:style=\"",
                         STYLE,
                         "\" xmlns:fo=\"",
@@ -301,7 +296,7 @@ fn default_styles(lang: Option<&Lang>, native: bool, highlight: &str) -> String 
             None if native => String::new(),
             region => attribute("fo:country", region.unwrap_or("")),
         };
-        weavon_data::push_slices(
+        push_slices(
             &mut default_block,
             &[
                 "<style:default-style style:family=\"paragraph\"><style:text-properties",
@@ -333,14 +328,14 @@ fn extra_styles(options: &WriterOptions) -> Vec<String> {
         .or_else(|| options.highlight_style.as_deref().and_then(Style::builtin));
     if let Some(palette) = palette {
         for kind in TokenType::ALL {
-            let name = weavon_data::concat2(kind.name(), "Tok");
+            let name = concat2(kind.name(), "Tok");
             let style = palette.token_styles.get(&kind).copied().unwrap_or_default();
             let mut props = String::new();
             if let Some(color) = style.color.or(palette.default_color) {
-                weavon_data::push3(&mut props, " fo:color=\"", &color.to_string(), "\"");
+                push3(&mut props, " fo:color=\"", &color.to_string(), "\"");
             }
             if let Some(color) = style.background {
-                weavon_data::push3(
+                push3(
                     &mut props,
                     " fo:background-color=\"",
                     &color.to_string(),
@@ -356,7 +351,7 @@ fn extra_styles(options: &WriterOptions) -> Vec<String> {
             if style.underline {
                 props.push_str(" style:text-underline-style=\"solid\"");
             }
-            styles.push(weavon_data::concat5(
+            styles.push(concat5(
                 "<style:style style:name=\"",
                 &name,
                 "\" style:family=\"text\"><style:text-properties",
@@ -371,16 +366,16 @@ fn extra_styles(options: &WriterOptions) -> Vec<String> {
 fn iso_time(unix_seconds: i64) -> String {
     let (year, month, day) = civil_date(unix_seconds.div_euclid(86_400));
     let seconds = unix_seconds.rem_euclid(86_400) as u64;
-    weavon_data::iso_datetime(year, month, day, seconds)
+    iso_datetime(year, month, day, seconds)
 }
 
 /// Returns the child elements of `office:meta`.
 fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
-    let mut out = vec![weavon_data::concat3(
+    let mut out = one(concat3(
         "<meta:generator>Pandoc/",
         weavon_core::PANDOC_VERSION,
         "</meta:generator>",
-    )];
+    ));
     for (field, tag) in [
         ("title", "dc:title"),
         ("description", "dc:description"),
@@ -407,7 +402,7 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
             })
             .unwrap_or_default();
         if field != "lang" || !value.is_empty() {
-            out.push(weavon_data::concat_slices(&[
+            out.push(concat_slices(&[
                 "<",
                 tag,
                 ">",
@@ -419,21 +414,21 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
         }
     }
     let date = iso_time(timestamp);
-    out.push(weavon_data::concat3(
+    out.push(concat3(
         "<meta:creation-date>",
         &date,
         "</meta:creation-date>",
     ));
-    out.push(weavon_data::concat3("<dc:date>", &date, "</dc:date>"));
+    out.push(concat3("<dc:date>", &date, "</dc:date>"));
     for (name, value) in &meta.0 {
-        if weavon_ast::is_name!(
+        if is_name!(
             name.as_str(),
             "title" | "description" | "subject" | "keywords" | "lang" | "author"
         ) {
             continue;
         }
         if let Some(value) = meta_text(value) {
-            out.push(weavon_data::concat5(
+            out.push(concat5(
                 "<meta:user-defined meta:name=\"",
                 &escaped(name),
                 "\" meta:value-type=\"string\">",
@@ -460,10 +455,8 @@ pub(super) fn meta_text(value: &MetaValue) -> Option<String> {
     match value {
         MetaValue::MetaString(value) => Some(value.to_string()),
         MetaValue::MetaBool(value) => Some(value.to_string()),
-        MetaValue::MetaInlines(value) => Some((stringify(value)).into_string()),
-        MetaValue::MetaBlocks(value) => {
-            Some((weavon_core::shared::stringify_blocks(value)).into_string())
-        }
+        MetaValue::MetaInlines(value) => Some(stringify(value).into_string()),
+        MetaValue::MetaBlocks(value) => Some(stringify_blocks(value).into_string()),
         _ => None,
     }
 }

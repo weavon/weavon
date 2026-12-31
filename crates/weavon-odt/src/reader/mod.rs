@@ -204,7 +204,7 @@ fn parse_part(
 ) -> Result<xml::XmlDoc> {
     (budget.parse(text, opts).map_err(|err| {
         err.native_refusal(label).unwrap_or_else(|| Error::Xml {
-            file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
+            file: weavon_core::shared::text_owned(weavon_data::concat3("'", name, "'")),
             message: err.format_pandoc(),
         })
     }))
@@ -851,9 +851,8 @@ mod tests {
         let [Block::Figure(bx)] = doc.blocks.as_slice() else {
             return Err(Error::App("Expected a figure.".into()).into());
         };
-        let (_, caption, body) = &**bx;
-        assert_eq!(caption.long, [Block::Plain(Vec::new())]);
-        assert!(matches!(body.as_slice(), [Block::Plain(inlines)]
+        assert_eq!(bx.1.long, [Block::Plain(Vec::new())]);
+        assert!(matches!(bx.2.as_slice(), [Block::Plain(inlines)]
             if matches!(inlines.as_slice(), [Inline::Image(b)]
                 if b.1.is_empty() && b.2.url == "Pictures/image1.gif")));
         assert_eq!(context.media.len(), 1);
@@ -922,10 +921,7 @@ mod tests {
             .blocks
             .iter()
             .filter_map(|block| match block {
-                Block::OrderedList(b) => {
-                    let (attributes, _) = &**b;
-                    Some(attributes.start)
-                }
+                Block::OrderedList(b) => Some(b.0.start),
                 _ => None,
             })
             .collect();

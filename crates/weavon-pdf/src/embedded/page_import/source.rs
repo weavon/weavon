@@ -1,4 +1,5 @@
 use flate2::read::DeflateDecoder;
+use weavon_archive::gather::one;
 
 use weavon_cos::RawObject;
 use weavon_cos::read::{ImportFault, import_value_at, into_raw_entries};
@@ -206,6 +207,7 @@ impl<'a> Source<'a> {
     /// Decodes stream data with no filter or `/FlateDecode`. The budget
     /// pays for each output byte before the copy, also for a stream
     /// without a filter.
+    #[inline(never)]
     pub(super) fn decode(&mut self, dict: &Obj, raw: &[u8]) -> IResult<Vec<u8>> {
         if dict
             .get("DecodeParms")
@@ -217,7 +219,7 @@ impl<'a> Source<'a> {
         let filters: Vec<Obj> = match dict.get("Filter") {
             None | Some(Obj::Null) => Vec::new(),
             Some(Obj::Array(items)) => items.clone(),
-            Some(other) => vec![other.clone()],
+            Some(other) => one(other.clone()),
         };
         if filters.is_empty() {
             self.charge(raw.len())?;

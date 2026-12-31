@@ -1,5 +1,6 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
+use crate::gather::Gather as _;
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::Limit;
 use crate::map::CosSet;
@@ -65,13 +66,13 @@ impl Redactor<'_> {
                     .iter()
                     .filter(|(n, _)| n == &name)
                     .map(|(_, bounds)| *bounds)
-                    .collect();
+                    .gather();
                 let kept: Vec<Bounds> = paints
                     .kept
                     .iter()
                     .filter(|(n, _)| n == &name)
                     .map(|(_, bounds)| *bounds)
-                    .collect();
+                    .gather();
                 if !dropped.is_empty()
                     && self.redact_kept_pattern(
                         overlay,
@@ -141,7 +142,7 @@ impl Redactor<'_> {
             return Ok(false);
         };
         patterns.insert(name.clone(), Object::Ref(copy));
-        resources.insert("Pattern", Object::Dict(patterns));
+        resources.set("Pattern", Object::Dict(patterns));
         Ok(true)
     }
 
@@ -156,7 +157,7 @@ impl Redactor<'_> {
             return Ok(None);
         }
         if self.stack.len() >= overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
             return Ok(None);
@@ -187,7 +188,7 @@ impl Redactor<'_> {
             return Ok(None);
         }
         let mut dict = stream.dict.clone();
-        dict.insert("Resources", Object::Dict(outcome.resources));
+        dict.set("Resources", Object::Dict(outcome.resources));
         let copy = overlay.add(Node::Stream(encoded(dict, &outcome.items)?))?;
         self.redacted.insert(copy);
         self.copies.insert(r, copy);
@@ -231,7 +232,7 @@ fn remove_pattern_resource(
     if patterns.is_empty() {
         resources.remove(b"Pattern");
     } else {
-        resources.insert("Pattern", Object::Dict(patterns));
+        resources.set("Pattern", Object::Dict(patterns));
     }
     Ok(true)
 }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::gather::one;
+use weavon_data::{concat2, prefix_i64_padded};
 
 /// Evaluates one citation with the citation layout of `style`: the
 /// pipeline of [`crate::citeproc::evaluate`] for a document with this one
@@ -157,7 +159,7 @@ fn align_second_field(mut xs: Vec<Output>) -> Vec<Output> {
         )
     };
     vec![
-        display(crate::types::DisplayStyle::LeftMargin, vec![first]),
+        display(crate::types::DisplayStyle::LeftMargin, one(first)),
         display(crate::types::DisplayStyle::RightInline, xs),
     ]
 }
@@ -175,7 +177,7 @@ fn capitalize_initial_term(xs: &mut [Output]) {
                         text_case: Some(TextCase::CapitalizeFirst),
                         ..Formatting::default()
                     },
-                    vec![term],
+                    one(term),
                 );
                 None
             }
@@ -188,7 +190,7 @@ fn capitalize_initial_term(xs: &mut [Output]) {
 
 /// `getAuthors`: the first names output in pre-order.
 pub(crate) fn first_names(x: &Output) -> Option<&Output> {
-    let mut pending = vec![x];
+    let mut pending = one(x);
     while let Some(x) = pending.pop() {
         match x {
             Output::Tagged(Tag::Names { .. }, _) => return Some(x),
@@ -221,10 +223,7 @@ pub(crate) fn move_suffix_inside_display(
         },
         Output::Formatted(f, ys) if f.display.is_some() => {
             let mut f = f.clone();
-            f.suffix = Some(weavon_data::concat2(
-                f.suffix.as_deref().unwrap_or(""),
-                suffix,
-            ));
+            f.suffix = Some(concat2(f.suffix.as_deref().unwrap_or(""), suffix));
             Some(Output::Formatted(f, ys.clone()))
         }
         Output::Formatted(f, ys) => move_suffix_inside_display(ys, suffix, depth)?
@@ -240,6 +239,7 @@ pub(crate) fn move_suffix_inside_display(
 
 /// `handleAuthorOnly`: an author-only item at the start of the citation
 /// stands apart from the other items.
+#[inline(never)]
 pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
     let is_author_only = |x: &Output| {
         matches!(
@@ -255,7 +255,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
     };
     let apart =
         |x: Output, others: Option<Output>, joined_by: fn(Vec<Output>) -> Output| match others {
-            None => joined_by(vec![x]),
+            None => joined_by(one(x)),
             Some(others) if is_note => joined_by(vec![x, Output::InNote(Box::new(others))]),
             Some(others) => joined_by(vec![x, Output::Literal(output::from_text(" ")), others]),
         };
@@ -278,7 +278,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
         let f = std::mem::take(&mut **f);
         let ys = take_first(std::mem::take(ys)).map_or_else(Vec::new, |(_, tail)| tail);
         let others = (!xs.is_empty() || !ys.is_empty()).then(|| {
-            let mut parts = vec![output::formatted(f2, xs)];
+            let mut parts = one(output::formatted(f2, xs));
             parts.extend(ys);
             output::formatted(f, parts)
         });
@@ -375,7 +375,7 @@ pub(crate) fn citation_label(reference: &Reference<Vec<Inline>>) -> String {
     };
     let date_part = match reference.variables.get(&reference::Variable::new("issued")) {
         Some(Val::Date(date)) => match date.parts.first().and_then(|p| p.0.first()) {
-            Some(year) => weavon_data::prefix_i64_padded("", year.rem_euclid(100), 2),
+            Some(year) => prefix_i64_padded("", year.rem_euclid(100), 2),
             None => String::new(),
         },
         _ => String::new(),

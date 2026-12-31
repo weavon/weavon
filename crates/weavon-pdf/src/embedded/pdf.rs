@@ -17,6 +17,7 @@
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_ast::SortCold as _;
 
 use weavon_core::shared::{civil_date, sha256_parts};
@@ -129,25 +130,25 @@ impl PdfFile {
 
     /// Reserves the next object number.
     fn alloc(&mut self) -> u32 {
-        self.offsets.push(None);
+        self.offsets.put(None);
         self.offsets.len() as u32
     }
 
     #[inline(never)]
     fn alloc_many(&mut self, count: usize) -> Vec<u32> {
-        (0..count).map(|_| self.alloc()).collect()
+        (0..count).map(|_| self.alloc()).gather()
     }
 
     /// Reserves the object numbers of `count` pages and their contents.
     #[inline(never)]
     fn alloc_pages(&mut self, count: usize) -> Vec<(u32, u32)> {
-        (0..count).map(|_| (self.alloc(), self.alloc())).collect()
+        (0..count).map(|_| (self.alloc(), self.alloc())).gather()
     }
 
     fn alloc_imports(&mut self, docs: &[ImportedDocument]) -> Vec<Vec<(u32, u32)>> {
         docs.iter()
             .map(|doc| self.alloc_pages(doc.pages.len()))
-            .collect()
+            .gather()
     }
 
     #[inline(never)]
@@ -254,6 +255,7 @@ impl PdfFile {
         )
     }
 
+    #[inline(never)]
     fn finish(mut self, root: u32, info: u32, id_seed: &[u8], threads: usize) -> Result<Vec<u8>> {
         let mut id = String::with_capacity(32);
         for &byte in &file_digest(&self.buf, id_seed, threads)[..16] {
@@ -284,7 +286,7 @@ impl PdfFile {
 }
 
 fn file_digest(file: &[u8], id_seed: &[u8], threads: usize) -> [u8; 32] {
-    let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).collect();
+    let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).gather();
     let threads = if file.len() < MIN_SHARED_BYTES {
         1
     } else {
@@ -660,7 +662,7 @@ fn write_annots(
                 rect_text(annot.rect)
             ),
         )?;
-        annot_refs.push(tagged);
+        annot_refs.put(tagged);
     }
     Ok(annot_refs)
 }

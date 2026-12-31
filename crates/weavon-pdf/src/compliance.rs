@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
@@ -253,7 +254,7 @@ struct Checks {
 impl Checks {
     #[inline(never)]
     fn push(&mut self, id: &str, (passed, message): Verdict) {
-        self.list.push(ComplianceCheck {
+        self.list.put(ComplianceCheck {
             id: id.to_owned(),
             standard: self.standard,
             passed,
@@ -451,6 +452,7 @@ fn check_document(
     }
 }
 
+#[inline(never)]
 fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_ua1: bool) {
     if let Some(level) = level {
         let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
@@ -478,52 +480,32 @@ fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_u
 
 const LEVEL_B_CHECKS: [(&str, DocumentCheck); 3] = [
     ("pdfa.no_forbidden_actions", check_no_forbidden_actions),
-    ("pdfa.annotations", |doc, _, pages| {
-        check_annotations(doc, pages)
-    }),
-    ("pdfa.graphics", |doc, _, pages| check_graphics(doc, pages)),
+    ("pdfa.annotations", check_annotations),
+    ("pdfa.graphics", check_graphics),
 ];
 
 const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
-    ("pdfa.mark_info", |doc, catalog, _| {
-        check_archive_mark_info(doc, catalog)
-    }),
-    ("pdfa.struct_tree_root", |doc, catalog, _| {
-        check_archive_structure(doc, catalog)
-    }),
-    ("pdfa.lang", |doc, catalog, _| {
-        check_archive_lang(doc, catalog)
-    }),
-    ("pdfa.marked_content", |doc, _, pages| {
-        check_archive_content(doc, pages)
-    }),
+    ("pdfa.mark_info", check_archive_mark_info),
+    ("pdfa.struct_tree_root", check_archive_structure),
+    ("pdfa.lang", check_archive_lang),
+    ("pdfa.marked_content", check_archive_content),
 ];
 
 const UA_CHECKS: [(&str, DocumentCheck); 8] = [
-    ("pdfua.struct_tree_root", |doc, catalog, _| {
-        check_struct_tree_root(doc, catalog)
-    }),
-    ("pdfua.heading_hierarchy", |doc, catalog, _| {
-        check_heading_hierarchy(doc, catalog)
-    }),
-    ("pdfua.table_regularity", |doc, catalog, _| {
-        check_table_regularity(doc, catalog)
-    }),
-    ("pdfua.contents_list", |doc, catalog, _| {
-        check_contents_lists(doc, catalog)
-    }),
+    ("pdfua.struct_tree_root", check_struct_tree_root),
+    ("pdfua.heading_hierarchy", check_heading_hierarchy),
+    ("pdfua.table_regularity", check_table_regularity),
+    ("pdfua.contents_list", check_contents_lists),
     ("pdfua.figure_alt", check_figure_alt),
-    ("pdfua.link_annotations", |doc, _, pages| {
-        check_tagged_annotations(doc, pages)
-    }),
-    ("pdfua.page_tabs", |doc, _, pages| {
-        check_page_tabs(doc, pages)
-    }),
-    ("pdfua.balanced_marked_content", |doc, _, pages| {
-        check_balanced_marked_content(doc, pages)
-    }),
+    ("pdfua.link_annotations", check_tagged_annotations),
+    ("pdfua.page_tabs", check_page_tabs),
+    (
+        "pdfua.balanced_marked_content",
+        check_balanced_marked_content,
+    ),
 ];
 
+#[inline(never)]
 fn run_pdfua_checks(
     checks: &mut Checks,
     doc: &mut Document<'_>,
@@ -612,6 +594,7 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> Verdict {
     )
 }
 
+#[inline(never)]
 fn check_trailer_id(doc: &mut Document<'_>) -> Verdict {
     let Some(id_obj) = doc.trailer.get("ID").cloned() else {
         return (false, say!("Trailer is missing required /ID array."));

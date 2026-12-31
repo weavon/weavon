@@ -26,6 +26,7 @@ mod pdf;
 mod presets;
 mod svg;
 
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::templates::Val;
@@ -401,6 +402,7 @@ fn header_includes(doc: &Pandoc, writer_options: Option<&WriterOptions>) -> Vec<
     out
 }
 
+#[inline(never)]
 fn configure_highlighting(
     settings: &mut layout::Settings,
     options: &EmbeddedPdfOptions,
@@ -650,6 +652,7 @@ fn shown_info(
     (shown, hides_title)
 }
 
+#[inline(never)]
 fn import_attachments(
     options: &EmbeddedPdfOptions,
     context: &mut Context,
@@ -708,7 +711,7 @@ fn import_attachments(
             attached_pages = attached_pages.saturating_add(imported.pages.len());
             remaining_objects = remaining_objects.saturating_sub(imported.objects.len());
             remaining_import_bytes = remaining_import_bytes.saturating_sub(imported.bytes_used);
-            target.push(imported);
+            target.put(imported);
         }
     }
     Ok((attachments, attached_pages))
@@ -718,6 +721,7 @@ fn import_attachments(
 /// layout runs again: the text then uses the next face of its fallback
 /// chain. The diagnostics of the earlier layout go, as the next layout
 /// gives them again.
+#[inline(never)]
 fn layout_with_font_retry(
     (doc, scene): (&Pandoc, Option<&SceneDoc>),
     effective_info: &DocInfo,
@@ -813,6 +817,13 @@ fn controlled_by(parent: &Context) -> Context {
     context
 }
 
+fn failed_checks(report: &crate::ComplianceReport) -> String {
+    let failed = report.checks.iter().filter(|check| !check.passed);
+    let reasons = failed.map(|check| weavon_ast::join_text!(check.id, ": ", check.message));
+    reasons.gather().join("; ")
+}
+
+#[inline(never)]
 fn verify_profile(
     file: &pdf::Assembled,
     profile: pdf::Profile,
@@ -835,18 +846,12 @@ fn verify_profile(
         if !report.passed {
             next_profile.ua = false;
             if explicit_standards {
-                let reasons: Vec<String> = report
-                    .checks
-                    .iter()
-                    .filter(|c| !c.passed)
-                    .map(|c| weavon_ast::join_text!(c.id, ": ", c.message))
-                    .collect();
                 warn_help(
                     context,
                     "W_PDF_UA_NONCOMPLIANT",
                     say!(
                         "The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.",
-                        reasons.join("; ")
+                        failed_checks(&report)
                     ),
                     UA_HELP.text(),
                 );
@@ -861,13 +866,7 @@ fn verify_profile(
         };
         let report = check(std)?;
         if !report.passed {
-            let reasons: Vec<String> = report
-                .checks
-                .iter()
-                .filter(|c| !c.passed)
-                .map(|c| weavon_ast::join_text!(c.id, ": ", c.message))
-                .collect();
-            let detail = reasons.join("; ");
+            let detail = failed_checks(&report);
             if explicit_standards {
                 let message = say!(
                     "Cannot claim {} on assembled PDF (--pdf-prepend/--pdf-append): imported pages fail compliance checks ({}).",
@@ -901,6 +900,7 @@ fn verify_profile(
 /// multi-script system fallback faces on demand for uncovered grapheme clusters.
 /// The font search needs each cluster and each run of CJK text one time, so an
 /// ASCII text that adds none of them is not in the result.
+#[inline(never)]
 fn collect_document_text(
     doc: &Pandoc,
     info: &DocInfo,

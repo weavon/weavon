@@ -153,7 +153,7 @@ fn column_tracks(lines: &[Line<'_>], anchor: usize, body: f64) -> Option<(Vec<Tr
     let anchor_line = window.first()?;
     let mut target_cols = anchor_line.spans.len();
     for cand in (2..=max_spans).rev() {
-        let matching: Vec<&Line<'_>> = window.iter().filter(|l| l.spans.len() == cand).collect();
+        let matching: Vec<&Line<'_>> = window.iter().filter(|l| l.spans.len() == cand).gather();
         if matching.len() >= 2 {
             target_cols = cand;
             break;
@@ -164,11 +164,11 @@ fn column_tracks(lines: &[Line<'_>], anchor: usize, body: f64) -> Option<(Vec<Tr
     let template_lines: Vec<&Line<'_>> = window
         .iter()
         .filter(|l| l.spans.len() == target_cols)
-        .collect();
+        .gather();
     let &seed = template_lines.first()?;
     let mut tracks: Vec<(f64, f64)> = (0..target_cols)
         .map(|c| (seed.span_start(c), seed.span_end(c)))
-        .collect();
+        .gather();
     for line in template_lines.iter().skip(1) {
         let aligned = tracks.iter().enumerate().all(|(c, &(left, right))| {
             let start_near = (line.span_start(c) - left).abs() <= 2.0 * line.size;
@@ -190,7 +190,7 @@ fn column_tracks(lines: &[Line<'_>], anchor: usize, body: f64) -> Option<(Vec<Tr
         // Fall back to seed spans if merged tracks overlapped.
         tracks = (0..target_cols)
             .map(|c| (seed.span_start(c), seed.span_end(c)))
-            .collect();
+            .gather();
     }
     if tracks
         .windows(2)
@@ -284,7 +284,7 @@ fn map_lines_to_tracks(
         {
             break;
         }
-        mapped_rows.push((line_index, placements));
+        mapped_rows.put((line_index, placements));
     }
 
     // Trim trailing 1-span lines so we never absorb body paragraphs after a table.
@@ -626,7 +626,7 @@ fn build_section(rows: &[GridRow<'_>], is_header: bool, k: usize) -> Vec<Row> {
                     rs += 1;
                 }
                 covered.fill_rect(ri, c, rs, cs);
-                let plain_refs: Vec<&TextRun> = cell.runs.iter().map(|&(run, _)| run).collect();
+                let plain_refs: Vec<&TextRun> = cell.runs.iter().map(|&(run, _)| run).gather();
                 let ignore = if is_header {
                     Ignore::uniform(&plain_refs)
                 } else {

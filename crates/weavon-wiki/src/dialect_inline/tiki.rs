@@ -1,6 +1,9 @@
+use crate::gather::{Gather as _, Put as _, one};
 use std::ops::Range;
 
 use weavon_ast::{Attr, Inline, Target, Text};
+use weavon_core::shared::{str_from, str_to, text_from, text_owned};
+use weavon_data::{concat_slices, concat3, concat4, parse_usize};
 
 /// Finds the TikiWiki markup at the start of `tail` that Pandoc does not
 /// support, or a character code. Returns its length and the text for it.
@@ -10,9 +13,9 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
             continue;
         };
         let end = rest.find(|ch| ch == '\n' || mark.starts_with(ch))?;
-        if end > 0 && weavon_core::shared::str_from(rest, end).starts_with(mark) {
+        if end > 0 && str_from(rest, end).starts_with(mark) {
             let len = end + 2 * mark.len();
-            let source = weavon_core::shared::str_to(tail, len);
+            let source = str_to(tail, len);
             let text = [
                 " NOT SUPPORTED: ",
                 mark,
@@ -22,7 +25,7 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
                 source,
                 " :END ",
             ];
-            return Some((len, weavon_data::concat_slices(&text)));
+            return Some((len, concat_slices(&text)));
         }
     }
     let (body, after) = tail.strip_prefix('~')?.split_once('~')?;
@@ -31,7 +34,7 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
         let (comment, close) = after.split_at(end);
         let start = " NOT SUPPORTED: ~hc~ (html comment opener) BEGIN: ";
         return close.starts_with("~/hc~").then(|| {
-            let text = weavon_data::concat3(start, comment, " ~/hc~ :END ");
+            let text = concat3(start, comment, " ~/hc~ :END ");
             ("~hc~~/hc~".len() + end, text)
         });
     }
@@ -41,7 +44,7 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
     }
     let digits = !body.is_empty() && body.bytes().all(|byte| byte.is_ascii_digit());
     let code = digits
-        .then(|| weavon_data::parse_usize(body).and_then(|n| u32::try_from(n).ok()))
+        .then(|| parse_usize(body).and_then(|n| u32::try_from(n).ok()))
         .flatten()?;
     let ch = match code {
         0xD800..=0xDFFF => char::REPLACEMENT_CHARACTER,
@@ -53,10 +56,10 @@ pub(super) fn marker(tail: &str) -> Option<(usize, String)> {
 pub(super) fn markers(text: &str) -> Vec<Range<usize>> {
     let mut markers = Vec::new();
     let mut at = 0;
-    while let Some(offset) = weavon_core::shared::str_from(text, at).find(['^', ':', '~']) {
+    while let Some(offset) = str_from(text, at).find(['^', ':', '~']) {
         at += offset;
-        let len = marker(weavon_core::shared::str_from(text, at)).map_or(1, |(len, _)| len);
-        markers.push(at..at + len);
+        let len = marker(str_from(text, at)).map_or(1, |(len, _)| len);
+        markers.put(at..at + len);
         at += len;
     }
     markers
@@ -77,10 +80,7 @@ fn attributes(mut text: &str) -> Option<Vec<(Text, Text)>> {
         if value.is_empty() {
             return None;
         }
-        attributes.push((
-            weavon_core::shared::text_from(key),
-            weavon_core::shared::text_from(value),
-        ));
+        attributes.push((text_from(key), text_from(value)));
         let rest = rest.strip_prefix('"').unwrap_or(rest);
         text = rest
             .strip_prefix(',')
@@ -90,6 +90,7 @@ fn attributes(mut text: &str) -> Option<Vec<(Text, Text)>> {
     (!attributes.is_empty()).then_some(attributes)
 }
 
+#[inline(never)]
 pub(super) fn image(content: &str) -> Option<Inline> {
     let attributes = attributes(content)?;
     let get = |name: &str| {
@@ -99,17 +100,15 @@ pub(super) fn image(content: &str) -> Option<Inline> {
     };
     let Some(src) = get("src") else {
         let list: Vec<_> = (attributes.iter())
-            .map(|(key, value)| weavon_data::concat4(key, "=\"", value, "\""))
-            .collect();
-        return Some(Inline::Str(weavon_core::shared::text_owned(
-            weavon_data::concat3(
-                " NOT SUPPORTED: image without src attribute BEGIN: {img ",
-                &list.join(" "),
-                "} :END ",
-            ),
-        )));
+            .map(|(key, value)| concat4(key, "=\"", value, "\""))
+            .gather();
+        return Some(Inline::Str(text_owned(concat3(
+            " NOT SUPPORTED: image without src attribute BEGIN: {img ",
+            &list.join(" "),
+            "} :END ",
+        ))));
     };
-    let label = vec![Inline::Str(get("alt").unwrap_or(src).clone())];
+    let label = one(Inline::Str(get("alt").unwrap_or(src).clone()));
     let target = Target::new(src.clone(), get("desc").unwrap_or(src).clone());
     let attr = Attr {
         attributes: attributes.clone(),

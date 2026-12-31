@@ -1,6 +1,8 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Block, Inline, ListAttributes, ListNumberStyle};
+use weavon_ast::{Block, Inline, ListAttributes, ListNumberStyle, match_name};
+use weavon_core::shared::{str_from, str_to};
 
 use super::{Dialect, Lines, Parser, indent, pipe_line};
 use crate::depth_error;
@@ -21,7 +23,7 @@ impl Parser {
                 if first == b'#' {
                     kind = Some(ListNumberStyle::DefaultStyle);
                 }
-                (depth, weavon_core::shared::str_from(line, depth))
+                (depth, str_from(line, depth))
             }
             Dialect::TWiki => {
                 if indentation < 3 || !indentation.is_multiple_of(3) {
@@ -35,7 +37,7 @@ impl Parser {
                     )
                 } else {
                     let (prefix, rest) = text.split_once(". ")?;
-                    kind = Some(weavon_ast::match_name! { prefix,
+                    kind = Some(match_name! { prefix,
                         "1" => ListNumberStyle::DefaultStyle,
                         "a" => ListNumberStyle::LowerAlpha,
                         "A" => ListNumberStyle::UpperAlpha,
@@ -48,7 +50,7 @@ impl Parser {
             }
             Dialect::Vim => {
                 let (prefix, rest) = text.split_once(char::is_whitespace)?;
-                weavon_ast::match_name! { prefix,
+                match_name! { prefix,
                     "*" | "-" => {},
                     "#" => kind = Some(ListNumberStyle::DefaultStyle),
                     _ => {
@@ -68,6 +70,7 @@ impl Parser {
         })
     }
 
+    #[inline(never)]
     pub(super) fn list(
         &mut self,
         source: &mut Lines<'_>,
@@ -122,7 +125,7 @@ impl Parser {
                     if frames.len() >= self.depth.saturating_sub(depth) {
                         return Err(crate::BoxError::from(depth_error()));
                     }
-                    frames.push(ListFrame {
+                    frames.put(ListFrame {
                         level: mark.level,
                         kind: mark.kind,
                         items: Vec::new(),
@@ -208,18 +211,13 @@ impl Parser {
                 let line = line.trim_end();
                 for (at, _) in line.rmatch_indices("::") {
                     let end = at + 2;
-                    if end == line.len()
-                        || weavon_core::shared::str_from(line, end).starts_with(char::is_whitespace)
-                    {
-                        if weavon_core::shared::str_to(line, at).ends_with(':')
+                    if end == line.len() || str_from(line, end).starts_with(char::is_whitespace) {
+                        if str_to(line, at).ends_with(':')
                             && line.as_bytes().get(at + 2) == Some(&b':')
                         {
                             continue;
                         }
-                        return Some((
-                            weavon_core::shared::str_to(line, at),
-                            weavon_core::shared::str_from(line, end),
-                        ));
+                        return Some((str_to(line, at), str_from(line, end)));
                     }
                 }
                 None
@@ -269,10 +267,10 @@ impl Parser {
                         values.push(blocks);
                     }
                 } else {
-                    out.push((Vec::new(), vec![blocks]));
+                    out.put((Vec::new(), one(blocks)));
                 }
             } else {
-                out.push((self.inlines(term, depth, false)?, vec![blocks]));
+                out.put((self.inlines(term, depth, false)?, one(blocks)));
             }
         }
         for (_, definitions) in &mut out {
@@ -346,6 +344,7 @@ fn append_item(item: &mut Vec<Block>, items: Vec<Inline>, dialect: Dialect) {
     }
 }
 
+#[inline(never)]
 fn todo(text: &str) -> (Option<Inline>, &str) {
     for (marker, class_name) in [
         ("[ ]", "done0"),

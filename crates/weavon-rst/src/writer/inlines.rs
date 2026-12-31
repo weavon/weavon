@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
@@ -65,6 +66,7 @@ fn escape(text: &str) -> Cow<'_, str> {
 }
 
 /// Returns `None` when `text` has no character that changes.
+#[inline(never)]
 fn escape_smart(mut text: &str) -> Option<String> {
     if !text.contains([
         '-', '.', '"', '\'', '\u{2019}', '\u{2026}', '\u{2013}', '\u{2014}',
@@ -153,6 +155,7 @@ impl Writer<'_> {
     }
 
     /// Writes an inline that is not text, a space or a line break.
+    #[inline(never)]
     fn inline(&mut self, out: &mut Page, inline: &Inline, depth: usize) -> Result<()> {
         let smart = self.options.extensions.contains(Extension::Smart);
         let (start, content, end) = match inline {
@@ -219,12 +222,12 @@ impl Writer<'_> {
             Inline::Image(b) => return self.image(out, b, None, depth),
             Inline::Note(blocks) => {
                 self.check_limits(depth)?;
-                self.notes.push(Note {
+                self.notes.put(Note {
                     blocks: blocks.clone(),
                     depth,
                     table_level: self.table_level,
                 });
-                let number = crate::usize_str(self.notes.len());
+                let number = self.notes.len().to_string();
                 out.parts(&[" [", &number, "]_"]);
                 return Ok(());
             }
@@ -235,6 +238,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn link(
         &mut self,
         out: &mut Page,
@@ -256,7 +260,7 @@ impl Writer<'_> {
             if known.is_none_or(|(_, known)| known == target) {
                 if known.is_none() {
                     indices.push(self.links.len());
-                    self.links.push((label.to_vec(), target.clone()));
+                    self.links.put((label.to_vec(), target.clone()));
                 }
                 out.ascii("`_");
                 return Ok(());
@@ -311,8 +315,8 @@ impl Writer<'_> {
         let named = known.is_none_or(|old| *old == image);
         if label.is_empty() || !named {
             self.image_number += 1;
-            let name = crate::concat_slices(&["image", &crate::usize_str(self.image_number)]);
-            image.label = vec![Inline::Str(name.into())];
+            let name = ["image", &self.image_number.to_string()].concat();
+            image.label = one(Inline::Str(name.into()));
             let indices = self.image_labels.indices(&image.label);
             indices.push(self.images.len());
             self.images.push(image.clone());
@@ -347,6 +351,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn figure_options(
         &mut self,
         out: &mut Page,

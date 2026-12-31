@@ -1,9 +1,12 @@
+use crate::gather::{Gather as _, Put as _};
 use crate::map::CosSet;
 
 use super::Check;
 use crate::content::{Item, Unused};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+#[cfg(doc)]
+use crate::error::CosError;
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Data, Node, Overlay, Stream};
 use crate::redact::names::{Names, is_shown_text};
@@ -79,6 +82,7 @@ impl Reader<'_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn content(&mut self, items: &[Item], unused: &Unused, data: &[u8]) -> Option<()> {
         for item in items {
             match item {
@@ -101,7 +105,7 @@ impl Reader<'_> {
             } else {
                 let mut patterns = self.names.patterns.iter();
                 self.holds_target |= patterns.any(|one| pattern::in_bytes(one, unused));
-                self.texts.extend(plain::read(unused)?.texts);
+                self.texts.put_all(plain::read(unused)?.texts);
             }
         }
         Some(())
@@ -181,7 +185,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
         let texts: Vec<&str> = glyph_order
             .iter()
             .map(|&at| glyphs[at].text.as_str())
-            .collect();
+            .gather();
         let mut ranges = pattern::find(patterns, &texts);
         let skip = walk::line_end_hyphens(glyphs, glyph_order);
         if skip.iter().any(|&flag| flag) {
@@ -198,7 +202,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
                 }
             }
             if let Some(&first_glyph) = deduped.first() {
-                candidates.push((read_pos[first_glyph], deduped.len(), deduped));
+                candidates.put((read_pos[first_glyph], deduped.len(), deduped));
             }
         }
     };
@@ -238,7 +242,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
 ///
 /// [`CosError::Invalid`] for a text target with no character other than
 /// whitespace, and the errors of a read of the pages and of the limits.
-pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<RemainingText> {
+pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResult<RemainingText> {
     Ok(read(doc, targets, None)?.text)
 }
 
@@ -248,44 +252,18 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
 /// # Errors
 ///
 /// The errors of a read of the pages and of the limits.
-pub fn audit_text(doc: &CosDoc<'_>) -> Result<PdfAudit> {
-    read(doc, &[], Some(PdfAudit::default()))
+pub fn audit_text(doc: &CosDoc<'_>) -> CosResult<PdfAudit> {
+    Ok(read(doc, &[], Some(PdfAudit::default()))?)
 }
 
 #[doc(hidden)]
-pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<usize> {
+#[inline(never)]
+pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResult<usize> {
     let patterns = compile_text_patterns(targets)?;
     if patterns.is_empty() {
         return Ok(0);
     }
-    let overlay = Overlay::new(doc);
-    let mut names = Names::new(&patterns, doc.limits());
-    let reachable = names.read(&overlay)?;
-    let uses = Uses::read(&overlay, &reachable)?;
-    let mut check = Check {
-        reader: Some(Reader {
-            names,
-            name_texts: CosSet::new(),
-            counted_names: CosSet::new(),
-            texts: Vec::new(),
-            match_count: Some(0),
-            holds_target: false,
-            binary_files: Vec::new(),
-            audit: None,
-        }),
-        ..Check::default()
-    };
-    check.pages(doc)?;
-    for r in reachable {
-        overlay.limits().check()?;
-        match overlay.get(r)? {
-            Node::Object(object) => check.object(r, &object),
-            Node::Stream(stream) => check.undrawn_stream(&overlay, r, &stream, &uses)?,
-        }
-    }
-    if let Some(info) = overlay.info() {
-        check.object(ObjRef::new(0, 0), info);
-    }
+    let check = check_document(doc, &patterns, Some(0), None)?;
     let Some(reader) = check.reader else {
         return Ok(0);
     };
@@ -300,29 +278,35 @@ fn compile_text_patterns(targets: &[RedactTarget]) -> Result<Vec<Pattern>> {
     let mut patterns = Vec::new();
     for target in targets {
         if let RedactTarget::Text { text, ignore_case } = target {
-            patterns.push(Pattern::new(text, *ignore_case).ok_or(CosError::Invalid(
-                "a text target has no character other than whitespace",
-            ))?);
+            patterns.push(Pattern::new(text, *ignore_case).ok_or_else(|| {
+                Fault::invalid("a text target has no character other than whitespace")
+            })?);
         }
     }
     Ok(patterns)
 }
 
-fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
-    let patterns = compile_text_patterns(targets)?;
+/// Reads the pages, then each other object. A count of the matches looks for no leaks.
+fn check_document<'p>(
+    doc: &'p CosDoc<'_>,
+    patterns: &'p [Pattern],
+    match_count: Option<usize>,
+    audit: Option<PdfAudit>,
+) -> Result<Check<'p>> {
     let overlay = Overlay::new(doc);
-    let mut names = Names::new(&patterns, doc.limits());
+    let mut names = Names::new(patterns, doc.limits());
     let reachable = names.read(&overlay)?;
     let uses = Uses::read(&overlay, &reachable)?;
+    let leak_patterns = if match_count.is_some() { &[] } else { patterns };
     let mut check = Check {
-        patterns: &patterns,
-        texts: (0..patterns.len()).collect(),
+        patterns: leak_patterns,
+        texts: (0..leak_patterns.len()).collect(),
         reader: Some(Reader {
             names,
             name_texts: CosSet::new(),
             counted_names: CosSet::new(),
             texts: Vec::new(),
-            match_count: None,
+            match_count,
             holds_target: false,
             binary_files: Vec::new(),
             audit,
@@ -340,6 +324,12 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     if let Some(info) = overlay.info() {
         check.object(ObjRef::new(0, 0), info);
     }
+    Ok(check)
+}
+
+fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
+    let patterns = compile_text_patterns(targets)?;
+    let check = check_document(doc, &patterns, None, audit)?;
     let Some(mut reader) = check.reader else {
         return Ok(PdfAudit::default());
     };
@@ -383,6 +373,7 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
 }
 
 impl Check<'_> {
+    #[inline(never)]
     fn undrawn_stream(
         &mut self,
         overlay: &Overlay<'_, '_>,

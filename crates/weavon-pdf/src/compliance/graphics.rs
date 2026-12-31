@@ -48,7 +48,7 @@ struct Walk<'w, 'd> {
     defects: Vec<String>,
 }
 
-pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_graphics(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     let mut walk = Walk {
         doc,
         page: None,
@@ -114,7 +114,7 @@ impl Walk<'_, '_> {
             .ref_id()
             .is_none_or(|id| self.visited.insert((kind, id)));
         if is_new && self.doc.visit(1) {
-            self.nodes.push(Node {
+            self.nodes.put(Node {
                 kind,
                 object: object.clone(),
                 page: self.page,
@@ -330,6 +330,7 @@ impl Walk<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn inline_image<'a>(
         &mut self,
         parser: &mut Counted<'a>,

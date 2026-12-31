@@ -1,4 +1,5 @@
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
+use crate::gather::{Put as _, one};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
@@ -46,8 +47,8 @@ enum Kid {
     },
 }
 
-fn invalid() -> CosError {
-    CosError::malformed(0, "invalid PDF structure tree")
+fn invalid() -> Fault {
+    Fault::malformed(0, "invalid PDF structure tree")
 }
 
 fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {
@@ -97,7 +98,7 @@ pub(super) fn assemble<'a, 's>(
             },
             None => None,
         };
-        inputs.push((source, input, lang));
+        inputs.put((source, input, lang));
     }
     let same_lang =
         |a: &Option<PdfString>, b: &PdfString| a.as_ref().is_some_and(|a| a.bytes == b.bytes);
@@ -112,7 +113,7 @@ pub(super) fn assemble<'a, 's>(
             lead != Lead::First || inputs.iter().all(|(_, _, lang)| same_lang(lang, shared))
         });
     if let Some(lang) = &shared {
-        catalog.insert("Lang", Object::String(lang.clone()));
+        catalog.set("Lang", Object::String(lang.clone()));
     }
     for (source, mut input, lang) in inputs {
         limits.check()?;
@@ -158,7 +159,7 @@ pub(super) fn assemble<'a, 's>(
             lead_input = Some((source, input));
         }
         let lang = lang.filter(|lang| !same_lang(&shared, lang));
-        parts.push(tree.part(copier, source, dict, to, lang, limits)?);
+        parts.put(tree.part(copier, source, dict, to, lang, limits)?);
     }
     for part in parts {
         tree.append(copier, part, limits)?;
@@ -169,7 +170,7 @@ pub(super) fn assemble<'a, 's>(
             && let Some(packet) = shared_packet(source.doc, others, all_marked)?
         {
             let packet = copier.add_metadata(source, packet.into_bytes())?;
-            catalog.insert("Metadata", packet);
+            catalog.set("Metadata", packet);
         }
         for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
             if catalog.get(key.as_bytes()).is_none()
@@ -180,17 +181,18 @@ pub(super) fn assemble<'a, 's>(
         }
     }
     if !mark.is_empty() {
-        mark.insert("Marked", Object::Bool(all_marked));
-        catalog.insert("MarkInfo", Object::Dict(mark));
+        mark.set("Marked", Object::Bool(all_marked));
+        catalog.set("MarkInfo", Object::Dict(mark));
     }
     if let Some(root) = root {
         tree.write(copier, root, limits)?;
-        catalog.insert("StructTreeRoot", Object::Ref(root));
+        catalog.set("StructTreeRoot", Object::Ref(root));
     }
     Ok(())
 }
 
 impl Tree {
+    #[inline(never)]
     fn part<'a, 's>(
         &mut self,
         copier: &Copier<'a, 's>,
@@ -224,6 +226,7 @@ impl Tree {
         })
     }
 
+    #[inline(never)]
     fn append<'a, 's>(
         &mut self,
         copier: &mut Copier<'a, 's>,
@@ -275,7 +278,7 @@ impl Tree {
                     ids.insert(old, Some(id.clone()));
                 }
                 self.ids.insert(id.bytes.clone(), target);
-                node.dict.insert("ID", Object::String(id));
+                node.dict.set("ID", Object::String(id));
             }
         }
         let roles = merge_map(
@@ -339,29 +342,30 @@ impl Tree {
                 && elem.get(b"Lang").is_none()
                 && let Some(lang) = &lang
             {
-                elem.insert("Lang", Object::String(lang.clone()));
+                elem.set("Lang", Object::String(lang.clone()));
             }
             rename(source, &mut elem, "S", &roles)?;
             rename(source, &mut elem, "C", &classes)?;
             if !ids.is_empty()
                 && let Some(value) = elem.remove(b"A")
             {
-                elem.insert("A", attributes(source, value, &ids, limits)?);
+                elem.set("A", attributes(source, value, &ids, limits)?);
             }
             let ns = elem.get_ref(b"NS");
             let mut elem = copier.remap_dict(source, &elem)?;
             if let Some(ns) = ns {
                 self.add_namespaces(copier, source, ns, &mut seen, limits)?;
             }
-            elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
+            elem.set("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
             if !kids.is_empty() {
-                elem.insert("K", Object::Array(kids));
+                elem.set("K", Object::Array(kids));
             }
             copier.put(target, &Object::Dict(elem))?;
         }
         Ok(())
     }
 
+    #[inline(never)]
     fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
         let mut dict = Dict::new();
         dict.insert_name("Type", "StructTreeRoot");
@@ -369,24 +373,24 @@ impl Tree {
             let mut elem = Dict::new();
             elem.insert_name("Type", "StructElem");
             elem.insert_name("S", "Document");
-            elem.insert("P", Object::Ref(root));
-            elem.insert("K", Object::Array(self.kids));
+            elem.set("P", Object::Ref(root));
+            elem.set("K", Object::Array(self.kids));
             copier.put(document, &Object::Dict(elem))?;
-            dict.insert("K", Object::Ref(document));
+            dict.set("K", Object::Ref(document));
         } else {
-            dict.insert("K", Object::Array(self.kids));
+            dict.set("K", Object::Array(self.kids));
         }
         let mut nums = Vec::new();
-        dict.insert("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
+        dict.set("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
         for (i, value) in self.parents.into_iter().enumerate() {
             limits.check()?;
-            nums.extend([Object::Int(i as i64), value]);
+            nums.put_all([Object::Int(i as i64), value]);
         }
         let mut parents = Dict::new();
-        parents.insert("Nums", Object::Array(nums));
+        parents.set("Nums", Object::Array(nums));
         let parent_ref = copier.reserve()?;
         copier.put(parent_ref, &Object::Dict(parents))?;
-        dict.insert("ParentTree", Object::Ref(parent_ref));
+        dict.set("ParentTree", Object::Ref(parent_ref));
         if !self.ids.is_empty() {
             let mut names = Vec::new();
             for (id, target) in self.ids.into_sorted_vec() {
@@ -394,8 +398,8 @@ impl Tree {
                 names.extend([Object::String(PdfString::literal(id)), Object::Ref(target)]);
             }
             let mut ids = Dict::new();
-            ids.insert("Names", Object::Array(names));
-            dict.insert("IDTree", Object::Dict(ids));
+            ids.set("Names", Object::Array(names));
+            dict.set("IDTree", Object::Dict(ids));
         }
         if !self.namespaces.is_empty() {
             let namespaces = self
@@ -404,7 +408,7 @@ impl Tree {
                 .into_iter()
                 .map(Object::Ref)
                 .collect();
-            dict.insert("Namespaces", Object::Array(namespaces));
+            dict.set("Namespaces", Object::Array(namespaces));
         }
         for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
             if !map.is_empty() {
@@ -418,6 +422,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn add_namespaces<'a, 's>(
         &mut self,
         copier: &mut Copier<'a, 's>,
@@ -426,13 +431,13 @@ impl Tree {
         seen: &mut CosSet<ObjRef>,
         limits: &CosLimits,
     ) -> Result<()> {
-        let mut stack = vec![ns];
+        let mut stack = one(ns);
         while let Some(r) = stack.pop() {
             limits.check()?;
             if !seen.insert(r) {
                 continue;
             }
-            let Indirect::Object(Object::Dict(dict)) = source.doc.get_object(r)? else {
+            let Indirect::Object(Object::Dict(dict)) = source.doc.load_object(r)? else {
                 continue;
             };
             if let Object::Ref(to) = copier.remap(source, &Object::Ref(r))? {
@@ -441,12 +446,12 @@ impl Tree {
             let Some(map) = dict.get(b"RoleMapNS") else {
                 continue;
             };
-            let Indirect::Object(Object::Dict(map)) = source.doc.resolve(map)? else {
+            let Indirect::Object(Object::Dict(map)) = source.doc.resolve_value(map)? else {
                 continue;
             };
             for (_, target) in map.iter() {
                 limits.check()?;
-                if let Indirect::Object(Object::Array(target)) = source.doc.resolve(target)?
+                if let Indirect::Object(Object::Array(target)) = source.doc.resolve_value(target)?
                     && let Some(&Object::Ref(next)) = target.get(1)
                 {
                     stack.push(next);
@@ -459,11 +464,12 @@ impl Tree {
     fn charge(&mut self, count: usize, limits: &CosLimits) -> Result<()> {
         self.entries = self.entries.saturating_add(count);
         if self.entries > limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         Ok(())
     }
 
+    #[inline(never)]
     fn bind(
         &mut self,
         key: usize,
@@ -482,7 +488,9 @@ impl Tree {
             self.parents[key] = Object::Ref(target);
             return Ok(());
         };
-        let size = mcid.checked_add(1).ok_or(CosError::Limit(Limit::Entries))?;
+        let size = mcid
+            .checked_add(1)
+            .ok_or_else(|| Fault::limit(Limit::Entries))?;
         let len = self.parents[key].as_array().map_or(0, <[_]>::len);
         self.charge(size.saturating_sub(len), limits)?;
         if self.parents[key] == Object::Null {
@@ -501,6 +509,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn read<'a, 's>(
         &mut self,
         copier: &Copier<'a, 's>,
@@ -508,21 +517,21 @@ impl Tree {
         root: Dict,
         limits: &CosLimits,
     ) -> Result<Vec<Element>> {
-        let mut nodes = vec![Element {
+        let mut nodes = one(Element {
             from: None,
             parent: 0,
             depth: 0,
             dict: root,
             kids: Vec::new(),
             keep: true,
-        }];
+        });
         let mut seen = CosSet::new();
         let mut at = 0;
         while at < nodes.len() {
             limits.check()?;
             let depth = nodes[at].depth + 1;
             if depth > limits.max_depth.min(source.doc.limits().max_depth) {
-                return Err(CosError::Limit(Limit::Depth));
+                return Err(Fault::limit(Limit::Depth));
             }
             let dict = &mut nodes[at].dict;
             let page = page_of(dict, None)?;
@@ -535,7 +544,7 @@ impl Tree {
             let (single, kids) = match value {
                 Object::Array(kids) => (None, kids),
                 Object::Null if holder.is_none() => (None, Vec::new()),
-                kid => (holder, vec![kid]),
+                kid => (holder, one(kid)),
             };
             self.charge(kids.len(), limits)?;
             if kids.is_empty() && selected != Some(false) {
@@ -565,14 +574,14 @@ impl Tree {
                             if copier.omitted(source, obj) {
                                 continue;
                             }
-                            if source.doc.get_object(obj)?.dict().is_none() {
+                            if source.doc.load_object(obj)?.dict().is_none() {
                                 return Err(invalid());
                             }
                             (obj, None)
                         } else {
                             let owner = match d.get(b"Stm") {
                                 Some(Object::Ref(stream))
-                                    if source.doc.get_object(*stream)?.as_stream().is_some() =>
+                                    if source.doc.load_object(*stream)?.as_stream().is_some() =>
                                 {
                                     if copier.omitted(source, *stream) {
                                         continue;
@@ -589,10 +598,10 @@ impl Tree {
                         if let Some(r) = from
                             && !seen.insert(r)
                         {
-                            return Err(CosError::Cycle(r));
+                            return Err(CosError::Cycle(r).into());
                         }
                         if nodes.len() >= limits.max_objects as usize {
-                            return Err(CosError::Limit(Limit::Objects));
+                            return Err(Fault::limit(Limit::Objects));
                         }
                         self.charge(d.len(), limits)?;
                         let index = nodes.len();
@@ -600,7 +609,7 @@ impl Tree {
                         let Object::Dict(dict) = item else {
                             return Err(invalid());
                         };
-                        nodes.push(Element {
+                        nodes.put(Element {
                             from,
                             parent: at,
                             depth,
@@ -637,12 +646,12 @@ fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
         mcid => {
             let mut content = Dict::new();
             content.insert_name("Type", "MCR");
-            content.insert("Pg", page);
-            content.insert("MCID", mcid);
+            content.set("Pg", page);
+            content.set("MCID", mcid);
             content
         }
     };
-    content.insert("Stm", Object::Ref(form));
+    content.set("Stm", Object::Ref(form));
     Object::Dict(content)
 }
 
@@ -704,7 +713,7 @@ fn attributes(
             }
         }
         if !kept.is_empty() {
-            dict.insert("Headers", Object::Array(kept));
+            dict.set("Headers", Object::Array(kept));
         }
     }
     Ok(value)
@@ -803,7 +812,7 @@ fn merge_map<'a, 's>(
             continue;
         }
         if map.len() >= limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         map.insert(name, value);
     }

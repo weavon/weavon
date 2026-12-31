@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::{Gather as _, Keep as _};
 
 /// Returns `true` when a space belongs between two runs across a group/wrapper
 /// boundary (where `assemble()` trims outer whitespace).
@@ -155,6 +156,7 @@ pub(super) fn first_run<'r>(pieces: &[Piece<'r>]) -> Option<&'r TextRun> {
 
 /// Joins the runs of a code block into lines. A larger baseline gap
 /// between two lines gives empty lines.
+#[inline(never)]
 pub(super) fn code_text(runs: &[&TextRun]) -> String {
     let mut lines: Vec<(f64, f64, String)> = Vec::new();
     let mut previous: Option<&TextRun> = None;
@@ -166,7 +168,7 @@ pub(super) fn code_text(runs: &[&TextRun]) -> String {
                 }
                 line.push_str(&run.text);
             }
-            _ => lines.push((run.y, run.font_size, run.text.clone())),
+            _ => lines.put((run.y, run.font_size, run.text.clone())),
         }
         previous = Some(run);
     }
@@ -199,6 +201,7 @@ pub(super) fn code_text(runs: &[&TextRun]) -> String {
 }
 
 /// Removes a bullet character at the start of the first paragraph.
+#[inline(never)]
 pub(super) fn strip_marker(body: &mut [Block]) {
     let Some(Block::Para(inlines) | Block::Plain(inlines)) = body.first_mut() else {
         return;
@@ -220,7 +223,7 @@ pub(super) fn strip_marker(body: &mut [Block]) {
             1
         };
         let mut i = 0;
-        inlines.retain(|_| {
+        inlines.keep(|_| {
             let keep = i >= drop;
             i += 1;
             keep
@@ -252,6 +255,7 @@ pub(crate) fn tighten(bodies: &mut [Vec<Block>]) {
 
 /// Returns ordered list attributes when each label is a number, a letter
 /// or a roman number with a delimiter.
+#[inline(never)]
 pub(crate) fn ordered_attributes(labels: &[&str]) -> Option<ListAttributes> {
     let first = labels.first()?;
     let delim = if first.starts_with('(') && first.ends_with(')') {
@@ -271,10 +275,7 @@ pub(crate) fn ordered_attributes(labels: &[&str]) -> Option<ListAttributes> {
             .or_else(|| label.strip_suffix('.'))?;
         (!label.is_empty()).then(|| label.to_owned())
     };
-    let cores: Vec<String> = labels
-        .iter()
-        .map(|label| core(label))
-        .collect::<Option<_>>()?;
+    let cores: Vec<String> = labels.iter().map(|label| core(label)).gather_all()?;
     let first_core = cores.first()?;
     let (style, start) = if cores
         .iter()

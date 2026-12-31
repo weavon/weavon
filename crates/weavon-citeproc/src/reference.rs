@@ -2,6 +2,7 @@
 //! `Name`, `Date`, `DateParts` and `Variable` of `Citeproc.Types`
 //! (`citeproc` 0.14.1.1), with their `FromJSON` and `ToJSON` instances.
 
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::sort::SortCold;
 
 use std::collections::BTreeMap;
@@ -149,6 +150,7 @@ impl ReadError {
 ///
 /// Formatted text has the markup of CSL JSON. Markup deeper than
 /// `max_depth` gives [`ReadError::TooDeep`].
+#[inline(never)]
 pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Markup>>, ReadError> {
     let Json::Object(object) = value else {
         return Err(DecodeError::mismatch_in("Map", "Object", value).into());
@@ -156,7 +158,7 @@ pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Ma
     // `M.Map Variable Value`: of two keys that differ only in case, the first in code point order wins.
     let mut raw: Vec<(Variable, &Json)> = Vec::with_capacity(object.len());
     for (key, value) in object {
-        raw.push((Variable::new(key), value));
+        raw.put((Variable::new(key), value));
     }
     raw.sort_cold_by(|a, b| a.0.cmp(&b.0));
     raw.dedup_by(|a, b| a.0 == b.0);
@@ -221,14 +223,14 @@ fn add_field(
                     other => return Err(DecodeError::mismatch("String or Number", other).into()),
                 }),
                 VariableType::Date => Some(Val::Date(read_date(value)?)),
-                VariableType::Name => Some(Val::Names(read_names(value)?)),
+                VariableType::Name => Some(Val::Names(read_each(value, read_name)?)),
                 VariableType::Unknown => match value {
                     Json::String(text) => Some(Val::Fancy(markup::parse(text, max_depth)?)),
                     Json::Number(_) => Some(Val::Text(read_string(value)?)),
                     _ => None,
                 },
             };
-            fields.extend(parsed.map(|parsed| (variable, parsed)));
+            fields.put_all(parsed.map(|parsed| (variable, parsed)));
         }
     }
     Ok(())
@@ -275,7 +277,7 @@ fn add_note(
     }
     let rest = text.get(rest..range.end).unwrap_or("");
     if !rest.is_empty() {
-        fields.push((Variable::new("note"), Val::Text(rest.to_owned())));
+        fields.put((Variable::new("note"), Val::Text(rest.to_owned())));
     }
     Ok(())
 }
@@ -392,8 +394,8 @@ fn consolidate_names<'a>(text: &str, fields: Vec<(&'a str, NoteRange)>) -> Vec<N
                     items.push(value());
                 }
             } else {
-                name_index.push((variable, out.len()));
-                out.push(NoteField::Other(name, Json::Array(vec![value()])));
+                name_index.put((variable, out.len()));
+                out.put(NoteField::Other(name, Json::Array(one(value()))));
             }
         } else {
             out.push(NoteField::Other(name, value()));
@@ -402,11 +404,14 @@ fn consolidate_names<'a>(text: &str, fields: Vec<(&'a str, NoteRange)>) -> Vec<N
     out
 }
 
-fn read_names(value: &Json) -> Result<Vec<Name>, DecodeError> {
+fn read_each<T>(
+    value: &Json,
+    read: fn(&Json) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
     let items = json::array(value)?;
     let mut out = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        out.push(read_name(item).map_err(|error| error.at_index(index))?);
+        out.push(read(item).map_err(|error| error.at_index(index))?);
     }
     Ok(out)
 }
@@ -526,14 +531,11 @@ fn extract_suffix(mut name: Name) -> Name {
     if before.is_empty() {
         return name;
     }
-    if let Some(rest) = after.strip_prefix(",!") {
-        name.given = Some(before.to_owned());
-        name.suffix = Some(haskell::strip(rest).to_owned());
-        name.comma_suffix = true;
-    } else {
-        name.given = Some(before.to_owned());
-        name.suffix = Some(haskell::strip(after.get(1..).unwrap_or("")).to_owned());
-    }
+    let forced = after.strip_prefix(",!");
+    let suffix = forced.or(after.get(1..)).unwrap_or("");
+    name.given = Some(before.to_owned());
+    name.suffix = Some(haskell::strip(suffix).to_owned());
+    name.comma_suffix |= forced.is_some();
     name
 }
 
@@ -609,7 +611,9 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
     }
     let parts = match json::optional(object, "date-parts") {
         None => Vec::new(),
-        Some(value) => read_dates(value).map_err(|error| error.at_key("date-parts"))?,
+        Some(value) => {
+            read_each(value, read_date_parts).map_err(|error| error.at_key("date-parts"))?
+        }
     };
     let circa = json::get(object, "circa")
         .and_then(|value| as_bool(value).ok())
@@ -628,14 +632,6 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
         season,
         literal,
     })
-}
-
-fn read_dates(value: &Json) -> Result<Vec<DateParts>, DecodeError> {
-    let mut out = Vec::new();
-    for (index, item) in json::array(value)?.iter().enumerate() {
-        out.push(read_date_parts(item).map_err(|error| error.at_index(index))?);
-    }
-    Ok(out)
 }
 
 fn read_date_parts(value: &Json) -> Result<DateParts, DecodeError> {
@@ -672,7 +668,7 @@ pub fn raw_date_edtf(text: &str) -> Option<Date> {
 }
 
 fn raw_date_iso(raw: &str) -> Option<Date> {
-    let ranges: Vec<&str> = raw.split('/').map(haskell::strip).collect();
+    let ranges: Vec<&str> = raw.split('/').map(haskell::strip).gather();
     let circa = ranges.iter().any(|r| r.ends_with('~'));
     let mut parts = Vec::with_capacity(ranges.len());
     for range in &ranges {
@@ -685,6 +681,7 @@ fn raw_date_iso(raw: &str) -> Option<Date> {
     })
 }
 
+#[inline(never)]
 fn iso_parts(text: &str) -> Option<DateParts> {
     let (has_y, text) = match text.strip_prefix('y') {
         Some(rest) => (true, rest),
@@ -717,9 +714,9 @@ fn iso_parts(text: &str) -> Option<DateParts> {
     };
     let pieces: Vec<&str> = text.split('-').collect();
     match pieces.as_slice() {
-        [""] => Some(DateParts(vec![0])),
+        [""] => Some(DateParts(one(0))),
         [year, rest @ ..] if rest.len() <= 2 => {
-            let mut parts = vec![read_year(year)?];
+            let mut parts = one(read_year(year)?);
             for piece in rest {
                 parts.push(two(piece)?);
             }
@@ -729,6 +726,7 @@ fn iso_parts(text: &str) -> Option<DateParts> {
     }
 }
 
+#[inline(never)]
 fn raw_date_old(raw: &str) -> Option<Date> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -753,7 +751,7 @@ fn raw_date_old(raw: &str) -> Option<Date> {
             [y] => (None, None, y),
             _ => return None,
         };
-        let mut date = vec![read_as_int(y)?];
+        let mut date = one(read_as_int(y)?);
         if let Some(m) = m {
             date.push(month(m)?);
         }
@@ -792,7 +790,7 @@ fn val_to_json<T>(value: &Val<T>, render: &dyn Fn(&T) -> String) -> JsonOut {
         Val::Text(text) => JsonOut::String(text.clone()),
         Val::Fancy(fancy) => JsonOut::String(render(fancy)),
         Val::Num(number) => JsonOut::Int(*number),
-        Val::Names(names) => JsonOut::Array(names.iter().map(name_to_json).collect()),
+        Val::Names(names) => JsonOut::Array(names.iter().map(name_to_json).gather()),
         Val::Date(date) => date_to_json(date),
     }
 }
@@ -813,6 +811,7 @@ fn name_to_json(name: &Name) -> JsonOut {
     json_object(fields)
 }
 
+#[inline(never)]
 fn date_to_json(date: &Date) -> JsonOut {
     let mut fields = Vec::new();
     if date.circa {
@@ -827,8 +826,8 @@ fn date_to_json(date: &Date) -> JsonOut {
     let parts = date
         .parts
         .iter()
-        .map(|parts| JsonOut::Array(parts.0.iter().map(|n| JsonOut::Int(*n)).collect()))
-        .collect();
+        .map(|parts| JsonOut::Array(parts.0.iter().map(|n| JsonOut::Int(*n)).gather()))
+        .gather();
     fields.push(("date-parts".into(), JsonOut::Array(parts)));
     json_object(fields)
 }
@@ -871,6 +870,7 @@ fn take_children(value: &mut JsonOut) -> Vec<JsonOut> {
 ///
 /// The walk keeps its pending work on the heap, so a deep value cannot
 /// overflow the stack.
+#[inline(never)]
 pub fn write_pretty(value: &JsonOut) -> String {
     let mut out = String::new();
     let mut work = vec![Pretty::Value(value, 0)];

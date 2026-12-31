@@ -6,12 +6,13 @@
 //! of disambiguation. [`crate::citeproc`] evaluates a whole document;
 //! [`eval_citation`] evaluates one citation alone.
 
+use crate::gather::one;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 use weavon_ast::slicing::EditExt as _;
 
-use weavon_ast::Inline;
+use weavon_ast::{Inline, join_text};
 
 mod citation_output;
 mod dates;
@@ -183,7 +184,7 @@ pub(crate) fn reference_lang(reference: &Reference<Vec<Inline>>) -> Option<Lang>
 
 /// `addLangToFormatting` on each formatted part (`transform`).
 fn add_lang(output: &mut Output, lang: &Lang) {
-    let mut pending = vec![output];
+    let mut pending = one(output);
     while let Some(output) = pending.pop() {
         match output {
             Output::Formatted(formatting, parts) => {
@@ -376,8 +377,7 @@ impl<'a> Eval<'a, '_> {
         out.push(match &element.kind {
             ElementType::Text(TextType::Macro(name)) => match self.style.macro_elements(name) {
                 None => {
-                    self.warnings
-                        .push(weavon_ast::join_text!("undefined macro ", name));
+                    self.warnings.push(join_text!("undefined macro ", name));
                     return Ok(());
                 }
                 Some(elements) => self.group(true, formatting, elements, depth)?,
@@ -466,7 +466,7 @@ impl<'a> Eval<'a, '_> {
         if formatting.text_case == Some(TextCase::TitleCase) && !is_english {
             formatting.text_case = None;
         }
-        output::formatted(formatting, vec![output])
+        output::formatted(formatting, one(output))
     }
 
     /// `askVariable`: the value of a variable, counted for the group rule.
@@ -553,8 +553,7 @@ impl<'a> Eval<'a, '_> {
                 Output::Tagged(Tag::Term(Box::new(term.clone())), Box::new(output))
             }
             TextType::Macro(name) => {
-                self.warnings
-                    .push(weavon_ast::join_text!("unexpanded macro ", name));
+                self.warnings.push(join_text!("unexpanded macro ", name));
                 Output::Null
             }
             TextType::Variable(form, variable) => self.variable(*form, variable, depth)?,
@@ -708,6 +707,7 @@ impl<'n> From<&'n Term> for TermKey<'n> {
     }
 }
 
+#[inline(never)]
 fn term_named(name: &str) -> TermKey<'_> {
     TermKey {
         name,

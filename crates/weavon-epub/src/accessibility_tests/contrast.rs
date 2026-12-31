@@ -614,7 +614,7 @@ fn epub_a11y_contrast_check_has_bounds() {
         let mut context = Context::pure();
         context.set_deadline(Some(Instant::now() + Duration::from_secs(20)));
         let result = check(&book, &mut context);
-        assert!(result.is_ok(), "{:.60}: {result:?}", css);
+        assert!(result.is_ok(), "{css:.60}: {result:?}");
     }
 }
 

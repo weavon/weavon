@@ -57,7 +57,7 @@ pub(super) fn tree<'a>(ops: &'a [PaintOp], other: &[PaintOp]) -> Vec<Node<'a>> {
                     continue;
                 };
                 let children = std::mem::replace(&mut nodes, parent);
-                nodes.push(match opener {
+                nodes.put(match opener {
                     PaintOp::PushTransform(matrix) => Node::Transform(*matrix, children),
                     PaintOp::PushClipGlyph(glyph) => Node::ClipGlyph(*glyph, children),
                     PaintOp::PushClipBox(rect) => {
@@ -68,7 +68,7 @@ pub(super) fn tree<'a>(ops: &'a [PaintOp], other: &[PaintOp]) -> Vec<Node<'a>> {
                     _ => continue,
                 });
             }
-            _ => open.push((op, std::mem::take(&mut nodes))),
+            _ => open.put((op, std::mem::take(&mut nodes))),
         }
     }
     nodes
@@ -113,6 +113,7 @@ impl<'a> Painter<'a> {
         format!("X{}", self.xobjects.len() - 1)
     }
 
+    #[inline(never)]
     pub(super) fn finish(self) -> Result<u32> {
         let mut body = String::from("<<");
         for (kind, prefix, entries) in [
@@ -480,7 +481,7 @@ fn extended(stops: &[ColorStop], extend: Extend, [from, to]: [f64; 2]) -> Vec<Co
     if length <= 0.0 {
         let mut stops = stops.to_vec();
         stops.insert(0, moved(first, first.offset - 1.0));
-        stops.push(moved(last, last.offset + 1.0));
+        stops.put(moved(last, last.offset + 1.0));
         return stops;
     }
     if extend == Extend::Pad {
@@ -498,7 +499,7 @@ fn extended(stops: &[ColorStop], extend: Extend, [from, to]: [f64; 2]) -> Vec<Co
         if extend == Extend::Reflect && turn % 2 != 0 {
             let mirror = first.offset + last.offset + shift;
             let stops = stops.iter().rev();
-            all.extend(stops.map(|stop| moved(stop, mirror - stop.offset)));
+            all.put_all(stops.map(|stop| moved(stop, mirror - stop.offset)));
         } else {
             all.extend(stops.iter().map(|stop| moved(stop, stop.offset + shift)));
         }

@@ -2,6 +2,7 @@
 //! `Citeproc.Element` (citeproc 0.14.1.1, BSD-2-Clause, see `NOTICE.md`).
 
 use crate::error::{CiteResult, CiteprocError};
+use crate::gather::Gather as _;
 use crate::lang::parse_lang;
 use crate::types::{
     DatePart, DatePartForm, DatePartName, DateType, DisplayStyle, Element, ElementType, FontStyle,
@@ -206,7 +207,7 @@ pub(crate) fn date(node: &XmlElement) -> Element {
         "text" => DateType::LocalizedText,
         _ => DateType::NonLocalized,
     };
-    let parts = node.children_named("date-part").map(date_part).collect();
+    let parts = node.children_named("date-part").map(date_part).gather();
     Element {
         kind: ElementType::Date {
             variable: Variable::new(node.attr("variable").unwrap_or("")),
@@ -218,6 +219,7 @@ pub(crate) fn date(node: &XmlElement) -> Element {
     }
 }
 
+#[inline(never)]
 fn date_part(node: &XmlElement) -> DatePart {
     let name = weavon_ast::match_name! { node.attr("name").unwrap_or_default(),
         "day" => DatePartName::Day,

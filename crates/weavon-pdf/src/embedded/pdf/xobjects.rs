@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::join_text;
 
 /// Writes an image object and its soft mask.
 pub(super) fn write_image(
@@ -7,7 +8,7 @@ pub(super) fn write_image(
     id: u32,
     alpha_id: Option<u32>,
 ) -> Result<()> {
-    let size = weavon_ast::join_text!(
+    let size = join_text!(
         " /Type /XObject /Subtype /Image /Width ",
         image.width,
         " /Height ",
@@ -95,7 +96,7 @@ fn write_vector_resources(
 ) -> Result<u32> {
     let id = file.alloc();
     let xobject_ids = file.alloc_many(vector.xobjects.len());
-    let mut dict = weavon_ast::join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
+    let mut dict = join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
     for gs in &vector.gstates {
         let _ = write!(
             dict,
@@ -225,13 +226,7 @@ pub(super) fn write_imported_documents(
                 file.flate_stream(content_id, "", &content)?;
 
                 let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
-                    weavon_ast::join_text!(
-                        " /ExtGState << /",
-                        WATERMARK_GS_NAME,
-                        " ",
-                        gs_id,
-                        " 0 R >>"
-                    )
+                    join_text!(" /ExtGState << /", WATERMARK_GS_NAME, " ", gs_id, " 0 R >>")
                 });
                 format!(
                     "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
@@ -243,30 +238,28 @@ pub(super) fn write_imported_documents(
 
             let media_box = rect_text(page.media_box);
             let crop_box = page.crop_box.map_or(String::new(), |crop_box| {
-                weavon_ast::join_text!(" /CropBox ", rect_text(crop_box))
+                join_text!(" /CropBox ", rect_text(crop_box))
             });
             let rotate = page
                 .rotate
                 .filter(|&angle| angle != 0)
-                .map_or(String::new(), |angle| {
-                    weavon_ast::join_text!(" /Rotate ", angle)
-                });
+                .map_or(String::new(), |angle| join_text!(" /Rotate ", angle));
             let annots = page.annots.as_ref().map_or(String::new(), |obj| {
-                weavon_ast::join_text!(
+                join_text!(
                     " /Annots ",
                     doc.serialize(obj, &obj_ids, &imported_page_obj_ids),
                     " /Tabs /S"
                 )
             });
             let group = page.group.as_ref().map_or(String::new(), |obj| {
-                weavon_ast::join_text!(
+                join_text!(
                     " /Group ",
                     doc.serialize(obj, &obj_ids, &imported_page_obj_ids)
                 )
             });
-            let user_unit = page.user_unit.map_or(String::new(), |u| {
-                weavon_ast::join_text!(" /UserUnit ", Real(u))
-            });
+            let user_unit = page
+                .user_unit
+                .map_or(String::new(), |u| join_text!(" /UserUnit ", Real(u)));
             file.object_fmt(
             page_id,
             format_args!(

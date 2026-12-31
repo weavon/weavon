@@ -1,8 +1,10 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes};
 use weavon_core::Extension;
-use weavon_core::shared::auto_identifier;
+use weavon_core::shared::{auto_identifier, text_from};
+use weavon_data::prefix_u64;
 
 use super::{Boundaries, heading_tags};
 use crate::reader::Parser;
@@ -21,7 +23,7 @@ impl Parser<'_> {
                 break;
             };
             let (level, _, title) = *b;
-            let mut item = vec![Block::Para(title)];
+            let mut item = one(Block::Para(title));
             while blocks
                 .peek()
                 .is_some_and(|block| !matches!(block, Block::Header(_)))
@@ -60,11 +62,12 @@ impl Parser<'_> {
             }
             let active = tagged || ancestors.last().is_some_and(|(_, _, active)| *active);
             *entries.at_mut(position) = active;
-            ancestors.push((level, position, active));
+            ancestors.put((level, position, active));
         }
         entries
     }
 
+    #[inline(never)]
     pub(super) fn header(
         &mut self,
         level: i64,
@@ -90,10 +93,9 @@ impl Parser<'_> {
             let base = auto_identifier(&text, self.options.extensions);
             if base.is_empty() {
                 self.empty_headings += 1;
-                attr.id = self.ids.unique(&weavon_data::prefix_u64(
-                    "section-",
-                    (self.empty_headings) as u64,
-                ));
+                attr.id = self
+                    .ids
+                    .unique(&prefix_u64("section-", (self.empty_headings) as u64));
             } else {
                 attr.id = self.ids.unique(&base);
             }
@@ -102,16 +104,16 @@ impl Parser<'_> {
         }
         let mut content = Vec::new();
         if let Some(done) = keyword.filter(|_| self.setting("todo", "t") != "nil") {
-            content.push(Inline::span(
+            content.put(Inline::span(
                 Attr::new(
                     "",
                     vec![
-                        weavon_core::shared::text_from(if done { "done" } else { "todo" }),
-                        weavon_core::shared::text_from(word),
+                        text_from(if done { "done" } else { "todo" }),
+                        text_from(word),
                     ],
                     vec![],
                 ),
-                vec![Inline::Str(weavon_core::shared::text_from(word))],
+                one(Inline::Str(text_from(word))),
             ));
             if !text.is_empty() {
                 content.push(Inline::Space);
@@ -122,20 +124,15 @@ impl Parser<'_> {
             content.push(Inline::Space);
             for (i, tag) in tags.iter().enumerate() {
                 if i > 0 {
-                    content.push(Inline::Str(weavon_core::shared::text_from("\u{a0}")));
+                    content.push(Inline::Str(text_from("\u{a0}")));
                 }
-                content.push(Inline::span(
+                content.put(Inline::span(
                     Attr::new(
                         "",
-                        vec![weavon_core::shared::text_from("tag")],
-                        vec![(
-                            weavon_core::shared::text_from("tag-name"),
-                            weavon_core::shared::text_from(tag),
-                        )],
+                        one(text_from("tag")),
+                        one((text_from("tag-name"), text_from(tag))),
                     ),
-                    vec![Inline::SmallCaps(vec![Inline::Str(
-                        weavon_core::shared::text_from(tag),
-                    )])],
+                    one(Inline::SmallCaps(one(Inline::Str(text_from(tag))))),
                 ));
             }
         }
@@ -153,13 +150,9 @@ pub(super) fn planning_block(entries: Vec<(&str, &str)>) -> Block {
         if !content.is_empty() {
             content.push(Inline::Space);
         }
-        content.push(Inline::Strong(vec![Inline::Str(
-            weavon_core::shared::text_from(key),
-        )]));
+        content.put(Inline::Strong(one(Inline::Str(text_from(key)))));
         content.push(Inline::Space);
-        content.push(Inline::Emph(vec![Inline::Str(
-            weavon_core::shared::text_from(timestamp),
-        )]));
+        content.put(Inline::Emph(one(Inline::Str(text_from(timestamp)))));
     }
     Block::Plain(content)
 }
@@ -177,24 +170,19 @@ pub(super) fn heading_properties(lines: &[&str]) -> Attr {
     for line in lines {
         if let Some((key, value)) = property(line) {
             match key.to_ascii_lowercase().as_str() {
-                "custom_id" => attr.id = weavon_core::shared::text_from(value),
+                "custom_id" => attr.id = text_from(value),
                 "id" => id = value,
                 "class" => attr
                     .classes
                     .extend(value.split_whitespace().map(Into::into)),
-                "unnumbered" if value != "nil" => attr
-                    .classes
-                    .push(weavon_core::shared::text_from("unnumbered")),
+                "unnumbered" if value != "nil" => attr.classes.push(text_from("unnumbered")),
                 "unnumbered" => {}
-                key => attr.attributes.push((
-                    weavon_core::shared::text_from(key),
-                    weavon_core::shared::text_from(value),
-                )),
+                key => attr.attributes.push((text_from(key), text_from(value))),
             }
         }
     }
     if attr.id.is_empty() {
-        attr.id = weavon_core::shared::text_from(id);
+        attr.id = text_from(id);
     }
     attr
 }

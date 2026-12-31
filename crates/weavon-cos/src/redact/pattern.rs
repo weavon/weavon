@@ -1,5 +1,7 @@
 mod normalize;
 
+use crate::gather::{Gather as _, Put as _};
+use std::borrow::Cow;
 use std::ops::Range;
 
 use weavon_core::shared::nfc_with_spans;
@@ -139,7 +141,7 @@ fn find_with_skip(
             let mut folded_chars = Vec::with_capacity(base_chars.len());
             let mut folded_owners = Vec::with_capacity(base_owners.len());
             for (&c, &owner) in base_chars.iter().zip(&base_owners) {
-                push_case_folded(c, true, |fc| {
+                push_case_folded(c, true, &mut |fc| {
                     folded_chars.push(fc);
                     folded_owners.push(owner);
                     false
@@ -436,18 +438,12 @@ impl Encoding {
 
 pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     let spans = scrub_spans(patterns, text);
-    if spans.is_empty() {
-        return None;
-    }
-    Some(remove_spans(text, &spans))
+    (!spans.is_empty()).then(|| remove_spans(text, &spans))
 }
 
 pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
     let spans = scrub_xml_spans(patterns, text);
-    if spans.is_empty() {
-        return None;
-    }
-    Some(remove_spans(text, &spans))
+    (!spans.is_empty()).then(|| remove_spans(text, &spans))
 }
 
 pub(crate) fn count_in_text(patterns: &[Pattern], text: &str) -> usize {
@@ -461,7 +457,7 @@ pub(crate) fn count_in_xml(patterns: &[Pattern], text: &str) -> usize {
 pub(crate) fn count_in_string(patterns: &[Pattern], text: &str) -> usize {
     let mut spans = scrub_spans(patterns, text);
     if text.contains(['&', '<']) {
-        spans.extend(scrub_xml_spans(patterns, text));
+        spans.put_all(scrub_xml_spans(patterns, text));
     }
     count_disjoint_spans(spans)
 }
@@ -471,7 +467,7 @@ fn scrub_spans(patterns: &[Pattern], text: &str) -> Vec<(usize, usize)> {
     let plain_units: Vec<(char, usize, usize)> = text
         .char_indices()
         .map(|(start, c)| (c, start, start + c.len_utf8()))
-        .collect();
+        .gather();
     collect_span_matches(patterns, &plain_units, &mut spans);
     collect_percent_span_matches(patterns, &plain_units, &mut spans);
     spans
@@ -536,42 +532,29 @@ fn collect_percent_span_matches(
     units: &[(char, usize, usize)],
     spans: &mut Vec<(usize, usize)>,
 ) {
-    let mut current = String::with_capacity(units.len());
-    let mut byte_map = Vec::with_capacity(units.len());
-    for &(c, raw_start, raw_end) in units {
-        current.push(c);
-        for _ in 0..c.len_utf8() {
-            byte_map.push((raw_start, raw_end));
-        }
-    }
-    if !current.contains('%') {
-        return;
-    }
+    let mut units = Cow::Borrowed(units);
     for _ in 0..2 {
-        let Some(inner) = percent_units(&current) else {
-            break;
+        let (text, unit_at) = joined_units(&units);
+        let Some(inner) = text.contains('%').then(|| percent_units(&text)).flatten() else {
+            return;
         };
-        let mapped: Vec<(char, usize, usize)> = inner
-            .into_iter()
-            .filter_map(|(c, s, e)| {
-                let raw_start = byte_map.get(s)?.0;
-                let raw_end = byte_map.get(e.checked_sub(1)?)?.1;
-                Some((c, raw_start, raw_end))
-            })
-            .collect();
-        collect_span_matches(patterns, &mapped, spans);
-        current.clear();
-        byte_map.clear();
-        for &(c, raw_start, raw_end) in &mapped {
-            current.push(c);
-            for _ in 0..c.len_utf8() {
-                byte_map.push((raw_start, raw_end));
-            }
-        }
-        if !current.contains('%') {
-            break;
-        }
+        let mapped = inner.into_iter().filter_map(|(c, start, end)| {
+            let first = units[*unit_at.get(start)?].1;
+            let last = units[*unit_at.get(end.checked_sub(1)?)?].2;
+            Some((c, first, last))
+        });
+        units = Cow::Owned(mapped.gather());
+        collect_span_matches(patterns, &units, spans);
     }
+}
+
+/// The text of the units, and the unit of each byte of the text.
+fn joined_units(units: &[(char, usize, usize)]) -> (String, Vec<usize>) {
+    let mut unit_at = Vec::with_capacity(units.len());
+    for (index, (c, ..)) in units.iter().enumerate() {
+        unit_at.resize(unit_at.len() + c.len_utf8(), index);
+    }
+    (units.iter().map(|(c, ..)| c).collect(), unit_at)
 }
 
 fn collect_span_matches(
@@ -582,7 +565,7 @@ fn collect_span_matches(
     if units.is_empty() {
         return;
     }
-    let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).collect();
+    let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).gather();
     let slices: Vec<&str> = strings.iter().map(String::as_str).collect();
     for range in find(patterns, &slices) {
         let lo = units[range.start].1;
@@ -602,49 +585,30 @@ fn remove_marked_bytes(text: &str, gone: &[bool]) -> String {
 }
 
 fn xml_units_spanned(text: &str) -> Vec<(char, usize, usize)> {
-    let mut out = Vec::new();
-    let mut offset = 0;
-    for (c, unit) in xml_units(text) {
-        let end = offset + unit.len();
-        out.push((c, offset, end));
-        offset = end;
-    }
-    out
+    let mut end = 0;
+    let spanned = xml_units(text).map(|(c, unit)| {
+        let start = end;
+        end += unit.len();
+        (c, start, end)
+    });
+    spanned.collect()
 }
 
 fn decode_xml_spanned(units: &[(char, usize, usize)]) -> Vec<(char, usize, usize)> {
-    let mut text = String::with_capacity(units.len());
-    let mut byte_map = Vec::with_capacity(units.len());
-    for &(c, raw_start, raw_end) in units {
-        text.push(c);
-        for _ in 0..c.len_utf8() {
-            byte_map.push((raw_start, raw_end));
-        }
-    }
+    let (text, unit_at) = joined_units(units);
     if !text.contains('&') {
         return units.to_vec();
     }
-    let mut out = Vec::with_capacity(units.len());
-    let mut offset = 0;
-    for (c, unit) in xml_units(&text) {
-        let end = offset + unit.len();
-        let raw_start = byte_map[offset].0;
-        let raw_end = byte_map[end - 1].1;
-        out.push((c, raw_start, raw_end));
-        offset = end;
+    let mut out = xml_units_spanned(&text);
+    for (_, start, end) in &mut out {
+        *start = units[unit_at[*start]].1;
+        *end = units[unit_at[*end - 1]].2;
     }
     out
 }
 
 fn strip_inline_markup_spanned(units: &[(char, usize, usize)]) -> Vec<(char, usize, usize)> {
-    let mut text = String::with_capacity(units.len());
-    let mut byte_to_unit = Vec::with_capacity(units.len());
-    for (idx, &(c, _, _)) in units.iter().enumerate() {
-        text.push(c);
-        for _ in 0..c.len_utf8() {
-            byte_to_unit.push(idx);
-        }
-    }
+    let (text, unit_at) = joined_units(units);
     if !text.contains('<') {
         return units.to_vec();
     }
@@ -663,7 +627,7 @@ fn strip_inline_markup_spanned(units: &[(char, usize, usize)]) -> Vec<(char, usi
             continue;
         }
         let c = rest.chars().next().unwrap_or_default();
-        out.push(units[byte_to_unit[at]]);
+        out.push(units[unit_at[at]]);
         at += c.len_utf8();
     }
     out

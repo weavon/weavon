@@ -1,10 +1,10 @@
+use crate::gather::{Gather as _, Put as _};
 use std::str::Split;
 
 use crate::CrateResult as Result;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
-use weavon_ast::{ColSpec, ColWidth, Row, Table};
-use weavon_core::shared::blocks_to_inlines;
+use weavon_ast::{ColSpec, ColWidth, Row, SortCold as _, Table};
+use weavon_core::shared::{blocks_to_inlines, text_from};
 use weavon_core::{Context, Error, WrapOption};
 use weavon_layout::{Doc, Tape, chomp, cr, hang, literal, real_length, tape_to_doc, vcat};
 
@@ -80,6 +80,7 @@ impl Writer<'_> {
         result
     }
 
+    #[inline(never)]
     fn any_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         let limit = self.max_depth();
         if !nests_within(&table.caption.long, limit) {
@@ -185,11 +186,9 @@ impl Writer<'_> {
         let sections = sections(table);
         let count = sections.iter().map(|rows| rows.len()).sum::<usize>();
         if columns.max(1).saturating_mul(count.max(1)) > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from(
-                    "The reStructuredText document exceeds the table cell limit.",
-                ),
-            )));
+            return Err(crate::BoxError::from(Error::Parse(text_from(
+                "The reStructuredText document exceeds the table cell limit.",
+            ))));
         }
         self.full_output_budget()
             .take_lines(count - table.head.rows.len(), 0)?;
@@ -225,7 +224,7 @@ impl Writer<'_> {
                             })?;
                         }
                     }
-                    row.push(Slot {
+                    row.put(Slot {
                         part,
                         start,
                         end,
@@ -233,10 +232,10 @@ impl Writer<'_> {
                     });
                     start = end;
                 }
-                rows.push(row);
+                rows.put(row);
             }
         }
-        let mut fractions: Vec<_> = table.col_specs.iter().map(fraction).collect();
+        let mut fractions: Vec<_> = table.col_specs.iter().map(fraction).gather();
         fractions.resize(columns, 0.0);
         Ok(Layout {
             rows,
@@ -298,13 +297,14 @@ impl Layout {
         }
     }
 
+    #[inline(never)]
     fn list(self) -> Doc {
         vcat(self.rows.into_iter().map(|row| {
             let mut cells = Vec::new();
             for cell in row {
                 let empty = cell.end - cell.start - usize::from(cell.kind == Kind::Cell);
-                cells.push(tape_to_doc(&cell.part.tape));
-                cells.extend((0..empty).map(|_| literal("- ") + cr()));
+                cells.put(tape_to_doc(&cell.part.tape));
+                cells.put_all((0..empty).map(|_| literal("- ") + cr()));
             }
             hang(2, literal("* "), chomp(vcat(cells))) + cr()
         }))
@@ -324,7 +324,7 @@ impl Layout {
                 first.is_some_and(|cell| cell.kind == Kind::Cell && cell.part.tape.is_empty());
             blank.then_some(index)
         });
-        let blank = blank.into_iter().flatten().collect::<Vec<_>>();
+        let blank = blank.into_iter().flatten().gather();
         if !blank.is_empty() {
             let width = widths.at_mut(0);
             *width = (*width).max(2);
@@ -485,7 +485,7 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     let used = widths.iter().sum::<usize>() + 3 * widths.len() + 1;
     let mut left = columns.saturating_sub(used);
     let columns = widths.iter_mut().zip(natural);
-    let mut open: Vec<_> = columns.filter(|(width, _)| **width == 0).collect();
+    let mut open: Vec<_> = columns.filter(|(width, _)| **width == 0).gather();
     open.sort_cold_by_key(|(_, natural)| **natural);
     let count = open.len();
     let (mut share, mut before) = (0, 0);

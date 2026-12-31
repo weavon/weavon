@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::collections::VecDeque;
 
 use weavon_core::shared::{combining_class, is_nfc_quick, nfc};
@@ -54,12 +55,13 @@ pub(super) fn map_equivalent(c: char) -> Mapped {
 pub(super) fn push_case_folded(
     c: char,
     ignore_case: bool,
-    mut out: impl FnMut(char) -> bool,
+    out: &mut dyn FnMut(char) -> bool,
 ) -> bool {
     if !ignore_case {
         return out(c);
     }
     match c {
+        '\0'..='\x7F' => out(c.to_ascii_lowercase()),
         '\u{00DF}' | '\u{1E9E}' => out('s') || out('s'),
         '\u{017F}' => out('s'),
         '\u{03C2}' => out('\u{03C3}'),
@@ -158,7 +160,7 @@ pub(super) fn is_text_line_end_hyphen(chars: &[(char, usize)], at: usize) -> boo
 }
 
 pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
-    let raw: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
+    let raw: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).gather();
     let mut stage1 = String::with_capacity(text.len());
     let mut i = 0;
     while i < raw.len() {
@@ -178,15 +180,16 @@ pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
     let composed = nfc(&stage1);
     for c in composed.chars() {
-        push_case_folded(c, ignore_case, |fc| {
+        push_case_folded(c, ignore_case, &mut |fc| {
             out.push(fc);
             false
         });
     }
 }
 
+#[inline(never)]
 pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
-    let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
+    let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).gather();
     let mut out = Vec::new();
     let mut run = String::new();
     let mut token = String::new();
@@ -274,10 +277,11 @@ fn push_window(window: &mut VecDeque<char>, pattern: &Pattern, c: char) -> bool 
         window.pop_front();
     }
     window.push_back(c);
-    window.len() == len && window.iter().eq(&pattern.chars)
+    pattern.chars.last() == Some(&c) && window.iter().eq(&pattern.chars)
 }
 
 impl<'p> CharMatcher<'p> {
+    #[inline(never)]
     fn new(pattern: &'p Pattern) -> Self {
         Self {
             pattern,
@@ -309,7 +313,7 @@ impl<'p> CharMatcher<'p> {
             if self.dehyphen.is_none() {
                 self.dehyphen = Some(self.window.clone());
             }
-            if push_case_folded(pb.hyphen, self.pattern.ignore_case, |fc| {
+            if push_case_folded(pb.hyphen, self.pattern.ignore_case, &mut |fc| {
                 push_window(&mut self.window, self.pattern, fc)
             }) {
                 self.matched = true;
@@ -484,7 +488,7 @@ impl<'p> CharMatcher<'p> {
         let pattern = self.pattern;
         let window = &mut self.window;
         let dehyphen = &mut self.dehyphen;
-        let hit = push_case_folded(c, pattern.ignore_case, |fc| {
+        let hit = push_case_folded(c, pattern.ignore_case, &mut |fc| {
             let w_hit = push_window(window, pattern, fc);
             let d_hit = dehyphen
                 .as_mut()

@@ -7,6 +7,7 @@
 //! and remove with keyed SipHash hashing. Deterministic sorted output uses
 //! [`SortCold`].
 
+use crate::gather::Keep as _;
 use std::borrow::Borrow;
 use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::fmt;
@@ -25,115 +26,135 @@ fn new_hasher() -> DefaultHasher {
     HASH_SEED.get_or_init(RandomState::new).build_hasher()
 }
 
-fn hash_key<Q: Hash + ?Sized>(key: &Q) -> u64 {
+fn hash_key<Q: Hash + ?Sized>(key: &Q) -> u32 {
     let mut hasher = new_hasher();
     key.hash(&mut hasher);
-    hasher.finish()
+    hasher.finish() as u32
 }
 
+/// Finds the position of an entry from the hash of its key. An empty index
+/// has no table, so it is one pointer.
 #[derive(Clone, Default)]
-struct HashIndex {
+struct HashIndex(Option<Box<Table>>);
+
+#[derive(Clone, Default)]
+struct Table {
+    /// The position of an entry, or [`EMPTY`]. The length is zero or a power
+    /// of two.
     slots: Vec<u32>,
-    hashes: Vec<u64>,
+    /// The hash of each entry.
+    hashes: Vec<u32>,
 }
 
 impl HashIndex {
     #[inline(never)]
     fn clear(&mut self) {
-        self.slots.clear();
-        self.hashes.clear();
-    }
-
-    #[inline(never)]
-    fn reserve_slots(&mut self, additional: usize) {
-        let needed = self.hashes.len().saturating_add(additional);
-        if needed == 0 {
-            return;
-        }
-        let min_cap = (needed.saturating_mul(4) / 3).saturating_add(1);
-        if self.slots.len() >= min_cap {
-            return;
-        }
-        let new_cap = min_cap.next_power_of_two().max(MIN_SLOTS);
-        self.rehash(new_cap);
-    }
-
-    #[inline(never)]
-    fn rehash(&mut self, new_cap: usize) {
-        debug_assert!(new_cap.is_power_of_two());
-        self.slots.clear();
-        self.slots.resize(new_cap, EMPTY);
-        let mask = new_cap - 1;
-        for (idx, &hash) in self.hashes.iter().enumerate() {
-            let mut pos = (hash as usize) & mask;
-            while self.slots[pos] != EMPTY {
-                pos = (pos + 1) & mask;
-            }
-            self.slots[pos] = idx as u32;
+        if let Some(table) = &mut self.0 {
+            table.slots.clear();
+            table.hashes.clear();
         }
     }
 
     #[inline(never)]
-    fn find(&self, hash: u64, eq: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
-        if self.slots.is_empty() {
+    fn reserve(&mut self, additional: usize) {
+        if additional > 0 {
+            self.0.get_or_insert_default().reserve(additional);
+        }
+    }
+
+    #[inline(never)]
+    fn find(&self, hash: u32, eq: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
+        let table = self.0.as_ref()?;
+        let (_, entry) = table.probe(hash, eq)?;
+        (entry != EMPTY).then_some(entry as usize)
+    }
+
+    /// Returns the position of the entry. Without such an entry, adds the
+    /// next position for it.
+    #[inline(never)]
+    fn find_or_add(&mut self, hash: u32, eq: &mut dyn FnMut(usize) -> bool) -> usize {
+        let table = self.0.get_or_insert_default();
+        let mut found = table.probe(hash, eq);
+        if let Some((_, entry)) = found
+            && entry != EMPTY
+        {
+            return entry as usize;
+        }
+        let new = table.hashes.len();
+        if (new + 1) * 4 > table.slots.len() * 3 {
+            table.reserve(1);
+            found = table.probe(hash, &mut |_| false);
+        }
+        table.hashes.push(hash);
+        if let Some((slot, _)) = found {
+            table.slots[slot] = new as u32;
+        }
+        new
+    }
+
+    #[inline(never)]
+    fn remove(&mut self, hash: u32, eq: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
+        let table = self.0.as_mut()?;
+        let (slot, entry) = table.probe(hash, eq)?;
+        if entry == EMPTY {
             return None;
         }
-        let mask = self.slots.len() - 1;
-        let mut pos = (hash as usize) & mask;
+        table.remove(slot, entry as usize);
+        Some(entry as usize)
+    }
+
+    #[inline(never)]
+    fn rebuild(&mut self, len: usize, hash_at: &mut dyn FnMut(usize) -> u32) {
+        self.clear();
+        self.reserve(len);
+        if let Some(table) = &mut self.0 {
+            table.hashes.extend((0..len).map(hash_at));
+            table.rehash(table.slots.len());
+        }
+    }
+}
+
+impl Table {
+    /// Finds the slot of the entry or the free slot for it, and what it
+    /// holds. A table without slots has none.
+    fn probe(&self, hash: u32, eq: &mut dyn FnMut(usize) -> bool) -> Option<(usize, u32)> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let mut slot = hash as usize & mask;
         loop {
-            let entry = self.slots[pos];
-            if entry == EMPTY {
-                return None;
+            let entry = self.slots[slot];
+            if entry == EMPTY || self.hashes[entry as usize] == hash && eq(entry as usize) {
+                return Some((slot, entry));
             }
-            let idx = entry as usize;
-            if self.hashes[idx] == hash && eq(idx) {
-                return Some(idx);
-            }
-            pos = (pos + 1) & mask;
+            slot = (slot + 1) & mask;
         }
     }
 
-    #[inline(never)]
-    fn insert_new(&mut self, hash: u64) -> usize {
-        if self.slots.is_empty() || (self.hashes.len() + 1) * 4 > self.slots.len() * 3 {
-            let new_cap = if self.slots.is_empty() {
-                MIN_SLOTS
-            } else {
-                self.slots.len() * 2
-            };
-            self.rehash(new_cap);
+    fn reserve(&mut self, additional: usize) {
+        let needed = self.hashes.len().saturating_add(additional);
+        self.hashes.reserve(additional);
+        let least = (needed.saturating_mul(4) / 3).saturating_add(1);
+        if self.slots.len() < least {
+            self.rehash(least.next_power_of_two().max(MIN_SLOTS));
         }
-        let idx = self.hashes.len();
-        self.hashes.push(hash);
-        let mask = self.slots.len() - 1;
-        let mut pos = (hash as usize) & mask;
-        while self.slots[pos] != EMPTY {
-            pos = (pos + 1) & mask;
-        }
-        self.slots[pos] = idx as u32;
-        idx
     }
 
-    #[inline(never)]
-    fn remove_at(&mut self, hash: u64, eq: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
-        if self.slots.is_empty() {
-            return None;
+    fn rehash(&mut self, slots: usize) {
+        self.slots.clear();
+        self.slots.resize(slots, EMPTY);
+        let mask = slots.wrapping_sub(1);
+        for (entry, &hash) in self.hashes.iter().enumerate() {
+            let mut slot = hash as usize & mask;
+            while self.slots[slot] != EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.slots[slot] = entry as u32;
         }
-        let mask = self.slots.len() - 1;
-        let mut pos = (hash as usize) & mask;
-        let idx = loop {
-            let entry = self.slots[pos];
-            if entry == EMPTY {
-                return None;
-            }
-            let idx = entry as usize;
-            if self.hashes[idx] == hash && eq(idx) {
-                break idx;
-            }
-            pos = (pos + 1) & mask;
-        };
+    }
 
-        let mut hole = pos;
+    /// Removes the entry in `slot`. The last entry takes its position.
+    fn remove(&mut self, slot: usize, entry: usize) {
+        let mask = self.slots.len() - 1;
+        let mut hole = slot;
         let mut scan = (hole + 1) & mask;
         loop {
             let entry = self.slots[scan];
@@ -141,46 +162,22 @@ impl HashIndex {
                 self.slots[hole] = EMPTY;
                 break;
             }
-            let ideal = (self.hashes[entry as usize] as usize) & mask;
-            let dist_hole = hole.wrapping_sub(ideal) & mask;
-            let dist_scan = scan.wrapping_sub(ideal) & mask;
-            if dist_hole < dist_scan {
+            let ideal = self.hashes[entry as usize] as usize & mask;
+            if hole.wrapping_sub(ideal) & mask < scan.wrapping_sub(ideal) & mask {
                 self.slots[hole] = entry;
                 hole = scan;
             }
             scan = (scan + 1) & mask;
         }
-
-        let last = self.hashes.len() - 1;
-        self.hashes.swap_remove(idx);
-        if idx != last {
-            let moved_hash = self.hashes[idx];
-            let mut p = (moved_hash as usize) & mask;
-            loop {
-                if self.slots[p] == last as u32 {
-                    self.slots[p] = idx as u32;
-                    break;
-                }
-                p = (p + 1) & mask;
+        self.hashes.swap_remove(entry);
+        let last = self.hashes.len() as u32;
+        if let Some(&moved) = self.hashes.get(entry) {
+            let mut slot = moved as usize & mask;
+            while self.slots[slot] != last {
+                slot = (slot + 1) & mask;
             }
+            self.slots[slot] = entry as u32;
         }
-        Some(idx)
-    }
-
-    #[inline(never)]
-    fn rebuild(&mut self, len: usize, hash_at: &mut dyn FnMut(usize) -> u64) {
-        self.hashes.clear();
-        self.hashes.reserve(len);
-        for i in 0..len {
-            self.hashes.push(hash_at(i));
-        }
-        if len == 0 {
-            self.slots.clear();
-            return;
-        }
-        let min_cap = (len.saturating_mul(4) / 3).saturating_add(1);
-        let new_cap = min_cap.next_power_of_two().max(MIN_SLOTS);
-        self.rehash(new_cap);
     }
 }
 
@@ -205,17 +202,14 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for CosMap<K, V> {
 impl<K, V> CosMap<K, V> {
     pub(crate) const fn new() -> Self {
         CosMap {
-            index: HashIndex {
-                slots: Vec::new(),
-                hashes: Vec::new(),
-            },
+            index: HashIndex(None),
             entries: Vec::new(),
         }
     }
 
     pub(crate) fn with_capacity(cap: usize) -> Self {
         let mut map = Self::new();
-        map.index.reserve_slots(cap);
+        map.index.reserve(cap);
         map.entries.reserve(cap);
         map
     }
@@ -275,23 +269,17 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
         if self.entries.is_empty() {
             return None;
         }
-        let hash = hash_key(key);
+        let entries = &self.entries;
         self.index
-            .find(hash, &mut |i| self.entries[i].0.borrow() == key)
+            .find(hash_key(key), &mut |i| entries[i].0.borrow() == key)
     }
 
-    fn locate(&self, key: &K) -> Result<usize, u64> {
-        let hash = hash_key(key);
-        match self.index.find(hash, &mut |i| self.entries[i].0 == *key) {
-            Some(i) => Ok(i),
-            None => Err(hash),
-        }
-    }
-
-    fn push_new(&mut self, hash: u64, key: K, value: V) -> usize {
-        let i = self.index.insert_new(hash);
-        self.entries.push((key, value));
-        i
+    /// The position of the key. It is the length of the map for a new key,
+    /// and the caller then adds the entry.
+    fn find_or_add(&mut self, key: &K) -> usize {
+        let entries = &self.entries;
+        self.index
+            .find_or_add(hash_key(key), &mut |i| entries[i].0 == *key)
     }
 
     pub(crate) fn contains_key<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> bool
@@ -316,31 +304,23 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        match self.locate(&key) {
-            Ok(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
-            Err(hash) => {
-                self.push_new(hash, key, value);
-                None
-            }
+        let i = self.find_or_add(&key);
+        if let Some((_, old)) = self.entries.get_mut(i) {
+            return Some(std::mem::replace(old, value));
         }
+        self.entries.push((key, value));
+        None
     }
 
     pub(crate) fn get_or_insert(&mut self, key: K, value: V) -> &mut V {
-        let i = match self.locate(&key) {
-            Ok(i) => i,
-            Err(hash) => self.push_new(hash, key, value),
-        };
-        &mut self.entries[i].1
+        self.get_or_insert_with(key, || value)
     }
 
     pub(crate) fn get_or_insert_with(&mut self, key: K, value: impl FnOnce() -> V) -> &mut V {
-        let i = match self.locate(&key) {
-            Ok(i) => i,
-            Err(hash) => {
-                let val = value();
-                self.push_new(hash, key, val)
-            }
-        };
+        let i = self.find_or_add(&key);
+        if i == self.entries.len() {
+            self.entries.push((key, value()));
+        }
         &mut self.entries[i].1
     }
 
@@ -348,11 +328,7 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
     where
         V: Default,
     {
-        let i = match self.locate(&key) {
-            Ok(i) => i,
-            Err(hash) => self.push_new(hash, key, V::default()),
-        };
-        &mut self.entries[i].1
+        self.get_or_insert_with(key, V::default)
     }
 
     pub(crate) fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
@@ -362,11 +338,11 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
         if self.entries.is_empty() {
             return None;
         }
-        let hash = hash_key(key);
-        let idx = self
+        let entries = &self.entries;
+        let i = self
             .index
-            .remove_at(hash, &mut |i| self.entries[i].0.borrow() == key)?;
-        Some(self.entries.swap_remove(idx).1)
+            .remove(hash_key(key), &mut |i| entries[i].0.borrow() == key)?;
+        Some(self.entries.swap_remove(i).1)
     }
 }
 
@@ -387,7 +363,10 @@ impl<K: Hash + Eq, V> FromIterator<(K, V)> for CosMap<K, V> {
 }
 
 #[derive(Clone)]
-pub(crate) struct CosSet<K>(CosMap<K, ()>);
+pub(crate) struct CosSet<K> {
+    index: HashIndex,
+    keys: Vec<K>,
+}
 
 impl<K> Default for CosSet<K> {
     fn default() -> Self {
@@ -403,51 +382,65 @@ impl<K: fmt::Debug> fmt::Debug for CosSet<K> {
 
 impl<K> CosSet<K> {
     pub(crate) const fn new() -> Self {
-        CosSet(CosMap::new())
+        CosSet {
+            index: HashIndex(None),
+            keys: Vec::new(),
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.keys.len()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.keys.is_empty()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &K> {
-        self.0.keys()
+        self.keys.iter()
     }
 
-    pub(crate) fn into_sorted_vec(self) -> Vec<K>
+    pub(crate) fn into_sorted_vec(mut self) -> Vec<K>
     where
         K: Ord,
     {
-        let mut out: Vec<K> = self.0.entries.into_iter().map(|(k, ())| k).collect();
-        out.sort_cold();
-        out
+        self.keys.sort_cold();
+        self.keys
     }
 }
 
 impl<K: Hash + Eq> CosSet<K> {
+    #[inline(never)]
     pub(crate) fn insert(&mut self, key: K) -> bool {
-        self.0.insert(key, ()).is_none()
+        let keys = &self.keys;
+        let i = self
+            .index
+            .find_or_add(hash_key(&key), &mut |i| keys[i] == key);
+        let is_new = i == self.keys.len();
+        if is_new {
+            self.keys.push(key);
+        }
+        is_new
     }
 
+    #[inline(never)]
     pub(crate) fn contains<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
     {
-        self.0.contains_key(key)
+        !self.is_empty()
+            && self
+                .index
+                .find(hash_key(key), &mut |i| self.keys[i].borrow() == key)
+                .is_some()
     }
 
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
-        let before = self.0.entries.len();
-        self.0.entries.retain(|(k, ())| keep(k));
-        if self.0.entries.len() != before {
-            let entries = &self.0.entries;
-            self.0
-                .index
-                .rebuild(entries.len(), &mut |i| hash_key(&entries[i].0));
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&K) -> bool) {
+        let before = self.keys.len();
+        self.keys.keep(keep);
+        if self.keys.len() != before {
+            let keys = &self.keys;
+            self.index.rebuild(keys.len(), &mut |i| hash_key(&keys[i]));
         }
     }
 }

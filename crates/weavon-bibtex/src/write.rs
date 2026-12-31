@@ -1,13 +1,15 @@
 use crate::CrateResult as Result;
 use std::{borrow::Cow, rc::Rc};
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_archive::gather::{Gather as _, one};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text, is_name, match_name};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
 use weavon_core::shared::chunks::inspect_tree;
 use weavon_core::shared::meta_context::meta_to_context;
-use weavon_core::shared::stringify_meta;
+use weavon_core::shared::{stringify_meta, text_from, text_owned};
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
+use weavon_data::{concat3, concat5, i64_str, parse_i64, prefix_i64_padded, push_i64_padded};
 use weavon_layout::{Doc, Sink, Tape, doc_to_tape};
 use weavon_templates::{Template, Val};
 
@@ -22,7 +24,7 @@ pub(crate) fn write(
     crate::check_deadline(context)?;
     let body = entries(doc, options, context, latex)?;
     let Some(template) = &options.template else {
-        return Ok(weavon_core::shared::text_owned(body));
+        return Ok(text_owned(body));
     };
     // Pandoc gives the template only the variables, never the metadata.
     let mut fields = meta_to_context(
@@ -38,6 +40,7 @@ pub(crate) fn write(
         .into())
 }
 
+#[inline(never)]
 fn entries(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -88,13 +91,7 @@ fn entries(
         };
         let kind = writer.fields()?;
         let fields = writer.fields.finish().unwrap_or_default();
-        output.push_str(&weavon_data::concat5(
-            "@",
-            kind,
-            "{",
-            &stringify_meta(id),
-            ",\n",
-        ));
+        output.push_str(&concat5("@", kind, "{", &stringify_meta(id), ",\n"));
         if !fields.is_empty() {
             output.push_str(&fields);
             output.push('\n');
@@ -127,6 +124,7 @@ struct EntryWriter<'a> {
 }
 
 impl EntryWriter<'_> {
+    #[inline(never)]
     fn fields(&mut self) -> Result<&'static str> {
         let kind = self.text("type");
         let genre = self.text("genre");
@@ -146,7 +144,7 @@ impl EntryWriter<'_> {
             other => match weavon_data::cold::lookup(weavon_data::cold::BIBTEX_WRITE_KIND, other) {
                 Some(mapped)
                     if self.latex
-                        || weavon_ast::is_name!(
+                        || is_name!(
                             mapped,
                             "article" | "book" | "booklet" | "inproceedings" | "unpublished"
                         ) =>
@@ -180,11 +178,11 @@ impl EntryWriter<'_> {
                 )
                 .map_err(|_| depth_error())?;
             } else if !self.latex {
-                content = vec![Inline::span(Attr::default(), content)];
+                content = one(Inline::span(Attr::default(), content));
             }
             self.render("title", &content)?;
         }
-        weavon_ast::match_name! { bib_kind,
+        match_name! { bib_kind,
             "article" | "review" => self.normal("container-title", "journal")?,
             "inbook" | "incollection" | "inreference" | "inproceedings" => {
                 self.normal("container-title", "booktitle")?;
@@ -266,11 +264,11 @@ impl EntryWriter<'_> {
 
     fn text_field(&mut self, key: &str, text: &str) {
         if !text.is_empty() {
-            self.push_field(key, |out| out.text(text));
+            self.push_field(key, &|out| out.text(text));
         }
     }
 
-    fn push_field(&mut self, key: &str, contents: impl FnOnce(&mut Sink)) {
+    fn push_field(&mut self, key: &str, contents: &dyn Fn(&mut Sink)) {
         let out = &mut self.fields;
         if std::mem::replace(&mut self.has_fields, true) {
             out.text(",");
@@ -293,7 +291,7 @@ impl EntryWriter<'_> {
             return self.render_standalone(key, inlines, plain);
         }
         if plain.is_some() {
-            self.push_field(key, |out| write_plain(out, inlines));
+            self.push_field(key, &|out| write_plain(out, inlines));
             return Ok(());
         }
         let doc = weavon_latex::inlines_to_doc(inlines, self.options, self.context)?;
@@ -303,7 +301,7 @@ impl EntryWriter<'_> {
             contents
         });
         if !contents.is_empty() {
-            self.push_field(key, |out| out.append(&contents));
+            self.push_field(key, &|out| out.append(&contents));
         }
         Ok(())
     }
@@ -319,7 +317,7 @@ impl EntryWriter<'_> {
         if let (Some(len), Frame::Around { before, after }) = (plain, &*self.frame) {
             let (before, after) = (Rc::clone(before), Rc::clone(after));
             self.charge(before.len() + len + after.len())?;
-            self.push_field(key, |out| {
+            self.push_field(key, &|out| {
                 let start = out.mark();
                 write_words(out, &before);
                 if out.wrote_since(start) {
@@ -346,7 +344,7 @@ impl EntryWriter<'_> {
             };
         }
         if !text.trim().is_empty() {
-            self.push_field(key, |out| write_words(out, &text));
+            self.push_field(key, &|out| write_words(out, &text));
         }
         Ok(())
     }
@@ -357,8 +355,8 @@ impl EntryWriter<'_> {
         if source.contains(['/', '^']) || source.contains("()") {
             return Ok(Frame::NotReusable);
         }
-        let mark = weavon_core::shared::text_from(FIELD_MARK);
-        let text = self.latex_document(vec![Inline::Str(mark)])?;
+        let mark = text_from(FIELD_MARK);
+        let text = self.latex_document(one(Inline::Str(mark)))?;
         Ok(match text.split_once(FIELD_MARK) {
             Some((before, after))
                 if !after.contains(FIELD_MARK)
@@ -394,6 +392,7 @@ impl EntryWriter<'_> {
         )?)
     }
 
+    #[inline(never)]
     fn dates(&mut self) -> Result<()> {
         if self.latex {
             for &(key, target) in &[
@@ -411,23 +410,23 @@ impl EntryWriter<'_> {
                                 let mut text = if *year == 0 {
                                     "00".into()
                                 } else {
-                                    weavon_data::i64_str(*year)
+                                    i64_str(*year)
                                 };
                                 for part in rest.iter().take(2) {
                                     text.push('-');
-                                    weavon_data::push_i64_padded(&mut text, *part, 2);
+                                    push_i64_padded(&mut text, *part, 2);
                                 }
                                 text
                             }
                             [] => String::new(),
                         })
-                        .collect::<Vec<_>>()
+                        .gather()
                         .join("/");
                     if date.circa && !value.is_empty() {
                         value.push('~');
                     }
                     if value.is_empty() {
-                        self.push_field(target, |_| {});
+                        self.push_field(target, &|_| {});
                     } else {
                         self.render(target, &words(&value))?;
                     }
@@ -441,10 +440,10 @@ impl EntryWriter<'_> {
                 .iter()
                 .map(|p| {
                     p.0.first()
-                        .map(|year| weavon_data::prefix_i64_padded("", *year, 4))
+                        .map(|year| prefix_i64_padded("", *year, 4))
                         .unwrap_or_default()
                 })
-                .collect::<Vec<_>>();
+                .gather();
             self.text_field("year", &years.join("--"));
             let mut months = Some(Vec::with_capacity(date.parts.len()));
             for p in &date.parts {
@@ -539,13 +538,12 @@ fn protect_title(parts: &mut [Inline], first: &mut bool) {
             Inline::Str(text) if !text.is_empty() => {
                 if !*first && text.chars().any(char::is_uppercase) {
                     let inner = Inline::Str(std::mem::take(text));
-                    *item = Inline::span(protected_attr(), vec![inner]);
+                    *item = Inline::span(protected_attr(), one(inner));
                 }
                 *first = false;
             }
             Inline::Span(b) if b.0.is_empty() || b.0.has_class("nocase") => {
-                let (_, items) = &mut **b;
-                protect_title(items, &mut false);
+                protect_title(&mut b.1, &mut false);
                 *first = false;
             }
             Inline::Span(_) | Inline::SmallCaps(_) | Inline::Math(_, _) => *first = false,
@@ -554,10 +552,7 @@ fn protect_title(parts: &mut [Inline], first: &mut bool) {
             | Inline::Quoted(_, items)
             | Inline::Underline(items)
             | Inline::Strikeout(items) => protect_title(items, first),
-            Inline::Link(b) => {
-                let (_, items, _) = &mut **b;
-                protect_title(items, first)
-            }
+            Inline::Link(b) => protect_title(&mut b.1, first),
             _ => {}
         }
     }
@@ -566,14 +561,12 @@ fn protect_title(parts: &mut [Inline], first: &mut bool) {
 fn protected_attr() -> Attr {
     Attr::new(
         "",
-        vec![
-            weavon_core::shared::text_from("nocase"),
-            weavon_core::shared::text_from("bibtex-protected"),
-        ],
+        vec![text_from("nocase"), text_from("bibtex-protected")],
         Vec::new(),
     )
 }
 
+#[inline(never)]
 fn render_names(value: &MetaValue) -> Vec<Inline> {
     let items = match value {
         MetaValue::MetaList(items) => items.as_slice(),
@@ -589,17 +582,17 @@ fn render_names(value: &MetaValue) -> Vec<Inline> {
                 let last = ["non-dropping-particle", "family", "suffix"]
                     .into_iter()
                     .filter_map(get)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(" ");
                 let first = ["given", "dropping-particle"]
                     .into_iter()
                     .filter_map(get)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(" ");
                 words(&if first.is_empty() {
                     last
                 } else {
-                    weavon_data::concat3(&last, ", ", &first)
+                    concat3(&last, ", ", &first)
                 })
             }
         } else {
@@ -607,11 +600,7 @@ fn render_names(value: &MetaValue) -> Vec<Inline> {
         };
         if !parts.is_empty() {
             if !out.is_empty() {
-                out.extend([
-                    Inline::Space,
-                    Inline::Str(weavon_core::shared::text_from("and")),
-                    Inline::Space,
-                ]);
+                out.extend([Inline::Space, Inline::Str(text_from("and")), Inline::Space]);
             }
             out.extend(parts);
         }
@@ -623,7 +612,7 @@ fn literal_name(text: &str) -> Vec<Inline> {
     if text.is_empty() {
         Vec::new()
     } else {
-        vec![Inline::span(Attr::default(), words(text))]
+        one(Inline::span(Attr::default(), words(text)))
     }
 }
 
@@ -644,11 +633,11 @@ fn date(value: &MetaValue) -> Option<Date> {
                             parts
                                 .iter()
                                 .take(3)
-                                .map(|p| weavon_data::parse_i64(&stringify_meta(p)).unwrap_or(0))
-                                .collect(),
+                                .map(|p| parse_i64(&stringify_meta(p)).unwrap_or(0))
+                                .gather(),
                         ))
                     })
-                    .collect()
+                    .gather()
             } else {
                 date_parts(map).into_iter().collect()
             };
@@ -670,7 +659,7 @@ fn date(value: &MetaValue) -> Option<Date> {
                     };
                     date_parts(map)
                 })
-                .collect();
+                .gather();
             Some(Date {
                 parts,
                 ..Date::default()
@@ -683,10 +672,10 @@ fn date(value: &MetaValue) -> Option<Date> {
 fn date_parts(map: &Fields) -> Option<DateParts> {
     let get = |key| {
         map.get(key)
-            .and_then(|value| weavon_data::parse_i64(&stringify_meta(value)))
+            .and_then(|value| parse_i64(&stringify_meta(value)))
     };
     let year = get("year")?;
-    let mut parts = vec![year];
+    let mut parts = one(year);
     if let Some(month) = get("month").or_else(|| get("season")?.checked_add(20)) {
         parts.push(month);
         if let Some(day) = get("day") {

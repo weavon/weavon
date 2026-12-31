@@ -1,5 +1,6 @@
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
+use crate::gather::{Gather as _, Put as _, one};
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
@@ -35,13 +36,14 @@ enum Step {
     Reference(ObjRef, ObjRef),
 }
 
+#[inline(never)]
 pub(super) fn reorder(
     doc: &CosDoc<'_>,
     writer: &mut IncrementalWriter<'_, '_>,
     tree: &Object,
     ranks: &CosMap<ObjRef, usize>,
 ) -> Result<()> {
-    let mut pending = vec![Step::Visit(tree.clone(), None, 0)];
+    let mut pending = one(Step::Visit(tree.clone(), None, 0));
     let mut seen = CosSet::new();
     let mut kids = Vec::new();
     let mut remaining = doc.limits().max_entries;
@@ -50,7 +52,7 @@ pub(super) fn reorder(
         match step {
             Step::Visit(value, page, depth) => {
                 if depth > doc.limits().max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 match value {
                     Object::Ref(r) => {
@@ -70,9 +72,9 @@ pub(super) fn reorder(
                     Object::Array(items) => {
                         remaining = remaining
                             .checked_sub(items.len())
-                            .ok_or(CosError::Limit(Limit::Entries))?;
+                            .ok_or_else(|| Fault::limit(Limit::Entries))?;
                         pending.push(Step::Array(items.len()));
-                        pending.extend(
+                        pending.put_all(
                             items
                                 .into_iter()
                                 .rev()
@@ -82,7 +84,7 @@ pub(super) fn reorder(
                     Object::Dict(mut dict) => {
                         remaining = remaining
                             .checked_sub(dict.len())
-                            .ok_or(CosError::Limit(Limit::Entries))?;
+                            .ok_or_else(|| Fault::limit(Limit::Entries))?;
                         let rank = match dict.get_ref(b"Pg") {
                             Some(r) => ranks.get(&r).copied(),
                             None => page,
@@ -107,14 +109,14 @@ pub(super) fn reorder(
             Step::Element(mut dict) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or(CosError::Invalid("missing structure child"))?;
-                dict.insert("K", std::mem::replace(&mut kid.value, Object::Null));
+                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
+                dict.set("K", std::mem::replace(&mut kid.value, Object::Null));
                 kid.value = Object::Dict(dict);
             }
             Step::Reference(original, holder) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or(CosError::Invalid("missing structure child"))?;
+                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
                 if kid.changed && matches!(kid.value, Object::Array(_)) {
                     continue;
                 }
@@ -131,7 +133,7 @@ pub(super) fn reorder(
         && let Some(root) = doc.root()
     {
         let mut catalog = doc.catalog()?;
-        catalog.insert("StructTreeRoot", kid.value);
+        catalog.set("StructTreeRoot", kid.value);
         writer.set_object(root, Object::Dict(catalog));
     }
     Ok(())
@@ -142,7 +144,7 @@ fn page_order(items: &[Kid]) -> Option<(Span, Vec<usize>)> {
         .iter()
         .enumerate()
         .map(|(i, kid)| Some((kid.span?, i)))
-        .collect::<Option<Vec<_>>>()?;
+        .gather_all()?;
     let order = sorted_by(order, Ord::cmp);
     for pair in order.windows(2) {
         let (left, i) = pair[0];
@@ -158,6 +160,7 @@ fn page_order(items: &[Kid]) -> Option<(Span, Vec<usize>)> {
     Some((span, order.into_iter().map(|(_, i)| i).collect()))
 }
 
+#[inline(never)]
 fn ordered(mut items: Vec<Kid>) -> Kid {
     let mut changed = items.iter().any(|kid| kid.changed);
     let (span, values) = if let Some((span, order)) = page_order(&items) {
@@ -165,7 +168,7 @@ fn ordered(mut items: Vec<Kid>) -> Kid {
         let values = order
             .into_iter()
             .map(|i| std::mem::replace(&mut items[i].value, Object::Null))
-            .collect();
+            .gather();
         (Some(span), values)
     } else {
         (None, items.into_iter().map(|kid| kid.value).collect())

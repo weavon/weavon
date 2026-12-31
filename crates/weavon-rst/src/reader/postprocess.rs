@@ -1,7 +1,8 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Row, Target};
-use weavon_core::shared::stringify;
+use weavon_core::shared::{stringify, text_from, text_owned};
 use weavon_core::{LogMessage, SourcePos};
 
 use super::inlines::words;
@@ -31,7 +32,7 @@ fn is_footnote(label: &str) -> bool {
 fn pending_reference(reference: Reference, out: &mut Vec<Inline>) -> (Vec<Inline>, String) {
     match reference {
         Reference::Link(_, label) => {
-            let url = crate::concat_slices(&["##REF##", &stringify(&label)]);
+            let url = ["##REF##", &stringify(&label)].concat();
             (label, url)
         }
         Reference::Anonymous(label) => (label, "##REF##_".into()),
@@ -39,23 +40,24 @@ fn pending_reference(reference: Reference, out: &mut Vec<Inline>) -> (Vec<Inline
             if matches!(out.last(), Some(Inline::Space)) {
                 out.pop();
             }
-            let url = crate::concat_slices(&["##NOTE##", &label]);
-            (vec![str_inline(label)], url)
+            let url = ["##NOTE##", &label].concat();
+            (one(str_inline(label)), url)
         }
         Reference::Note(label) => {
-            let label = crate::concat_slices(&["[", &label, "]"]);
-            let url = crate::concat_slices(&["##REF##", &label]);
+            let label = ["[", &label, "]"].concat();
+            let url = ["##REF##", &label].concat();
             (vec![str_inline(label)], url)
         }
         Reference::Substitution(name, _) => {
-            let label = words(&crate::concat_slices(&["|", &name, "|"]), false);
-            let url = crate::concat_slices(&["##SUBST##", &stringify(&label)]);
+            let label = words(&["|", &name, "|"].concat(), false);
+            let url = ["##SUBST##", &stringify(&label)].concat();
             (label, url)
         }
     }
 }
 
 impl Parser<'_> {
+    #[inline(never)]
     pub(super) fn finish(&mut self, mut blocks: Vec<Block>) -> Result<Pandoc> {
         let citations = std::mem::take(&mut self.citations);
         let citation_names = citations.iter().map(|(k, _)| (key(k), k.clone())).collect();
@@ -68,9 +70,9 @@ impl Parser<'_> {
                     (vec![term], vec![blocks])
                 })
                 .collect();
-            blocks.push(Block::div(
+            blocks.put(Block::div(
                 attr("citations", &[]),
-                vec![Block::DefinitionList(definitions)],
+                one(Block::DefinitionList(definitions)),
             ));
         }
         let mut resolver = Resolver {
@@ -154,41 +156,26 @@ impl Resolver<'_, '_> {
                 if let Some(replacement) = replacement {
                     out.extend(replacement);
                 } else {
-                    self.missing(&crate::concat_slices(&["\"", &key(&name), "\""]), &pos);
-                    out.push(Block::Para(vec![str_inline(crate::concat_slices(&[
-                        "|", &name, "|",
-                    ]))]));
+                    self.missing(&["\"", &key(&name), "\""].concat(), &pos);
+                    out.push(Block::Para(vec![str_inline(["|", &name, "|"].concat())]));
                 }
                 continue;
             }
             match &mut block {
                 Block::Para(ils) | Block::Plain(ils) => self.inlines(ils, depth)?,
-                Block::Header(b) => {
-                    let (_, _, ils) = &mut **b;
-                    self.inlines(ils, depth)?
-                }
-                Block::CodeBlock(b) => {
-                    let (_, text) = &mut **b;
-                    self.charge(text.len())?
-                }
-                Block::RawBlock(b) => {
-                    let (_, text) = &mut **b;
-                    self.charge(text.len())?
-                }
+                Block::Header(b) => self.inlines(&mut b.2, depth)?,
+                Block::CodeBlock(b) => self.charge(b.1.len())?,
+                Block::RawBlock(b) => self.charge(b.1.len())?,
                 Block::LineBlock(lines) => {
                     for line in lines {
                         self.inlines(line, depth)?;
                     }
                 }
                 Block::BlockQuote(blocks) => self.blocks(blocks, depth + 1)?,
-                Block::Div(b) => {
-                    let (_, blocks) = &mut **b;
-                    self.blocks(blocks, depth + 1)?
-                }
+                Block::Div(b) => self.blocks(&mut b.1, depth + 1)?,
                 Block::Figure(b) => {
-                    let (_, caption, blocks) = &mut **b;
-                    self.blocks(&mut caption.long, depth + 1)?;
-                    self.blocks(blocks, depth + 1)?;
+                    self.blocks(&mut b.1.long, depth + 1)?;
+                    self.blocks(&mut b.2, depth + 1)?;
                 }
                 Block::BulletList(items) => {
                     for item in items {
@@ -196,8 +183,7 @@ impl Resolver<'_, '_> {
                     }
                 }
                 Block::OrderedList(b) => {
-                    let (_, items) = &mut **b;
-                    for item in items {
+                    for item in &mut b.1 {
                         self.blocks(item, depth + 1)?;
                     }
                 }
@@ -293,8 +279,8 @@ impl Resolver<'_, '_> {
                         {
                             inline = Inline::link(
                                 attr("", &["citation"]),
-                                vec![str_inline(crate::concat_slices(&["[", &label, "]"]))],
-                                Target::new(crate::concat_slices(&["#", id]), ""),
+                                one(str_inline(["[", &label, "]"].concat())),
+                                Target::new(["#", id].concat(), ""),
                             );
                         } else if is_footnote(&label) {
                             if matches!(out.last(), Some(Inline::Space)) {
@@ -319,15 +305,15 @@ impl Resolver<'_, '_> {
                                 }
                                 Inline::link(
                                     Attr::default(),
-                                    vec![str_inline(&label)],
-                                    Target::new(crate::concat_slices(&["##NOTE##", &label]), ""),
+                                    one(str_inline(&label)),
+                                    Target::new(["##NOTE##", &label].concat(), ""),
                                 )
                             };
                         } else {
                             self.missing(&name, &pos);
                             inline = Inline::link(
                                 Attr::default(),
-                                vec![str_inline(crate::concat_slices(&["[", &label, "]"]))],
+                                one(str_inline(["[", &label, "]"].concat())),
                                 Target::new("", ""),
                             );
                         }
@@ -339,13 +325,10 @@ impl Resolver<'_, '_> {
                             Some(Block::Para(ils) | Block::Plain(ils)) => ils,
                             Some(_) => Vec::new(),
                             None => {
-                                self.missing(
-                                    &crate::concat_slices(&["\"", &key(&name), "\""]),
-                                    &pos,
-                                );
+                                self.missing(&["\"", &key(&name), "\""].concat(), &pos);
                                 inline = Inline::span(
                                     Attr::default(),
-                                    vec![str_inline(crate::concat_slices(&["|", &name, "|"]))],
+                                    vec![str_inline(["|", &name, "|"].concat())],
                                 );
                                 out.push(inline);
                                 continue;
@@ -381,14 +364,8 @@ impl Resolver<'_, '_> {
     ) -> Result<()> {
         match inline {
             Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
-            Inline::Code(b) => {
-                let (_, s) = &mut **b;
-                self.charge(s.len())?
-            }
-            Inline::RawInline(b) => {
-                let (_, s) = &mut **b;
-                self.charge(s.len())?
-            }
+            Inline::Code(b) => self.charge(b.1.len())?,
+            Inline::RawInline(b) => self.charge(b.1.len())?,
             Inline::Emph(ils)
             | Inline::Underline(ils)
             | Inline::Strong(ils)
@@ -397,13 +374,9 @@ impl Resolver<'_, '_> {
             | Inline::Subscript(ils)
             | Inline::SmallCaps(ils)
             | Inline::Quoted(_, ils) => self.resolve_inlines(ils, depth + 1, resolve_references)?,
-            Inline::Span(b) => {
-                let (_, ils) = &mut **b;
-                self.resolve_inlines(ils, depth + 1, resolve_references)?
-            }
+            Inline::Span(b) => self.resolve_inlines(&mut b.1, depth + 1, resolve_references)?,
             Inline::Image(b) | Inline::Link(b) => {
-                let (_, ils, _) = &mut **b;
-                self.resolve_inlines(ils, depth + 1, resolve_references)?
+                self.resolve_inlines(&mut b.1, depth + 1, resolve_references)?
             }
             _ => {}
         }
@@ -411,10 +384,9 @@ impl Resolver<'_, '_> {
     }
 
     fn missing(&mut self, key: &str, pos: &SourcePos) {
-        self.parser.context.report(LogMessage::ReferenceNotFound(
-            weavon_core::shared::text_from(key),
-            pos.clone(),
-        ));
+        self.parser
+            .context
+            .report(LogMessage::ReferenceNotFound(text_from(key), pos.clone()));
     }
 
     fn substitution(
@@ -425,14 +397,13 @@ impl Resolver<'_, '_> {
     ) -> Result<Option<Vec<Block>>> {
         let key = key(name);
         if self.active.substitutions.contains(&key) {
-            self.parser.context.report(LogMessage::CircularReference(
-                weavon_core::shared::text_from(name),
-                pos.clone(),
-            ));
-            return Ok(Some(vec![Block::Para(vec![Inline::span(
+            self.parser
+                .context
+                .report(LogMessage::CircularReference(text_from(name), pos.clone()));
+            return Ok(Some(one(Block::Para(one(Inline::span(
                 Attr::default(),
-                vec![str_inline(crate::concat_slices(&["|", name, "|"]))],
-            )])]));
+                one(str_inline(["|", name, "|"].concat())),
+            ))))));
         }
         self.active.substitutions.push(key.clone());
         let content = if let Some(mut blocks) = self.parser.substitutions.get(&key).cloned() {
@@ -460,10 +431,9 @@ impl Resolver<'_, '_> {
         for _ in 0..self.parser.context.limits.max_nesting_depth.min(128) {
             if let Some(key) = next.take() {
                 if seen.contains(&key) {
-                    self.parser.context.report(LogMessage::CircularReference(
-                        weavon_core::shared::text_owned(key),
-                        pos.clone(),
-                    ));
+                    self.parser
+                        .context
+                        .report(LogMessage::CircularReference(text_owned(key), pos.clone()));
                     return String::new();
                 }
                 seen.push(key.clone());
@@ -480,6 +450,7 @@ impl Resolver<'_, '_> {
     }
 }
 
+#[inline(never)]
 fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
     let mut meta = Meta::default();
     let mut promoted = 0;
@@ -493,10 +464,8 @@ fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
             && let Block::Header(b) = blocks.remove_at(0)
         {
             let (_, _, inlines) = *b;
-            meta.0.insert(
-                weavon_core::shared::text_from(name),
-                MetaValue::MetaInlines(inlines),
-            );
+            meta.0
+                .insert(text_from(name), MetaValue::MetaInlines(inlines));
             promoted += 1;
         } else {
             break;
@@ -525,7 +494,7 @@ fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
                 MetaValue::MetaBlocks(body)
             };
             if name != "author" && name != "authors" {
-                meta.0.insert(weavon_core::shared::text_owned(name), value);
+                meta.0.insert(text_owned(name), value);
                 continue;
             }
             let mut value = match value {
@@ -538,8 +507,7 @@ fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
             {
                 list.append(later);
             }
-            meta.0
-                .insert(weavon_core::shared::text_from("author"), value);
+            meta.0.insert(text_from("author"), value);
         }
     }
     for block in blocks {
@@ -552,6 +520,7 @@ fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
 }
 
 /// Reads the authors that `;` separates.
+#[inline(never)]
 fn authors(inlines: Vec<Inline>, native: bool) -> Vec<MetaValue> {
     let mut authors = Vec::new();
     let mut current = Vec::new();

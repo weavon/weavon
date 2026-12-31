@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
@@ -7,7 +8,7 @@ use weavon_core::shared::xml_scan::{
     predefined_or_char_reference, split_name,
 };
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 
@@ -56,8 +57,8 @@ impl Attribute {
     }
 }
 
-fn bad(reason: &'static str) -> CosError {
-    CosError::malformed(0, reason)
+fn bad(reason: &'static str) -> Fault {
+    Fault::malformed(0, reason)
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
@@ -143,7 +144,7 @@ pub(super) fn read(
     loop {
         entries += 1;
         if entries > limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         limits.check()?;
         let start = scanner.position();
@@ -157,11 +158,11 @@ pub(super) fn read(
                     return Err(bad("the document has two root elements"));
                 }
                 if open.len() >= limits.max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 has_root = true;
                 let element = open_element(body, at, place.clone(), &mut namespaces, visit)?;
-                open.push(element);
+                open.put(element);
                 if token.kind == Kind::Empty {
                     close_element(&mut open, place, &mut namespaces, visit);
                 }
@@ -261,10 +262,10 @@ fn open_element<'t>(
             namespaces
                 .bindings
                 .get_or_default(prefix.to_owned())
-                .push(value.as_str().into());
-            prefixes.push(prefix);
+                .put(value.as_str().into());
+            prefixes.put(prefix);
         }
-        attributes.push(Attribute {
+        attributes.put(Attribute {
             name: QName {
                 namespace: prefix.map_or("", |_| XMLNS).into(),
                 prefix: String::new(),

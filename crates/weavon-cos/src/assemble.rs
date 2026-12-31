@@ -3,10 +3,13 @@ mod tags;
 
 pub use tags::{TagSources, merge_tags};
 
+use crate::gather::Put as _;
 use std::io::Write;
 
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result};
+#[cfg(doc)]
+use crate::error::CosError;
+use crate::error::{CosResult, Fault, Result};
 use crate::forms::merge::acro_form;
 use crate::layers::optional_content;
 use crate::limits::CosLimits;
@@ -48,11 +51,11 @@ use crate::xref::Version;
 /// tree can cause [`CosError::Malformed`]. A repeated structure element
 /// causes [`CosError::Cycle`]. A tree or output that exceeds [`CosLimits`] causes
 /// [`CosError::Limit`] before any output. Source and output errors propagate.
-pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -> Result<()> {
+pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -> CosResult<()> {
     let tree = doc.page_tree(doc.limits())?;
     let picked = pages.resolve(tree.pages.len())?;
     let part = Part { doc, tree, picked };
-    assemble(&[part], doc.limits(), Outlines::Drop, out)
+    Ok(assemble(&[part], doc.limits(), Outlines::Drop, out)?)
 }
 
 /// Writes to `out` a new file with the pages of each file of `docs`, in
@@ -87,15 +90,15 @@ pub fn merge_documents(
     docs: &[&CosDoc<'_>],
     limits: &CosLimits,
     out: &mut dyn Write,
-) -> Result<()> {
+) -> CosResult<()> {
     let mut parts = Vec::with_capacity(docs.len());
     for &doc in docs {
         limits.check()?;
         let tree = doc.page_tree(limits)?;
         let picked = (0..tree.pages.len()).collect();
-        parts.push(Part { doc, tree, picked });
+        parts.put(Part { doc, tree, picked });
     }
-    assemble(&parts, limits, Outlines::Merge, out)
+    Ok(assemble(&parts, limits, Outlines::Merge, out)?)
 }
 
 /// Writes to `out` a new file with the catalog of `doc`, its document
@@ -112,12 +115,12 @@ pub fn merge_documents(
 /// [`CosError::Limit`] when the new file passes
 /// [`CosLimits::max_objects`] or [`CosLimits::max_output_len`], and the
 /// errors of the source.
-pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
+pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> CosResult<()> {
     let source = Source::plain(0, doc);
     let mut copier = Copier::new(doc.limits(), Unreadable::Null, Destinations::Keep);
     let root = doc
         .root()
-        .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))?;
+        .ok_or_else(|| Fault::malformed(0, "the trailer names no catalog dictionary"))?;
     let root = copier.enqueue(source, root)?;
     let info = copier.copy_info(source, doc.trailer().get(b"Info"))?;
     let first_id = doc.id().map(|(first, _)| first.clone());
@@ -176,11 +179,11 @@ fn assemble(
         drop_omitted_annotations(&mut copier, source, part, limits)?;
     }
     if kids.is_empty() {
-        return Err(CosError::Pages(PageRangeError::Empty));
+        return Err(PageRangeError::Empty.into());
     }
     let mut catalog_dict = Dict::new();
     catalog_dict.insert_name("Type", "Catalog");
-    catalog_dict.insert("Pages", Object::Ref(pages_root));
+    catalog_dict.set("Pages", Object::Ref(pages_root));
     let lead = structure::Lead::First;
     structure::assemble(&mut copier, &sources, lead, &mut catalog_dict, limits)?;
     let outline = match outlines {
@@ -198,13 +201,13 @@ fn assemble(
     let form = acro_form(&mut copier, &sources)?;
     let layers = optional_content(&mut copier, &sources, limits)?;
     if let Some(outline) = outline {
-        catalog_dict.insert("Outlines", Object::Ref(outline));
+        catalog_dict.set("Outlines", Object::Ref(outline));
     }
     if let Some(form) = form {
-        catalog_dict.insert("AcroForm", form);
+        catalog_dict.set("AcroForm", form);
     }
     if let Some(layers) = layers {
-        catalog_dict.insert("OCProperties", layers);
+        catalog_dict.set("OCProperties", layers);
     }
     copier.put(catalog, &Object::Dict(catalog_dict))?;
     let mut version = Version { major: 1, minor: 0 };
@@ -234,14 +237,14 @@ fn write_pages<'a, 's>(
         dict.remove(b"Parent");
         copier.set_parent_key(source, page.r, &mut dict);
         let mut dict = copier.remap_dict(source, &dict)?;
-        dict.insert("Parent", Object::Ref(root));
+        dict.set("Parent", Object::Ref(root));
         copier.put(to, &Object::Dict(dict))?;
         kids.push(Object::Ref(to));
     }
     let mut dict = Dict::new();
     dict.insert_name("Type", "Pages");
-    dict.insert("Count", Object::Int(kids.len() as i64));
-    dict.insert("Kids", Object::Array(kids));
+    dict.set("Count", Object::Int(kids.len() as i64));
+    dict.set("Kids", Object::Array(kids));
     copier.put(root, &Object::Dict(dict))
 }
 

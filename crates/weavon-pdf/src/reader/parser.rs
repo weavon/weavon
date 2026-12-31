@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, join_text};
 use weavon_core::Error;
 use weavon_cos::read::{ReadFault, Value};
 use weavon_cos::{Name, ObjRef, PdfString, StringForm};
@@ -229,9 +229,7 @@ pub(crate) fn parse_error(message: impl Into<String>) -> BoxError {
 #[cold]
 #[inline(never)]
 fn parse_error_str(message: &str) -> BoxError {
-    BoxError(Box::new(Error::Parse(
-        weavon_ast::join_text!("PDF: ", message).into(),
-    )))
+    BoxError(Box::new(Error::Parse(join_text!("PDF: ", message).into())))
 }
 
 #[cold]

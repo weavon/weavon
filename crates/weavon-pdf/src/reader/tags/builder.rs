@@ -1,5 +1,5 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_core::Context;
 use weavon_core::shared::IntoText;
 
@@ -33,13 +33,12 @@ pub(super) struct Builder<'r> {
     pub(super) used_pages: Vec<usize>,
     pub(super) cells_left: usize,
     pub(super) named_dests: &'r [(String, usize, Option<f64>)],
-    pub(super) heading_ids: Vec<(usize, String)>,
-    pub(super) heading_targets: Vec<(usize, f64, String)>,
-    pub(super) note_ids: Vec<(usize, String)>,
-    pub(super) note_targets: Vec<(usize, f64, String)>,
+    pub(super) headings: Anchors,
+    pub(super) notes: Anchors,
 }
 
 /// Converts a structure tree to blocks.
+#[inline(never)]
 pub(crate) fn build(
     tree: &Tree,
     contents: &[PageContent],
@@ -50,7 +49,7 @@ pub(crate) fn build(
     for (page, content) in contents.iter().enumerate() {
         for run in &content.runs {
             if let (Some(mcid), false) = (run.mcid, run.is_artifact) {
-                flat_runs.push(((page, mcid), run));
+                flat_runs.put(((page, mcid), run));
             }
         }
     }
@@ -62,58 +61,39 @@ pub(crate) fn build(
         {
             last.1.push(run);
         } else {
-            runs.push((k, vec![run]));
+            runs.put((k, one(run)));
         }
     }
     let mut explicit_dests: Vec<(usize, Option<f64>)> = Vec::new();
     let mut named_links: HashSet<String> = HashSet::new();
     collect_internal_targets(&tree.nodes, &mut explicit_dests, &mut named_links);
-    let mut heading_ids: Vec<(usize, String)> = Vec::new();
-    let mut heading_targets: Vec<(usize, f64, String)> = Vec::new();
-    let mut used_slugs: HashSet<String> = tree
-        .named_dests
-        .iter()
-        .map(|(name, _, _)| name.clone())
-        .collect();
-    let mut claimed_named: HashSet<String> = HashSet::new();
-    collect_heading_anchors(
-        &tree.nodes,
-        &runs,
-        &tree.named_dests,
-        &explicit_dests,
-        &named_links,
-        &mut used_slugs,
-        &mut claimed_named,
-        &mut heading_ids,
-        &mut heading_targets,
-    );
-    let mut note_ids: Vec<(usize, String)> = Vec::new();
-    let mut note_targets: Vec<(usize, f64, String)> = Vec::new();
-    let mut note_counter = 0usize;
-    collect_note_anchors(
-        &tree.nodes,
-        &runs,
-        &tree.named_dests,
-        &explicit_dests,
-        &named_links,
-        &mut used_slugs,
-        &mut claimed_named,
-        &mut note_counter,
-        &mut note_ids,
-        &mut note_targets,
-    );
-    weavon_ast::SortCold::sort_cold_by_key(heading_ids.as_mut_slice(), |&(k, _)| k);
-    weavon_ast::SortCold::sort_cold_by_key(note_ids.as_mut_slice(), |&(k, _)| k);
+    let mut search = AnchorSearch {
+        runs: &runs,
+        named_dests: &tree.named_dests,
+        explicit_dests: &explicit_dests,
+        named_links: &named_links,
+        used_slugs: tree
+            .named_dests
+            .iter()
+            .map(|(name, _, _)| name.clone())
+            .collect(),
+        claimed_named: HashSet::new(),
+        note_count: 0,
+    };
+    let [headings, notes] = [AnchorKind::Heading, AnchorKind::Note].map(|kind| {
+        let mut anchors = Anchors::default();
+        search.collect(kind, &tree.nodes, &mut anchors);
+        weavon_ast::SortCold::sort_cold_by_key(anchors.ids.as_mut_slice(), |&(k, _)| k);
+        anchors
+    });
     let mut builder = Builder {
         context,
         runs,
         used_pages: Vec::new(),
         cells_left: max_cells,
         named_dests: &tree.named_dests,
-        heading_ids,
-        heading_targets,
-        note_ids,
-        note_targets,
+        headings,
+        notes,
     };
     let mut blocks = Vec::new();
     let refs: Vec<&Node> = tree.nodes.iter().collect();
@@ -216,7 +196,7 @@ impl<'r> Builder<'r> {
             let slice = nodes.get(index..end).unwrap_or_default();
             let page = slice.iter().find_map(|node| first_page(node));
             for block in self.blocks(slice) {
-                out.push((page, block));
+                out.put((page, block));
             }
             index = end;
         }
@@ -250,6 +230,7 @@ impl<'r> Builder<'r> {
         out
     }
 
+    #[inline(never)]
     pub(super) fn elem_blocks(&mut self, elem: &Elem) -> Vec<Block> {
         let kids = elem_kids(elem);
         if let Some(level) = heading_level(elem.tag) {
@@ -257,14 +238,11 @@ impl<'r> Builder<'r> {
             return if inlines.is_empty() {
                 Vec::new()
             } else {
-                let attr = match self
-                    .heading_ids
-                    .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
-                {
-                    Ok(i) => Attr::new(self.heading_ids.at(i).1.as_str(), Vec::new(), Vec::new()),
-                    Err(_) => Attr::default(),
+                let attr = match self.headings.id_of(elem) {
+                    Some(id) => Attr::new(id, Vec::new(), Vec::new()),
+                    None => Attr::default(),
                 };
-                vec![Block::header(level, attr, inlines)]
+                one(Block::header(level, attr, inlines))
             };
         }
         weavon_ast::match_name! { elem.tag,
@@ -284,22 +262,18 @@ impl<'r> Builder<'r> {
                 if runs.is_empty() {
                     Vec::new()
                 } else {
-                    vec![Block::code_block(Attr::default(), code_text(&runs).into())]
+                    one(Block::code_block(Attr::default(), code_text(&runs).into()))
                 }
             },
             "Note" | "FENote" => {
                 let blocks = self.blocks(&kids);
                 if blocks.is_empty() {
                     Vec::new()
-                } else if let Ok(i) = self
-                    .note_ids
-                    .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
-                {
-                    let id = self.note_ids[i].1.as_str();
-                    vec![Block::div(
-                        Attr::new(id, vec!["footnote".into_text()], Vec::new()),
+                } else if let Some(id) = self.notes.id_of(elem) {
+                    one(Block::div(
+                        Attr::new(id, one("footnote".into_text()), Vec::new()),
                         blocks,
-                    )]
+                    ))
                 } else {
                     blocks
                 }
@@ -314,6 +288,7 @@ impl<'r> Builder<'r> {
 
     /// Returns a figure block for a `Div` with one `Figure` with alt text
     /// and one `Caption`.
+    #[inline(never)]
     pub(super) fn figure(&mut self, elem: &Elem) -> Option<Block> {
         let mut figure = None;
         let mut caption = None;
@@ -334,7 +309,7 @@ impl<'r> Builder<'r> {
         let inner = self.blocks(&fig_kids);
         let long = self.blocks(&elem_kids(caption));
         let body = if inner.is_empty() {
-            vec![Block::Plain(vec![image(&alt)])]
+            one(Block::Plain(one(image(&alt))))
         } else {
             inner
         };
@@ -379,7 +354,7 @@ impl<'r> Builder<'r> {
         for node in nodes {
             match node {
                 Node::Content { page, mcid } => {
-                    out.extend(self.runs_of(*page, *mcid).into_iter().map(Piece::Run));
+                    out.put_all(self.runs_of(*page, *mcid).into_iter().map(Piece::Run));
                 }
                 Node::Annot(_) => {}
                 Node::Elem(elem) => {
@@ -480,22 +455,12 @@ impl<'r> Builder<'r> {
                         (Some(_), None) => consider(&mut best, 12.0, 2, name),
                     }
                 }
-                for (p, ny, id) in &self.note_targets {
-                    if *p != *page {
-                        continue;
-                    }
-                    let d = y.map_or(0.0, |ty| (ty - ny).abs());
-                    if d <= 36.0 {
-                        consider(&mut best, d, 1, id);
-                    }
-                }
-                for (p, hy, id) in &self.heading_targets {
-                    if *p != *page {
-                        continue;
-                    }
-                    let d = y.map_or(0.0, |ty| (ty - hy).abs());
-                    if d <= 30.0 {
-                        consider(&mut best, d, 2, id);
+                for (anchors, reach, rank) in [(&self.notes, 36.0, 1), (&self.headings, 30.0, 2)] {
+                    for (p, at, id) in &anchors.places {
+                        let d = y.map_or(0.0, |ty| (ty - at).abs());
+                        if *p == *page && d <= reach {
+                            consider(&mut best, d, rank, id);
+                        }
                     }
                 }
                 if let Some((_, _, id)) = best {
@@ -535,7 +500,7 @@ impl<'r> Builder<'r> {
                                 loose.clear();
                                 body.extend(self.blocks(&elem_kids(lbody)));
                             }
-                            other => loose.push(other),
+                            other => loose.put(other),
                         }
                     }
                     body.extend(self.blocks(&loose));
@@ -573,7 +538,7 @@ impl<'r> Builder<'r> {
                     (term, vec![body])
                 })
                 .collect();
-            return vec![Block::DefinitionList(def_items)];
+            return one(Block::DefinitionList(def_items));
         }
         let mut bodies: Vec<Vec<Block>> = items
             .into_iter()
@@ -585,12 +550,13 @@ impl<'r> Builder<'r> {
             })
             .collect();
         tighten(&mut bodies);
-        vec![match attributes {
+        one(match attributes {
             Some(attributes) => Block::ordered_list(attributes, bodies),
             None => Block::BulletList(bodies),
-        }]
+        })
     }
 
+    #[inline(never)]
     pub(super) fn table(&mut self, elem: &Elem) -> Vec<Block> {
         #[derive(Clone, Copy, PartialEq)]
         enum Section {
@@ -636,7 +602,7 @@ impl<'r> Builder<'r> {
                     }
                     _ => None,
                 })
-                .collect();
+                .gather();
             // A cell with spans fills `col_span × row_span` grid cells, so
             // the spans take from the cell budget too.
             let grid_cells = cells
@@ -653,7 +619,7 @@ impl<'r> Builder<'r> {
                 cells: cells
                     .into_iter()
                     .map(|(cell, header)| self.cell(cell, header))
-                    .collect(),
+                    .gather(),
             };
             match section {
                 Section::Head => head.push(row),
@@ -681,10 +647,10 @@ impl<'r> Builder<'r> {
         let bodies = if body.is_empty() {
             Vec::new()
         } else {
-            vec![TableBody {
+            one(TableBody {
                 body,
                 ..TableBody::default()
-            }]
+            })
         };
         vec![Block::Table(Box::new(Table {
             attr: Attr::default(),
@@ -705,6 +671,7 @@ impl<'r> Builder<'r> {
         }))]
     }
 
+    #[inline(never)]
     pub(super) fn cell(&mut self, cell: &Elem, header: bool) -> Cell {
         let kids = elem_kids(cell);
         let content = if kids.iter().all(|kid| is_inline(kid)) {

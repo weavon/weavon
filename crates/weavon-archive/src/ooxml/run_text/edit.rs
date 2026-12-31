@@ -1,3 +1,4 @@
+use crate::gather::{Gather as _, Put as _};
 use std::ops::Range;
 
 use super::{PieceKind, Run, RunPiece, RunText, Tags, TextElement, XML_SPACE};
@@ -29,7 +30,7 @@ fn split_symbols<'t>(text: &'t str, symbols: &[(char, &'static str)]) -> Split<&
     };
     let mut segments = text.split(|ch| local(ch).is_some());
     let head = segments.next().unwrap_or_default();
-    let tail = text.chars().filter_map(local).zip(segments).collect();
+    let tail = text.chars().filter_map(local).zip(segments).gather();
     Split { head, tail }
 }
 
@@ -40,6 +41,7 @@ struct Cut {
 }
 
 impl RunText {
+    #[inline(never)]
     pub(super) fn splices(
         &self,
         part: &[u8],
@@ -56,7 +58,7 @@ impl RunText {
                 if piece.text.start >= found.end {
                     break;
                 }
-                cuts.push(Cut {
+                cuts.put(Cut {
                     range: found.start.max(piece.text.start)..found.end.min(piece.text.end),
                     insert: idx == 0 && !new.is_empty(),
                 });
@@ -122,6 +124,7 @@ impl RunText {
         Ok(splices)
     }
 
+    #[inline(never)]
     fn text_splices(
         &self,
         part: &[u8],
@@ -197,6 +200,7 @@ impl RunText {
         Ok(())
     }
 
+    #[inline(never)]
     fn split_text(
         &self,
         part: &[u8],
@@ -230,6 +234,7 @@ impl RunText {
         out
     }
 
+    #[inline(never)]
     fn start_tag(&self, part: &[u8], element: &TextElement, text: &str) -> Vec<u8> {
         let start = element.start_tag.start;
         let mut tag = part

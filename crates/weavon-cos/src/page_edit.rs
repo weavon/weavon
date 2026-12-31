@@ -1,5 +1,6 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
+use crate::gather::one;
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay, Stream};
@@ -100,11 +101,11 @@ impl PageEdit {
         let mut after = b"\n".to_vec();
         after.extend(b"Q\n".repeat(pops));
         after.extend_from_slice(&self.over);
-        let mut contents = vec![Object::Ref(add_content(overlay, before)?)];
+        let mut contents = one(Object::Ref(add_content(overlay, before)?));
         contents.extend(streams.into_iter().map(Object::Ref));
         contents.push(Object::Ref(add_content(overlay, after)?));
-        self.dict.insert("Contents", Object::Array(contents));
-        self.dict.insert("Resources", Object::Dict(self.resources));
+        self.dict.set("Contents", Object::Array(contents));
+        self.dict.set("Resources", Object::Dict(self.resources));
         overlay.set_object(self.r, Object::Dict(self.dict));
         Ok(())
     }
@@ -120,7 +121,7 @@ fn add_content(overlay: &mut Overlay<'_, '_>, data: Vec<u8>) -> Result<ObjRef> {
 /// 7.8.2).
 pub(crate) fn join_content(data: &mut Vec<u8>, part: &[u8], limits: &CosLimits) -> Result<()> {
     if data.len() as u64 + part.len() as u64 + 1 > limits.max_decoded_len {
-        return Err(CosError::Limit(Limit::DecodedLen));
+        return Err(Fault::limit(Limit::DecodedLen));
     }
     data.extend_from_slice(part);
     data.push(b'\n');

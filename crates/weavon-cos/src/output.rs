@@ -1,10 +1,11 @@
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 use std::sync::Arc;
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::shared::Sha256Hasher;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::filters::flate_encode;
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, ObjRef, Object, PdfString};
@@ -180,7 +181,7 @@ fn plain(
         end = end.saturating_add(body.len(num));
     }
     if offsets.last().is_some_and(|&last| last > MAX_TABLE_OFFSET) {
-        return Err(CosError::Overflow(
+        return Err(Fault::overflow(
             "an object offset has more than the 10 digits of a cross-reference table",
         ));
     }
@@ -198,7 +199,7 @@ fn plain(
         .saturating_add(xref.len() as u64)
         .saturating_add(tail_len);
     if total > limits.max_output_len {
-        return Err(CosError::Limit(Limit::OutputLen));
+        return Err(Fault::limit(Limit::OutputLen));
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;
@@ -228,11 +229,11 @@ fn packed(
             Body::Object(bytes) => Some(((index + 1) as u32, bytes.as_slice())),
             Body::Stream { .. } => None,
         })
-        .collect();
+        .gather();
     let pack_count = objects.len().div_ceil(PACK);
     let xref_num = next.saturating_add(u32::try_from(pack_count).unwrap_or(u32::MAX));
     if xref_num >= limits.max_objects {
-        return Err(CosError::Limit(Limit::Objects));
+        return Err(Fault::limit(Limit::Objects));
     }
     let size = xref_num + 1;
     let mut packs = Vec::with_capacity(pack_count);
@@ -244,7 +245,7 @@ fn packed(
         for (index, &(inner, _)) in chunk.iter().enumerate() {
             rows[inner as usize] = [2, u64::from(num), index as u64];
         }
-        packs.push((num, object_stream(chunk)?));
+        packs.put((num, object_stream(chunk)?));
     }
     let direct = bodies
         .iter()
@@ -265,7 +266,7 @@ fn packed(
         .saturating_add(xref.len(xref_num))
         .saturating_add(startxref_len(end));
     if total > limits.max_output_len {
-        return Err(CosError::Limit(Limit::OutputLen));
+        return Err(Fault::limit(Limit::OutputLen));
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;
@@ -297,14 +298,14 @@ fn object_stream<'s>(chunk: &[(u32, &[u8])]) -> Result<Body<'s>> {
     let data = flate_encode(&head)?;
     let mut dict = Dict::new();
     dict.insert_name("Type", "ObjStm");
-    dict.insert("N", Object::Int(chunk.len() as i64));
-    dict.insert("First", Object::Int(first as i64));
+    dict.set("N", Object::Int(chunk.len() as i64));
+    dict.set("First", Object::Int(first as i64));
     Ok(stream_body(dict, data))
 }
 
 fn stream_body<'s>(mut dict: Dict, data: Vec<u8>) -> Body<'s> {
     dict.insert_name("Filter", "FlateDecode");
-    dict.insert("Length", Object::Int(data.len() as i64));
+    dict.set("Length", Object::Int(data.len() as i64));
     let mut bytes = Vec::new();
     write_dict(&dict, &mut bytes);
     Body::Stream {
@@ -335,9 +336,9 @@ fn xref_stream<'s>(
     }
     let mut dict = trailer_dict(trailer, size as usize, id);
     dict.insert_name("Type", "XRef");
-    dict.insert(
+    dict.set(
         "W",
-        Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).collect()),
+        Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).gather()),
     );
     Ok(stream_body(dict, flate_encode(&data)?))
 }
@@ -425,12 +426,12 @@ impl<'o, 'l> Sink<'o, 'l> {
 fn trailer_dict(trailer: &Trailer, size: usize, id: &PdfString) -> Dict {
     let first = trailer.first_id.as_ref().unwrap_or(id);
     let mut dict = Dict::new();
-    dict.insert("Size", Object::Int(size as i64));
-    dict.insert("Root", Object::Ref(trailer.root));
+    dict.set("Size", Object::Int(size as i64));
+    dict.set("Root", Object::Ref(trailer.root));
     if let Some(info) = trailer.info {
-        dict.insert("Info", Object::Ref(info));
+        dict.set("Info", Object::Ref(info));
     }
-    dict.insert(
+    dict.set(
         "ID",
         Object::Array(vec![
             Object::String(first.clone()),

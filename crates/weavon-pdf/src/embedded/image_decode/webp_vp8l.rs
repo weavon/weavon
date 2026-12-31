@@ -1,5 +1,6 @@
 //! VP8L lossless WebP decoder.
 
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
@@ -270,6 +271,7 @@ enum Vp8lTransform {
     },
 }
 
+#[inline(never)]
 pub(super) fn decode_vp8l(
     bytes: &[u8],
     context: &Context,
@@ -391,7 +393,7 @@ fn decode_vp8l_stream(
         let b = read_vp8l_tree(bits, 256)?;
         let a = read_vp8l_tree(bits, 256)?;
         let d = read_vp8l_tree(bits, VP8L_DISTANCE_ALPHABET)?;
-        groups.push((g, r, b, a, d));
+        groups.put((g, r, b, a, d));
     }
 
     let total = width
@@ -509,26 +511,16 @@ fn read_vp8l_transforms(
         }
         seen[kind] = true;
         match kind {
-            0 => {
-                let sbits = bits.read(3)? + 2;
-                let tw = width.div_ceil(1usize << sbits);
-                let th = height.div_ceil(1usize << sbits);
-                let data = decode_vp8l_stream(bits, tw, th, false, context, mem_left)?;
-                transforms.push(Vp8lTransform::Predictor {
-                    bits: sbits,
-                    w: tw,
-                    data,
-                });
-            }
-            1 => {
-                let sbits = bits.read(3)? + 2;
-                let tw = width.div_ceil(1usize << sbits);
-                let th = height.div_ceil(1usize << sbits);
-                let data = decode_vp8l_stream(bits, tw, th, false, context, mem_left)?;
-                transforms.push(Vp8lTransform::Color {
-                    bits: sbits,
-                    w: tw,
-                    data,
+            0 | 1 => {
+                let bits_per_block = bits.read(3)? + 2;
+                let w = width.div_ceil(1usize << bits_per_block);
+                let h = height.div_ceil(1usize << bits_per_block);
+                let data = decode_vp8l_stream(bits, w, h, false, context, mem_left)?;
+                let bits = bits_per_block;
+                transforms.push(if kind == 0 {
+                    Vp8lTransform::Predictor { bits, w, data }
+                } else {
+                    Vp8lTransform::Color { bits, w, data }
                 });
             }
             2 => transforms.push(Vp8lTransform::SubtractGreen),

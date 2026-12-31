@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use weavon_archive::gather::Gather as _;
 
 use weavon_ast::{MetaValue, Pandoc, join_text};
 use weavon_core::byte_source::SliceSource;
@@ -242,7 +243,7 @@ impl Request {
     /// PDF with imported pages.
     fn exact(standards: &[PdfStandard], whole: bool) -> Self {
         let is_archive = |standard: &&PdfStandard| **standard != PdfStandard::Ua1;
-        let archive: Vec<PdfStandard> = standards.iter().filter(is_archive).copied().collect();
+        let archive: Vec<PdfStandard> = standards.iter().filter(is_archive).copied().gather();
         let asks_archive = !archive.is_empty();
         if archive.len() == standards.len() {
             return Request::new(UaClaim::Refused, asks_archive, None);
@@ -340,7 +341,7 @@ fn drop_diagnostics(code: &str, start: usize, context: &mut Context) {
         .zip(added)
         .filter(|(_, diagnostic)| diagnostic.code != code)
         .map(|(at, diagnostic)| (diagnostic.clone(), context.diagnostic_node(at).cloned()))
-        .collect();
+        .gather();
     context.truncate_diagnostics(start);
     for (diagnostic, node) in kept {
         match node {
@@ -392,6 +393,7 @@ impl Attached<'_> {
         self.before.is_empty() && self.after.is_empty()
     }
 
+    #[inline(never)]
     fn finish(
         &self,
         pdf: Vec<u8>,
@@ -459,6 +461,7 @@ impl Attached<'_> {
         None
     }
 
+    #[inline(never)]
     fn settle_archive(
         &self,
         pdf: Vec<u8>,
@@ -490,6 +493,7 @@ impl Attached<'_> {
         Ok(settled)
     }
 
+    #[inline(never)]
     fn merge(
         &self,
         pdf: &[u8],
@@ -553,6 +557,7 @@ fn open<'s>(
 
 /// Returns the XMP packet of the engine with the PDF/UA-1 claim. PDF/A-2
 /// needs an extension schema for the property (ISO 19005-2, 6.6.2.3).
+#[inline(never)]
 fn ua_packet(pdf: &CosDoc<'_>) -> std::result::Result<Option<String>, CosError> {
     let catalog = match pdf.root() {
         Some(root) => pdf.get_object(root)?,

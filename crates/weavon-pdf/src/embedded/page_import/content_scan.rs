@@ -1,6 +1,7 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+#[inline(never)]
 pub(super) fn strip_bare_pagination_footer(
     content: &mut Vec<u8>,
     resources: &Obj,
@@ -35,6 +36,7 @@ pub(super) fn strip_bare_pagination_footer(
     }
 }
 
+#[inline(never)]
 pub(super) fn is_bare_page_number_block(
     block: &[u8],
     resources: &Obj,

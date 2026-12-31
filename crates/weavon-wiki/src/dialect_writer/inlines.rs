@@ -1,7 +1,8 @@
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Inline, MathType, QuoteType};
+use weavon_ast::{Attr, Inline, MathType, QuoteType, match_name};
 use weavon_core::WrapOption;
-use weavon_core::shared::stringify;
+use weavon_core::shared::{str_from, str_range, str_to, stringify};
+use weavon_data::{concat_slices, concat2, concat3, concat4, prefix_u64, u64_str};
 
 use super::{Dialect, Renderer, anchor};
 use crate::inline::url_start;
@@ -44,11 +45,10 @@ impl Renderer<'_> {
             Inline::Quoted(QuoteType::SingleQuote, items) => ("‘", items, "’"),
             Inline::Quoted(QuoteType::DoubleQuote, items) => ("“", items, "”"),
             Inline::Span(b) => {
-                let (attr, items) = &**b;
                 if x {
-                    self.write(&anchor(attr))?;
+                    self.write(&anchor(&b.0))?;
                 }
-                return self.inlines(items, depth + 1);
+                return self.inlines(&b.1, depth + 1);
             }
             Inline::Link(b) => {
                 let (_, items, target) = &**b;
@@ -169,7 +169,7 @@ impl Renderer<'_> {
             if x && byte == b'~' {
                 len = len.saturating_add(1);
                 self.output_size(len)?;
-                escaped.push_str(weavon_core::shared::str_range(value, start, at));
+                escaped.push_str(str_range(value, start, at));
                 escaped.push_str("~~");
                 start = at + 1;
             } else if (if x {
@@ -180,7 +180,7 @@ impl Renderer<'_> {
             {
                 len = len.saturating_add(if x { 2 } else { 4 });
                 self.output_size(len)?;
-                escaped.push_str(weavon_core::shared::str_range(value, start, at));
+                escaped.push_str(str_range(value, start, at));
                 let ch = char::from(byte);
                 if x {
                     escaped.extend(['~', ch, '~', ch]);
@@ -190,10 +190,11 @@ impl Renderer<'_> {
                 start = at + 2;
             }
         }
-        escaped.push_str(weavon_core::shared::str_from(value, start));
+        escaped.push_str(str_from(value, start));
         Ok(escaped)
     }
 
+    #[inline(never)]
     pub(super) fn quote(&self, body: &str, after: usize) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
         let content = if x {
@@ -225,39 +226,37 @@ impl Renderer<'_> {
         Ok(text)
     }
 
+    #[inline(never)]
     pub(super) fn image(&self, attr: &Attr, label: String, target: &str, title: &str) -> String {
         if self.dialect == Dialect::XWiki {
             let mut options = Vec::new();
             if !label.is_empty() {
-                options.push(weavon_data::concat3("alt=\"", &label, "\""));
+                options.push(concat3("alt=\"", &label, "\""));
             }
             if !title.is_empty() {
-                options.push(weavon_data::concat3("title=\"", title, "\""));
+                options.push(concat3("title=\"", title, "\""));
             }
             let options = if options.is_empty() {
                 String::new()
             } else {
-                weavon_data::concat2("||", &(options.join(" ")))
+                concat2("||", &options.join(" "))
             };
-            weavon_data::concat4("[[image:", target, &options, "]]")
+            concat4("[[image:", target, &options, "]]")
         } else {
             let width = dimensions(attr.get("width"), self.options.dpi);
             let height = dimensions(attr.get("height"), self.options.dpi);
             let size = match (width, height) {
                 (None, None) => String::new(),
-                (Some(width), None) => weavon_data::prefix_u64("?", width),
-                (width, Some(height)) => weavon_data::concat4(
-                    "?",
-                    &weavon_data::u64_str(width.unwrap_or(0)),
-                    "x",
-                    &weavon_data::u64_str(height),
-                ),
+                (Some(width), None) => prefix_u64("?", width),
+                (width, Some(height)) => {
+                    concat4("?", &u64_str(width.unwrap_or(0)), "x", &u64_str(height))
+                }
             };
             let label = if title.is_empty() { &label } else { title };
             if label.is_empty() {
-                weavon_data::concat4("{{", target, &size, "}}")
+                concat4("{{", target, &size, "}}")
             } else {
-                weavon_data::concat_slices(&["{{", target, &size, "|", label, "}}"])
+                concat_slices(&["{{", target, &size, "|", label, "}}"])
             }
         }
     }
@@ -268,10 +267,8 @@ fn dimensions(value: Option<&str>, dpi: i64) -> Option<u64> {
     let end = value
         .find(|c: char| !matches!(c, '0'..='9' | '.'))
         .unwrap_or(value.len());
-    let size = weavon_core::shared::str_to(value, end)
-        .parse::<f64>()
-        .ok()?;
-    let factor = weavon_ast::match_name! { weavon_core::shared::str_from(value, end),
+    let size = str_to(value, end).parse::<f64>().ok()?;
+    let factor = match_name! { str_from(value, end),
         "" | "px" => 1.0,
         "in" => dpi as f64,
         "cm" => dpi as f64 / 2.54,

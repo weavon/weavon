@@ -1,5 +1,6 @@
 use super::*;
 use std::path::{Path, PathBuf};
+use weavon_archive::gather::one;
 use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
@@ -57,7 +58,7 @@ pub(super) fn font_file(value: &str) -> Option<FontFile> {
 /// assert_eq!(embedded_font_path("Noto Serif"), None);
 /// ```
 pub fn embedded_font_path(value: &str) -> Option<String> {
-    let clean = clean_texts(vec![value.to_owned()]).into_iter().next()?;
+    let clean = clean_texts(one(value.to_owned())).into_iter().next()?;
     font_file(&clean).map(|file| file.path)
 }
 
@@ -67,6 +68,7 @@ pub fn embedded_font_pack_paths(user_data_dir: &str) -> Vec<String> {
     font::font_pack_paths(user_data_dir)
 }
 
+#[inline(never)]
 pub(super) fn settings(
     options: &EmbeddedPdfOptions,
     default_page: &css::PageRule,
@@ -144,6 +146,7 @@ pub(super) fn settings(
 }
 
 /// Resolves the requested highlight style name or KDE `.theme` JSON file.
+#[inline(never)]
 pub(super) fn load_highlight_style(
     name: Option<&str>,
     preloaded: Option<&LoadedFile>,
@@ -180,6 +183,7 @@ pub(super) fn load_highlight_style(
         .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))
 }
 
+#[inline(never)]
 pub(super) fn resolve_standards(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -191,11 +195,7 @@ pub(super) fn resolve_standards(
             let names = lookup("pdf-standard");
             let parsed: Vec<PdfStandard> = names
                 .iter()
-                .flat_map(|text| {
-                    text.split([',', ' '])
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
+                .flat_map(|text| text.split([',', ' ']).map(str::to_owned).gather())
                 .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
                 .filter_map(|name| {
                     let standard = PdfStandard::parse(&name);
@@ -272,6 +272,7 @@ pub(super) fn resolve_fallback(
         })
 }
 
+#[inline(never)]
 pub(super) fn check_preamble(
     preamble: &latex_boundary::Preamble,
     doc: &Pandoc,
@@ -328,6 +329,7 @@ pub(super) fn apply_preamble_page(
     }
 }
 
+#[inline(never)]
 fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
     let working_folder = ["", "."];
     let mut files: Vec<PathBuf> = context
@@ -336,10 +338,10 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
         .iter()
         .filter(|folder| !working_folder.contains(&folder.as_str()))
         .map(|folder| Path::new(folder.as_str()).join(path))
-        .collect();
+        .gather();
     let sources = context.source_map();
     let input = sources.file_id(0).and_then(|id| sources.file_name(id));
-    files.extend(input.map(|name| Path::new(name).with_file_name(path)));
+    files.put_all(input.map(|name| Path::new(name).with_file_name(path)));
     files.push(PathBuf::from(path));
     for file in &files {
         let file = file.strip_prefix(".").unwrap_or(file);
@@ -352,6 +354,7 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
     None
 }
 
+#[inline(never)]
 pub(super) fn apply_source_page(
     options: &mut EmbeddedPdfOptions,
     rule: &mut css::PageRule,
@@ -406,6 +409,7 @@ pub(super) fn apply_source_page(
     options.line_height = source.body_line_height();
 }
 
+#[inline(never)]
 pub(super) fn document_css(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -449,6 +453,7 @@ pub(super) fn document_css(
     css
 }
 
+#[inline(never)]
 pub(super) fn apply_sheet_options(
     options: &mut EmbeddedPdfOptions,
     sheet: &css::Sheet,
@@ -506,6 +511,7 @@ pub(super) fn apply_sheet_options(
     }
 }
 
+#[inline(never)]
 pub(super) fn explicit_fonts(
     lookup: &dyn Fn(&str) -> Vec<String>,
     cjk: Option<font::CjkLang>,

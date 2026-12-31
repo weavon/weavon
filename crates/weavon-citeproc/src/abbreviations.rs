@@ -22,6 +22,7 @@ fn upsert_sorted<K: Ord, V>(entries: &mut Vec<(K, V)>, key: K, value: V) {
 
 impl Abbreviations {
     /// Reads `{"default": {VARIABLE: {VALUE: ABBREVIATION}}}`.
+    #[inline(never)]
     pub fn from_json(value: &Json) -> Result<Abbreviations, DecodeError> {
         let Json::Object(root) = value else {
             return Err(DecodeError::mismatch_in("Abbreviations", "Object", value));
@@ -51,6 +52,7 @@ impl Abbreviations {
     }
 
     /// `lookupAbbreviation`: number variables use the map `number`.
+    #[inline(never)]
     pub fn lookup(&self, variable: &str, value: &Val<Vec<Inline>>) -> Option<Val<Vec<Inline>>> {
         let variable = Variable::new(variable);
         let key = if variable.kind() == VariableType::Number {

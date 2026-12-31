@@ -98,6 +98,7 @@ pub struct ArchiveLimits {
 
 impl ArchiveLimits {
     /// Derives archive bounds from [`weavon_core::Limits`].
+    #[inline(never)]
     pub fn from_limits(limits: &Limits) -> Self {
         Self {
             max_input: limits.max_input_size,
@@ -106,6 +107,29 @@ impl ArchiveLimits {
             max_entry: limits.max_resource_size.min(limits.max_archive_size),
             max_ratio: Some(1_000),
         }
+    }
+
+    #[inline(never)]
+    fn check_entry(&self, name: &str, size: u64) -> Result<(), ArchiveError> {
+        if size > self.max_entry {
+            return Err(ArchiveError::EntryTooLarge {
+                name: name.into_text(),
+                limit: self.max_entry,
+            });
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn check_ratio(&self, name: &str, size: u64, compressed: u64) -> Result<(), ArchiveError> {
+        if let Some((ratio, limit)) = excess_ratio(self.max_ratio, size, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -406,6 +430,7 @@ fn office_program(format: &str) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn corrupt(name: &str, detail: impl AsRef<str>) -> ArchiveError {
     corrupt_str(name, detail.as_ref())
 }
@@ -458,6 +483,7 @@ impl<'a> Fields<'a> {
         bytes.get(pos..).map(|rest| Self { rest })
     }
 
+    #[inline(never)]
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, tail) = self.rest.split_at_checked(len)?;
         self.rest = tail;

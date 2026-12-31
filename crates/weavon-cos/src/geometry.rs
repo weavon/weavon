@@ -1,4 +1,5 @@
 use crate::edit::Rect;
+use crate::gather::Gather as _;
 use crate::object::Object;
 
 /// A transformation matrix `[a b c d e f]`. A point `(x, y)` goes to
@@ -9,6 +10,7 @@ pub(crate) struct Matrix(pub(crate) [f64; 6]);
 impl Matrix {
     pub(crate) const IDENTITY: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
+    #[inline(never)]
     pub(crate) fn translate(x: f64, y: f64) -> Matrix {
         Matrix([1.0, 0.0, 0.0, 1.0, x, y])
     }
@@ -85,7 +87,7 @@ impl Matrix {
     }
 
     pub(crate) fn to_objects(self) -> Vec<Object> {
-        self.0.iter().map(|&value| number(value)).collect()
+        self.0.iter().map(|&value| number(value)).gather()
     }
 }
 
@@ -98,6 +100,7 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    #[inline(never)]
     pub(crate) fn new(x0: f64, y0: f64, x1: f64, y1: f64) -> Bounds {
         Bounds {
             x0: x0.min(x1),
@@ -161,6 +164,7 @@ impl Bounds {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn union(self, other: Bounds) -> Bounds {
         Bounds {
             x0: self.x0.min(other.x0),
@@ -180,7 +184,7 @@ impl Bounds {
         [self.x0, self.y0, self.x1, self.y1]
             .iter()
             .map(|&value| number(value))
-            .collect()
+            .gather()
     }
 }
 

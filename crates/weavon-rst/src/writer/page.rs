@@ -288,6 +288,7 @@ impl Page {
 
     /// Tells whether content came after `start`. Without content, the leads
     /// after `start` go away.
+    #[inline(never)]
     pub(super) fn wrote_since(&mut self, start: Position) -> bool {
         let wrote = self.events != start.events;
         if !wrote {

@@ -26,7 +26,7 @@ impl GlyphMaps {
             }
         }
         self.0.retain(|known| known.font != font);
-        self.0.push(GlyphMap {
+        self.0.put(GlyphMap {
             font,
             name,
             subset_codes,
@@ -302,7 +302,7 @@ pub(super) fn embed_face(
             .used
             .keys()
             .map(|glyph| (code(*glyph), data.advance(*glyph)))
-            .collect();
+            .gather();
         let mut text: Vec<(u16, String)> = face
             .used
             .iter()

@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Row, Table};
 use weavon_layout::{real_length, tape_to_doc};
@@ -49,7 +50,7 @@ impl Render<'_> {
                     *width = (*width).max(real_length(line));
                 }
             }
-            rendered.push(row);
+            rendered.put(row);
         }
         let size_error = || crate::parse_err("Org tables exceed the output size limit.");
         let line_width = widths
@@ -138,6 +139,7 @@ impl Render<'_> {
 
     /// Returns the lines of each cell of `row`, and the width of each cell
     /// with the breakable spaces that the lines drop at their ends.
+    #[inline(never)]
     fn row(
         &mut self,
         row: &Row,
@@ -165,7 +167,7 @@ impl Render<'_> {
                 .trim_end_matches('\n')
                 .split('\n')
                 .map(str::to_owned)
-                .collect();
+                .gather();
             for span in &mut spans[column..end] {
                 *span = (*span).max(height);
             }

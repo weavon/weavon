@@ -2,6 +2,7 @@
 
 use crate::doc::resolve_readable;
 use crate::error::Result;
+use crate::gather::Put as _;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
@@ -43,13 +44,13 @@ pub(crate) fn acro_form<'a, 's>(
                 (None, Some(own)) if fields.is_empty() => {
                     form.insert(key, own);
                 }
-                (first, Some(own)) if first != Some(&own) => defaults.push((key, own)),
+                (first, Some(own)) if first != Some(&own) => defaults.put((key, own)),
                 _ => {}
             }
         }
         rewrite_fields(copier, source, &kept, &defaults, &mut taken)?;
-        fields.extend(kept.iter().map(|&(_, to)| Object::Ref(to)));
-        order.extend(
+        fields.put_all(kept.iter().map(|&(_, to)| Object::Ref(to)));
+        order.put_all(
             copied_refs(copier, source, &source_form, b"CO")?
                 .into_iter()
                 .map(|(_, to)| Object::Ref(to)),
@@ -66,18 +67,18 @@ pub(crate) fn acro_form<'a, 's>(
     if fields.is_empty() {
         return Ok(None);
     }
-    form.insert("Fields", Object::Array(fields));
+    form.set("Fields", Object::Array(fields));
     if !order.is_empty() {
-        form.insert("CO", Object::Array(order));
+        form.set("CO", Object::Array(order));
     }
     if !resources.is_empty() {
-        form.insert("DR", Object::Dict(resources));
+        form.set("DR", Object::Dict(resources));
     }
     if need_appearances {
-        form.insert("NeedAppearances", Object::Bool(true));
+        form.set("NeedAppearances", Object::Bool(true));
     }
     if sig_flags != 0 {
-        form.insert("SigFlags", Object::Int(sig_flags));
+        form.set("SigFlags", Object::Int(sig_flags));
     }
     Ok(Some(Object::Dict(form)))
 }
@@ -119,7 +120,7 @@ fn rewrite_fields<'a, 's>(
                 Some(Object::String(name)) => Some(text::decode(&name.bytes)),
                 _ => None,
             };
-            fields.push((to, field, name));
+            fields.put((to, field, name));
         }
     }
     let own: CosSet<String> = fields
@@ -147,7 +148,7 @@ fn rewrite_fields<'a, 's>(
                     fresh
                 }
             };
-            field.insert("T", Object::String(text_string(&new)));
+            field.set("T", Object::String(text_string(&new)));
             changed = true;
         }
         if changed {

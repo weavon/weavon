@@ -1,3 +1,4 @@
+use crate::gather::{Gather as _, Put as _};
 use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
@@ -216,20 +217,30 @@ struct OpenMarked {
 
 fn numbers<const N: usize>(operands: &[Object]) -> Option<[f64; N]> {
     let mut out = [0.0; N];
-    if operands.len() < N {
-        return None;
-    }
-    for (slot, operand) in out.iter_mut().zip(&operands[operands.len() - N..]) {
-        *slot = operand.as_number().filter(|value| value.is_finite())?;
-    }
-    Some(out)
+    read_numbers(operands, &mut out).then_some(out)
+}
+
+/// Fills `out` from the last operands. Returns `false` when one of them is
+/// not a finite number.
+#[inline(never)]
+fn read_numbers(operands: &[Object], out: &mut [f64]) -> bool {
+    let first = operands.len().checked_sub(out.len());
+    let Some(last) = first.and_then(|first| operands.get(first..)) else {
+        return false;
+    };
+    out.iter_mut().zip(last).all(|(slot, operand)| {
+        let value = operand.as_number().filter(|value| value.is_finite());
+        *slot = value.unwrap_or_default();
+        value.is_some()
+    })
 }
 
 impl Walker<'_, '_, '_, '_> {
+    #[inline(never)]
     fn op(&mut self, index: usize, operator: &[u8], operands: &[Object]) -> Result<()> {
         let state = &mut self.state;
         match operator {
-            b"q" => self.saved.push(state.clone()),
+            b"q" => self.saved.put(state.clone()),
             b"Q" => {
                 if let Some(saved) = self.saved.pop() {
                     self.state = saved;
@@ -402,6 +413,7 @@ impl Walker<'_, '_, '_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn finish_path(&mut self, index: usize, operator: &[u8]) {
         if is_one_of(operator, "s b b*") {
             self.close_subpath(false);
@@ -493,7 +505,7 @@ impl Walker<'_, '_, '_, '_> {
             .take(count)
             .rev()
             .filter_map(Object::as_number)
-            .collect();
+            .gather();
         for &[x, y] in values.as_chunks::<2>().0 {
             self.add_point(index, x, y);
         }
@@ -656,6 +668,7 @@ impl Walker<'_, '_, '_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn xobject(&mut self, value: Option<&Object>) -> Result<Option<(ObjRef, Option<Matrix>)>> {
         let overlay = self.overlay;
         let Some((r, stream)) = overlay.stream(value)? else {
@@ -677,20 +690,21 @@ impl Walker<'_, '_, '_, '_> {
     }
 }
 
+fn separator(before: &Glyph, glyph: &Glyph) -> Option<char> {
+    let height = before.height.max(glyph.height).max(1.0);
+    let gap = glyph.origin.0 - before.bounds.x1;
+    if !is_same_line(before, glyph) || gap.abs() > height {
+        Some('\n')
+    } else {
+        (gap > 0.18 * height).then_some(' ')
+    }
+}
+
 pub(crate) fn joined(glyphs: &[Glyph]) -> String {
     let mut text = String::new();
     let mut before: Option<&Glyph> = None;
     for glyph in glyphs {
-        if let Some(before) = before {
-            let height = before.height.max(glyph.height).max(1.0);
-            let gap = glyph.origin.0 - before.bounds.x1;
-            let is_new_line = (glyph.origin.1 - before.origin.1).abs() > 0.35 * height;
-            if is_new_line || gap.abs() > height {
-                text.push('\n');
-            } else if gap > 0.18 * height {
-                text.push(' ');
-            }
-        }
+        text.extend(before.and_then(|before| separator(before, glyph)));
         text.push_str(&glyph.text);
         before = Some(glyph);
     }
@@ -821,16 +835,7 @@ pub(crate) fn extracted_text(
             }
             None => glyph.text.as_str(),
         };
-        if let Some(prev) = before {
-            let height = prev.height.max(glyph.height).max(1.0);
-            let gap = glyph.origin.0 - prev.bounds.x1;
-            let is_new_line = (glyph.origin.1 - prev.origin.1).abs() > 0.35 * height;
-            if is_new_line || gap.abs() > height {
-                out.push('\n');
-            } else if gap > 0.18 * height {
-                out.push(' ');
-            }
-        }
+        out.extend(before.and_then(|before| separator(before, glyph)));
         out.push_str(text);
         before = Some(glyph);
     }
@@ -921,7 +926,7 @@ impl TilingPattern {
         for kx in kx_min..=kx_max {
             for ky in ky_min..=ky_max {
                 let tile = Matrix::translate(kx as f64 * sx, ky as f64 * sy).then(pattern_to_page);
-                out.push(tile);
+                out.put(tile);
             }
         }
         TileSpan::Tiles(out)

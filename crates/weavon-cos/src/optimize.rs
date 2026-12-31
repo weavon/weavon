@@ -1,3 +1,4 @@
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -5,7 +6,7 @@ use weavon_core::shared::Sha256Hasher;
 use crate::content::{self, Item};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::forms::{FieldTree, has_signature, strip_signatures};
 use crate::map::{CosMap, CosSet};
@@ -95,7 +96,7 @@ pub fn optimize_pdf(
     doc: &CosDoc<'_>,
     options: &OptimizeOptions,
     out: &mut dyn Write,
-) -> Result<OptimizeStats> {
+) -> CosResult<OptimizeStats> {
     let mut overlay = Overlay::new(doc);
     if options.strip_signatures {
         strip_signatures(&mut overlay)?;
@@ -191,7 +192,7 @@ enum Used {
 
 fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     let mut owners: CosMap<Owner, (Dict, Used)> = CosMap::new();
-    for page in overlay.doc().pages()? {
+    for page in overlay.doc().page_list()? {
         overlay.limits().check()?;
         let Some(value) = page.get(b"Resources") else {
             continue;
@@ -327,6 +328,7 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
     Ok(Used::Names(used))
 }
 
+#[inline(never)]
 fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<(ObjRef, ObjRef)>> {
     let root = overlay.root()?;
     let info = match overlay.info() {
@@ -348,7 +350,7 @@ fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<
         } else {
             *digests.get_or_insert(digest, next)
         };
-        nodes.push((r, class, children));
+        nodes.put((r, class, children));
     }
     let classes = split_by_children(overlay, &nodes, digests.len())?;
     let mut first: CosMap<u32, ObjRef> = CosMap::new();
@@ -367,6 +369,7 @@ fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<
     Ok(redirects)
 }
 
+#[inline(never)]
 fn split_by_children(
     overlay: &Overlay<'_, '_>,
     nodes: &[(ObjRef, u32, Vec<ObjRef>)],
@@ -412,6 +415,7 @@ fn digest_of_ref(r: ObjRef) -> [u8; 32] {
     hasher.finish()
 }
 
+#[inline(never)]
 fn masked_digest(
     overlay: &Overlay<'_, '_>,
     node: &Node,
@@ -456,7 +460,7 @@ fn marked(object: &Object, children: &mut Vec<ObjRef>) -> Object {
             Object::Ref(ObjRef::new(0, 0))
         }
         Object::Array(items) => {
-            Object::Array(items.iter().map(|item| marked(item, children)).collect())
+            Object::Array(items.iter().map(|item| marked(item, children)).gather())
         }
         Object::Dict(dict) => {
             let mut out = Dict::new();

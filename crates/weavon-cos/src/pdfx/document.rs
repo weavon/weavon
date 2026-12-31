@@ -12,6 +12,7 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 
+#[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let doc = check.doc;
     let info = dict_of(doc, doc.trailer(), b"Info")?.unwrap_or_default();
@@ -43,6 +44,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     optional_content(check, catalog)
 }
 
+#[inline(never)]
 fn version(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let header = check.doc.version();
     let version = match value_of(check.doc, catalog, b"Version")? {
@@ -74,6 +76,7 @@ fn version(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn identification(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<()> {
     let from_info = |key| text_of(check.doc, info, key);
     let (place, found) = if check.profile.is_opaque() {
@@ -98,6 +101,7 @@ fn identification(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<(
     Ok(())
 }
 
+#[inline(never)]
 fn metadata(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<()> {
     let properties = [
         (b"Title".as_slice(), DC, "title"),
@@ -143,6 +147,7 @@ fn trapped(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn viewer_preferences(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let Some(preferences) = dict_of(check.doc, catalog, b"ViewerPreferences")? else {
         return Ok(());
@@ -167,6 +172,7 @@ fn viewer_preferences(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn interactive_form(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let Some(form) = dict_of(check.doc, catalog, b"AcroForm")? else {
         return Ok(());
@@ -187,6 +193,7 @@ fn interactive_form(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn optional_content(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let Some(properties) = dict_of(check.doc, catalog, b"OCProperties")? else {
         return Ok(());

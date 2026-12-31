@@ -9,6 +9,7 @@ use super::EmbeddedPdfOptions;
 
 const PAGE_FIELDS: [&str; 5] = ["papersize", "geometry", "margin", "fontsize", "columns"];
 
+#[inline(never)]
 pub(super) fn source_pages(
     context: &Context,
     doc: &Pandoc,

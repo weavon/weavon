@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Put as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
 use weavon_core::shared::auto_identifier;
 use weavon_core::{Extension, FormatId};
@@ -50,7 +51,7 @@ impl Writer<'_> {
                 while section_levels.last().is_some_and(|last| *last >= b.0) {
                     section_levels.pop();
                 }
-                section_levels.push(b.0);
+                section_levels.put(b.0);
                 Some(section_levels.len() as i64)
             } else {
                 None
@@ -68,6 +69,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block(
         &mut self,
         out: &mut Page,
@@ -184,6 +186,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn definition(
         &mut self,
         out: &mut Page,
@@ -247,6 +250,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn header(
         &mut self,
         out: &mut Page,
@@ -471,6 +475,7 @@ fn takes_indent(block: &Block) -> bool {
     )
 }
 
+#[inline(never)]
 fn number_marker(
     ListAttributes {
         start,
@@ -504,14 +509,14 @@ fn number_marker(
             roman
         }
         LowerRoman | UpperRoman => "?".to_owned(),
-        _ => crate::i64_str(number),
+        _ => number.to_string(),
     };
     if matches!(style, UpperAlpha | UpperRoman) {
         text.make_ascii_uppercase();
     }
     match delim {
-        ListNumberDelim::OneParen => crate::concat_slices(&[&text, ")"]),
-        ListNumberDelim::TwoParens => crate::concat_slices(&["(", &text, ")"]),
-        _ => crate::concat_slices(&[&text, "."]),
+        ListNumberDelim::OneParen => [&text, ")"].concat(),
+        ListNumberDelim::TwoParens => ["(", &text, ")"].concat(),
+        _ => [&text, "."].concat(),
     }
 }

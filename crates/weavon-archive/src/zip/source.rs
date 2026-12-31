@@ -5,6 +5,7 @@ use super::{
     ArchiveError, ArchiveLimits, FlateCodec, KernelSource, RATIO_CHECK_MIN_BYTES, budget::Budget,
     corrupt,
 };
+use crate::gather::Gather as _;
 use weavon_core::{Context, Error, Result};
 use weavon_opc_kernel::{Fuel, ReadAt, Session, Source, zip::Index};
 
@@ -79,7 +80,7 @@ impl<'a> SourceArchive<'a> {
 
     /// Returns the directory names in archive order.
     pub fn entry_names(&self) -> Vec<&str> {
-        self.index.members().map(|member| member.name()).collect()
+        self.index.members().map(|member| member.name()).gather()
     }
 
     /// Returns whether this part occurs in the directory.

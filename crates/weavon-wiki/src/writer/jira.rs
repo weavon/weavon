@@ -2,6 +2,7 @@
 //! them, because the text of a block depends on the blocks around it.
 
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Table};
 use weavon_core::shared::is_haskell_alphanum;
@@ -87,15 +88,12 @@ impl Writer<'_> {
                 lines: false,
             },
             Block::RawBlock(_) => return Ok(()),
-            Block::Header(b) => {
-                let (level, attr, items) = &**b;
-                JiraBlock::Fixed(weavon_data::concat4(
-                    &weavon_data::wrap_i64("h", *level, ". {anchor:"),
-                    &attr.id,
-                    "}",
-                    &self.jira_inlines(items, depth)?,
-                ))
-            }
+            Block::Header(b) => JiraBlock::Fixed(weavon_data::concat4(
+                &weavon_data::wrap_i64("h", b.0, ". {anchor:"),
+                &b.1.id,
+                "}",
+                &self.jira_inlines(&b.2, depth)?,
+            )),
             Block::HorizontalRule => JiraBlock::Fixed("----".into()),
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
@@ -114,7 +112,7 @@ impl Writer<'_> {
                 let mut items = Vec::with_capacity(terms.len());
                 for (term, definitions) in terms {
                     let term = self.jira_inlines(term, depth + 1)?;
-                    let mut item = vec![paragraph(&[Token::Styled('*', term)])];
+                    let mut item = one(paragraph(&[Token::Styled('*', term)]));
                     for definition in definitions {
                         item.append(&mut self.jira_blocks(definition, depth + 1)?);
                     }
@@ -132,7 +130,7 @@ impl Writer<'_> {
                 return Ok(());
             }
         };
-        out.push(result);
+        out.put(result);
         Ok(())
     }
 
@@ -145,7 +143,7 @@ impl Writer<'_> {
         self.jira_in_panel = outer;
         let blocks = with_anchor(&attr.id, blocks?);
         Ok(if panel {
-            vec![JiraBlock::Panel(panel_args(attr), blocks)]
+            one(JiraBlock::Panel(panel_args(attr), blocks))
         } else {
             blocks
         })
@@ -353,7 +351,7 @@ impl Writer<'_> {
         match weavon_math::to_inlines(kind, tex, remaining) {
             Ok(inlines) => self.tokens(&inlines, depth, out)?,
             Err(error) => {
-                self.messages.push(LogMessage::CouldNotConvertTexMath(
+                self.messages.put(LogMessage::CouldNotConvertTexMath(
                     weavon_core::shared::text_from(tex),
                     error.detail(tex).into(),
                 ));
@@ -413,6 +411,7 @@ fn panel_args(attr: &Attr) -> String {
     out
 }
 
+#[inline(never)]
 fn link(attr: &Attr, plain: &str, label: &[Token], url: &str) -> String {
     let same = plain == url || url.strip_prefix("mailto:") == Some(plain);
     let label = if same { &[] } else { label };
@@ -433,6 +432,7 @@ fn link(attr: &Attr, plain: &str, label: &[Token], url: &str) -> String {
     weavon_data::concat_slices(&["[", &label, separator, tilde, url, "]"])
 }
 
+#[inline(never)]
 fn image(attr: &Attr, alt: &[Inline], target: &weavon_ast::Target) -> String {
     if attr.has_class("thumbnail") {
         return weavon_data::concat3("!", &target.url, "|thumbnail!");
@@ -569,6 +569,7 @@ fn print_special(ch: char, before: Option<&Token>, next: Option<&Token>, out: &m
     out.push(ch);
 }
 
+#[inline(never)]
 fn escape_math(tex: &str) -> String {
     let mut out = String::new();
     for (index, ch) in tex.char_indices() {

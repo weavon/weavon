@@ -1,3 +1,4 @@
+use crate::gather::one;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use weavon_ast::slicing::CellExt as _;
@@ -55,7 +56,7 @@ impl Writer<'_> {
         if options.number_sections {
             fields.insert("number-sections", Val::Bool(true));
         }
-        fields.insert("toc-depth", Val::text(crate::i64_str(options.toc_depth)));
+        fields.insert("toc-depth", Val::text(options.toc_depth.to_string()));
         let Some(template) = &options.template else {
             return Ok(String::new());
         };
@@ -88,7 +89,7 @@ impl Writer<'_> {
 
 fn title_text(value: Option<&MetaValue>) -> Cow<'_, [Inline]> {
     match value {
-        Some(MetaValue::MetaString(text)) => Cow::Owned(vec![Inline::Str(text.clone())]),
+        Some(MetaValue::MetaString(text)) => Cow::Owned(one(Inline::Str(text.clone()))),
         Some(MetaValue::MetaInlines(text)) => Cow::Borrowed(text),
         Some(MetaValue::MetaBlocks(blocks)) => match blocks.as_slice() {
             [Block::Plain(text) | Block::Para(text)] => Cow::Borrowed(text),

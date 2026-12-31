@@ -8,8 +8,10 @@
 //! inlines, and [`finish`] applies the punctuation and quote rules of the
 //! locale. The walks stop at `max_depth` levels with [`TooDeep`].
 
+use crate::gather::{Keep as _, one};
 use std::borrow::Cow;
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
 
 use crate::case_transform::add_text_case;
@@ -113,7 +115,7 @@ pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
     if formatting.is_empty() {
         return plain(parts);
     }
-    parts.retain(|part| !part.is_null());
+    parts.keep(|part| !part.is_null());
     if parts.is_empty() {
         Output::Null
     } else {
@@ -123,7 +125,7 @@ pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
 
 /// [`formatted`] with no formatting.
 pub(crate) fn plain(mut parts: Vec<Output>) -> Output {
-    parts.retain(|part| !part.is_null());
+    parts.keep(|part| !part.is_null());
     if parts.len() > 1 {
         Output::Formatted(Box::default(), parts)
     } else {
@@ -178,7 +180,7 @@ pub fn render_output(
                 if options.link_bibliography && is_anchor() {
                     let moved = Output::Linked(
                         url.clone(),
-                        vec![Output::Formatted(formatting.clone(), inner.clone())],
+                        one(Output::Formatted(formatting.clone(), inner.clone())),
                     );
                     return render(&moved);
                 }
@@ -293,7 +295,7 @@ fn take_parts(output: &mut Output, pending: &mut Vec<Output>) {
                 .iter()
                 .any(|inline| children(inline).is_some() || matches!(inline, Inline::Note(_)))
             {
-                crate::deep::drop_inlines(std::mem::take(inlines));
+                weavon_ast::drop_deep(std::mem::take(inlines));
             }
         }
         Output::Null => {}
@@ -343,6 +345,7 @@ fn join(mut parts: Vec<Vec<Inline>>) -> Vec<Inline> {
 }
 
 /// `addFormatting`.
+#[inline(never)]
 pub fn add_formatting(
     locale: &Locale,
     formatting: &Formatting,
@@ -458,7 +461,7 @@ pub fn markup_to_inlines(
                     MarkupStyle::SmallCaps => add_font_variant(FontVariant::SmallCaps, inner),
                     MarkupStyle::Superscript => add_vertical_align(VerticalAlign::Sup, inner),
                     MarkupStyle::Subscript => add_vertical_align(VerticalAlign::Sub, inner),
-                    MarkupStyle::PlainSpan => vec![Inline::span(Attr::default(), inner)],
+                    MarkupStyle::PlainSpan => one(Inline::span(Attr::default(), inner)),
                     MarkupStyle::NoCase => add_text_case(
                         locale.language.as_ref(),
                         TextCase::PreserveCase,
@@ -494,10 +497,10 @@ pub fn finish(
 }
 
 fn span(class: &str, inlines: Vec<Inline>) -> Vec<Inline> {
-    vec![Inline::span(
-        Attr::new("", vec![weavon_core::shared::text_from(class)], Vec::new()),
+    one(Inline::span(
+        Attr::new("", one(weavon_core::shared::text_from(class)), Vec::new()),
         inlines,
-    )]
+    ))
 }
 
 /// `fromText`: text as inlines. A leading or a trailing space gives a `Space`.
@@ -517,7 +520,7 @@ pub fn from_text(text: &str) -> Vec<Inline> {
 pub fn add_font_style(style: FontStyle, inlines: Vec<Inline>) -> Vec<Inline> {
     match style {
         FontStyle::Normal => inlines,
-        FontStyle::Italic | FontStyle::Oblique => vec![Inline::Emph(inlines)],
+        FontStyle::Italic | FontStyle::Oblique => one(Inline::Emph(inlines)),
     }
 }
 
@@ -525,7 +528,7 @@ pub fn add_font_style(style: FontStyle, inlines: Vec<Inline>) -> Vec<Inline> {
 pub fn add_font_variant(variant: FontVariant, inlines: Vec<Inline>) -> Vec<Inline> {
     match variant {
         FontVariant::Normal => inlines,
-        FontVariant::SmallCaps => vec![Inline::SmallCaps(inlines)],
+        FontVariant::SmallCaps => one(Inline::SmallCaps(inlines)),
     }
 }
 
@@ -533,7 +536,7 @@ pub fn add_font_variant(variant: FontVariant, inlines: Vec<Inline>) -> Vec<Inlin
 pub fn add_font_weight(weight: FontWeight, inlines: Vec<Inline>) -> Vec<Inline> {
     match weight {
         FontWeight::Normal | FontWeight::Light => inlines,
-        FontWeight::Bold => vec![Inline::Strong(inlines)],
+        FontWeight::Bold => one(Inline::Strong(inlines)),
     }
 }
 
@@ -541,7 +544,7 @@ pub fn add_font_weight(weight: FontWeight, inlines: Vec<Inline>) -> Vec<Inline> 
 pub fn add_text_decoration(decoration: TextDecoration, inlines: Vec<Inline>) -> Vec<Inline> {
     match decoration {
         TextDecoration::None => span("nodecoration", inlines),
-        TextDecoration::Underline => vec![Inline::Underline(inlines)],
+        TextDecoration::Underline => one(Inline::Underline(inlines)),
     }
 }
 
@@ -549,8 +552,8 @@ pub fn add_text_decoration(decoration: TextDecoration, inlines: Vec<Inline>) -> 
 pub fn add_vertical_align(align: VerticalAlign, inlines: Vec<Inline>) -> Vec<Inline> {
     match align {
         VerticalAlign::Baseline => inlines,
-        VerticalAlign::Sub => vec![Inline::Subscript(inlines)],
-        VerticalAlign::Sup => vec![Inline::Superscript(inlines)],
+        VerticalAlign::Sub => one(Inline::Subscript(inlines)),
+        VerticalAlign::Sup => one(Inline::Superscript(inlines)),
     }
 }
 
@@ -577,14 +580,14 @@ pub fn in_note(inlines: Vec<Inline>) -> Vec<Inline> {
 
 /// `addHyperlink`.
 pub fn add_hyperlink(url: &str, inlines: Vec<Inline>) -> Vec<Inline> {
-    vec![Inline::link(
+    one(Inline::link(
         Attr::default(),
         inlines,
         Target::new(url.to_owned(), ""),
-    )]
+    ))
 }
 
-fn children(inline: &Inline) -> Option<&Vec<Inline>> {
+pub(crate) fn children(inline: &Inline) -> Option<&Vec<Inline>> {
     match inline {
         Inline::Emph(parts)
         | Inline::Underline(parts)
@@ -610,7 +613,7 @@ fn children(inline: &Inline) -> Option<&Vec<Inline>> {
     }
 }
 
-fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
+pub(crate) fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
     match inline {
         Inline::Emph(parts)
         | Inline::Underline(parts)
@@ -620,18 +623,9 @@ fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
         | Inline::Subscript(parts)
         | Inline::SmallCaps(parts)
         | Inline::Quoted(_, parts) => Some(parts),
-        Inline::Cite(b) => {
-            let (_, parts) = &mut **b;
-            Some(parts)
-        }
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, parts, _) = &mut **b;
-            Some(parts)
-        }
-        Inline::Span(b) => {
-            let (_, parts) = &mut **b;
-            Some(parts)
-        }
+        Inline::Cite(b) => Some(&mut b.1),
+        Inline::Link(b) | Inline::Image(b) => Some(&mut b.1),
+        Inline::Span(b) => Some(&mut b.1),
         _ => None,
     }
 }
@@ -658,115 +652,83 @@ fn map_text(inlines: &mut [Inline], f: &dyn Fn(&str) -> String) {
 /// order of the leaves, then each empty `Str`.
 fn drop_text_while(f: &dyn Fn(char) -> bool, mut inlines: Vec<Inline>) -> Vec<Inline> {
     remove_empty_strs(&mut inlines);
-    drop_start(f, &mut inlines, &mut true, &mut false);
+    drop_edge(f, &mut inlines, false, &mut true, &mut false);
     inlines
-}
-
-/// The leaves at the start lose the characters that match, in place. A
-/// `Str` that becomes empty goes. `changed` tells whether an inline changed.
-fn drop_start(
-    f: &dyn Fn(char) -> bool,
-    inlines: &mut Vec<Inline>,
-    at_start: &mut bool,
-    changed: &mut bool,
-) {
-    let mut emptied = false;
-    for inline in inlines.iter_mut() {
-        crate::eval::step();
-        if !*at_start {
-            break;
-        }
-        if let Some(parts) = children_mut(inline) {
-            drop_start(f, parts, at_start, changed);
-            continue;
-        }
-        match inline {
-            Inline::Str(text) => {
-                let cut = text.len() - text.trim_start_matches(f).len();
-                if cut > 0 {
-                    text.drain(..cut);
-                    *changed = true;
-                }
-                if text.is_empty() {
-                    emptied = true;
-                } else {
-                    *at_start = false;
-                }
-            }
-            Inline::Space | Inline::SoftBreak => {
-                if f(' ') {
-                    *inline = Inline::Str(weavon_ast::Text::default());
-                    emptied = true;
-                    *changed = true;
-                } else {
-                    *at_start = false;
-                    if *inline == Inline::SoftBreak {
-                        *inline = Inline::Space;
-                        *changed = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if emptied {
-        inlines.retain(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
-    }
 }
 
 /// `dropTextWhileEnd`: drops the trailing characters that match, from the
 /// last leaf back, then each empty `Str`.
 fn drop_text_while_end(f: &dyn Fn(char) -> bool, mut inlines: Vec<Inline>) -> Vec<Inline> {
     remove_empty_strs(&mut inlines);
-    drop_end(f, &mut inlines, &mut true, &mut false);
+    drop_edge(f, &mut inlines, true, &mut true, &mut false);
     inlines
 }
 
-/// The leaves at the end lose the characters that match, in place. A `Str`
-/// that becomes empty goes. `changed` tells whether an inline changed.
-fn drop_end(
+/// The leaves at the start, or at the end with `from_end`, lose the
+/// characters that match, in place. A `Str` that becomes empty goes.
+/// `changed` tells whether an inline changed.
+fn drop_edge(
     f: &dyn Fn(char) -> bool,
     inlines: &mut Vec<Inline>,
-    at_end: &mut bool,
+    from_end: bool,
+    at_edge: &mut bool,
     changed: &mut bool,
 ) {
     let mut emptied = false;
-    for inline in inlines.iter_mut().rev() {
+    for step in 0..inlines.len() {
         crate::eval::step();
-        if !*at_end {
+        if !*at_edge {
             break;
         }
+        let index = if from_end {
+            inlines.len() - 1 - step
+        } else {
+            step
+        };
+        let inline = inlines.at_mut(index);
         match inline {
             Inline::Str(text) => {
-                let keep = text.trim_end_matches(f).len();
-                if keep < text.len() {
-                    text.truncate(keep);
+                let kept = if from_end {
+                    text.trim_end_matches(f).len()
+                } else {
+                    text.trim_start_matches(f).len()
+                };
+                if kept < text.len() {
+                    if from_end {
+                        text.truncate(kept);
+                    } else {
+                        text.drain(..text.len() - kept);
+                    }
                     *changed = true;
                 }
                 if text.is_empty() {
                     emptied = true;
                 } else {
-                    *at_end = false;
+                    *at_edge = false;
                 }
             }
-            Inline::Space | Inline::SoftBreak => {
-                if f(' ') {
-                    *inline = Inline::Str(weavon_ast::Text::default());
-                    emptied = true;
+            Inline::Space | Inline::SoftBreak if f(' ') => {
+                *inline = Inline::Str(weavon_ast::Text::default());
+                emptied = true;
+                *changed = true;
+            }
+            Inline::Space => *at_edge = false,
+            Inline::SoftBreak => {
+                *at_edge = false;
+                if !from_end {
+                    *inline = Inline::Space;
                     *changed = true;
-                } else {
-                    *at_end = false;
                 }
             }
             other => {
                 if let Some(parts) = children_mut(other) {
-                    drop_end(f, parts, at_end, changed);
+                    drop_edge(f, parts, from_end, at_edge, changed);
                 }
             }
         }
     }
     if emptied {
-        inlines.retain(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
+        inlines.keep(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
     }
 }
 

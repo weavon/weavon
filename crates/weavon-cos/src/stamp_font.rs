@@ -1,9 +1,10 @@
+use crate::gather::{Gather as _, one};
 use std::collections::BTreeMap;
 use std::fmt;
 
 use weavon_core::shared::sha256;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::geometry::number;
@@ -64,6 +65,7 @@ pub struct EmbeddedFont {
 
 impl EmbeddedFont {
     /// Returns the font with no glyph and no metrics.
+    #[inline(never)]
     pub fn new(name: impl Into<String>, program: Vec<u8>) -> Self {
         EmbeddedFont {
             name: name.into(),
@@ -108,11 +110,12 @@ pub(crate) struct Lettering {
     pub(crate) descent: f64,
 }
 
-fn no_glyph() -> CosError {
-    CosError::Invalid("the font has no glyph for a character of the stamp text")
+fn no_glyph() -> Fault {
+    Fault::invalid("the font has no glyph for a character of the stamp text")
 }
 
 impl StampFont {
+    #[inline(never)]
     pub(crate) fn letter(
         &self,
         overlay: &mut Overlay<'_, '_>,
@@ -139,6 +142,7 @@ impl StampFont {
 }
 
 impl EmbeddedFont {
+    #[inline(never)]
     fn letter(&self, overlay: &mut Overlay<'_, '_>, text: &str, scale: f64) -> Result<Lettering> {
         let font = self.embed(overlay)?;
         let mut encoded = Vec::with_capacity(text.len() * 2);
@@ -176,7 +180,7 @@ impl EmbeddedFont {
             .chain(&self.bbox)
             .chain(self.glyphs.values().map(|(_, width)| width));
         if self.program.is_empty() || !numbers.all(|value| value.is_finite()) {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "the stamp font has no program or a number that is not finite",
             ));
         }
@@ -189,7 +193,7 @@ impl EmbeddedFont {
                 ("FontFile3", "CIDFontType0")
             }
             FontFormat::TrueType => {
-                program.insert("Length1", Object::Int(self.program.len() as i64));
+                program.set("Length1", Object::Int(self.program.len() as i64));
                 ("FontFile2", "CIDFontType2")
             }
         };
@@ -197,20 +201,20 @@ impl EmbeddedFont {
         let program = overlay.add(Node::Stream(program))?;
         let mut descriptor = Dict::new();
         descriptor.insert_name("Type", "FontDescriptor");
-        descriptor.insert("FontName", Object::Name(name.clone()));
-        descriptor.insert("Flags", Object::Int(4));
-        descriptor.insert("FontBBox", Object::Array(self.bbox.map(number).to_vec()));
-        descriptor.insert("ItalicAngle", number(self.italic_angle));
-        descriptor.insert("Ascent", number(self.ascent));
-        descriptor.insert("Descent", number(self.descent));
-        descriptor.insert("CapHeight", number(self.cap_height));
-        descriptor.insert("StemV", Object::Int(80));
+        descriptor.set("FontName", Object::Name(name.clone()));
+        descriptor.set("Flags", Object::Int(4));
+        descriptor.set("FontBBox", Object::Array(self.bbox.map(number).to_vec()));
+        descriptor.set("ItalicAngle", number(self.italic_angle));
+        descriptor.set("Ascent", number(self.ascent));
+        descriptor.set("Descent", number(self.descent));
+        descriptor.set("CapHeight", number(self.cap_height));
+        descriptor.set("StemV", Object::Int(80));
         descriptor.insert(file, Object::Ref(program));
         let descriptor = overlay.add(Node::Object(Object::Dict(descriptor)))?;
         let mut system = Dict::new();
-        system.insert("Registry", Object::String(PdfString::literal("Adobe")));
-        system.insert("Ordering", Object::String(PdfString::literal("Identity")));
-        system.insert("Supplement", Object::Int(0));
+        system.set("Registry", Object::String(PdfString::literal("Adobe")));
+        system.set("Ordering", Object::String(PdfString::literal("Identity")));
+        system.set("Supplement", Object::Int(0));
         let by_glyph = self.by_glyph();
         let widths = by_glyph
             .iter()
@@ -220,14 +224,14 @@ impl EmbeddedFont {
                     Object::Array(vec![number(width)]),
                 ]
             })
-            .collect();
+            .gather();
         let mut cid_font = Dict::new();
         cid_font.insert_name("Type", "Font");
         cid_font.insert_name("Subtype", cid_type);
-        cid_font.insert("BaseFont", Object::Name(name.clone()));
-        cid_font.insert("CIDSystemInfo", Object::Dict(system));
-        cid_font.insert("FontDescriptor", Object::Ref(descriptor));
-        cid_font.insert("W", Object::Array(widths));
+        cid_font.set("BaseFont", Object::Name(name.clone()));
+        cid_font.set("CIDSystemInfo", Object::Dict(system));
+        cid_font.set("FontDescriptor", Object::Ref(descriptor));
+        cid_font.set("W", Object::Array(widths));
         if self.format == FontFormat::TrueType {
             cid_font.insert_name("CIDToGIDMap", "Identity");
         }
@@ -239,13 +243,10 @@ impl EmbeddedFont {
         let mut font = Dict::new();
         font.insert_name("Type", "Font");
         font.insert_name("Subtype", "Type0");
-        font.insert("BaseFont", Object::Name(name));
+        font.set("BaseFont", Object::Name(name));
         font.insert_name("Encoding", "Identity-H");
-        font.insert(
-            "DescendantFonts",
-            Object::Array(vec![Object::Ref(cid_font)]),
-        );
-        font.insert("ToUnicode", Object::Ref(to_unicode));
+        font.set("DescendantFonts", Object::Array(one(Object::Ref(cid_font))));
+        font.set("ToUnicode", Object::Ref(to_unicode));
         overlay.add(Node::Object(Object::Dict(font)))
     }
 

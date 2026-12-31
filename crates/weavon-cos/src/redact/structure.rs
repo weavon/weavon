@@ -1,4 +1,4 @@
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
@@ -42,6 +42,7 @@ impl<T> Pruned<T> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed) -> Result<u64> {
     let root = overlay.root()?;
     let catalog = overlay.dict_at(root)?;
@@ -130,7 +131,7 @@ impl Pass<'_, '_> {
     ) -> Result<Pruned<Object>> {
         overlay.limits().check()?;
         if depth > overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         match kid {
             Object::Int(mcid) => Ok(Pruned {
@@ -196,7 +197,7 @@ impl Pass<'_, '_> {
                     self.removed.lost_spans.contains(&Span { owner, mcid })
                 });
             if let Some(&copy) = stream.and_then(|stream| self.removed.copies.get(&stream)) {
-                dict.insert("Stm", Object::Ref(copy));
+                dict.set("Stm", Object::Ref(copy));
             }
             return Ok(Pruned {
                 kept: Some(dict),
@@ -229,7 +230,7 @@ impl Pass<'_, '_> {
             && dict.get(b"ActualText").is_none()
             && self.needs_description(overlay, &dict)?
         {
-            dict.insert("Alt", Object::String(text_string(NEUTRAL_ALT)));
+            dict.set("Alt", Object::String(text_string(NEUTRAL_ALT)));
         }
         Ok(Pruned {
             kept: Some(dict),

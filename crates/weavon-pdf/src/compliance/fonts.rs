@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_cos::read::{MAX_CMAP_DESTINATION, MAX_CMAP_ENTRIES};
 
 /// The bytes of text that are sufficient for one destination, so the parse
@@ -22,6 +23,7 @@ pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Di
     }
 }
 
+#[inline(never)]
 pub(super) fn is_valid_tounicode_stream(
     doc: &mut Document<'_>,
     fdict: &Dict,
@@ -50,6 +52,7 @@ pub(super) fn is_valid_tounicode_stream(
 
 /// Returns the resources of each normal appearance on the pages. The
 /// `/N` entry is one form, or one form for each state (ISO 32000-1, 12.5.5).
+#[inline(never)]
 fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>> {
     let mut found = Vec::new();
     for page in pages {
@@ -67,9 +70,9 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
             };
             let forms: Vec<Object> = match doc.entry(&appearances, "N") {
                 Object::Dict(states) if doc.visit(states.len()) => {
-                    states.values().map(|state| doc.value(state)).collect()
+                    states.values().map(|state| doc.value(state)).gather()
                 }
-                form => vec![form],
+                form => one(form),
             };
             for form in forms {
                 if let Object::Stream(form) = form {
@@ -81,6 +84,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
     found
 }
 
+#[inline(never)]
 pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2] {
     let mut visited_resources: HashSet<u32> = HashSet::new();
     let mut visited_fonts: HashSet<u32> = HashSet::new();
@@ -90,7 +94,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2
     let mut truncated = false;
 
     let mut queue = appearance_resources(doc, pages);
-    queue.extend(pages.iter().map(|p| Rc::clone(&p.resources)));
+    queue.put_all(pages.iter().map(|p| Rc::clone(&p.resources)));
     let mut res_count = 0usize;
 
     while let Some(resources) = queue.pop() {

@@ -1,13 +1,14 @@
-use weavon_core::shared::is_haskell_alphanum;
+use crate::gather::{Put as _, one};
+use weavon_core::shared::{is_haskell_alphanum, str_from, str_to, text_from, text_owned};
+use weavon_data::concat2;
 mod boundaries;
 mod greater;
 mod sections;
 
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{Attr, Block, Format, Inline, SortCold as _, is_name};
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Format, Inline};
 use weavon_core::Extension;
 
 use super::Parser;
@@ -111,7 +112,7 @@ fn latex_env(line: &str) -> Option<&str> {
 
 /// Returns `true` for a LaTeX math environment, which Org reads as inline text.
 pub(super) fn math_environment(name: &str) -> bool {
-    weavon_ast::is_name!(
+    is_name!(
         name.trim_end_matches('*'),
         "equation"
             | "align"
@@ -132,7 +133,7 @@ fn dynamic_block(line: &str) -> Option<(&str, &str)> {
     if !rest.get(..8)?.eq_ignore_ascii_case("#+begin:") {
         return None;
     }
-    let rest = weavon_core::shared::str_from(rest, 8).trim();
+    let rest = str_from(rest, 8).trim();
     let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     (!name.is_empty()).then(|| (name, args.trim()))
 }
@@ -146,8 +147,7 @@ pub(super) fn latex_name(text: &str) -> Option<&str> {
         .bytes()
         .take_while(|byte| byte.is_ascii_alphanumeric() || b"*-_".contains(byte))
         .count();
-    (len > 0 && text.as_bytes().get(len) == Some(&b'}'))
-        .then(|| weavon_core::shared::str_to(text, len))
+    (len > 0 && text.as_bytes().get(len) == Some(&b'}')).then(|| str_to(text, len))
 }
 
 fn planning_entries(mut line: &str) -> Vec<(&str, &str)> {
@@ -171,14 +171,14 @@ fn planning_entries(mut line: &str) -> Vec<(&str, &str)> {
         }) {
             break;
         }
-        entries.push((key, rest.at(..=end)));
-        line = weavon_core::shared::str_from(rest, end + 1);
+        entries.put((key, rest.at(..=end)));
+        line = str_from(rest, end + 1);
     }
     entries.sort_cold_by_key(|(key, _)| *key);
     entries
 }
 
-fn lookup_pos(entries: &[(usize, usize)], pos: usize) -> Option<usize> {
+pub(super) fn lookup_pos(entries: &[(usize, usize)], pos: usize) -> Option<usize> {
     entries
         .binary_search_by_key(&pos, |&(k, _)| k)
         .ok()
@@ -355,7 +355,7 @@ impl Parser<'_> {
                 walk.index += 1;
             }
             let Some(&line) = lines.get(walk.index) else {
-                walk.output.extend(
+                walk.output.put_all(
                     lines
                         .get(start..walk.index)
                         .unwrap_or_default()
@@ -393,7 +393,7 @@ impl Parser<'_> {
                     }
                 }
                 walk.output
-                    .extend(lines.at(start..walk.index).iter().map(|line| raw_org(line)));
+                    .put_all(lines.at(start..walk.index).iter().map(|line| raw_org(line)));
                 continue;
             }
             if let Some((key, value)) = directive(line) {
@@ -560,7 +560,7 @@ impl Parser<'_> {
         {
             if first_element {
                 walk.output
-                    .extend(lines[start..walk.index].iter().map(|line| raw_org(line)));
+                    .put_all(lines[start..walk.index].iter().map(|line| raw_org(line)));
             }
             walk.output.push(
                 self.grid_table(
@@ -588,7 +588,7 @@ impl Parser<'_> {
             }
             if first_element {
                 walk.output
-                    .extend(lines[start..first].iter().map(|line| raw_org(line)));
+                    .put_all(lines[start..first].iter().map(|line| raw_org(line)));
             }
             walk.output.push(self.table(
                 lines.get(first..walk.index).unwrap_or_default(),
@@ -670,7 +670,7 @@ impl Parser<'_> {
                 lines.get(walk.index + 1..end).unwrap_or_default(),
                 depth + 1,
             )?;
-            let mut attr = Attr::new("", vec![weavon_core::shared::text_from(name)], vec![]);
+            let mut attr = Attr::new("", one(text_from(name)), vec![]);
             attr.attributes.extend(block_parameters(args));
             walk.output.push(Block::div(attr, body));
             walk.index = end + 1;
@@ -709,7 +709,7 @@ impl Parser<'_> {
                 for line in properties {
                     if let Some((key, value)) = property(line) {
                         self.properties
-                            .push((key.to_ascii_lowercase(), value.to_owned()));
+                            .put((key.to_ascii_lowercase(), value.to_owned()));
                     }
                 }
             } else if settings == "t"
@@ -720,14 +720,7 @@ impl Parser<'_> {
                 let body = body.split(|line| heading(line).is_some()).next();
                 let contents = self.blocks(body.unwrap_or_default(), depth + 1)?;
                 walk.output.push(Block::div(
-                    Attr::new(
-                        "",
-                        vec![
-                            weavon_core::shared::text_owned(name),
-                            weavon_core::shared::text_from("drawer"),
-                        ],
-                        vec![],
-                    ),
+                    Attr::new("", vec![text_owned(name), text_from("drawer")], vec![]),
                     contents,
                 ));
             }
@@ -749,10 +742,8 @@ impl Parser<'_> {
                 text.push('\n');
                 walk.index += 1;
             }
-            walk.output.push(Block::code_block(
-                Attr::default(),
-                weavon_core::shared::text_owned(text),
-            ));
+            walk.output
+                .push(Block::code_block(Attr::default(), text_owned(text)));
             return true;
         }
         false
@@ -774,7 +765,7 @@ impl Parser<'_> {
                 let text = text.trim_start_matches([' ', '\t']);
                 walk.output.push(Block::raw_block(
                     Format::new("latex"),
-                    weavon_core::shared::text_owned(weavon_data::concat2(text, "\n")),
+                    text_owned(concat2(text, "\n")),
                 ));
             }
             walk.index = end + 1;

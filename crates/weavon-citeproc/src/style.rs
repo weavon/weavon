@@ -3,6 +3,7 @@
 
 use crate::element::{date, formatting, locale, term_form};
 use crate::error::{BoxCiteErr, CiteResult, CiteprocError};
+use crate::gather::{Gather as _, Put as _};
 use crate::lang::parse_lang;
 use crate::types::{
     ChooseBranch, Collapsing, Condition, DelimiterPrecedes, DemoteNonDroppingParticle,
@@ -176,10 +177,10 @@ impl StyleParser {
         };
         let mut locales = Vec::new();
         for child in node.children_named("locale") {
-            locales.push(locale(child)?);
+            locales.put(locale(child)?);
         }
         let numbers: Vec<Option<i64>> =
-            attr("version").map_or_else(Vec::new, |v| v.split('.').map(read_as_int).collect());
+            attr("version").map_or_else(Vec::new, |v| v.split('.').map(read_as_int).gather());
         let csl_version = match numbers.as_slice() {
             [Some(x), Some(y), Some(z), ..] => (*x, *y, *z),
             [Some(x), Some(y), ..] => (*x, *y, 0),
@@ -199,7 +200,7 @@ impl StyleParser {
     fn elements(&self, node: &XmlElement) -> CiteResult<Vec<Element>> {
         let mut out = Vec::new();
         for child in node.elements() {
-            out.push(self.element(child)?);
+            out.put(self.element(child)?);
         }
         Ok(out)
     }
@@ -231,11 +232,12 @@ impl StyleParser {
         }
     }
 
+    #[inline(never)]
     fn choose(&self, node: &XmlElement) -> CiteResult<Element> {
         let mut branches = Vec::new();
         for name in ["if", "else-if", "else"] {
             for branch in node.children_named(name) {
-                branches.push(ChooseBranch {
+                branches.put(ChooseBranch {
                     matching: weavon_ast::match_name! { branch.attr("match").unwrap_or_default(),
                         "any" => Match::Any,
                         "none" => Match::None,
@@ -323,7 +325,7 @@ impl StyleParser {
         let mut sort_keys = Vec::new();
         for sort in node.children_named("sort") {
             for key in sort.children_named("key") {
-                sort_keys.push(sort_key(key));
+                sort_keys.put(sort_key(key));
             }
         }
         Ok(Layout {
@@ -415,9 +417,10 @@ pub(crate) fn haskell_words(text: &str) -> impl Iterator<Item = &str> {
 
 /// `splitVars`: variable names, which compare without regard to case.
 fn split_vars(text: &str) -> Vec<Variable> {
-    haskell_words(text).map(Variable::new).collect()
+    haskell_words(text).map(Variable::new).gather()
 }
 
+#[inline(never)]
 fn conditions(node: &XmlElement) -> Vec<Condition> {
     let mut out = Vec::new();
     if node.attr("disambiguate") == Some("true") {
@@ -446,7 +449,7 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
     }
     if let Some(types) = node.attr("type") {
         out.push(Condition::HasType(
-            haskell_words(types).map(str::to_owned).collect(),
+            haskell_words(types).map(str::to_owned).gather(),
         ));
     }
     push_variables(&mut out, "variable", Condition::HasVariable);
@@ -565,6 +568,7 @@ fn sort_order(value: Option<&str>) -> Option<NameAsSortOrder> {
 
 /// The name options that `style`, `citation`, `bibliography` and a sort key
 /// pass down (`getInheritableNameFormat`).
+#[inline(never)]
 fn inheritable_name_format<'a>(attr: &dyn Fn(&str) -> Option<&'a str>) -> NameFormat {
     name_options(
         attr,

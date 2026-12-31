@@ -2,6 +2,7 @@
 
 use super::*;
 use std::collections::HashSet;
+use weavon_archive::gather::Gather as _;
 
 use crate::reader::text::text_string;
 use weavon_ast::SortCold as _;
@@ -21,6 +22,7 @@ impl Interpreter<'_, '_> {
     /// Draws the normal appearance of each visible widget, so the value of
     /// a filled form field is text of the page. A widget without an
     /// appearance shows the text value of its field at its `/Rect`.
+    #[inline(never)]
     pub(super) fn run_widgets(&mut self, page: &Page, initial: &GraphicsState) -> Result<()> {
         let nodes = self.form_nodes()?;
         if nodes.is_empty() {
@@ -83,6 +85,7 @@ impl Interpreter<'_, '_> {
     /// The object numbers of the fields and widgets that the `/AcroForm`
     /// reaches through `/Fields` and `/Kids`, sorted. The document reads
     /// them once.
+    #[inline(never)]
     fn form_nodes(&mut self) -> Result<Rc<[u32]>> {
         if let Some(nodes) = &self.cache.form_nodes {
             return Ok(Rc::clone(nodes));
@@ -112,7 +115,7 @@ impl Interpreter<'_, '_> {
             let kids = kids.as_array().unwrap_or_default().iter().take(room);
             stack.extend(kids.map(|kid| (kid.clone(), depth + 1)));
         }
-        let mut nodes: Vec<u32> = nodes.into_iter().collect();
+        let mut nodes: Vec<u32> = nodes.into_iter().gather();
         nodes.sort_cold();
         let nodes: Rc<[u32]> = nodes.into();
         self.cache.form_nodes = Some(Rc::clone(&nodes));
@@ -122,6 +125,7 @@ impl Interpreter<'_, '_> {
     /// The normal appearance of a widget: the reference to its form XObject
     /// and the `/BBox` of the form under its `/Matrix`. A widget with
     /// appearance states takes the state of its `/AS`.
+    #[inline(never)]
     fn appearance(&mut self, widget: &Dict) -> Result<Option<(Object, [f64; 4])>> {
         let appearances = self.document.lookup_dict(widget, "AP")?;
         let Some(normal) = appearances.get("N") else {
@@ -159,6 +163,7 @@ impl Interpreter<'_, '_> {
     /// The text value of the field of a widget and the font size of its
     /// `/DA`, from the widget or its nearest ancestor that sets them. Only
     /// a text field and a choice field show a text value.
+    #[inline(never)]
     fn field_text(&mut self, widget: &Rc<Dict>) -> Result<Option<(String, f64)>> {
         let (mut kind, mut value, mut appearance) = (None, None, None);
         let mut node = Some(Rc::clone(widget));
@@ -187,7 +192,7 @@ impl Interpreter<'_, '_> {
                 .iter()
                 .filter_map(Object::as_bytes)
                 .map(text_string)
-                .collect::<Vec<_>>()
+                .gather()
                 .join("\n"),
             _ => return Ok(None),
         };
@@ -201,6 +206,7 @@ impl Interpreter<'_, '_> {
 
 /// The `cm` operands that put a form with the transformed `bbox` on the
 /// `rect` of its widget (ISO 32000-1, 12.5.5).
+#[inline(never)]
 fn form_on_rect(bbox: [f64; 4], rect: [f64; 4]) -> Option<String> {
     let (width, height) = (bbox[2] - bbox[0], bbox[3] - bbox[1]);
     if width.abs() < 1e-9 || height.abs() < 1e-9 {
@@ -267,6 +273,7 @@ fn unicode_font() -> Dict {
 
 /// Content that shows each line of `text` in the `rect` of a widget, from
 /// its top line down.
+#[inline(never)]
 fn text_content(text: &str, size: f64, [x0, y0, _, y1]: [f64; 4]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let height = y1 - y0;

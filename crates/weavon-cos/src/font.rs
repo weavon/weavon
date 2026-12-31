@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -218,7 +219,7 @@ impl Font {
             let code = unit
                 .iter()
                 .fold(0u32, |sum, &byte| sum << 8 | u32::from(byte));
-            glyphs.push(Glyph {
+            glyphs.put(Glyph {
                 text: self.text(code, unit),
                 width: match self.codes {
                     Codes::Unicode(form) => unicode_width(form.text(unit, code), self.width(code)),

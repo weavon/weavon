@@ -6,6 +6,7 @@
 //! rewrite writes only the objects that the catalog reaches
 //! (`WholeDocument`).
 
+use crate::gather::one;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, Fault, Result, skip_damage};
 use crate::incremental::IncrementalWriter;
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
@@ -41,6 +42,7 @@ pub(crate) enum Data {
 }
 
 impl Stream {
+    #[inline(never)]
     pub(crate) fn owned(dict: Dict, data: Vec<u8>) -> Stream {
         Stream {
             dict,
@@ -92,7 +94,7 @@ impl<'d, 's> Overlay<'d, 's> {
     pub(crate) fn root(&self) -> Result<ObjRef> {
         self.doc
             .root()
-            .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))
+            .ok_or_else(|| Fault::malformed(0, "the trailer names no catalog dictionary"))
     }
 
     pub(crate) fn info(&self) -> Option<&Object> {
@@ -108,7 +110,7 @@ impl<'d, 's> Overlay<'d, 's> {
         if let Some(node) = self.changes.get(&r) {
             return Ok(node.clone());
         }
-        Ok(node_of(self.doc.get_object(r)?))
+        Ok(node_of(self.doc.load_object(r)?))
     }
 
     #[inline(never)]
@@ -120,10 +122,10 @@ impl<'d, 's> Overlay<'d, 's> {
                 return Ok(Node::Object(current));
             };
             if seen.contains(&r) {
-                return Err(CosError::Cycle(r));
+                return Err(CosError::Cycle(r).into());
             }
             if seen.len() == self.limits().max_ref_depth {
-                return Err(CosError::Limit(Limit::RefDepth));
+                return Err(Fault::limit(Limit::RefDepth));
             }
             seen.push(r);
             match self.get(r)? {
@@ -199,7 +201,7 @@ impl<'d, 's> Overlay<'d, 's> {
     pub(crate) fn add(&mut self, node: Node) -> Result<ObjRef> {
         self.limits().check()?;
         if self.next_num >= self.limits().max_objects {
-            return Err(CosError::Limit(Limit::Objects));
+            return Err(Fault::limit(Limit::Objects));
         }
         let r = ObjRef::new(self.next_num, 0);
         self.next_num += 1;
@@ -213,7 +215,7 @@ impl<'d, 's> Overlay<'d, 's> {
 
     pub(crate) fn decode(&self, stream: &Stream) -> Result<Vec<u8>> {
         match &stream.data {
-            Data::Source { offset, len } => self.doc.decode_stream(&StreamRef {
+            Data::Source { offset, len } => self.doc.stream_data(&StreamRef {
                 dict: stream.dict.clone(),
                 data_offset: *offset,
                 data_len: *len,
@@ -243,7 +245,7 @@ impl<'d, 's> Overlay<'d, 's> {
     fn filter_value(&self) -> impl FnMut(&Object) -> Result<Object> {
         |object| match self.resolve(object)? {
             Node::Object(object) => Ok(object),
-            Node::Stream(_) => Err(CosError::malformed(0, "a filter value is a stream")),
+            Node::Stream(_) => Err(Fault::malformed(0, "a filter value is a stream")),
         }
     }
 
@@ -261,7 +263,7 @@ impl<'d, 's> Overlay<'d, 's> {
         match &stream.data {
             Data::Source { offset, len } => {
                 let len = usize::try_from(*len)
-                    .map_err(|_| CosError::Overflow("a stream is longer than the memory"))?;
+                    .map_err(|_| Fault::overflow("a stream is longer than the memory"))?;
                 read_range(self.doc.source(), *offset, len)
             }
             Data::Owned(data) => Ok(data.to_vec()),
@@ -274,7 +276,7 @@ impl<'d, 's> Overlay<'d, 's> {
 
     pub(crate) fn visit_reachable(&self, visit: &mut dyn FnMut(&Object)) -> Result<Vec<ObjRef>> {
         let mut seen = CosSet::new();
-        let mut refs = vec![self.root()?];
+        let mut refs = one(self.root()?);
         if let Some(info) = &self.info {
             collect_refs(info, &mut refs);
         }
@@ -284,7 +286,7 @@ impl<'d, 's> Overlay<'d, 's> {
                 continue;
             }
             if seen.len() > self.limits().max_objects as usize {
-                return Err(CosError::Limit(Limit::Objects));
+                return Err(Fault::limit(Limit::Objects));
             }
             let object = match self.get(r)? {
                 Node::Object(object) => object,
@@ -312,7 +314,7 @@ impl<'d, 's> Overlay<'d, 's> {
         {
             writer.set_info_ref(info);
         }
-        writer.write_to(out)
+        Ok(writer.write_to(out)?)
     }
 
     pub(crate) fn write_rewrite(&self, rewrite: &Rewrite, out: &mut dyn Write) -> Result<Written> {

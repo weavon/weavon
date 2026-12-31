@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{str_from, str_range, str_to};
 
 use crate::CrateResult as Result;
-use crate::gather::Keep as _;
+use weavon_archive::gather::{Keep as _, Put as _};
 
 const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 
@@ -29,6 +30,7 @@ struct Edit {
 }
 
 /// Selects the first supported case in an EPUB switch, or its default branch.
+#[inline(never)]
 pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, str>> {
     if !input.contains("<epub:switch") && !input.contains("<switch") {
         return Ok(Cow::Borrowed(input));
@@ -37,9 +39,9 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
     let mut switches = Vec::<Switch>::new();
     let mut edits = Vec::new();
     let mut position = 0;
-    while let Some(open) = weavon_core::shared::str_from(input, position).find('<') {
+    while let Some(open) = str_from(input, position).find('<') {
         let start = position + open;
-        let tail = weavon_core::shared::str_from(input, start + 1);
+        let tail = str_from(input, start + 1);
         let special = if tail.starts_with("!--") {
             Some("-->")
         } else if tail.starts_with("![CDATA[") {
@@ -54,13 +56,13 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
         }
         let Some(end) = end_of_tag(tail) else { break };
         position = start + end + 2;
-        let tag = weavon_core::shared::str_to(tail, end).trim_end();
+        let tag = str_to(tail, end).trim_end();
         let closed = tag.starts_with('/');
         let tag = tag.trim_start_matches('/');
         let name_end = tag
             .find(|c: char| c == '/' || c.is_ascii_whitespace())
             .unwrap_or(tag.len());
-        let name = weavon_core::shared::str_to(tag, name_end);
+        let name = str_to(tag, name_end);
         let name = name.strip_prefix("epub:").unwrap_or(name);
         if name == "switch" && !closed && !tag.ends_with('/') {
             if switches.len() >= max_depth {
@@ -68,13 +70,13 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
                     "the document is nested too deeply",
                 )));
             }
-            switches.push(Switch {
+            switches.put(Switch {
                 edit: edits.len(),
                 branch: None,
                 supported: None,
                 fallback: None,
             });
-            edits.push(Edit {
+            edits.put(Edit {
                 start,
                 end: start,
                 keep: None,
@@ -97,9 +99,7 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
                 ("case" | "default", false) if switch.branch.is_none() && !tag.ends_with('/') => {
                     let kind = if name == "default" {
                         Branch::Default
-                    } else if required_namespace(weavon_core::shared::str_from(tag, name_end))
-                        == Some(MATHML)
-                    {
+                    } else if required_namespace(str_from(tag, name_end)) == Some(MATHML) {
                         Branch::Supported
                     } else {
                         Branch::Unsupported
@@ -156,7 +156,7 @@ fn apply_edits(
         if edit.start < position || edit.end > range.end {
             continue;
         }
-        output.push_str(weavon_core::shared::str_range(input, position, edit.start));
+        output.push_str(str_range(input, position, edit.start));
         if let Some(keep) = edit.keep {
             if edit.paragraph {
                 output.push_str("<p>");
@@ -168,7 +168,7 @@ fn apply_edits(
         }
         position = edit.end;
     }
-    output.push_str(weavon_core::shared::str_range(input, position, range.end));
+    output.push_str(str_range(input, position, range.end));
 }
 
 fn starts_with_math(input: &str) -> bool {
@@ -185,15 +185,13 @@ fn required_namespace(attributes: &str) -> Option<&str> {
     let (_, value) = attributes
         .match_indices("required-namespace")
         .find_map(|(start, name)| {
-            let preceding = weavon_core::shared::str_to(attributes, start)
-                .chars()
-                .next_back()?;
-            let value = weavon_core::shared::str_from(attributes, start + name.len()).trim_start();
+            let preceding = str_to(attributes, start).chars().next_back()?;
+            let value = str_from(attributes, start + name.len()).trim_start();
             (preceding.is_ascii_whitespace() && value.starts_with('=')).then_some((start, value))
         })?;
     let value = value.strip_prefix('=')?.trim_start();
     let quote = value.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-    weavon_core::shared::str_from(value, 1)
+    str_from(value, 1)
         .split_once(quote)
         .map(|(namespace, _)| namespace)
 }

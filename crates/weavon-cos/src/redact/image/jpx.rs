@@ -1,3 +1,4 @@
+use crate::gather::one;
 use std::ops::Range;
 
 use super::super::icc;
@@ -44,7 +45,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
         return Some(parts);
     }
     let mut at = 0;
-    let mut open_box_ends = vec![data.len()];
+    let mut open_box_ends = one(data.len());
     let mut header = None;
     let mut first_codestream = None;
     while let Some(&limit) = open_box_ends.last() {
@@ -121,6 +122,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
     Some(parts)
 }
 
+#[inline(never)]
 fn needed(text: Range<usize>) -> Part {
     Part {
         place: text.clone(),

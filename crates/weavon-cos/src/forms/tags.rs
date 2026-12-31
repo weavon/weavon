@@ -1,6 +1,7 @@
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::forms::fill::update;
 use crate::forms::{FieldKind, TerminalField};
+use crate::gather::Keep as _;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
@@ -19,6 +20,7 @@ pub(crate) struct Tags {
 }
 
 impl Tags {
+    #[inline(never)]
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<Tags>> {
         let catalog = overlay.dict_at(overlay.root()?)?;
         let Some(root) = catalog.get_ref(b"StructTreeRoot") else {
@@ -50,6 +52,7 @@ impl Tags {
     /// marked-content ID of the content on the page. A widget that is in no
     /// element gets a new `Form` element. The new element goes to the end of
     /// the first top-level element, or of the root of a tree with no element.
+    #[inline(never)]
     pub(crate) fn place(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -67,7 +70,7 @@ impl Tags {
             None => {
                 let key = self.next_key;
                 self.next_key = key.saturating_add(1);
-                page.dict.insert("StructParents", Object::Int(key));
+                page.dict.set("StructParents", Object::Int(key));
                 key
             }
         };
@@ -80,8 +83,8 @@ impl Tags {
         self.parents.insert(key, Object::Array(owners));
         let mut content = Dict::new();
         content.insert_name("Type", "MCR");
-        content.insert("Pg", Object::Ref(page.r));
-        content.insert("MCID", Object::Int(mcid));
+        content.set("Pg", Object::Ref(page.r));
+        content.set("MCID", Object::Int(mcid));
         replace_widget(overlay, element, widget, Some(Object::Dict(content)))?;
         describe(overlay, element, dict, field)?;
         Ok(mcid)
@@ -104,7 +107,7 @@ impl Tags {
             return Ok(());
         };
         let mut kids = kids_of(overlay, parent)?;
-        kids.retain(|kid| kid.as_reference() != Some(element));
+        kids.keep(|kid| kid.as_reference() != Some(element));
         overlay.set_entry(parent, "K", Object::Array(kids))
     }
 
@@ -117,11 +120,11 @@ impl Tags {
             }
         }
         let mut numbers = Dict::new();
-        numbers.insert("Nums", Object::Array(pairs));
+        numbers.set("Nums", Object::Array(pairs));
         let numbers = overlay.add(Node::Object(Object::Dict(numbers)))?;
         update(overlay, self.root, |tree| {
-            tree.insert("ParentTree", Object::Ref(numbers));
-            tree.insert("ParentTreeNextKey", Object::Int(self.next_key));
+            tree.set("ParentTree", Object::Ref(numbers));
+            tree.set("ParentTreeNextKey", Object::Int(self.next_key));
         })
     }
 
@@ -130,6 +133,7 @@ impl Tags {
         std::mem::replace(owner, Object::Null).as_reference()
     }
 
+    #[inline(never)]
     fn add_form(&self, overlay: &mut Overlay<'_, '_>) -> Result<ObjRef> {
         let mut parent = self.root;
         if let Some(top) = kids_of(overlay, self.root)?
@@ -144,7 +148,7 @@ impl Tags {
         let mut form = Dict::new();
         form.insert_name("Type", "StructElem");
         form.insert_name("S", "Form");
-        form.insert("P", Object::Ref(parent));
+        form.set("P", Object::Ref(parent));
         let form = overlay.add(Node::Object(Object::Dict(form)))?;
         let mut kids = kids_of(overlay, parent)?;
         kids.push(Object::Ref(form));
@@ -162,7 +166,7 @@ fn read_numbers(
 ) -> Result<()> {
     overlay.limits().check()?;
     if depth > overlay.limits().max_depth {
-        return Err(CosError::Limit(Limit::Depth));
+        return Err(Fault::limit(Limit::Depth));
     }
     if node.as_reference().is_some_and(|r| !seen.insert(r)) {
         return Ok(());
@@ -222,6 +226,7 @@ fn replace_widget(
 
 /// Gives a `Form` element the attributes of a form field that is page
 /// content (ISO 32000-1, Table 348).
+#[inline(never)]
 fn describe(
     overlay: &mut Overlay<'_, '_>,
     element: ObjRef,
@@ -253,7 +258,7 @@ fn describe(
         let state = if is_on { "on" } else { "off" };
         attributes.insert_name("checked", state);
     }
-    attributes.insert("Desc", Object::String(name));
+    attributes.set("Desc", Object::String(name));
     let mut attributes = Object::Dict(attributes);
     let mut all = items_of(overlay, dict.get(b"A"))?;
     if !all.is_empty() {

@@ -62,28 +62,21 @@ pub(super) fn parse(bytes: &[u8; HEADER_LEN]) -> Result<Header, CfbError> {
     })
 }
 
+fn field<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    let rest = bytes.get(at..).unwrap_or_default();
+    rest.first_chunk().copied().unwrap_or([0; N])
+}
+
 pub(super) fn u16_at(bytes: &[u8], at: usize) -> u16 {
-    let mut le = [0; 2];
-    if let Some(field) = bytes.get(at..at + 2) {
-        le.copy_from_slice(field);
-    }
-    u16::from_le_bytes(le)
+    u16::from_le_bytes(field(bytes, at))
 }
 
 pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    let mut le = [0; 4];
-    if let Some(field) = bytes.get(at..at + 4) {
-        le.copy_from_slice(field);
-    }
-    u32::from_le_bytes(le)
+    u32::from_le_bytes(field(bytes, at))
 }
 
 pub(super) fn u64_at(bytes: &[u8], at: usize) -> u64 {
-    let mut le = [0; 8];
-    if let Some(field) = bytes.get(at..at + 8) {
-        le.copy_from_slice(field);
-    }
-    u64::from_le_bytes(le)
+    u64::from_le_bytes(field(bytes, at))
 }
 
 pub(super) fn u32s(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {

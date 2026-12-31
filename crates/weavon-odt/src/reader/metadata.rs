@@ -4,8 +4,8 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::{Meta, MetaValue};
 use weavon_core::shared::words_to_inlines;
 
-use crate::gather::Gather as _;
 use crate::ns::{DC, META, OFFICE};
+use weavon_archive::gather::Gather as _;
 
 const FIELDS: [(&str, &str, &str); 6] = [
     ("title", DC, "title"),

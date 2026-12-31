@@ -1,9 +1,10 @@
 use crate::content;
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::forms::appearance::Fallback;
 use crate::forms::fill::refresh;
 use crate::forms::tags::Tags;
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
+use crate::gather::{Gather as _, Keep as _};
 use crate::geometry::{Bounds, Matrix};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -22,7 +23,7 @@ pub(crate) fn flatten(
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
-        return Err(CosError::Invalid(
+        return Err(Fault::invalid(
             "a flatten breaks the signature of the document",
         ));
     }
@@ -43,7 +44,7 @@ pub(crate) fn flatten(
         .collect();
     let resources = tree.form.get(b"DR").cloned();
     let mut tags = Tags::read(overlay)?;
-    for page in overlay.doc().pages()? {
+    for page in overlay.doc().page_list()? {
         overlay.limits().check()?;
         let mut edit = PageEdit::new(overlay, &page)?;
         let annots = overlay.array(edit.dict.get(b"Annots"))?.unwrap_or_default();
@@ -77,14 +78,14 @@ pub(crate) fn flatten(
         if kept.is_empty() {
             edit.dict.remove(b"Annots");
         } else {
-            edit.dict.insert("Annots", Object::Array(kept));
+            edit.dict.set("Annots", Object::Array(kept));
         }
         edit.finish(overlay)?;
     }
     if let Some(tags) = tags {
         tags.write(overlay)?;
     }
-    let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).collect();
+    let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).gather();
     prune_field_tree(overlay, tree, &nodes)
 }
 
@@ -109,6 +110,7 @@ struct Drawing {
 
 /// Returns the normal appearance of `widget`, mapped onto the `/Rect` of the
 /// widget as ISO 32000-1, 12.5.5 tells. A hidden widget draws nothing.
+#[inline(never)]
 fn drawing(
     overlay: &mut Overlay<'_, '_>,
     widget: &Dict,
@@ -163,7 +165,7 @@ fn drawing(
         if stream.dict.get(b"Resources").is_none()
             && let Some(resources) = resources
         {
-            stream.dict.insert("Resources", resources.clone());
+            stream.dict.set("Resources", resources.clone());
         }
         overlay.set(form, Node::Stream(stream));
     }
@@ -174,6 +176,7 @@ fn drawing(
     }))
 }
 
+#[inline(never)]
 fn burn(
     overlay: &Overlay<'_, '_>,
     edit: &mut PageEdit,
@@ -184,7 +187,7 @@ fn burn(
     let mut sequences = Vec::new();
     if let Some(mcid) = mcid {
         let mut properties = Dict::new();
-        properties.insert("MCID", Object::Int(mcid));
+        properties.set("MCID", Object::Int(mcid));
         sequences.push([Object::Name(Name::from("Form")), Object::Dict(properties)]);
     }
     if let Some(layer) = &drawing.layer {
@@ -238,17 +241,17 @@ pub(crate) fn prune_field_tree(
         return Ok(());
     }
     let mut form = overlay.dict(catalog.get(b"AcroForm"))?.unwrap_or_default();
-    form.insert("Fields", Object::Array(roots));
+    form.set("Fields", Object::Array(roots));
     form.remove(b"XFA");
     form.remove(b"NeedAppearances");
     if let Some(mut order) = overlay.array(form.get(b"CO"))? {
-        order.retain(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
-        form.insert("CO", Object::Array(order));
+        order.keep(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
+        form.set("CO", Object::Array(order));
     }
     match tree.form_ref {
         Some(r) => overlay.set_object(r, Object::Dict(form)),
         None => {
-            catalog.insert("AcroForm", Object::Dict(form));
+            catalog.set("AcroForm", Object::Dict(form));
             overlay.set_object(root, Object::Dict(catalog));
         }
     }

@@ -1,6 +1,7 @@
 use super::{Extension, Inline, Parser, Result};
 use super::{letter_run, starts_word, url_end, wiki_url_start};
 use crate::Wiki;
+use crate::gather::Put as _;
 use crate::scan::{Scan, char_len};
 use weavon_core::shared::is_haskell_alphanum;
 
@@ -45,6 +46,11 @@ impl Delimiters {
         let mut in_quote = quote.is_some();
         let mut at = start;
         while at < end {
+            let starts_markup = scan.text.as_bytes().get(at) != Some(&b' ');
+            if !starts_markup {
+                at += 1;
+                continue;
+            }
             if let Some(region) = scan.region(at, quote.unwrap_or(end)) {
                 at = region.end;
                 continue;
@@ -137,7 +143,7 @@ impl Delimiters {
                         if let Some(slot) = open.iter_mut().find(|(k, ..)| *k == mark) {
                             *slot = (mark, at, in_quote);
                         } else {
-                            open.push((mark, at, in_quote));
+                            open.put((mark, at, in_quote));
                         }
                     }
                 }

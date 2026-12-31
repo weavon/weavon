@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, ColWidth, Row, Table};
 use weavon_core::{CaptionPosition, Error};
@@ -7,12 +8,13 @@ use weavon_layout::{Doc, text, vcat};
 use super::{Renderer, attribute, structure};
 
 impl Renderer<'_> {
+    #[inline(never)]
     pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
         self.check_depth(depth)?;
         self.charge_cells(table.col_specs.len())?;
         self.table_count += 1;
         let number = self.table_count;
-        let name = weavon_data::prefix_u64("Table", (number) as u64);
+        let name = weavon_data::prefix_u64("Table", number as u64);
         let total_width: f64 = table
             .col_specs
             .iter()
@@ -59,7 +61,7 @@ impl Renderer<'_> {
         ));
         let mut content = Vec::new();
         for (index, col) in table.col_specs.iter().enumerate() {
-            let column = weavon_data::concat3(&name, ".", &(column_name(index)));
+            let column = weavon_data::concat3(&name, ".", &column_name(index));
             let start = weavon_data::concat3(
                 "<style:style style:name=\"",
                 &column,
@@ -107,7 +109,7 @@ impl Renderer<'_> {
                     None => parent.to_owned(),
                 });
             }
-            styles.push(row_styles);
+            styles.put(row_styles);
         }
         let mut layout = RowLayout {
             styles,
@@ -267,7 +269,7 @@ fn alignment_properties(align: Alignment) -> Option<&'static str> {
 fn column_name(mut index: usize) -> String {
     let mut name = Vec::new();
     loop {
-        name.push(char::from(b'A' + (index % 26) as u8));
+        name.put(char::from(b'A' + (index % 26) as u8));
         let Some(next) = (index / 26).checked_sub(1) else {
             break;
         };

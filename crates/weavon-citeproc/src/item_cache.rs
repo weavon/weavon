@@ -5,6 +5,7 @@
 //! disambiguation data of the reference and the cite state that it read. So a
 //! later pass evaluates only what changed.
 
+use crate::gather::{Put as _, one};
 use std::rc::Rc;
 
 use weavon_ast::Inline;
@@ -54,7 +55,7 @@ impl Analysis {
                     name_groups.push(data.names.len());
                     data.names.extend_from_slice(names);
                 }
-                Output::Tagged(Tag::Date(date), _) => data.dates.push((**date).clone()),
+                Output::Tagged(Tag::Date(date), _) => data.dates.put((**date).clone()),
                 Output::Tagged(Tag::Term(term), _) => has_ibid |= term.name == "ibid",
                 _ => {}
             }
@@ -162,7 +163,7 @@ impl ItemCache {
         let left = engine.budget.remaining;
         let layout = &engine.style.citation;
         let (xs, used) = engine.eval_item(layout, name_options, positions, item, false)?;
-        entries.push(Entry {
+        entries.put(Entry {
             positions: used.positions.get().then(|| positions.to_vec()),
             first_note: used.first_note.get().then_some(first_note),
             steps: left - engine.budget.remaining,
@@ -175,6 +176,7 @@ impl ItemCache {
     /// What disambiguation reads from an item with no locator, no label and no
     /// affixes, or `None` when the item gives no output. The `suffix` of the
     /// layout goes only through its depth check.
+    #[inline(never)]
     pub(crate) fn analyze(
         &mut self,
         engine: &mut Engine,
@@ -226,7 +228,7 @@ impl ItemCache {
                 && !needs_raw_parts
                 && let Some(entry) = self.entry(engine, reference, name_options, positions, item)?
             {
-                return Ok(vec![if is_last {
+                return Ok(one(if is_last {
                     std::mem::replace(&mut entry.output, Output::Null)
                 } else if item.kind == ItemType::AuthorOnly {
                     eval::first_names(&entry.output)
@@ -234,7 +236,7 @@ impl ItemCache {
                         .unwrap_or(Output::Null)
                 } else {
                     entry.output.clone()
-                }]);
+                }));
             }
         }
         let layout = &engine.style.citation;

@@ -11,7 +11,10 @@ mod syntax;
 mod write;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_archive::gather::one;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::{str_from, str_to, text_from, text_owned};
+use weavon_data::{concat_slices, concat3, usize_str};
 
 use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
 use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text};
@@ -154,17 +157,17 @@ fn document(references: Vec<Located>, nocite_first: bool, context: &mut Context)
     }
     let references = references.into_iter().map(|(_, value)| value).collect();
     let citation = Citation {
-        id: weavon_core::shared::text_from("*"),
+        id: text_from("*"),
         prefix: Vec::new(),
         suffix: Vec::new(),
         mode: CitationMode::NormalCitation,
         note_num: 0,
         hash: 0,
     };
-    let nocite = MetaValue::MetaInlines(vec![Inline::cite(
-        vec![citation],
-        vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
-    )]);
+    let nocite = MetaValue::MetaInlines(one(Inline::cite(
+        one(citation),
+        one(Inline::Str(text_from("[@*]"))),
+    )));
     let mut fields = [
         ("nocite", nocite),
         ("references", MetaValue::MetaList(references)),
@@ -200,7 +203,7 @@ fn words(text: &str) -> Vec<Inline> {
         if !out.is_empty() {
             out.push(Inline::Space);
         }
-        out.push(Inline::Str(weavon_core::shared::text_from(word)));
+        out.push(Inline::Str(text_from(word)));
     }
     out
 }
@@ -245,10 +248,7 @@ fn sorted(mut fields: Fields) -> MetaValue {
 
 #[inline(never)]
 fn string(map: &mut Fields, key: &str, value: &str) {
-    map.insert(
-        weavon_core::shared::text_from(key),
-        MetaValue::MetaString(weavon_core::shared::text_from(value)),
-    );
+    map.insert(text_from(key), MetaValue::MetaString(text_from(value)));
 }
 
 enum Locations<'a> {
@@ -276,18 +276,15 @@ fn diagnostic(
     end: EndOfInput,
 ) -> BoxError {
     let (start, name) = locations.source(offset);
-    let text = weavon_core::shared::str_from(text, start);
+    let text = str_from(text, start);
     let offset = offset - start;
     let bom = text.len() - text.trim_start_matches('\u{feff}').len();
-    let (text, offset) = (
-        weavon_core::shared::str_from(text, bom),
-        offset.saturating_sub(bom),
-    );
-    let before = weavon_core::shared::str_to(text, offset);
+    let (text, offset) = (str_from(text, bom), offset.saturating_sub(bom));
+    let before = str_to(text, offset);
     let mut line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
     let start = before.rfind('\n').map_or(0, |pos| pos + 1);
-    let mut column = weavon_core::shared::str_from(before, start).chars().count() + 1;
-    let unexpected = match weavon_core::shared::str_from(text, offset).chars().next() {
+    let mut column = str_from(before, start).chars().count() + 1;
+    let unexpected = match str_from(text, offset).chars().next() {
         None if matches!(end, EndOfInput::Bib) && matches!(locations, Locations::Sources(_)) => {
             line += 1;
             column = 1;
@@ -296,17 +293,14 @@ fn diagnostic(
         None if matches!(end, EndOfInput::Ris) => "'\\n'".into(),
         None => "end of input".into(),
         Some('\n') => "'\\n'".into(),
-        Some(c) => weavon_data::concat3("'", (c).encode_utf8(&mut [0; 4]), "'"),
+        Some(c) => concat3("'", c.encode_utf8(&mut [0; 4]), "'"),
     };
-    let source = weavon_core::shared::str_from(text, start)
-        .split('\n')
-        .next()
-        .unwrap_or("");
-    let mut message = weavon_data::concat_slices(&[
+    let source = str_from(text, start).split('\n').next().unwrap_or("");
+    let mut message = concat_slices(&[
         "(line ",
-        &weavon_data::usize_str(line),
+        &usize_str(line),
         ", column ",
-        &weavon_data::usize_str(column),
+        &usize_str(column),
         "):\nunexpected ",
         &unexpected,
     ]);
@@ -316,8 +310,8 @@ fn diagnostic(
     }
     if let Locations::Bibliography(file) = locations {
         return Error::Bibliography {
-            file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
-            message: weavon_core::shared::text_owned(message),
+            file: text_owned(concat3("'", file, "'")),
+            message: text_owned(message),
         }
         .into();
     }
@@ -326,17 +320,15 @@ fn diagnostic(
     } else {
         format!("{name:?} ")
     };
-    Error::Parse(weavon_core::shared::text_owned(weavon_data::concat_slices(
-        &[
-            "Error at ",
-            &location,
-            &message,
-            "\n",
-            source,
-            "\n",
-            &(format_args!("{:>column$}", "^")).to_string(),
-        ],
-    )))
+    Error::Parse(text_owned(concat_slices(&[
+        "Error at ",
+        &location,
+        &message,
+        "\n",
+        source,
+        "\n",
+        &format_args!("{:>column$}", "^").to_string(),
+    ])))
     .into()
 }
 

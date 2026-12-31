@@ -1,8 +1,8 @@
 //! Footnote detection, inline reattachment (`Inline::Note`), and figure/table
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
-use weavon_ast::SortCold as _;
-use weavon_ast::{Attr, Block, Caption, Inline, Target};
+use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
+use weavon_ast::{Attr, Block, Caption, Inline, SortCold as _, Target, is_name};
 use weavon_core::shared::{str_from, str_to, text_from};
 
 use super::content::{PageGraphic, PageRule, TextRun};
@@ -52,7 +52,7 @@ pub(crate) fn normalize_marker(raw: &str) -> Option<String> {
     if inner.is_empty() {
         return None;
     }
-    if weavon_ast::is_name!(inner, "*" | "**" | "†" | "‡" | "§" | "¶" | "∗") {
+    if is_name!(inner, "*" | "**" | "†" | "‡" | "§" | "¶" | "∗") {
         let normalized = if inner == "∗" { "*" } else { inner };
         return Some(normalized.to_owned());
     }
@@ -223,7 +223,7 @@ pub(crate) fn split_footnote_lines<'r>(
 
     if let Some(k) = split_at.filter(|&k| k <= lines.len()) {
         let mut body_lines = lines;
-        let footnote_lines = body_lines.drain(k..).collect();
+        let footnote_lines = body_lines.drain(k..).gather();
         (body_lines, footnote_lines)
     } else {
         (lines, Vec::new())
@@ -242,7 +242,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
     let mut groups: Vec<(LineMarker, Vec<&Line<'_>>)> = Vec::new();
     for line in lines {
         if let Some(lm) = footnote_line_marker(line) {
-            groups.push((lm, vec![line]));
+            groups.put((lm, one(line)));
         } else if let Some((_, group_lines)) = groups.last_mut() {
             group_lines.push(line);
         }
@@ -252,7 +252,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         let all_tagged: Vec<(&TextRun, bool)> = group_lines
             .iter()
             .flat_map(|line| line.tagged_runs())
-            .collect();
+            .gather();
         let fallback_inlines = assemble_with_scripts(&all_tagged, Ignore::default());
 
         // Build note inlines with the leading marker stripped.
@@ -260,9 +260,9 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         for (li, line) in group_lines.iter().enumerate() {
             let tagged = line.tagged_runs();
             if li == 0 && lm.first_run_only {
-                stripped_tagged.extend(tagged.into_iter().skip(1));
+                stripped_tagged.put_all(tagged.into_iter().skip(1));
             } else {
-                stripped_tagged.extend(tagged);
+                stripped_tagged.put_all(tagged);
             }
         }
         let mut note_inlines = assemble_with_scripts(&stripped_tagged, Ignore::default());
@@ -273,7 +273,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         if note_inlines.is_empty() {
             continue;
         }
-        out.push(FootnoteEntry {
+        out.put(FootnoteEntry {
             marker: lm.marker,
             note_blocks: vec![Block::Para(note_inlines)],
             fallback_block: Block::Para(fallback_inlines),
@@ -339,10 +339,10 @@ pub(crate) fn attach_footnotes(blocks: &mut Vec<Block>, footnotes: Vec<FootnoteE
         .into_iter()
         .zip(used)
         .filter_map(|(entry, was_used)| (!was_used).then_some(entry.fallback_block))
-        .collect();
+        .gather();
     if !unmatched.is_empty() {
         blocks.push(Block::div(
-            Attr::new("", vec![text_from("footnotes")], vec![]),
+            Attr::new("", one(text_from("footnotes")), vec![]),
             unmatched,
         ));
     }
@@ -521,7 +521,7 @@ fn rewrite_inlines(inlines: &mut Vec<Inline>, footnotes: &[FootnoteEntry], used:
                     .split([',', ';'])
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .collect();
+                    .gather();
                 let mut matched = Vec::new();
                 let mut all_numeric = !parts.is_empty();
                 if !parts.is_empty() {
@@ -575,39 +575,20 @@ fn rewrite_inlines(inlines: &mut Vec<Inline>, footnotes: &[FootnoteEntry], used:
                     out.push(Inline::Str(text));
                 }
             }
-            Inline::Emph(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Emph(inner));
+            mut other => {
+                match &mut other {
+                    Inline::Emph(inner)
+                    | Inline::Strong(inner)
+                    | Inline::Underline(inner)
+                    | Inline::Strikeout(inner)
+                    | Inline::SmallCaps(inner)
+                    | Inline::Quoted(_, inner) => rewrite_inlines(inner, footnotes, used),
+                    Inline::Span(b) => rewrite_inlines(&mut b.1, footnotes, used),
+                    Inline::Link(b) => rewrite_inlines(&mut b.1, footnotes, used),
+                    _ => {}
+                }
+                out.push(other);
             }
-            Inline::Strong(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Strong(inner));
-            }
-            Inline::Underline(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Underline(inner));
-            }
-            Inline::Strikeout(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Strikeout(inner));
-            }
-            Inline::SmallCaps(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::SmallCaps(inner));
-            }
-            Inline::Quoted(quote, mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Quoted(quote, inner));
-            }
-            Inline::Span(mut b) => {
-                rewrite_inlines(&mut b.1, footnotes, used);
-                out.push(Inline::Span(b));
-            }
-            Inline::Link(mut b) => {
-                rewrite_inlines(&mut b.1, footnotes, used);
-                out.push(Inline::Link(b));
-            }
-            other => out.push(other),
         }
     }
     *inlines = out;
@@ -752,7 +733,7 @@ fn cluster_graphics(
             merged.push(g);
         }
     }
-    images.extend(merged);
+    images.put_all(merged);
     images
 }
 
@@ -857,7 +838,7 @@ pub(crate) fn pair_captions(
     }
     if remove.iter().any(|&r| r) {
         let mut idx = 0usize;
-        blocks.retain(|_| {
+        blocks.keep(|_| {
             let keep = !remove.get(idx).copied().unwrap_or(false);
             idx += 1;
             keep
@@ -869,7 +850,7 @@ pub(crate) fn pair_captions(
         .iter()
         .filter(|b| matches!(b.block, Block::Table(_)))
         .map(|b| b.bbox)
-        .collect();
+        .gather();
     let candidates = cluster_graphics(graphics, &table_bboxes, media_box);
     if candidates.is_empty() {
         return;
@@ -939,13 +920,13 @@ pub(crate) fn pair_captions(
                     Attr::default(),
                     Caption {
                         short: None,
-                        long: vec![Block::Plain(cap_inlines)],
+                        long: one(Block::Plain(cap_inlines)),
                     },
-                    vec![Block::Plain(vec![Inline::image(
+                    one(Block::Plain(one(Inline::image(
                         Attr::default(),
                         Vec::new(),
                         Target::new("", ""),
-                    )])],
+                    )))),
                 );
                 merge_bbox(&mut blk.bbox, g_bbox);
             }

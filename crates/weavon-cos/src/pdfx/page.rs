@@ -1,9 +1,10 @@
+use crate::gather::Gather as _;
 use std::rc::Rc;
 
 use super::content::Walker;
 use super::intent::{Target, target_of};
 use super::{Check, Generation, PdfXRuleId, Place, dict_of, follow, list_of, show, value_of};
-use crate::edit::rect_of;
+use crate::edit::rect_at;
 use crate::error::{Result, skip_damage};
 use crate::geometry::Bounds;
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -16,9 +17,10 @@ const HIDDEN: i64 = 1 << 1;
 const PRINT: i64 = 1 << 2;
 const NO_VIEW: i64 = 1 << 5;
 
+#[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let document_target = target_of(check, catalog, None)?.map(Rc::new);
-    let pages = check.doc.pages()?;
+    let pages = check.doc.page_list()?;
     let has_page_intents = check.profile.generation() == Generation::Interactive;
     if document_target.is_none() && (!has_page_intents || pages.is_empty()) {
         let message = "the catalog has no output intent with /S /GTS_PDFX";
@@ -63,13 +65,14 @@ struct Areas {
     bleed: Option<Bounds>,
 }
 
+#[inline(never)]
 fn boxes(check: &mut Check<'_, '_>, page: &Page, place: Place) -> Result<Areas> {
     let doc = check.doc;
     let mut bounds = |key: &[u8]| -> Result<Option<Bounds>> {
         let Some(value) = page.get(key) else {
             return Ok(None);
         };
-        let rect = skip_damage(rect_of(doc, value))?.flatten();
+        let rect = skip_damage(rect_at(doc, value))?.flatten();
         if rect.is_none() {
             let rule = if key == b"MediaBox" {
                 PdfXRuleId::MediaBox
@@ -140,6 +143,7 @@ fn shares_area(a: Bounds, b: Bounds) -> bool {
         && b.y0 + TOLERANCE < a.y1
 }
 
+#[inline(never)]
 fn annotation(
     walker: &mut Walker<'_, '_, '_>,
     value: &Object,
@@ -173,7 +177,7 @@ fn annotation(
         areas.bleed
     };
     let rect = match annotation.get(b"Rect") {
-        Some(rect) => skip_damage(rect_of(doc, rect))?.flatten(),
+        Some(rect) => skip_damage(rect_at(doc, rect))?.flatten(),
         None => None,
     };
     let is_on_page = match (rect.map(Bounds::of_rect), area) {
@@ -218,11 +222,11 @@ fn appearance(walker: &mut Walker<'_, '_, '_>, annotation: &Dict) -> Result<bool
         return Ok(false);
     };
     let forms: Vec<ObjRef> = match follow(doc, appearances.get(b"N"))? {
-        Some((object, Indirect::Stream(_))) => object.into_iter().collect(),
+        Some((object, Indirect::Stream(_))) => object.into_iter().gather(),
         Some((_, Indirect::Object(Object::Dict(states)))) => states
             .iter()
             .filter_map(|(_, state)| state.as_reference())
-            .collect(),
+            .gather(),
         _ => Vec::new(),
     };
     for &form in &forms {

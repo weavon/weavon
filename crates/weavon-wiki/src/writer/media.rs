@@ -2,6 +2,7 @@
 //! blank line at most between blocks and drops spaces at the ends of lines.
 
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Inline, ListAttributes, ListNumberStyle, MathType, QuoteType, Row,
@@ -331,6 +332,7 @@ impl Writer<'_> {
         })
     }
 
+    #[inline(never)]
     fn media_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let width = table.col_specs.len();
@@ -338,7 +340,7 @@ impl Writer<'_> {
         let mut add = |section, columns| {
             for row in section {
                 self.charge_spans(row)?;
-                rows.push((row, columns));
+                rows.put((row, columns));
             }
             Result::Ok(())
         };
@@ -370,6 +372,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn media_row(
         &mut self,
         out: &mut Page,
@@ -552,6 +555,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn media_link(
         &mut self,
         out: &mut Page,
@@ -720,7 +724,7 @@ fn list_attr(attr: &ListAttributes) -> String {
 /// single paragraph, or a nested list or definition list after at most
 /// one paragraph, when each nested list can use wiki markup too.
 fn needs_html(attr: Option<&ListAttributes>, items: &[Vec<Block>]) -> bool {
-    let mut pending = vec![(attr, items)];
+    let mut pending = one((attr, items));
     while let Some((attr, items)) = pending.pop() {
         if attr.is_some_and(|attr| {
             attr.start != 1
@@ -736,7 +740,7 @@ fn needs_html(attr: Option<&ListAttributes>, items: &[Vec<Block>]) -> bool {
                 [] | [Block::Plain(_) | Block::Para(_)] => {}
                 [Block::Plain(_) | Block::Para(_), last] | [last] => match last {
                     Block::DefinitionList(terms) => {
-                        pending.extend(terms.iter().map(|(_, bodies)| (None, bodies.as_slice())));
+                        pending.put_all(terms.iter().map(|(_, bodies)| (None, bodies.as_slice())));
                     }
                     Block::BulletList(items) => pending.push((None, items)),
                     Block::OrderedList(b) => pending.push((Some(&b.0), &b.1)),

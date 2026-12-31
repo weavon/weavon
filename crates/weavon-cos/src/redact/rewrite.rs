@@ -1,12 +1,13 @@
 mod patterns;
 
+use crate::gather::{Gather as _, Put as _, one};
 use std::rc::Rc;
 
 use weavon_core::SortCold as _;
 
 use crate::content::{self, Item, Unused};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::{CosLimits, FormWork, Limit};
@@ -110,6 +111,7 @@ pub(crate) struct Redactor<'p> {
 const PATH_OPERATORS: &str = "m l c v y h re W W* S s f F f* B B* b b* n";
 
 impl<'p> Redactor<'p> {
+    #[inline(never)]
     pub(crate) fn new(patterns: &'p [Pattern], strips_images: bool, limits: &'p CosLimits) -> Self {
         Redactor {
             patterns,
@@ -222,7 +224,7 @@ impl<'p> Redactor<'p> {
                         pattern_paints.dropped.push((name.clone(), *bounds));
                     }
                     if *clip {
-                        replace.insert(index, vec![Item::op(b"n", Vec::new())]);
+                        replace.insert(index, one(Item::op(b"n", Vec::new())));
                     } else {
                         let path = (*first..=index).filter(|&at| is_path_op(&items[at]));
                         drop.extend(path);
@@ -284,8 +286,8 @@ impl<'p> Redactor<'p> {
                             let mut xobjects =
                                 overlay.dict(resources.get(b"XObject"))?.unwrap_or_default();
                             xobjects.insert(fresh.clone(), Object::Ref(copy));
-                            resources.insert("XObject", Object::Dict(xobjects));
-                            replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
+                            resources.set("XObject", Object::Dict(xobjects));
+                            replace.insert(index, one(Item::op(b"Do", one(Object::Name(fresh)))));
                             boxes.extend(form_boxes);
                             invoked.extend(&inherits);
                             pattern_paints
@@ -354,7 +356,7 @@ impl<'p> Redactor<'p> {
         (items, marks, removed): (&[Item], &[(usize, Mark)], &[bool]),
         (drop, replace, resources): (&CosSet<usize>, &mut CosMap<usize, Vec<Item>>, &mut Dict),
     ) -> Result<bool> {
-        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().gather();
         gone.sort_cold();
         gone.dedup();
         let mut properties_changed = false;
@@ -372,14 +374,14 @@ impl<'p> Redactor<'p> {
                 || gone.get(pos).is_some_and(|&i| i < held.end);
             match self.marked_content(overlay, &items[index], lost, resources)? {
                 Some(Stripped::Inline(item)) => {
-                    replace.insert(index, vec![item]);
+                    replace.insert(index, one(item));
                 }
                 Some(Stripped::Named(name, kept)) => {
                     let mut named = overlay
                         .dict(resources.get(b"Properties"))?
                         .unwrap_or_default();
                     named.insert(name, Object::Dict(kept));
-                    resources.insert("Properties", Object::Dict(named));
+                    resources.set("Properties", Object::Dict(named));
                     properties_changed = true;
                 }
                 None => {}
@@ -415,7 +417,7 @@ impl<'p> Redactor<'p> {
                     .map(|(glyph, _)| glyph.bounds)
                     .filter(|bounds| bounds.is_finite())
                     .reduce(Bounds::union);
-                boxes.extend(cover);
+                boxes.put_all(cover);
                 replace.insert(item, text_items(&items[item], slice, gone));
             }
             start = end;
@@ -424,6 +426,7 @@ impl<'p> Redactor<'p> {
 
     /// Removes the metadata of the inline images. Returns the images that
     /// hold a match, and `true` when an image changed.
+    #[inline(never)]
     fn inline_images(
         &mut self,
         items: &mut [Item],
@@ -500,7 +503,7 @@ impl<'p> Redactor<'p> {
             return removed;
         }
         let stream_order: Vec<usize> = (0..glyphs.len()).collect();
-        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).gather();
         for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
         }
@@ -593,7 +596,7 @@ impl<'p> Redactor<'p> {
             return Ok(FormResult::Cycle);
         }
         if self.stack.len() >= overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let Some(source) = self.source(overlay, r)? else {
             return Ok(FormResult::Same {
@@ -643,7 +646,7 @@ impl<'p> Redactor<'p> {
         let result = if outcome.changed || renamed || is_stale {
             let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
-                dict.insert("Resources", Object::Dict(outcome.resources));
+                dict.set("Resources", Object::Dict(outcome.resources));
                 Invoked::none()
             } else {
                 outcome.invoked
@@ -775,7 +778,7 @@ fn push_advance(parts: &mut Vec<Object>, advance: f64) {
 
 fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
     let Item::Op { operands, operator } = item else {
-        return vec![item.clone()];
+        return one(item.clone());
     };
     let array = |part: usize, string: &PdfString, out: &mut Vec<Object>| {
         let mut run = Vec::new();
@@ -823,12 +826,12 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
             array(0, string, &mut parts);
         }
         (b"\"", [word, char_spacing, Object::String(string)]) => {
-            before.push(Item::op(b"Tw", vec![word.clone()]));
-            before.push(Item::op(b"Tc", vec![char_spacing.clone()]));
+            before.put(Item::op(b"Tw", one(word.clone())));
+            before.put(Item::op(b"Tc", one(char_spacing.clone())));
             before.push(Item::op(b"T*", Vec::new()));
             array(2, string, &mut parts);
         }
-        _ => return vec![item.clone()],
+        _ => return one(item.clone()),
     }
     before.push(Item::op(b"TJ", vec![Object::Array(parts)]));
     before
