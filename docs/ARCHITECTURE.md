@@ -458,7 +458,11 @@ The opt-in Cargo feature `reader-pdf` adds `weavon_pdf::read_pdf` and
    style.
 3. `reader/tags.rs` turns the structure tree of a tagged PDF into blocks.
    `reader/layout.rs` gives the blocks of each page that the tree does not
-   cover.
+   cover. The reader and `extract --stream` use `weavon_pages::layout`
+   to find the columns in each part of the page. They use the same font
+   maps and baseline shifts for superscripts and subscripts. A warning
+   (`W_PDF_LAYOUT_UNCERTAIN`) gives the page and position of overlapping
+   text when the reading order is unclear.
 4. A page with images and no text goes to the `PdfPageFallback` hook. With
    no hook, it gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `reader/page_copy.rs`
    copies one page to a PDF file of its own, for example for an OCR program.

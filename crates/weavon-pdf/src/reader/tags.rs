@@ -526,6 +526,7 @@ mod tests {
                 mcid: Some(0),
                 is_artifact: false,
                 rtl_ordered: false,
+                vertical: false,
             }],
             ..PageContent::default()
         }];

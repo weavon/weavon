@@ -1,13 +1,12 @@
 use std::collections::HashSet;
+use weavon_pages::layout::is_unspaced_script;
 
 use weavon_ast::{Attr, Inline};
+use weavon_pages::layout::Script;
 
 use crate::runs::{FontStyle, TextRun};
-use crate::segments::{TextLine, is_unspaced_script, needs_space};
+use crate::segments::{TextLine, needs_space};
 
-const SCRIPT_SIZE_RATIO: f32 = 0.85;
-const SUPERSCRIPT_RISE: f32 = 0.15;
-const SUBSCRIPT_DROP: f32 = 0.1;
 const SOFT_HYPHEN: char = '\u{ad}';
 const HYPHENS: [char; 2] = ['-', '\u{2010}'];
 
@@ -21,13 +20,6 @@ fn ligature_expansion(c: char) -> Option<&'static str> {
         '\u{fb05}' | '\u{fb06}' => "st",
         _ => return None,
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Script {
-    Normal,
-    Super,
-    Sub,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +64,13 @@ impl Tokens {
 
     fn word(&mut self, word: String, style: Style) {
         match self.0.last_mut() {
-            Some(Token::Text(last, last_style)) if *last_style == style => last.push_str(&word),
+            Some(Token::Text(last, last_style))
+                if *last_style == style
+                    || (style.script != Script::Normal && last_style.script == style.script) =>
+            {
+                last_style.font = last_style.font.common(style.font);
+                last.push_str(&word);
+            }
             _ => self.0.push(Token::Text(word, style)),
         }
     }
@@ -139,20 +137,6 @@ impl Tokens {
     }
 }
 
-fn script(run: &TextRun<'_>, size: f32, baseline: f32) -> Script {
-    if run.size > SCRIPT_SIZE_RATIO * size {
-        return Script::Normal;
-    }
-    let rise = baseline - run.baseline;
-    if rise > SUPERSCRIPT_RISE * size {
-        Script::Super
-    } else if -rise > SUBSCRIPT_DROP * size {
-        Script::Sub
-    } else {
-        Script::Normal
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bold {
     Keep,
@@ -170,19 +154,25 @@ pub(crate) fn paragraph_inlines(
             let next = line.runs.first().map_or("", |run| run.text.trim_start());
             tokens.line_break(next, lexicon);
         }
-        let baseline = line.baseline();
+        let (size, baseline) = line.anchor();
+        let mut previous = Script::Normal;
         for (position, run) in line.runs.iter().enumerate() {
-            if position > 0 && needs_space(&line.runs[position - 1], run) {
+            let script = Script::from_rise(run.size, size, baseline - run.baseline);
+            if position > 0
+                && needs_space(&line.runs[position - 1], run)
+                && (script == Script::Normal
+                    || script == previous
+                    || run.size < 0.88 * size
+                    || run.bbox.x0() - line.runs[position - 1].bbox.x1() > 0.35 * line.size)
+            {
                 tokens.space();
             }
+            previous = script;
             let font = FontStyle {
                 bold: run.style.bold && bold == Bold::Keep,
                 ..run.style
             };
-            let style = Style {
-                font,
-                script: script(run, line.size, baseline),
-            };
+            let style = Style { font, script };
             tokens.text(run.text, style);
         }
     }

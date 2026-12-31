@@ -1,10 +1,11 @@
 use crate::Result;
 use weavon_ast::{Block, Inline};
+use weavon_pages::layout::is_unspaced_script;
 
 use crate::BlockKind;
 use crate::flow::Draft;
 use crate::runs::{TextRun, union};
-use crate::segments::{TextLine, is_unspaced_script, needs_space};
+use crate::segments::{TextLine, needs_space};
 
 const MATH_FONT_PREFIXES: &str =
     "cmmi cmmib cmsy cmbsy cmex msam msbm eufm rsfs mtmi mtsy mtex txmi txsy pxmi pxsy";
@@ -114,6 +115,7 @@ impl LineWords {
                 .any(|run| run.text.chars().any(is_integral)),
             ..Scan::default()
         };
+        let (_, baseline) = line.anchor();
         let mut before: Option<&TextRun<'_>> = None;
         for run in &line.runs {
             if let Some(before) = before {
@@ -129,8 +131,8 @@ impl LineWords {
                 continue;
             }
             scan.end_word();
-            scan.line.has_exponent |= is_power_base(scan.last)
-                && line.baseline() - run.baseline > MIN_POWER_RISE_EM * line.size;
+            scan.line.has_exponent |=
+                is_power_base(scan.last) && baseline - run.baseline > MIN_POWER_RISE_EM * line.size;
         }
         scan.end_word();
         scan.line

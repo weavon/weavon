@@ -104,13 +104,13 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
     let mut others = Vec::new();
     for element in flow {
         match element {
-            Element::Text(segment) => segments.push(segment),
+            Element::Text(mut segment) => segments.append(&mut segment.runs),
             other => others.push(other),
         }
     }
     let mut items = Vec::new();
-    for line in cluster_lines(segments, |segment| segment.bbox) {
-        if let Some(line) = TextLine::join(line)? {
+    for line in cluster_lines(segments) {
+        if let Some(line) = TextLine::new(line)? {
             items.push(Element::Text(line));
         }
     }

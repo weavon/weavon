@@ -1028,7 +1028,9 @@ When a page has an error, Weavon deletes the files and the folders that the comm
 
 `--pages` selects pages of the file, such as `2,5-7,9-`. The pages come in the order of the list and keep their numbers. A page that the file does not have, or a page that is in the list two times, is an error.
 
-Text in an equation stays text. Weavon does not change an equation to LaTeX. A title that repeats at the top of the pages is a running header from the third page on, because Weavon does not read later pages first.
+The PDF reader and `extract --stream` find columns separately for each part of a page. For example, they read a title and abstract across the page before the columns below. If text overlaps and the order is unclear, `W_PDF_LAYOUT_UNCERTAIN` gives the page and position.
+
+Text in an equation stays text. The blocks keep superscripts and subscripts as Pandoc inlines. Weavon does not change an equation to LaTeX. A title that repeats at the top of the pages is a running header from the third page on, because Weavon does not read later pages first.
 
 ### `weavon extract --ocr`
 

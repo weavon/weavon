@@ -677,6 +677,8 @@ mod layout;
 mod limits;
 #[path = "pdf_reader/pdf_decrypt.rs"]
 mod pdf_decrypt;
+#[path = "pdf_reader/reading.rs"]
+mod reading;
 #[path = "pdf_reader/structure.rs"]
 mod structure;
 

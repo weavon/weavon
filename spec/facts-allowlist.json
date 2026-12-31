@@ -2515,12 +2515,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/reader/layout/cuts.rs",
-      "text": "/// Detects a primary vertical gutter that covers `>= 35%` of the region height",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-pdf/tests/embedded_pdf/images_and_bates.rs",
       "text": "// 1. Oversized 4000x3000 RGBA PNG (48 MB raw > 32 MiB cap) and 9000x40 RGB PNG (> 8192 px).",
       "class": "not-a-fact",

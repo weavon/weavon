@@ -7,7 +7,7 @@ use weavon_core::shared::{str_from, str_to, text_from};
 
 use super::content::{PageGraphic, PageRule, TextRun};
 use super::layout::{Line, PositionedBlock, median_line_pitch};
-use super::text::{self, Ignore, assemble_with_scripts, clean};
+use super::text::{self, Ignore, Script, assemble_with_scripts, clean};
 
 /// A parsed footnote extracted from the bottom of a page or column.
 pub(crate) struct FootnoteEntry {
@@ -88,7 +88,7 @@ fn footnote_line_marker(line: &Line<'_>) -> Option<LineMarker> {
 
     // Case 1: Leading standalone superscript or small marker run followed by text.
     if line.runs.len() >= 2
-        && (line.is_superscript(first) || first.font_size <= line.size * 0.86)
+        && (line.script(first) == Script::Super || first.font_size <= line.size * 0.86)
         && let Some(marker) = normalize_marker(first_trim)
     {
         return Some(LineMarker {
@@ -151,16 +151,20 @@ pub(crate) fn split_footnote_lines<'r>(
     lines: Vec<Line<'r>>,
     rules: &[PageRule],
     body: f64,
-    is_footnote_region: bool,
 ) -> (Vec<Line<'r>>, Vec<Line<'r>>) {
     let Some(first_line) = lines.first() else {
         return (lines, Vec::new());
     };
-    if is_footnote_region {
-        if footnote_line_marker(first_line).is_some() {
-            return (Vec::new(), lines);
-        }
-        return (lines, Vec::new());
+    if lines.iter().all(|line| line.size <= 0.9 * body)
+        && footnote_line_marker_some(first_line)
+        && rules.iter().any(|rule| {
+            rule.horizontal
+                && (0.0..=2.0 * body).contains(&(rule.y0 - first_line.y))
+                && rule.x0 <= first_line.x0 + body
+                && rule.x1 >= first_line.x0 + body
+        })
+    {
+        return (Vec::new(), lines);
     }
     if lines.len() < 2 {
         return (lines, Vec::new());
@@ -249,14 +253,14 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
     }
     let mut out = Vec::with_capacity(groups.len());
     for (lm, group_lines) in groups {
-        let all_tagged: Vec<(&TextRun, bool)> = group_lines
+        let all_tagged: Vec<(&TextRun, Script)> = group_lines
             .iter()
             .flat_map(|line| line.tagged_runs())
             .gather();
         let fallback_inlines = assemble_with_scripts(&all_tagged, Ignore::default());
 
         // Build note inlines with the leading marker stripped.
-        let mut stripped_tagged: Vec<(&TextRun, bool)> = Vec::new();
+        let mut stripped_tagged: Vec<(&TextRun, Script)> = Vec::new();
         for (li, line) in group_lines.iter().enumerate() {
             let tagged = line.tagged_runs();
             if li == 0 && lm.first_run_only {

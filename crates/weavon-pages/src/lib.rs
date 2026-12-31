@@ -77,6 +77,8 @@ mod arena;
 mod boxes;
 mod codec;
 mod geometry;
+#[doc(hidden)]
+pub mod layout;
 mod overlay;
 mod page;
 pub mod page_diff;

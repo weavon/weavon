@@ -7,7 +7,6 @@
 //! give the bold, italic and monospace style.
 
 use std::rc::Rc;
-use weavon_archive::gather::Put as _;
 
 use weavon_cos::read::{CmapEvent, MAX_CMAP_ENTRIES, visit_cmap};
 use weavon_cos::{BaseEncoding, glyph_text};
@@ -268,7 +267,7 @@ impl Font {
             to_unicode: None,
             unicode: None,
             predefined: false,
-            simple: simple_table(BaseEncoding::WinAnsi, &[]),
+            simple: simple_table(BaseEncoding::WinAnsi),
             codespaces: Vec::new(),
             cid_to_gid: None,
             widths: Widths::Standard(StandardFont::REGULAR),
@@ -288,7 +287,8 @@ impl Font {
     /// limits and the deadline are errors.
     pub(crate) fn load(document: &mut Document<'_>, dict: &Dict) -> Result<Font> {
         let subtype = dict.get_name("Subtype").unwrap_or("");
-        let base_font = dict.get_name("BaseFont").unwrap_or("");
+        let base = document.lookup(dict, "BaseFont")?;
+        let base_font = base.as_name().unwrap_or("");
         let composite = subtype == "Type0";
         let descendant = if composite {
             match document.lookup(dict, "DescendantFonts")? {
@@ -360,9 +360,8 @@ impl Font {
                     "Helvetica" | "Times" | "Courier" | "Symbol" | "ZapfDingbats"
                 ),
             name: Rc::from(
-                dict.get("BaseFont")
-                    .or_else(|| dict.get("Name"))
-                    .and_then(Object::as_name)
+                base.as_name()
+                    .or_else(|| dict.get_name("Name"))
                     .unwrap_or(""),
             ),
             ascent: EM_ASCENT,
@@ -661,16 +660,10 @@ fn strip_subset(name: &str) -> &str {
     }
 }
 
-fn simple_table(base: BaseEncoding, differences: &[(u8, String)]) -> Vec<Option<String>> {
-    let mut table: Vec<Option<String>> = (0..=255u8)
+fn simple_table(base: BaseEncoding) -> Vec<Option<String>> {
+    (0..=255u8)
         .map(|code| base.decode(code).map(String::from))
-        .collect();
-    for (code, text) in differences {
-        if let Some(slot) = table.get_mut(usize::from(*code)) {
-            *slot = Some(text.clone());
-        }
-    }
-    table
+        .collect()
 }
 
 fn simple_encoding(
@@ -685,7 +678,8 @@ fn simple_encoding(
     } else {
         BaseEncoding::Standard
     };
-    let (base, differences) = match document.lookup(dict, "Encoding")? {
+    let encoding = document.lookup(dict, "Encoding")?;
+    let (base, differences) = match &encoding {
         Object::Name(name) => (
             BaseEncoding::from_name(name.as_bytes()).unwrap_or(default),
             Vec::new(),
@@ -695,10 +689,15 @@ fn simple_encoding(
                 .get_name("BaseEncoding")
                 .and_then(|name| BaseEncoding::from_name(name.as_bytes()))
                 .unwrap_or(default);
-            let differences = match document.lookup(&encoding, "Differences")? {
+            let differences = match document.lookup(encoding, "Differences")? {
                 Object::Array(items) => {
                     let mut steps = document.font_steps(MAX_WIDTH_ENTRIES);
-                    let table = differences(&items, &mut steps, &mut document.cmap_text)?;
+                    let table = differences(
+                        &items,
+                        &mut steps,
+                        &mut document.cmap_text,
+                        subtype == "Type3",
+                    )?;
                     document.spend_font_steps(&steps);
                     table
                 }
@@ -708,7 +707,100 @@ fn simple_encoding(
         }
         _ => (default, Vec::new()),
     };
-    Ok(simple_table(base, &differences))
+    let builtin = subtype == "Type1"
+        && match encoding {
+            Object::Null => true,
+            Object::Dict(ref dict) => dict.get("BaseEncoding").is_none(),
+            _ => false,
+        };
+    let mut table = simple_table(base);
+    if builtin {
+        let family = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let slots = match family {
+            "cmex" | "txexs" => concat!(
+                "()[]⌊⌋⌈⌉{}⟨⟩∣∥/\\",
+                "()()[]⌊⌋⌈⌉{}⟨⟩/\\",
+                "()[]⌊⌋⌈⌉{}⟨⟩/\\/\\",
+                "⎛⎞⎡⎤⎣⎦⎢⎥⎧⎫⎩⎭⎨⎬⎪⏐",
+                "⎝⎠⎜⎟⟨⟩⨆⨆∮∮⨀⨀⨁⨁⨂⨂",
+                "∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁",
+                "∐∐ˆˆˆ˜˜˜[]⌊⌋⌈⌉{}",
+                "√√√√⎷⏐┌‖↑↓╭╮╰╯⇑⇓",
+            ),
+            "cmsy" => concat!(
+                "−·×∗÷⋄±∓⊕⊖⊗⊘⊙◯∘∙",
+                "≍≡⊆⊇≤≥≼≽∼≈⊂⊃≪≫≺≻",
+                "←→↑↓↔↗↘≃⇐⇒⇑⇓⇔↖↙∝",
+                "′∞∈∋△▽̸↦∀∃¬∅ℜℑ⊤⊥",
+                "ℵABCDEFGHIJKLMNOPQRSTUVWXYZ∪∩⊎∧∨",
+                "⊢⊣⌊⌋⌈⌉{}⟨⟩∣∥↕⇕∖≀",
+                "√∐∇∫⊔⊓⊑⊒§†‡¶♣♢♡♠",
+            ),
+            "cmmi" => concat!(
+                "ΓΔΘΛΞΠΣΥΦΨΩαβγδϵ",
+                "ζηθικλμνξπρστυϕχ",
+                "ψωεϑϖϱςφ↼↽⇀⇁↩↪▷◁",
+                "0123456789.,</>⋆",
+                "∂ABCDEFGHIJKLMNOPQRSTUVWXYZ♭♮♯⌣⌢",
+                "ℓabcdefghijklmnopqrstuvwxyzıȷ℘⃗⁀",
+            ),
+            _ => "",
+        };
+        for (slot, c) in table.iter_mut().zip(slots.chars()) {
+            *slot = Some(c.into());
+        }
+        if name == "txexs" {
+            for (slot, c) in table[205..].iter_mut().zip("∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁".chars())
+            {
+                *slot = Some(c.into());
+            }
+        } else if name == "txsyc" {
+            table[27] = Some("≃".into());
+        }
+    }
+    for (code, text) in differences {
+        table[usize::from(code)] = text;
+    }
+    Ok(table)
+}
+
+fn math_glyph(name: &str) -> Option<String> {
+    let base = name.split('.').next()?;
+    let stem = ["bigg", "Bigg", "big", "Big", "display", "text"]
+        .iter()
+        .find_map(|suffix| base.strip_suffix(suffix))
+        .unwrap_or(base);
+    Some(
+        match stem {
+            "parenleft" => "(",
+            "parenright" => ")",
+            "bracketleft" => "[",
+            "bracketright" => "]",
+            "braceleft" => "{",
+            "braceright" => "}",
+            "angbracketleft" => "⟨",
+            "angbracketright" => "⟩",
+            "floorleft" => "⌊",
+            "floorright" => "⌋",
+            "ceilingleft" => "⌈",
+            "ceilingright" => "⌉",
+            "vextendsingle" | "barex" => "∣",
+            "vextenddouble" => "∥",
+            "summation" => "∑",
+            "product" => "∏",
+            "integral" => "∫",
+            "union" => "⋃",
+            "intersection" => "⋂",
+            "radical" => "√",
+            "asteriskmath" => "∗",
+            "circledot" => "⊙",
+            "simequal" => "≃",
+            "suppress" => "̷",
+            "planckover2pi1" => "ℏ",
+            _ => return None,
+        }
+        .into(),
+    )
 }
 
 /// Reads a `/Differences` array: a code followed by glyph names for the
@@ -717,7 +809,8 @@ fn differences(
     items: &[Object],
     steps: &mut Steps<'_>,
     text_left: &mut usize,
-) -> Result<Vec<(u8, String)>> {
+    bitmap: bool,
+) -> Result<Vec<(u8, Option<String>)>> {
     let mut out = Vec::new();
     let mut code: Option<u32> = None;
     for item in items {
@@ -729,14 +822,23 @@ fn differences(
             Object::Name(name) => {
                 if let Some(current) = code {
                     if let Ok(byte) = u8::try_from(current) {
-                        let text = glyph_text(name);
+                        let text = if bitmap
+                            && name.len() == 3
+                            && byte.is_ascii_digit()
+                            && name.strip_prefix('a').and_then(|s| s.parse::<u8>().ok())
+                                == Some(byte)
+                        {
+                            Some(char::from(byte).into())
+                        } else {
+                            glyph_text(name).or_else(|| math_glyph(name))
+                        };
                         let size = text.as_deref().unwrap_or(name).len();
                         if size > *text_left {
                             *text_left = 0;
                             break;
                         }
                         *text_left -= size;
-                        out.put_all(text.map(|text| (byte, text)));
+                        out.push((byte, text));
                     }
                     code = Some(current.saturating_add(1));
                 }
@@ -1015,17 +1117,41 @@ mod tests {
             Object::Name("alpha".into()),
         ];
         let mut steps = Steps::new(MAX_WIDTH_ENTRIES, None);
-        let table = differences(&items, &mut steps, &mut 64).unwrap();
+        let table = differences(&items, &mut steps, &mut 64, false).unwrap();
         assert_eq!(
             table,
             vec![
-                (65, "—".to_owned()),
-                (66, "fi".to_owned()),
-                (1, "α".to_owned())
+                (65, Some("—".to_owned())),
+                (66, Some("fi".to_owned())),
+                (1, Some("α".to_owned()))
             ]
         );
-        let cut = differences(&items, &mut steps, &mut 5).unwrap();
+        let cut = differences(&items, &mut steps, &mut 5, false).unwrap();
         assert_eq!(cut, table[..2]);
+    }
+
+    #[test]
+    fn bitmap_digit_names_must_match_their_slot() {
+        let items = [
+            Object::Int(49),
+            Object::Name("a49".into()),
+            Object::Name("a49".into()),
+            Object::Name("planckover2pi1".into()),
+            Object::Name("suppress".into()),
+        ];
+        let mut steps = Steps::new(MAX_WIDTH_ENTRIES, None);
+        let table = differences(&items, &mut steps, &mut 64, true).unwrap();
+        assert_eq!(
+            table,
+            [
+                (49, Some("1".into())),
+                (50, None),
+                (51, Some("ℏ".into())),
+                (52, Some("\u{337}".into()))
+            ]
+        );
+        let other = differences(&items, &mut steps, &mut 64, false).unwrap();
+        assert_eq!(other[0], (49, None));
     }
 
     #[test]

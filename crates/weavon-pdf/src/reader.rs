@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use weavon_archive::gather::Gather as _;
 use weavon_core::shared::{stringify_blocks, text_from};
 
-use weavon_ast::{Block, Meta, MetaValue, Pandoc, is_name};
+use weavon_ast::{Block, Meta, MetaValue, Pandoc, SortCold as _, is_name};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result, byte_source::ByteSource};
 
 use budget::Budget;
@@ -183,7 +183,7 @@ fn read_input(
             index,
             &mcid_dirs,
         )?;
-        report_skipped_streams(index, &content, &mut diagnostics);
+        report_page_diagnostics(index, &content, &mut diagnostics);
         if budget.exhausted {
             contents.push(content);
             diagnostics.push(document_truncated_warning(index, pages.len() - index - 1));
@@ -291,7 +291,7 @@ fn read_input(
             content,
             page.media_box,
             ignored,
-            body,
+            layout::body_size(std::slice::from_ref(content)),
             &mut cells_left,
             shared,
         )?;
@@ -309,7 +309,56 @@ fn read_input(
     Ok(Pandoc { meta, blocks })
 }
 
-fn report_skipped_streams(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+fn overlapping_runs(content: &PageContent) -> Option<(&content::TextRun, &content::TextRun)> {
+    const MIN_OVERLAP: f64 = 1.25;
+    let mut runs: Vec<_> = content
+        .runs
+        .iter()
+        .filter(|r| {
+            !r.is_artifact
+                && !r.vertical
+                && r.end_x - r.x > MIN_OVERLAP * r.font_size
+                && r.text.contains(char::is_alphanumeric)
+        })
+        .gather();
+    runs.sort_cold_by(|a, b| a.y.total_cmp(&b.y));
+    let mut rest = runs.as_mut_slice();
+    while let Some(&first) = rest.first() {
+        let count = rest
+            .partition_point(|run| run.y - first.y <= 0.25 * first.font_size)
+            .max(1);
+        let (line, remaining) = rest.split_at_mut(count);
+        rest = remaining;
+        line.sort_cold_by(|a, b| a.x.total_cmp(&b.x));
+        let mut left = line[0];
+        for &right in &line[1..] {
+            let size = left.font_size.max(right.font_size);
+            if left.end_x.min(right.end_x) - right.x > MIN_OVERLAP * size
+                && left.text.trim() != right.text.trim()
+            {
+                return Some((left, right));
+            }
+            if right.end_x > left.end_x {
+                left = right;
+            }
+        }
+    }
+    None
+}
+
+fn report_page_diagnostics(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some((a, b)) = overlapping_runs(content) {
+        diagnostics.push(Diagnostic::warning(
+            "W_PDF_LAYOUT_UNCERTAIN",
+            say!(
+                "Text overlaps on page {} near ({}, {}). The reading order is uncertain.",
+                index + 1,
+                a.x.max(b.x).round() as i64,
+                a.y.round() as i64
+            ),
+        ));
+    }
+
     if content.skipped_streams > 0 {
         diagnostics.push(Diagnostic::warning(
             STREAM_SKIPPED_DIAGNOSTIC_CODE,

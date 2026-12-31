@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -587,5 +587,211 @@ fn a_stamp_is_furniture_so_read_opens_each_block_locator() {
     }
     for stamp in ["Draft", "Copy"] {
         assert!(stamps.iter().any(|shown| shown == stamp), "{stamps:?}");
+    }
+}
+
+#[test]
+fn both_readers_follow_unique_phrases_across_page_layouts() {
+    let work = Work::new();
+    let mut book = objects(6);
+    let mut anchors = Vec::new();
+    for page in 0..6 {
+        let mut content =
+            String::from("BT /F1 15 Tf 120 690 Td (Main heading above this page) Tj ET\n");
+        for column in 0..if page % 2 == 0 { 2 } else { 1 } {
+            for row in 0..4 {
+                let title = ["Copper", "Silver", "Iron", "Gold", "Tin", "Zinc"][page];
+                let side = ["left", "right"][column];
+                let color = ["red", "blue", "green", "white"][row];
+                let phrase = format!("{title} follows the {side} {color} route");
+                let x = 64 + column * 162;
+                let y = 620 - row * 14;
+                content.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({phrase}) Tj ET\n"));
+                anchors.push(phrase);
+            }
+        }
+        content.push_str("BT /F1 10 Tf 208 40 Td (End of page) Tj ET\n");
+        book[6 + 2 * page] = format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        );
+    }
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let score = |text: &str| {
+        let mut tails = Vec::new();
+        for phrase in &anchors {
+            let pos = text
+                .find(phrase)
+                .unwrap_or_else(|| panic!("Missing {phrase} in {text}"));
+            let next = tails.partition_point(|&last| last < pos);
+            if next == tails.len() {
+                tails.push(pos)
+            } else {
+                tails[next] = pos
+            }
+        }
+        tails.len()
+    };
+    let stream = |args: &[&str]| {
+        work.records(args)
+            .iter()
+            .filter(|v| v["record"] == "block")
+            .map(|v| text(&v["block"]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(["book.pdf", "-t", "plain", "--wrap=none"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let plain = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(score(&plain), anchors.len(), "{plain}");
+    assert_eq!(score(&stream(&[])), anchors.len());
+    assert!(score(&stream(&["--pages", "6,5,4,3,2,1"])) <= 8);
+}
+
+#[test]
+fn stream_keeps_empty_cells_scripts_and_layout_warnings_separate() {
+    let work = Work::new();
+    let mut book = objects(1);
+    let mut content = String::from(
+        "BT /F1 10 Tf 72 710 Td (a) Tj /F1 7 Tf 3 Ts (2) Tj
+         0 Ts /F1 10 Tf ( H) Tj /F1 7 Tf -2 Ts (2) Tj 0 Ts /F1 10 Tf (O) Tj ET
+         BT /F1 10 Tf 72 350 Td (First reading) Tj ET
+         BT /F1 10 Tf 77 350 Td (Second reading) Tj ET\n",
+    );
+    for (y, cells) in [
+        (615, ["Part", "Expected", "Actual", "Status"]),
+        (600, ["Blue", "15", "", "Unknown"]),
+        (585, ["Red", "40", "4", "CRITICAL"]),
+        (570, ["Green", "35", "35", "OK"]),
+    ] {
+        for (x, cell) in [72, 190, 300, 412].into_iter().zip(cells) {
+            content.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({cell}) Tj ET\n"));
+        }
+    }
+    book[6] = format!(
+        "<< /Length {} >>\nstream\n{content}endstream",
+        content.len()
+    );
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let output = work.extract(&["book.pdf", "--stream"]);
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{warning}");
+    assert!(warning.contains("page 1 near (77, 350)"), "{warning}");
+    let data = records(&output.stdout);
+    let blocks = of_page(&data, 1);
+    let formula = &blocks[0]["block"]["c"];
+    assert_eq!(formula[1]["t"], "Superscript", "{formula}");
+    assert_eq!(formula[4]["t"], "Subscript", "{formula}");
+    let table = blocks
+        .iter()
+        .find(|b| b["element_type"] == "table")
+        .unwrap();
+    let rows = &table["block"]["c"][4][0][3];
+    let fields = |row: usize| {
+        rows[row][1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(0), ["Blue", "15", "", "Unknown"]);
+    assert_eq!(fields(1), ["Red", "40", "4", "CRITICAL"]);
+}
+
+fn read_both(content: &str) -> (Vec<Value>, Vec<Value>) {
+    let work = Work::new();
+    let mut book = objects(1);
+    book[0] = "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R >>".into();
+    book[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".into();
+    book[5] = book[5].replace("/MediaBox", "/StructParents 0 /MediaBox");
+    book[6] = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    book.push("<< /Type /StructTreeRoot /K 9 0 R >>".into());
+    book.push("<< /Type /StructElem /S /P /K 0 /Pg 6 0 R >>".into());
+    fs::write(work.0.join("book.pdf"), file(&book)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .args(["book.pdf", "-t", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stream = of_page(&work.records(&[]), 1)
+        .iter()
+        .map(|r| r["block"].clone())
+        .collect();
+    (doc["blocks"].as_array().unwrap().clone(), stream)
+}
+
+#[test]
+fn short_headings_stay_above_their_own_columns() {
+    let mut content =
+        String::from("BT /F2 11 Tf 72 700 Td (1. Intro) Tj 248 0 Td (2. Method) Tj ET\n");
+    for y in [678, 665, 652, 639] {
+        content.push_str(&format!(
+            "BT /F1 10 Tf 72 {y} Td (Left column line with plenty of prose here.) Tj
+           248 0 Td (Right column line with plenty of prose here.) Tj ET\n"
+        ));
+    }
+    let (default, stream) = read_both(&content);
+    for blocks in [stream, default] {
+        let words = blocks.iter().map(text).collect::<Vec<_>>().join(" ");
+        assert!(
+            words.rfind("Left").unwrap() < words.find("Method").unwrap(),
+            "{words}"
+        );
+        assert!(
+            words.find("Intro").unwrap() < words.find("Left").unwrap(),
+            "{words}"
+        );
+        assert!(!blocks.iter().any(|b| b["t"] == "Table"));
+    }
+}
+
+#[test]
+fn same_size_exponents_keep_their_rise() {
+    let (default, stream) =
+        read_both("BT /F1 12 Tf 72 700 Td (x) Tj ET BT /F1 12 Tf 4 Ts 80 700 Td (2) Tj ET");
+    for blocks in [default, stream] {
+        assert_eq!(blocks[0]["c"][1]["t"], "Superscript", "{blocks:?}");
+        assert_eq!(text(&blocks[0]["c"][1]), "2");
+    }
+}
+
+#[test]
+fn tagged_scripts_stay_together_across_changes_of_font() {
+    for (rise, tag) in [(4, "Superscript"), (-3, "Subscript")] {
+        let (default, stream) = read_both(&format!("/P <</MCID 0>> BDC BT /F1 12 Tf 72 700 Td (a) Tj
+          /F1 8 Tf {rise} Ts (x) Tj /F2 8 Tf (+) Tj /F1 8 Tf (y) Tj 0 Ts /F1 12 Tf ( = z) Tj ET EMC"));
+        for blocks in [default, stream] {
+            assert_eq!(blocks[0]["c"][1]["t"], tag, "{blocks:?}");
+            assert_eq!(text(&blocks[0]["c"][1]), "x+y", "{blocks:?}");
+        }
+    }
+}
+
+#[test]
+fn raised_and_lowered_digits_share_the_body_baseline() {
+    let (default, stream) = read_both(
+        "BT /F1 10 Tf 72 700 Td (x) Tj 4 Ts (2) Tj 0 Ts ( + y) Tj -3 Ts (0) Tj 0 Ts ( = z) Tj ET",
+    );
+    for blocks in [default, stream] {
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        let items = blocks[0]["c"].as_array().unwrap();
+        for (kind, digit) in [("Superscript", "2"), ("Subscript", "0")] {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["t"] == kind && text(item) == digit),
+                "{blocks:?}"
+            );
+        }
     }
 }

@@ -26,14 +26,11 @@ use super::footnotes::{
 };
 use super::tables::{TableScan, extract_ruled_tables, ruled_table_bboxes, scan_whitespace_table};
 use super::tags::tighten;
-use super::text::{Ignore, assemble_with_scripts};
+use super::text::{Ignore, Script, assemble_with_scripts};
 
-mod cuts;
 mod regions;
 mod running;
 
-use cuts::{columns_at, find_horizontal_cut, find_spanning_band_split, find_vertical_cut};
-use regions::{active_ruled_tables, is_prose_column_split, line_in_ruled_table};
 pub(crate) use regions::{
     lines_of_refs, median_line_pitch, runs_bbox, segment_regions_with_layout,
 };
@@ -56,40 +53,12 @@ pub(crate) fn is_bullet(c: char) -> bool {
 /// The minimum gap between two table columns, in font sizes.
 const COLUMN_GAP: f64 = 1.8;
 
-/// Maximum recursive XY-cut depth to bound work on adversarial layouts.
-const MAX_XY_CUT_DEPTH: usize = 12;
-
-/// Minimum vertical gutter width between prose columns, in body font sizes.
-const MIN_GUTTER_BODY_MULT: f64 = 1.2;
-
-/// Minimum horizontal gap between stacked regions, in median line pitches.
-const MIN_HORIZONTAL_GAP_MULT: f64 = 1.5;
-
-/// A segmented reading-order region on an untagged page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RegionKind {
-    /// A full-width band (for example title, abstract, or full-width figure).
-    FullWidth,
-    /// One column inside a multi-column split.
-    Column,
-    /// Small-print footnote block below the main body.
-    Footnote,
-}
-
 /// One recovered block together with its bounding box `[x0, y0, x1, y1]`.
 pub(crate) struct PositionedBlock {
     /// The recovered Pandoc block.
     pub(crate) block: Block,
     /// Bounding box `[x0, y0, x1, y1]` in PDF user space (y increases upward).
     pub(crate) bbox: [f64; 4],
-}
-
-/// One segmented region of text runs in reading order.
-pub(crate) struct Region<'r> {
-    /// Text runs belonging to this region.
-    pub(crate) runs: Vec<&'r TextRun>,
-    /// Semantic kind of this region.
-    pub(crate) kind: RegionKind,
 }
 
 /// Returns the median font size of the text that is not an artifact,
@@ -168,33 +137,21 @@ impl<'r> Line<'r> {
             .map_or(0.0, |r| r.end_x)
     }
 
-    /// Returns `true` when `run` is a raised superscript relative to this line's
-    /// dominant baseline and font size.
-    pub(crate) fn is_superscript(&self, run: &TextRun) -> bool {
-        let size = self.size.max(0.1);
-        let rise = run.y - self.y;
-        (rise > 0.12 * size && run.font_size <= 0.88 * size) || rise > 0.22 * size
+    pub(crate) fn script(&self, run: &TextRun) -> Script {
+        super::text::script(run, self.size, self.y)
     }
 
-    /// Returns this line's runs paired with their superscript flags.
-    pub(crate) fn tagged_runs(&self) -> Vec<(&'r TextRun, bool)> {
-        self.runs
-            .iter()
-            .copied()
-            .map(|run| (run, self.is_superscript(run)))
-            .gather()
+    pub(crate) fn tagged_runs(&self) -> Vec<(&'r TextRun, Script)> {
+        self.runs.iter().map(|&r| (r, self.script(r))).gather()
     }
 
-    /// Returns the runs of column span `span_idx` paired with their superscript
-    /// flags.
-    pub(crate) fn tagged_span_runs(&self, span_idx: usize) -> Vec<(&'r TextRun, bool)> {
+    pub(crate) fn tagged_span_runs(&self, span_idx: usize) -> Vec<(&'r TextRun, Script)> {
         self.spans
             .get(span_idx)
             .and_then(|s| self.runs.get(s.clone()))
             .unwrap_or(&[])
             .iter()
-            .copied()
-            .map(|run| (run, self.is_superscript(run)))
+            .map(|&r| (r, self.script(r)))
             .gather()
     }
 
@@ -362,11 +319,10 @@ pub(crate) fn page_blocks_content(
     let mut positioned: Vec<PositionedBlock> = Vec::new();
     let mut page_footnotes: Vec<FootnoteEntry> = Vec::new();
 
-    for region in &regions {
+    for runs in &regions {
         let (ruled_tables, consumed) =
-            extract_ruled_tables(&region.runs, &content.rules, body, cells_left, context)?;
-        let remaining_runs: Vec<&TextRun> = region
-            .runs
+            extract_ruled_tables(runs, &content.rules, body, cells_left, context)?;
+        let remaining_runs: Vec<&TextRun> = runs
             .iter()
             .copied()
             .zip(&consumed)
@@ -374,12 +330,7 @@ pub(crate) fn page_blocks_content(
             .gather();
 
         let lines = lines_of_refs(&remaining_runs);
-        let (body_lines, footnote_lines) = split_footnote_lines(
-            lines,
-            &content.rules,
-            body,
-            region.kind == RegionKind::Footnote,
-        );
+        let (body_lines, footnote_lines) = split_footnote_lines(lines, &content.rules, body);
         if !footnote_lines.is_empty() {
             page_footnotes.extend(parse_footnotes(&footnote_lines));
         }
@@ -504,7 +455,7 @@ impl Reader<'_, '_> {
         Ok(out)
     }
 
-    fn tagged_runs(&self, lines: std::ops::Range<usize>) -> Vec<(&TextRun, bool)> {
+    fn tagged_runs(&self, lines: std::ops::Range<usize>) -> Vec<(&TextRun, Script)> {
         self.lines
             .get(lines)
             .unwrap_or(&[])
@@ -716,6 +667,7 @@ mod tests {
             mcid: None,
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         }
     }
 
@@ -750,6 +702,35 @@ mod tests {
         }
         let pairs = (n * (n - 1) / 2) as f64;
         (concordant - discordant) as f64 / pairs
+    }
+
+    #[test]
+    fn an_out_of_range_box_does_not_mix_the_other_columns() {
+        let mut runs = vec![run("bad", 0., 740., f64::MAX, 10., false)];
+        for y in [700., 686., 672.] {
+            runs.push(run(
+                "Left prose spreads across a full column",
+                72.,
+                y,
+                210.,
+                10.,
+                false,
+            ));
+            runs.push(run(
+                "Right prose spreads across a full column",
+                320.,
+                y,
+                210.,
+                10.,
+                false,
+            ));
+        }
+        let blocks = page_blocks(&runs, 10., &mut 1000, &Context::pure()).unwrap();
+        let text = flatten_block_texts(&blocks).join(" ");
+        assert!(
+            text.rfind("Left").unwrap() < text.find("Right").unwrap(),
+            "{text}"
+        );
     }
 
     #[test]

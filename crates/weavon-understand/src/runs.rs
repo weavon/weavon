@@ -61,10 +61,6 @@ pub(crate) struct TextRun<'p> {
 }
 
 impl TextRun<'_> {
-    pub(crate) fn bbox(&self) -> Rect {
-        self.bbox
-    }
-
     pub(crate) fn chars(&self) -> usize {
         self.text.chars().filter(|c| !c.is_whitespace()).count()
     }
@@ -172,6 +168,8 @@ fn text_run<'p>(
         Some(glyph) => frame.from_display().transform_point(glyph.origin)?.y(),
         None => bbox.y1() - DESCENT_RATIO * size,
     };
+    let baseline =
+        baseline + size * weavon_pages::layout::math_baseline_offset(&run.font, &run.text);
     if *last_font != Some(run.font.as_str()) {
         let lower = run.font.to_ascii_lowercase();
         *last_style = FontStyle::of_lower(&lower);

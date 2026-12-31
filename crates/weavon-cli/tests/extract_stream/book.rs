@@ -9,7 +9,8 @@ pub(crate) fn objects(pages: usize) -> Vec<String> {
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         String::new(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /CMMI10 >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /CMMI10 /Encoding /StandardEncoding >>"
+            .to_owned(),
         "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
          /BitsPerComponent 8 /Length 1 >>\nstream\n0\nendstream"
             .to_owned(),
