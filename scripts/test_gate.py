@@ -355,7 +355,7 @@ class WorkflowAuditTests(GateTestCase):
         self.assertIn("job 'semver': the gate calls need a taiki-e/install-action@ step", reason)
 
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 75\n", "", 1))
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 45\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
         reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
@@ -415,10 +415,11 @@ class WorkflowAuditTests(GateTestCase):
             root = Path(tmp)
             self._seed_workflows(root)
             ci = root / ".github/workflows/ci.yml"
-            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT, Vim and Poppler for the editor and PDF tests", "Install LuaJIT"), encoding="utf-8")
+            step = "Install system packages for editor, PDF, and CJK font tests"
+            ci.write_text(ci.read_text(encoding="utf-8").replace(step, "Install LuaJIT"), encoding="utf-8")
             stale = gate.workflow_audit.stale_non_check_steps(root)
             self.assertEqual(len(stale), 1, stale)
-            self.assertIn("'Install LuaJIT, Vim and Poppler for the editor and PDF tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
+            self.assertIn(f"'{step}': NON_CHECK_STEPS names a step that does not exist", stale[0])
             self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
 
     def test_each_non_check_step_has_a_reason(self) -> None:
@@ -635,7 +636,20 @@ class WorkflowAuditTests(GateTestCase):
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = gate.workflow_audit.workflow_yaml.loads(workflow)["jobs"]["platform"]
         self.assertNotIn("name", job)
-        self.assertEqual(job["strategy"]["matrix"], {"runner": ["ubuntu-22.04", "macos-15", "windows-latest"]})
+        self.assertEqual(
+            job["strategy"]["matrix"],
+            {
+                "include": [
+                    {"runner": "ubuntu-22.04", "part": "1/1"},
+                    {"runner": "macos-15", "part": "1/2"},
+                    {"runner": "macos-15", "part": "2/2"},
+                    {"runner": "windows-latest", "part": "1/2"},
+                    {"runner": "windows-latest", "part": "2/2"},
+                ]
+            },
+        )
+        macos_entries = [row for row in job["strategy"]["matrix"]["include"] if row["runner"] == "macos-15"]
+        self.assertLessEqual(len(macos_entries), 2)
         repo = "weavon/weavon"
         mac = "macos-15"
         labels = ["self-hosted", "m5max-tart"]
@@ -1330,7 +1344,7 @@ class ChangelogTests(GateTestCase):
 
 
 class DocsOnlyPullRequestTests(GateTestCase):
-    RUST_CHECKS = {"rust-clippy", "rust-doc", "c-abi-build", "rust-tests", "trust-check-cost", "install-ps1", "c-abi-rpath"}
+    RUST_CHECKS = {"rust-clippy", "c-abi-build", "rust-tests", "conformance", "trust-check-cost", "install-ps1", "c-abi-rpath"}
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="weavon-docs-only-")
@@ -2241,6 +2255,177 @@ class CargoPlantedFaultTests(GateTestCase):
         )
         self.assertIn("cargo test --workspace failed", reason)
 
+    @planted_fault("conformance")
+    def test_conformance_uses_optimized_binary_in_ci_and_platform_and_fails_on_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-conf-") as tmp:
+            root = Path(tmp)
+            env = {"CARGO_TARGET_DIR": str(root / "target"), "WEAVON_CONFORMANCE_BIN": ""}
+            with mock.patch.dict(os.environ, env, clear=False):
+                release_bin = gate.repo_paths.cargo_binary("weavon", "release", root=root)
+                release_bin.parent.mkdir(parents=True, exist_ok=True)
+                release_bin.write_bytes(b"")
+                for profile in ("ci", "platform"):
+                    ctx = gate.GateContext(root=root, profile=profile)
+                    with mock.patch.object(gate, "run_cmd", side_effect=[(0, ""), (1, "")]) as run:
+                        reason = self.assertFails(gate.check_conformance(ctx))
+                    self.assertIn("conformance failed", reason)
+                    self.assertEqual(
+                        run.call_args_list[0].args[0],
+                        ["cargo", "build", "--locked", "--release", "-p", "weavon-cli", "--bin", "weavon"],
+                    )
+                    self.assertEqual(
+                        run.call_args_list[1].kwargs["env"]["WEAVON_CONFORMANCE_BIN"],
+                        str(release_bin.resolve()),
+                    )
+
+    def test_conformance_test_preserves_outer_cargo_target_dir_release_sentinel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-outer-target-") as tmp:
+            outer_target = Path(tmp) / "target"
+            sentinel = outer_target / "release" / f"weavon{gate.repo_paths.exe_suffix()}"
+            sentinel.parent.mkdir(parents=True, exist_ok=True)
+            payload = b"SENTINEL-KEEP-ME!\n"
+            sentinel.write_bytes(payload)
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(outer_target)}, clear=False):
+                self.test_conformance_uses_optimized_binary_in_ci_and_platform_and_fails_on_error()
+            self.assertEqual(sentinel.read_bytes(), payload)
+
+    def test_conformance_env_ignores_stale_override_in_ci_and_platform_and_keeps_local_override(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-conf-env-") as tmp:
+            root = Path(tmp)
+            with mock.patch.dict(
+                os.environ,
+                {"CARGO_TARGET_DIR": str(root / "target"), "WEAVON_CONFORMANCE_BIN": "/stale/weavon"},
+                clear=False,
+            ):
+                release_bin = gate.repo_paths.cargo_binary("weavon", "release", root=root)
+                release_bin.parent.mkdir(parents=True, exist_ok=True)
+                release_bin.write_bytes(b"fresh")
+                for profile in ("ci", "platform"):
+                    ctx = gate.GateContext(root=root, profile=profile)
+                    with mock.patch.object(gate, "run_cmd", return_value=(0, "")) as run:
+                        env, err = gate._conformance_env(ctx)
+                    self.assertIsNone(err)
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(env["WEAVON_CONFORMANCE_BIN"], str(release_bin.resolve()))
+                local_ctx = gate.GateContext(root=root, profile="local")
+                with mock.patch.object(gate, "run_cmd") as run:
+                    env, err = gate._conformance_env(local_ctx)
+                self.assertIsNone(err)
+                self.assertEqual(run.call_count, 0)
+                self.assertEqual(env["WEAVON_CONFORMANCE_BIN"], "/stale/weavon")
+
+    def test_discover_workspace_test_binaries_emits_rendered_compiler_diagnostics_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-diag-") as tmp:
+            root = Path(tmp)
+            _cargo_crate(root, "broken", 'pub fn bad() -> u8 {\n    "not a number"\n}\n')
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "target")}, clear=False):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    bins, code = gate.discover_workspace_test_binaries(gate.GateContext(root=root, profile="local"))
+                self.assertEqual(bins, [])
+                self.assertNotEqual(code, 0)
+                text = stderr.getvalue()
+                self.assertIn("E0308", text)
+                self.assertIn("mismatched types", text)
+                self.assertIn("src/lib.rs", text)
+
+                log_path = root / "gate.log"
+                bins, code = gate.discover_workspace_test_binaries(
+                    gate.GateContext(root=root, profile="local", log_path=log_path)
+                )
+                self.assertEqual(bins, [])
+                self.assertNotEqual(code, 0)
+                log_text = log_path.read_text(encoding="utf-8")
+                self.assertIn("E0308", log_text)
+                self.assertIn("mismatched types", log_text)
+
+    def test_parallel_rust_tests_bound_total_threads_and_discard_passing_output(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-threads-") as tmp:
+            root = Path(tmp)
+            bins = [gate.TestBinary("weavon-a", f"t{i}", root / f"t{i}", root, False) for i in range(6)]
+            for budget in (1, 2, 3, 4, 6, 8, 12):
+                recorded_threads: list[int] = []
+
+                def fake_run(ctx, binary, threads, *, capture, extra_env=None):
+                    recorded_threads.append(threads)
+                    return binary, 0, ""
+
+                ctx = gate.GateContext(root=root, profile="ci")
+                with mock.patch.dict(os.environ, {"RUST_TEST_THREADS": str(budget)}, clear=False), \
+                        mock.patch.object(gate, "discover_workspace_test_binaries", return_value=(bins, 0)), \
+                        mock.patch.object(gate, "_run_test_binary", side_effect=fake_run), \
+                        mock.patch.object(gate, "run_cmd", return_value=(0, "")):
+                    self.assertPasses(gate.check_rust_tests(ctx))
+                workers = min(budget, 4, len(bins))
+                self.assertTrue(recorded_threads)
+                for threads in recorded_threads:
+                    self.assertLessEqual(workers * threads, budget, f"budget={budget} workers={workers} threads={threads}")
+
+            binary = bins[0]
+            ctx = gate.GateContext(root=root, profile="ci")
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "target")}, clear=False):
+                ok_proc = subprocess.CompletedProcess(args=["t0"], returncode=0, stdout="passing noise\n")
+                with mock.patch.object(gate.subprocess, "run", return_value=ok_proc):
+                    _, code, out = gate._run_test_binary(ctx, binary, 1, capture=True)
+                self.assertEqual(code, 0)
+                self.assertEqual(out, "")
+
+                fail_proc = subprocess.CompletedProcess(args=["t0"], returncode=101, stdout="assertion failed\n")
+                stdout = io.StringIO()
+                with mock.patch.object(gate.subprocess, "run", return_value=fail_proc), \
+                        contextlib.redirect_stdout(stdout):
+                    _, code, out = gate._run_test_binary(ctx, binary, 1, capture=True)
+                self.assertEqual(code, 101)
+                self.assertEqual(out, "assertion failed\n")
+                self.assertIn("assertion failed", stdout.getvalue())
+
+    def test_parallel_rust_tests_isolate_exclusive_binaries_and_skip_duplicate_conformance(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-par-") as tmp:
+            root = Path(tmp)
+            bins = [
+                gate.TestBinary("weavon-a", "a", root / "a", root, False),
+                gate.TestBinary("weavon-b", "b", root / "b", root, False),
+                gate.TestBinary("weavon-cli", "pdf_check_memory", root / "mem", root, True),
+                gate.TestBinary("weavon-cli", "companion", root / "comp", root, True),
+                gate.TestBinary("weavon-cli", "conformance", root / "conf", root, True),
+            ]
+            seen: list[str] = []
+
+            def fake_run(ctx, binary, threads, *, capture, extra_env=None):
+                seen.append(binary.name)
+                return binary, 0, ""
+
+            ctx = gate.GateContext(root=root, profile="platform")
+            with mock.patch.object(gate, "discover_workspace_test_binaries", return_value=(bins, 0)), \
+                    mock.patch.object(gate, "_run_test_binary", side_effect=fake_run), \
+                    mock.patch.object(gate, "run_cmd", return_value=(0, "")):
+                self.assertPasses(gate.check_rust_tests(ctx))
+            self.assertNotIn("conformance", seen)
+            self.assertEqual(set(seen[:2]), {"a", "b"})
+            self.assertEqual(set(seen[2:]), {"pdf_check_memory", "companion"})
+
+    def test_platform_profile_excludes_os_independent_checks_and_splits_macos_into_two_parts(self) -> None:
+        for host in ("macos", "windows"):
+            names = [c.name for c in gate.checks_for_profile("platform", host)]
+            for os_independent in ("rust-fmt", "repo-hygiene", "site-build", "wallclock-tests", "rust-doc", "workflow-gate-audit"):
+                self.assertNotIn(os_independent, names)
+            for required in ("rust-clippy", "c-abi-build", "rust-tests", "conformance"):
+                self.assertIn(required, names)
+        macos = gate.checks_for_profile("platform", "macos")
+        p1 = [c.name for c in gate.select_part(macos, "1/2")]
+        p2 = [c.name for c in gate.select_part(macos, "2/2")]
+        self.assertCountEqual(p1 + p2, [c.name for c in macos])
+        self.assertEqual("c-abi-build" in p1, "rust-tests" in p1)
+        self.assertEqual("c-abi-rpath" in p1, "rust-tests" in p1)
+        self.assertNotEqual("conformance" in p1, "rust-tests" in p1)
+        windows = gate.checks_for_profile("platform", "windows")
+        wp1 = [c.name for c in gate.select_part(windows, "1/2")]
+        wp2 = [c.name for c in gate.select_part(windows, "2/2")]
+        self.assertCountEqual(wp1 + wp2, [c.name for c in windows])
+        self.assertEqual("c-abi-build" in wp1, "rust-tests" in wp1)
+        self.assertNotEqual("conformance" in wp1, "rust-tests" in wp1)
+        self.assertNotEqual("rust-clippy" in wp1, "rust-tests" in wp1)
+
     @planted_fault("c-abi-build")
     def test_planted_fault_c_abi_compile_error_fails(self) -> None:
         reason = self.assertFails(self._run("c-abi-build", "pub fn f() -> u8 { \"no\" }\n", crate="weavon-c"))
@@ -2513,6 +2698,53 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertEqual(len(trees.splitlines()), 1, trees)
         self.assertEqual(len(builds), 2)
         self.assertNotEqual(builds[1][0], builds[0][0])
+
+    @planted_fault("binary-size")
+    def test_binary_with_base_compares_candidate_against_built_base_not_itself(self) -> None:
+        real_run = gate.run_cmd
+
+        def run(argv, ctx, *, cwd=None, env=None, capture=False):
+            if argv[0] == "bash" and Path(argv[1]).name == "sign_arm64.sh":
+                argv = argv[3:]
+            if argv[1:] == ["selftest"]:
+                return 0, ""
+            if argv[:2] != ["cargo", "build"]:
+                return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
+            triple = argv[argv.index("--target") + 1] if "--target" in argv else ""
+            out = Path(env["CARGO_TARGET_DIR"]) / triple / "dist" / "weavon"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"\0" * int((Path(cwd) / "size.txt").read_text()))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory(prefix="weavon-size-explicit-bin-") as tmp:
+            root = Path(tmp) / "repo"
+            target_dir = Path(tmp) / "target"
+            candidate = Path(tmp) / "candidate" / "weavon"
+            root.mkdir()
+            candidate.parent.mkdir()
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+            self._size_repo(root, 1_000_000, True)
+            subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
+            self._size_repo(root, 1_017_000, True)
+            subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
+            candidate.write_bytes(b"\0" * 1_017_000)
+            ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", binary=candidate, features="default")
+            with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(gate, "run_cmd", side_effect=run), \
+                    mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+                gate.os.environ.pop("WEAVON_DIST_BASE", None)
+                result = gate.check_binary_size(ctx)
+            self.assertIn("binary size gate failed", self.assertFails(result))
+            self.assertEqual(candidate.stat().st_size, 1_017_000)
+            self.assertFalse((target_dir / "dist/weavon").exists())
+
+            with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir), "WEAVON_DIST_BASE": str(candidate)}), \
+                    mock.patch.object(gate, "run_cmd", side_effect=run), \
+                    mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+                same_file = gate.check_binary_size(ctx)
+            self.assertIn("same file", self.assertFails(same_file))
 
     def test_cached_base_still_checks_growth_and_the_original_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

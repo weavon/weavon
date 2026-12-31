@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -286,6 +288,9 @@ def evaluate(check: Check, ctx: GateContext) -> Result:
     return result
 
 
+_LOG_LOCK = threading.Lock()
+
+
 def run_cmd(
     argv: list[str],
     ctx: GateContext,
@@ -300,20 +305,22 @@ def run_cmd(
         script = next((arg for arg in argv[1:] if not arg.startswith("-")), "")
         note(ctx, f"Python {platform.python_version()} at {PYTHON} runs {script}")
     if ctx.log_path is not None:
-        with open(ctx.log_path, "a", encoding="utf-8") as stream:
+        if capture:
+            proc = subprocess.run(
+                argv,
+                cwd=work_dir,
+                env=merged_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
+                stream.write(f"$ {' '.join(argv)}\n")
+                stream.write(proc.stdout)
+            return proc.returncode, proc.stdout
+        with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
             stream.write(f"$ {' '.join(argv)}\n")
             stream.flush()
-            if capture:
-                proc = subprocess.run(
-                    argv,
-                    cwd=work_dir,
-                    env=merged_env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                )
-                stream.write(proc.stdout)
-                return proc.returncode, proc.stdout
             proc = subprocess.run(
                 argv,
                 cwd=work_dir,
@@ -467,10 +474,11 @@ def choose_temp_folder(current: Path, root: Path = ROOT) -> tuple[Path | None, s
 
 def note(ctx: GateContext, message: str) -> None:
     if ctx.log_path is not None:
-        with open(ctx.log_path, "a", encoding="utf-8") as stream:
+        with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
             stream.write(f"{message}\n")
     else:
-        print(f"gate: {message}", flush=True)
+        with _LOG_LOCK:
+            print(f"gate: {message}", flush=True)
 
 
 def target_dir(ctx: GateContext) -> Path:
@@ -1290,21 +1298,290 @@ def check_plugin_packs(ctx: GateContext) -> Result:
     return PASSED
 
 
+TEST_BINARY_SECONDS: dict[str, int] = {
+    "conformance": 180,
+    "weavon_harness": 78,
+    "weavon_highlight": 60,
+    "embedded_pdf": 59,
+    "redact_memory": 51,
+    "weavon": 51,
+    "pdf_check_memory": 45,
+    "resources": 43,
+    "weavon_lua": 40,
+    "pdf_output_standards": 40,
+    "check_port": 30,
+    "weavon_markdown": 28,
+    "python_parity": 26,
+    "weavon_core": 24,
+    "git_document_merge": 22,
+    "preflight": 21,
+    "cos": 21,
+    "limits": 20,
+    "weavon_tex": 20,
+    "shield": 18,
+    "terminal_art": 16,
+    "config_trust": 15,
+    "wave5_books": 13,
+    "weavon_layout": 12,
+    "preview_patches": 8,
+}
+
+
+@dataclass(frozen=True)
+class TestBinary:
+    package: str
+    name: str
+    executable: Path
+    manifest_dir: Path
+    exclusive: bool
+
+
+def is_exclusive_test_binary(name: str) -> bool:
+    """Memory, conformance, and deadline-sensitive companion tests run alone."""
+    return name == "conformance" or name == "companion" or "memory" in name
+
+
+def _package_name_from_artifact(message: dict, manifest_dir: Path) -> str:
+    pkg_id = str(message.get("package_id", ""))
+    if "#" in pkg_id:
+        left, right = pkg_id.rsplit("#", 1)
+        if "@" in right:
+            return right.split("@", 1)[0]
+        if "/" in left:
+            return left.rsplit("/", 1)[-1]
+    if " " in pkg_id:
+        return pkg_id.split(" ", 1)[0]
+    return manifest_dir.name
+
+
+def _rendered_compiler_messages(stdout: str) -> str:
+    rendered: list[str] = []
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("reason") != "compiler-message":
+            continue
+        text = (record.get("message") or {}).get("rendered")
+        if text:
+            rendered.append(text)
+    return "".join(rendered)
+
+
+def discover_workspace_test_binaries(ctx: GateContext) -> tuple[list[TestBinary], int]:
+    """Compile all workspace tests once and return the test executables from Cargo's JSON stream."""
+    argv = ["cargo", "test", "--workspace", "--locked", "--no-run", "--message-format=json"]
+    merged_env = {name: value for name, value in os.environ.items() if value is not None}
+    proc = subprocess.run(
+        argv,
+        cwd=ctx.root,
+        env=merged_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE if ctx.log_path is not None else None,
+        text=True,
+    )
+    diagnostics = _rendered_compiler_messages(proc.stdout or "") if proc.returncode != 0 else ""
+    if ctx.log_path is not None and (proc.stderr or diagnostics):
+        with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
+            stream.write(f"$ {' '.join(argv)}\n")
+            if proc.stderr:
+                stream.write(proc.stderr)
+            if diagnostics:
+                stream.write(diagnostics)
+    elif diagnostics:
+        with _LOG_LOCK:
+            sys.stderr.write(diagnostics)
+            sys.stderr.flush()
+    if proc.returncode != 0:
+        return [], proc.returncode
+    seen: set[str] = set()
+    binaries: list[TestBinary] = []
+    for line in proc.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            message.get("reason") != "compiler-artifact"
+            or not message.get("executable")
+            or not (message.get("profile") or {}).get("test")
+        ):
+            continue
+        exe = str(message["executable"])
+        if exe in seen:
+            continue
+        seen.add(exe)
+        manifest_dir = Path(message["manifest_path"]).parent
+        name = str(message["target"]["name"])
+        pkg = _package_name_from_artifact(message, manifest_dir)
+        binaries.append(TestBinary(pkg, name, Path(exe), manifest_dir, is_exclusive_test_binary(name)))
+    return binaries, 0
+
+
+def _test_thread_budget() -> int:
+    raw = os.environ.get("RUST_TEST_THREADS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, os.cpu_count() or 4)
+
+
+def _test_binary_env(ctx: GateContext, binary: TestBinary, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env["CARGO_MANIFEST_DIR"] = str(binary.manifest_dir)
+    env["CARGO_PKG_NAME"] = binary.package
+    tdir = target_dir(ctx)
+    tmp_dir = tdir / "tmp" / binary.package
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    env["CARGO_TARGET_TMPDIR"] = str(tmp_dir)
+    lib_dirs = [str(tdir / "debug" / "deps"), str(tdir / "debug")]
+    if sys.platform == "darwin":
+        key = "DYLD_FALLBACK_LIBRARY_PATH"
+    elif sys.platform == "win32":
+        key = "PATH"
+    else:
+        key = "LD_LIBRARY_PATH"
+    existing = env.get(key, "")
+    env[key] = os.pathsep.join([*lib_dirs, *([existing] if existing else [])])
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _run_test_binary(
+    ctx: GateContext,
+    binary: TestBinary,
+    threads: int,
+    *,
+    capture: bool,
+    extra_env: Mapping[str, str] | None = None,
+) -> tuple[TestBinary, int, str]:
+    argv = [str(binary.executable), f"--test-threads={threads}", "--quiet"]
+    env = _test_binary_env(ctx, binary, extra_env)
+    if capture or ctx.log_path is not None:
+        proc = subprocess.run(
+            argv,
+            cwd=binary.manifest_dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        out = proc.stdout or ""
+        if ctx.log_path is not None:
+            with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
+                stream.write(f"$ {' '.join(argv)}\n{out}")
+        elif proc.returncode != 0 and out:
+            with _LOG_LOCK:
+                sys.stdout.write(f"--- FAIL {binary.package}/{binary.name} (exit {proc.returncode}) ---\n{out}")
+                sys.stdout.flush()
+        if proc.returncode == 0:
+            return binary, 0, ""
+        return binary, proc.returncode, out
+    proc = subprocess.run(argv, cwd=binary.manifest_dir, env=env)
+    return binary, proc.returncode, ""
+
+
+def _parallel_test_schedule(budget: int, binary_count: int) -> tuple[int, int]:
+    budget = max(1, budget)
+    workers = min(budget, 4, max(1, binary_count))
+    per_bin_threads = max(1, budget // workers)
+    return workers, per_bin_threads
+
+
+def _conformance_env(ctx: GateContext) -> tuple[dict[str, str], Result | None]:
+    if ctx.profile in ("ci", "platform") and not ctx.update_spec:
+        build = ["cargo", "build", "--locked", "--release", "-p", "weavon-cli", "--bin", "weavon"]
+        code, _ = run_cmd(build, ctx)
+        if code != 0:
+            return {}, failed(f"failed to build optimized weavon binary for conformance (exit {code})")
+        binary = repo_paths.cargo_binary("weavon", "release", root=ctx.root)
+        if not binary.is_file():
+            return {}, failed(f"optimized weavon binary missing at {binary}")
+        return {"WEAVON_CONFORMANCE_BIN": str(binary.resolve())}, None
+    if existing := os.environ.get("WEAVON_CONFORMANCE_BIN"):
+        return {"WEAVON_CONFORMANCE_BIN": existing}, None
+    return {}, None
+
+
+def check_conformance(ctx: GateContext) -> Result:
+    local_baseline = ctx.root / "target/harness/local-baseline.json"
+    if ctx.update_spec and not local_baseline.exists():
+        return PASSED
+    env, err = _conformance_env(ctx)
+    if err is not None:
+        return err
+    argv = ["cargo", "test", "--locked", "-p", "weavon-cli", "--test", "conformance", "--", "--nocapture"]
+    code, _ = run_cmd(argv, ctx, env=env)
+    return PASSED if code == 0 else failed(f"conformance failed (exit {code})")
+
+
 def check_rust_tests(ctx: GateContext) -> Result:
     local_baseline = ctx.root / "target/harness/local-baseline.json"
     harness_bin = repo_paths.cargo_binary("weavon-harness", "debug", root=ctx.root)
-    if ctx.update_spec and not local_baseline.exists():
-        code, _ = run_cmd(
-            ["cargo", "test", "--workspace", "--locked", "--", "--skip", "each_unit_of_the_baseline_passes"],
-            ctx,
-        )
-        if code != 0:
-            return failed(f"cargo test failed (exit {code})")
-        return update_spec_files(ctx, harness_bin)
+    conformance_separate = (
+        "conformance" in ctx.explicit_checks if ctx.explicit_checks
+        else ctx.profile in CHECKS_BY_NAME["conformance"].profiles
+    )
+    skip_conformance = conformance_separate or (ctx.update_spec and not local_baseline.exists())
 
-    code, _ = run_cmd(["cargo", "test", "--workspace", "--locked", "--no-fail-fast"], ctx)
-    if code != 0:
-        return failed(f"cargo test --workspace failed (exit {code})")
+    binaries, build_code = discover_workspace_test_binaries(ctx)
+    if build_code != 0:
+        return failed(f"cargo test --workspace failed (exit {build_code})")
+
+    selected = [b for b in binaries if not (skip_conformance and b.name == "conformance")]
+    parallel_bins = sorted(
+        (b for b in selected if not b.exclusive),
+        key=lambda b: (-TEST_BINARY_SECONDS.get(b.name, 2), b.package, b.name),
+    )
+    exclusive_bins = sorted(
+        (b for b in selected if b.exclusive),
+        key=lambda b: (-TEST_BINARY_SECONDS.get(b.name, 2), b.package, b.name),
+    )
+
+    budget = _test_thread_budget()
+    workers, per_bin_threads = _parallel_test_schedule(budget, len(parallel_bins))
+    failures: list[str] = []
+
+    if parallel_bins:
+        if workers == 1 or len(parallel_bins) == 1:
+            for binary in parallel_bins:
+                _, code, _ = _run_test_binary(ctx, binary, budget, capture=False)
+                if code != 0:
+                    failures.append(f"{binary.package}/{binary.name}")
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                pending = {
+                    pool.submit(_run_test_binary, ctx, binary, per_bin_threads, capture=True): binary
+                    for binary in parallel_bins
+                }
+                for future in concurrent.futures.as_completed(pending):
+                    pending.pop(future)
+                    binary, code, _ = future.result()
+                    if code != 0:
+                        failures.append(f"{binary.package}/{binary.name}")
+
+    for binary in exclusive_bins:
+        extra_env: dict[str, str] | None = None
+        if binary.name == "conformance":
+            extra_env, err = _conformance_env(ctx)
+            if err is not None:
+                return err
+        _, code, _ = _run_test_binary(ctx, binary, budget, capture=False, extra_env=extra_env)
+        if code != 0:
+            failures.append(f"{binary.package}/{binary.name}")
+
+    doc_code, _ = run_cmd(["cargo", "test", "--workspace", "--locked", "--doc", "--no-fail-fast"], ctx)
+    if doc_code != 0:
+        failures.append("doc-tests")
+
+    if failures:
+        summary = ", ".join(failures[:8]) + (" ..." if len(failures) > 8 else "")
+        return failed(f"cargo test --workspace failed ({len(failures)} targets: {summary})")
     return update_spec_files(ctx, harness_bin) if ctx.update_spec else PASSED
 
 
@@ -1515,17 +1792,13 @@ def check_tool_tests(ctx: GateContext) -> Result:
         "ecosystem-tests" in ctx.explicit_checks if ctx.explicit_checks
         else ctx.profile in CHECKS_BY_NAME["ecosystem-tests"].profiles
     )
-    failures: list[str] = []
+    commands: list[tuple[list[str], str]] = []
     for folder in folders:
         if ecosystem_selected and folder == ctx.root / "tools/compat":
             continue
-        code, _ = run_cmd(
-            [PYTHON, "-B", "-m", "unittest", "discover", "-s", str(folder)],
-            ctx,
-            env={"PYTHONDONTWRITEBYTECODE": "1"},
+        commands.append(
+            ([PYTHON, "-B", "-m", "unittest", "discover", "-s", str(folder)], folder.relative_to(ctx.root).as_posix())
         )
-        if code != 0:
-            failures.append(folder.relative_to(ctx.root).as_posix())
     extra_scripts = sorted(
         p
         for p in ctx.root.glob("tools/test_*.py")
@@ -1536,13 +1809,30 @@ def check_tool_tests(ctx: GateContext) -> Result:
         extra_scripts.append(facts_test)
     for script in extra_scripts:
         rel = script.relative_to(ctx.root).as_posix()
-        code, _ = run_cmd(
-            [PYTHON, "-B", "-m", "unittest", rel],
-            ctx,
-            env={"PYTHONDONTWRITEBYTECODE": "1"},
-        )
-        if code != 0:
-            failures.append(rel)
+        commands.append(([PYTHON, "-B", "-m", "unittest", rel], rel))
+
+    failures: list[str] = []
+    workers = max(1, min(4, _test_thread_budget(), len(commands) or 1))
+    if workers == 1:
+        for argv, label in commands:
+            code, _ = run_cmd(argv, ctx, env={"PYTHONDONTWRITEBYTECODE": "1"})
+            if code != 0:
+                failures.append(label)
+    else:
+        def _run_suite(item: tuple[list[str], str]) -> tuple[str, int, str]:
+            argv, label = item
+            code, out = run_cmd(argv, ctx, env={"PYTHONDONTWRITEBYTECODE": "1"}, capture=True)
+            return label, code, out
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for label, code, out in pool.map(_run_suite, commands):
+                if code != 0:
+                    failures.append(label)
+                    if ctx.log_path is None and out:
+                        with _LOG_LOCK:
+                            sys.stdout.write(f"--- FAIL tool-tests {label} (exit {code}) ---\n{out}")
+                            sys.stdout.flush()
+
     commit_hook_test = ctx.root / "scripts/hooks/test_commit_msg.py"
     if os.name != "nt" and commit_hook_test.is_file():
         for locale in ("C", "C.UTF-8"):
@@ -1791,34 +2081,52 @@ def check_dist_conformance(ctx: GateContext) -> Result:
 
 
 def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | None) -> tuple[Path, int | None] | Result:
-    saved = folder / "head"
-    shutil.copy2(head, saved)
-    host = dist_build.host_triple()
-    depfile = repo_paths.cargo_target_dir(root=ctx.root) / host / "dist" / "weavon.d" if host else None
-    saved_depfile = folder / "head.d" if depfile is not None and depfile.is_file() else None
-    if saved_depfile is not None:
-        shutil.copy2(depfile, saved_depfile)
     tree = folder / "base-tree"
     code, out = run_cmd(["git", "worktree", "add", "--detach", str(tree), ctx.base], ctx, capture=True)
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
+    host = dist_build.host_triple()
+    dist_program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
+    host_dir = repo_paths.cargo_target_dir(root=ctx.root) / host / "dist" if host else None
+    saved: list[tuple[Path, Path | None]] = []
     try:
         budget = size_ledger.recorded_budget(tree, target, ctx.features)
         if cached := os.environ.get("WEAVON_DIST_BASE"):
-            return Path(cached), budget
+            cached_path = Path(cached)
+            if not cached_path.is_file():
+                return failed(f"cached base binary not found: {cached_path}")
+            if cached_path.resolve() == head.resolve():
+                return failed(f"base binary and candidate binary refer to the same file: {head}")
+            return cached_path, budget
+        artifacts = [dist_program]
+        if host_dir is not None:
+            artifacts += [host_dir / dist_program.name, host_dir / "weavon.d"]
+        for index, path in enumerate(artifacts):
+            if path.is_file():
+                backup = folder / f"saved-{index}"
+                shutil.copy2(path, backup)
+                saved.append((path, backup))
+            else:
+                saved.append((path, None))
+        if dist_program.is_file():
+            dist_program.unlink()
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
+        if not dist_program.is_file():
+            return failed(f"dist build of the base {ctx.base} wrote no {dist_program}")
         base = folder / "base"
-        shutil.copy2(head, base)
+        shutil.copy2(dist_program, base)
         return base, budget
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
-        shutil.copy2(saved, head)
-        if saved_depfile is not None and depfile is not None:
-            depfile.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(saved_depfile, depfile)
+        for path, backup in saved:
+            if backup is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(backup, path)
+            elif path.is_file():
+                path.unlink()
 
 
 def check_binary_size(ctx: GateContext) -> Result:
@@ -2582,11 +2890,11 @@ def check_trust_check_cost(ctx: GateContext) -> Result:
 
 # Single canonical check registry. Adding a check is one entry here.
 CHECKS: list[Check] = [
-    Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
-    Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
+    Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
+    Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "measure", "precheck"), "Rust formatting"),
     Check("binding-locks", check_pins_and_binding_locks, ("precheck",), "Check package versions and internal pins, then each binding lockfile with cargo metadata --locked --offline"),
-    Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
-    Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
+    Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
+    Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
     Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "semver", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
     Check("release-docs", check_release_docs, ("local", "quick", "ci", "release", "publish", "measure"), "docs/CONTRIBUTING.md names SEMVER_BASELINE and each file of the release-manifests check"),
     Check("packaging-scratch", cmd_check([PYTHON, "-B", "packaging/verify_scratch.py"]), ("local", "quick", "ci", "release", "publish", "precheck"), "The Dockerfile makes a scratch image, and update_manifests.py writes a release into each package manifest"),
@@ -2598,14 +2906,14 @@ CHECKS: list[Check] = [
     Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), "Run the minor lint on patch releases or require api-breaks in the approved breaking window"),
     Check("api-breaks", lambda ctx: ctx.api_comparison, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-approvals.toml does not approve"),
     Check("determinism-hygiene", cmd_check([PYTHON, "-B", "tools/check_determinism_hygiene.py"]), ("local", "quick", "ci", "precheck"), "Each hash iteration, folder read, clock read, random byte and platform float call has a reason in tools/determinism-baseline.json"),
-    Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
-    Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
-    Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers, barred paths and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
-    Check("site-build", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check"]), ("local", "ci", "platform", "pages", "release", "publish", "measure", "precheck", "dashboard"), "site/ matches site generator output"),
+    Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
+    Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
+    Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "Crate rows, layers, barred paths and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
+    Check("site-build", cmd_check([PYTHON, "-B", "tools/site/build_site.py", "--check"]), ("local", "ci", "pages", "release", "publish", "measure", "precheck", "dashboard"), "site/ matches site generator output"),
     Check("proof-receipts", cmd_check([PYTHON, "-B", "tools/site/collect_proof.py", "--check"]), ("local", "quick", "ci", "pages", "release", "publish", "precheck"), "Each receipt in spec/proof/ matches the proof schema and the suite, corpus or task file of its gate"),
     Check("dashboard-data", cmd_check([PYTHON, "-B", "tools/site/check_dashboard.py"]), ("dashboard",), "site/data/latest.json matches its schema, and its summary counts match its rows"),
-    Check("issues-tidy", cmd_check([PYTHON, "-B", "tools/issues_tidy.py", "--check"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/ISSUES.md table sorting and closed rows"),
-    Check("generated-files", check_generated_files, ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Generated files match the output of their generator"),
+    Check("issues-tidy", cmd_check([PYTHON, "-B", "tools/issues_tidy.py", "--check"]), ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "docs/ISSUES.md table sorting and closed rows"),
+    Check("generated-files", check_generated_files, ("local", "quick", "ci", "release", "publish", "measure", "precheck"), "Generated files match the output of their generator"),
     # The licence index is private to the maintainer machine, so CI does not list this check.
     Check("licence-scan", check_licence_scan, ("local", "maintainer", "measure", "precheck"), "Copyleft shingle scan"),
     Check("weakened-checks", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py", "--weakened"], tool_from_checkout=True), ("local", "quick", "ci"), "No ignore mark, skip, exclusion or baseline number gets weaker without a register or issue id"),
@@ -2613,7 +2921,7 @@ CHECKS: list[Check] = [
     Check("facts-check", check_facts, ("local", "quick", "release", "publish", "measure"), "Single-source repository facts"),
     Check("site-assets", check_site_assets, ("ci", "pages"), "Hosted site assets, CNAME, JS syntax, and IndexNow"),
     Check("site-wasm", check_site_wasm, ("pages",), "The site WebAssembly module is a WebAssembly file"),
-    Check("site-seo", cmd_check([PYTHON, "-B", "-m", "unittest", "tools/measure/test_site_seo.py"], env={"PYTHONDONTWRITEBYTECODE": "1"}), ("local", "ci", "platform", "pages", "release", "publish", "measure"), "Static site SEO and integrity suite"),
+    Check("site-seo", cmd_check([PYTHON, "-B", "-m", "unittest", "tools/measure/test_site_seo.py"], env={"PYTHONDONTWRITEBYTECODE": "1"}), ("local", "ci", "pages", "release", "publish", "measure"), "Static site SEO and integrity suite"),
     Check("changelog-fragments", check_changelog_fragments, ("local", "quick", "ci"), "Changelog fragments parse, and a pull request does not edit [Unreleased] in CHANGELOG.md"),
     Check("changelog-released", check_changelog_released, ("release", "publish"), "No changelog fragment and no [Unreleased] line at a release tag"),
     Check("release-notes", check_release_notes, ("release", "publish"), "Annotated tag release notes and CHANGELOG checks"),
@@ -2622,9 +2930,10 @@ CHECKS: list[Check] = [
     Check("oracle-stamps", check_oracle_stamps, ("release", "publish"), "Stored oracle records match spec/inventory/oracle.json"),
     Check("rust-clippy-changed", check_rust_clippy_changed, ("quick",), "Clippy lints of the crates that changed since --base (origin/main)"),
     Check("rust-clippy", cmd_check(["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--quiet", "--", "-D", "warnings"]), ("local", "ci", "platform", "measure"), "Clippy lints across workspace", not_for=docs_only_pull_request),
-    Check("rust-doc", cmd_check(["cargo", "doc", "--workspace", "--no-deps", "--locked", "--quiet"], env={"RUSTDOCFLAGS": "-D warnings"}), ("local", "ci", "platform", "measure"), "Rustdoc warnings check", hosts=("linux", "macos"), not_for=docs_only_pull_request),
+    Check("rust-doc", cmd_check(["cargo", "doc", "--workspace", "--no-deps", "--locked", "--quiet"], env={"RUSTDOCFLAGS": "-D warnings"}), ("local", "ci", "measure"), "Rustdoc warnings check", hosts=("linux", "macos")),
     Check("c-abi-build", cmd_check(["cargo", "build", "--locked", "--quiet", "-p", "weavon-c"]), ("local", "ci", "platform", "measure"), "Build weavon-c staticlib for C ABI tests", not_for=docs_only_pull_request),
-    Check("rust-tests", check_rust_tests, ("local", "ci", "platform"), "Workspace tests and conformance baseline", not_for=docs_only_pull_request),
+    Check("rust-tests", check_rust_tests, ("local", "ci", "platform"), "Workspace Rust unit, integration, and doc tests", not_for=docs_only_pull_request),
+    Check("conformance", check_conformance, ("local", "ci", "platform"), "Conformance baseline against the optimized CLI binary in CI and platform runs", not_for=docs_only_pull_request),
     Check("glibc-smoke", check_glibc_smoke, ("platform",), "Run the CLI self-test and a conversion on Ubuntu 22.04", hosts=("linux",)),
     Check("trust-check-cost", check_trust_check_cost, ("platform",), "The cost of the owner check of weavon trust on Windows", hosts=("windows",), not_for=docs_only_pull_request),
     Check("trust-second-user", check_trust_second_user, ("ci",), "A second user cannot change a trusted program, in a container with two users", hosts=("linux",)),
@@ -2634,7 +2943,7 @@ CHECKS: list[Check] = [
     Check("docs-fmt", check_docs_fmt, ("local", "ci", "release"), "weavon fmt --check and AST round-trip on repo docs"),
     Check("ecosystem-tests", check_ecosystem_tests, ("local", "ci", "release", "publish"), "Installer and ecosystem integration tests"),
     Check("bench-results", check_bench_results, ("local", "ci", "measure"), "Benchmark result files: fields, medians, inputs, and a measured commit in the history"),
-    Check("wallclock-tests", cmd_check([PYTHON, "-B", "tools/wallclock_tests.py"]), ("local", "quick", "ci", "platform", "measure"), "No test outside the timing profile asserts on a wall-clock time"),
+    Check("wallclock-tests", cmd_check([PYTHON, "-B", "tools/wallclock_tests.py"]), ("local", "quick", "ci", "measure"), "No test outside the timing profile asserts on a wall-clock time"),
     Check(
         "roundtrip",
         check_roundtrip,
@@ -2689,21 +2998,26 @@ def checks_for_profile(profile: str, host: str | None = None) -> list[Check]:
     ]
 
 
-# Approximate seconds from the Linux check of PR 620.
 CI_SECONDS = {
-    "rust-tests": 2172, "tool-tests": 744, "cargo-features": 436, "wasm-node": 168,
-    "rust-clippy": 105, "repo-hygiene": 81, "trust-second-user": 75, "wasm-check": 62,
-    "ecosystem-tests": 55, "wallclock-tests": 54, "c-abi-build": 51, "rust-doc": 49,
-    "site-build": 17, "record-labels": 15, "rust-fmt": 14, "notices-check": 10,
+    "rust-tests": 1000, "cargo-features": 465, "tool-tests": 330, "conformance": 260,
+    "wasm-node": 181, "rust-clippy": 113, "ecosystem-tests": 93, "repo-hygiene": 85,
+    "trust-second-user": 79, "c-abi-build": 65, "wallclock-tests": 57, "install-ps1": 55,
+    "rust-doc": 54, "wasm-check": 28, "determinism-hygiene": 27, "record-labels": 21,
+    "site-build": 18, "rust-fmt": 14, "asciidoc-grid": 11, "notices-check": 10,
+    "c-abi-rpath": 6, "trust-check-cost": 6,
 }
 
 
-def ci_part(value: str) -> list[Check]:
-    """Pack the longest checks first, then run each part in registry order."""
-    checks = checks_for_profile("ci")
+def select_part(checks: list[Check], value: str) -> list[Check]:
+    """Pack the longest checks first, keeping C ABI build and tests together."""
+    has_rust_tests = any(check.name == "rust-tests" for check in checks)
     groups: dict[str, list[Check]] = {}
     for check in checks:
-        group = "rust-tests" if check.name in ("c-abi-build", "python-binding") else check.name
+        group = (
+            "rust-tests"
+            if has_rust_tests and check.name in ("c-abi-build", "python-binding", "c-abi-rpath")
+            else check.name
+        )
         groups.setdefault(group, []).append(check)
     if not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", value):
         raise argparse.ArgumentTypeError("expected N/M with positive integers")
@@ -2722,6 +3036,11 @@ def ci_part(value: str) -> list[Check]:
     return [check for check in checks if check.name in names]
 
 
+def ci_part(value: str) -> list[Check]:
+    """Pack the longest ci checks first, then run each part in registry order."""
+    return select_part(checks_for_profile("ci"), value)
+
+
 def _duration(seconds: float) -> str:
     whole = round(seconds)
     return f"{whole // 60}m{whole % 60:02d}s" if whole >= 60 else f"{whole}s"
@@ -2730,7 +3049,7 @@ def _duration(seconds: float) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the unified Weavon verification gate.")
     parser.add_argument("--profile", choices=ALL_PROFILES, help="gate profile to run (quick: the fast checks before a commit)")
-    parser.add_argument("--part", type=ci_part, metavar="N/M", help="run part N of M of the ci profile")
+    parser.add_argument("--part", metavar="N/M", help="run part N of M of the ci or platform profile")
     parser.add_argument("--check", dest="checks", action="append", choices=list(CHECKS_BY_NAME), help="run only named check(s)")
     parser.add_argument("--list", action="store_true", help="list checks and profiles, then exit")
     parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json, spec/capabilities.json, the site and the facts after tests pass")
@@ -2750,18 +3069,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-licence-index", action="store_true", help="fail when local licence index is missing")
     args = parser.parse_args(argv)
 
-    if args.part and (args.profile != "ci" or args.checks or args.update_spec):
-        parser.error("--part requires --profile ci without --check or --update-spec")
+    host = host_os()
+    part_checks: list[Check] | None = None
+    if args.part:
+        if args.profile not in ("ci", "platform") or args.checks or args.update_spec:
+            parser.error("--part requires --profile ci or --profile platform without --check or --update-spec")
+        pool = checks_for_profile("ci") if args.profile == "ci" else checks_for_profile("platform", host)
+        try:
+            part_checks = select_part(pool, args.part)
+        except argparse.ArgumentTypeError as error:
+            parser.error(f"argument --part: {error}")
+
     if args.list:
         listed = checks_for_profile(args.profile) if args.profile else CHECKS
-        for check in args.part or listed:
+        for check in part_checks or listed:
             profiles = ", ".join(check.profiles)
             hosts = "" if check.hosts == ALL_HOSTS else f" (only {', '.join(check.hosts)})"
             print(f"{check.name:22s} [{profiles}]{hosts}  {check.summary}")
         return 0
 
     args.profile = args.profile or "local"
-    host = host_os()
     if args.checks:
         selected = [CHECKS_BY_NAME[name] for name in args.checks]
         for check in selected:
@@ -2769,10 +3096,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"gate: FAIL at {check.name}: the check runs only on {', '.join(check.hosts)}, not on {host}", file=sys.stderr)
                 return 1
     else:
-        checks = args.part or checks_for_profile(args.profile)
+        checks = part_checks or checks_for_profile(args.profile)
         selected = checks_for_profile(args.profile, host)
-        if args.part:
-            selected = [check for check in selected if check in args.part]
+        if part_checks is not None:
+            selected = [check for check in selected if check in part_checks]
         for check in checks:
             if host not in check.hosts:
                 print(f"gate [{args.profile}]: not for this host ({host}): {check.name} runs only on {', '.join(check.hosts)}", flush=True)

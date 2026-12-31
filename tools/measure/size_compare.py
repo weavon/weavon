@@ -89,8 +89,9 @@ def commit_of(root: Path, ref: str) -> str:
 
 def build(root: Path, ref: str, commit: str, target: str, features: str) -> dict:
     git(root, "checkout", "--quiet", "--detach", commit)
-    built = features if size_ledger.declares_feature(root, features) else "default"
-    env, script = release_build((root / RELEASE_WORKFLOW).read_text(encoding="utf-8"), target, built)
+    if not size_ledger.declares_feature(root, features):
+        raise CompareError(f"{ref} ({commit[:12]}) does not declare feature {features!r} in crates/weavon-cli/Cargo.toml")
+    env, script = release_build((root / RELEASE_WORKFLOW).read_text(encoding="utf-8"), target, features)
     bash = shutil.which("bash")
     if bash is None:
         raise CompareError("bash is not on PATH")
@@ -100,7 +101,7 @@ def build(root: Path, ref: str, commit: str, target: str, features: str) -> dict
     binary = paths.cargo_target_dir(root=root) / target / "dist" / ("weavon.exe" if "-windows-" in target else "weavon")
     if not binary.is_file():
         raise CompareError(f"the release build of {ref} wrote no {binary}")
-    return {"ref": ref, "commit": commit, "features": built, "bytes": binary.stat().st_size}
+    return {"ref": ref, "commit": commit, "features": features, "bytes": binary.stat().st_size}
 
 
 def main(argv: list[str] | None = None) -> int:

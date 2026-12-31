@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The content type of an event stream.
@@ -344,6 +344,8 @@ fn queue_pending(pending: &mut VecDeque<(TcpStream, Instant)>, stream: TcpStream
 pub struct ServeHandle {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    #[cfg(unix)]
+    wake: Option<io::PipeWriter>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -367,8 +369,50 @@ impl ServeHandle {
 impl Drop for ServeHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        #[cfg(unix)]
+        drop(self.wake.take());
         if let Some(thread) = self.thread.take() {
+            #[cfg(any(not(unix), test))]
+            thread.thread().unpark();
             let _ = thread.join();
+        }
+    }
+}
+
+enum IdleWait {
+    #[cfg(unix)]
+    Poll(io::PipeReader),
+    #[cfg(any(not(unix), test))]
+    TimedPark,
+}
+
+impl IdleWait {
+    fn wait(&self, listener: &TcpListener, pending_empty: bool) {
+        match self {
+            #[cfg(unix)]
+            Self::Poll(wake_read) => {
+                let wait = if pending_empty {
+                    Duration::from_millis(200)
+                } else {
+                    Duration::from_millis(2)
+                };
+                let timeout = rustix::event::Timespec::try_from(wait).ok();
+                let mut fds = [
+                    rustix::event::PollFd::new(listener, rustix::event::PollFlags::IN),
+                    rustix::event::PollFd::new(wake_read, rustix::event::PollFlags::IN),
+                ];
+                let _ = rustix::event::poll(&mut fds, timeout.as_ref());
+            }
+            #[cfg(any(not(unix), test))]
+            Self::TimedPark => {
+                let _ = listener;
+                let wait = if pending_empty {
+                    Duration::from_millis(5)
+                } else {
+                    Duration::from_millis(2)
+                };
+                std::thread::park_timeout(wait);
+            }
         }
     }
 }
@@ -391,6 +435,30 @@ pub(crate) fn serve(
     stop: Arc<AtomicBool>,
     handle: Handler,
 ) -> io::Result<ServeHandle> {
+    #[cfg(unix)]
+    let (waiter, wake) = {
+        let (wake_read, wake_write) = io::pipe()?;
+        (IdleWait::Poll(wake_read), Some(wake_write))
+    };
+    #[cfg(not(unix))]
+    let waiter = IdleWait::TimedPark;
+    serve_with_waiter(
+        listener,
+        stop,
+        handle,
+        waiter,
+        #[cfg(unix)]
+        wake,
+    )
+}
+
+fn serve_with_waiter(
+    listener: TcpListener,
+    stop: Arc<AtomicBool>,
+    handle: Handler,
+    waiter: IdleWait,
+    #[cfg(unix)] wake: Option<io::PipeWriter>,
+) -> io::Result<ServeHandle> {
     let addr = listener.local_addr()?;
     listener.set_nonblocking(true)?;
     let flag = Arc::clone(&stop);
@@ -406,6 +474,9 @@ pub(crate) fn serve(
                 for _ in 0..64 {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if flag.load(Ordering::Acquire) {
+                                return;
+                            }
                             made_progress = true;
                             if active.load(Ordering::Acquire) < DIRECT_DISPATCH_LIMIT {
                                 dispatch_sse(stream, &[], &active, &handle);
@@ -461,12 +532,10 @@ pub(crate) fn serve(
                     }
                 }
                 if !made_progress {
-                    let wait = if pending.is_empty() {
-                        Duration::from_millis(15)
-                    } else {
-                        Duration::from_millis(2)
-                    };
-                    thread::sleep(wait);
+                    if flag.load(Ordering::Acquire) {
+                        break;
+                    }
+                    waiter.wait(&listener, pending.is_empty());
                 }
             }
         }),
@@ -474,6 +543,8 @@ pub(crate) fn serve(
     Ok(ServeHandle {
         addr,
         stop,
+        #[cfg(unix)]
+        wake,
         thread: Some(thread),
     })
 }
@@ -482,6 +553,7 @@ pub(crate) fn serve(
 mod tests {
 
     use super::*;
+    use std::thread;
 
     #[test]
     fn formats_events() {
@@ -780,6 +852,105 @@ mod tests {
         assert!(!bearer_matches(None, "secret"));
         assert!(constant_time_eq(b"", b""));
         assert!(!constant_time_eq(b"a", b""));
+    }
+
+    #[test]
+    fn rapid_start_request_and_shutdown_cycles_complete_cleanly() {
+        let started = Instant::now();
+        for _ in 0..40 {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let handle = serve(
+                listener,
+                stop,
+                Arc::new(|mut stream| {
+                    let _ = write_response(&mut stream, 200, &[], b"ok");
+                }),
+            )
+            .unwrap();
+            let mut client = TcpStream::connect(handle.local_addr()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.ends_with("\r\n\r\nok"), "{reply:?}");
+            handle.shutdown();
+        }
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    #[test]
+    fn timed_park_fallback_serves_and_shuts_down_without_client_or_wake_pipe() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = serve_with_waiter(
+            listener,
+            stop,
+            Arc::new(|mut stream| {
+                let _ = write_response(&mut stream, 200, &[], b"ok");
+            }),
+            IdleWait::TimedPark,
+            #[cfg(unix)]
+            None,
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(handle.local_addr()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        assert!(reply.ends_with("\r\n\r\nok"), "{reply:?}");
+        drop(client);
+
+        thread::sleep(Duration::from_millis(20));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let stopper = thread::spawn(move || {
+            handle.shutdown();
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            "timed park fallback hung during ServeHandle::drop"
+        );
+        stopper.join().unwrap();
+    }
+
+    #[test]
+    fn timed_park_fallback_observes_stop_without_unpark_or_client() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = serve_with_waiter(
+            listener,
+            Arc::clone(&stop),
+            Arc::new(|mut stream| {
+                let _ = write_response(&mut stream, 200, &[], b"ok");
+            }),
+            IdleWait::TimedPark,
+            #[cfg(unix)]
+            None,
+        )
+        .unwrap();
+
+        thread::sleep(Duration::from_millis(20));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let waiter = thread::spawn(move || {
+            handle.wait();
+            let _ = done_tx.send(());
+        });
+        stop.store(true, Ordering::Release);
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            "timed park fallback hung waiting for stop without wake"
+        );
+        waiter.join().unwrap();
     }
 
     #[test]
