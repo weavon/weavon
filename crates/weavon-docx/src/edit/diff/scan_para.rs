@@ -797,7 +797,7 @@ pub(super) fn scan_paragraph(
                 token.kind == Kind::Start,
             ),
             Kind::End => state.on_end(part_path, body, end, rels, package, media_digests)?,
-            Kind::Text | Kind::Reference => state.on_text(body),
+            Kind::Text | Kind::Reference | Kind::CData => state.on_text(body),
             _ => {}
         }
     }

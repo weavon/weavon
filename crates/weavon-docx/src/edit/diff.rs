@@ -135,32 +135,7 @@ fn diff_docx_inner(
         }
     }
 
-    let media_identical = {
-        let mut old_media: Vec<String> = old_pkg
-            .entry_names()
-            .into_iter()
-            .filter(|n| n.to_ascii_lowercase().starts_with("word/media/"))
-            .collect();
-        let mut new_media: Vec<String> = new_pkg
-            .entry_names()
-            .into_iter()
-            .filter(|n| n.to_ascii_lowercase().starts_with("word/media/"))
-            .collect();
-        old_media.sort_cold();
-        new_media.sort_cold();
-        if old_media != new_media {
-            false
-        } else {
-            let mut same = true;
-            for name in &old_media {
-                if old_pkg.read_entry(name)? != new_pkg.read_entry(name)? {
-                    same = false;
-                    break;
-                }
-            }
-            same
-        }
-    };
+    let media_identical = media_entries_identical(&mut old_pkg, &mut new_pkg)?;
 
     let old_num_idx = NumberingIndex::load(&mut old_pkg)?;
     let new_num_idx = NumberingIndex::load(&mut new_pkg)?;
@@ -168,7 +143,8 @@ fn diff_docx_inner(
     let numbering_identical = numbering.is_identical();
     let mut comments = CommentBinder::load(&mut old_pkg, &mut new_pkg)?;
 
-    let mut inspections = Vec::with_capacity(pairs.len());
+    let mut part_states = Vec::with_capacity(pairs.len());
+    let mut any_part_changed = false;
     for &(old_idx, new_idx) in &pairs {
         let part_path = old_pkg
             .parts
@@ -182,12 +158,34 @@ fn diff_docx_inner(
             .is_some_and(|(a, b)| a.bytes == b.bytes);
         let rels_path = rels_part_for(&part_path);
         let same_rels = old_pkg.read_entry(&rels_path)? == new_pkg.read_entry(&rels_path)?;
-        if same_bytes && same_rels && media_identical && numbering_identical {
-            inspections.push(None);
-            continue;
+        let unchanged = same_bytes && same_rels && media_identical && numbering_identical;
+        if !unchanged {
+            any_part_changed = true;
+        }
+        part_states.push((part_path, unchanged));
+    }
+
+    let mut inspections = Vec::with_capacity(pairs.len());
+    for (&(old_idx, new_idx), (part_path, unchanged)) in pairs.iter().zip(part_states) {
+        if unchanged {
+            let has_num_id = any_part_changed
+                && old_pkg
+                    .parts
+                    .get(old_idx)
+                    .is_some_and(|part| part.bytes.windows(5).any(|w| w == b"numId"));
+            if !has_num_id {
+                inspections.push(None);
+                continue;
+            }
         }
         let old_insp = inspect_part(&mut old_pkg, old_idx, numbering.old(), &comments, true)?;
-        let new_insp = inspect_part(&mut new_pkg, new_idx, numbering.new_idx(), &comments, false)?;
+        let new_insp = inspect_part(
+            &mut new_pkg,
+            new_idx,
+            numbering.new_idx(),
+            &comments,
+            unchanged,
+        )?;
         if old_insp.skeleton != new_insp.skeleton
             || old_insp.containers.len() != new_insp.containers.len()
         {
@@ -271,6 +269,33 @@ fn diff_docx_inner(
     comments.apply_to_edits(&old_pkg, &mut edits, &mut budget)?;
     edits.extend(media.into_edits(&mut budget)?);
     publish(old_pkg.source, &old_pkg.index.revision, edits, limits)
+}
+
+fn media_entries_identical(
+    old_pkg: &mut Package<'_>,
+    new_pkg: &mut Package<'_>,
+) -> EditResult<bool> {
+    let mut old_media: Vec<String> = old_pkg
+        .entry_names()
+        .into_iter()
+        .filter(|n| n.to_ascii_lowercase().starts_with("word/media/"))
+        .collect();
+    let mut new_media: Vec<String> = new_pkg
+        .entry_names()
+        .into_iter()
+        .filter(|n| n.to_ascii_lowercase().starts_with("word/media/"))
+        .collect();
+    old_media.sort_cold();
+    new_media.sort_cold();
+    if old_media != new_media {
+        return Ok(false);
+    }
+    for name in &old_media {
+        if old_pkg.read_entry(name)? != new_pkg.read_entry(name)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 struct PartPlan {

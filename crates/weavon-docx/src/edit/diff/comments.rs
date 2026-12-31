@@ -356,7 +356,7 @@ fn comment_content_digest(xml: &str) -> Sha256Digest {
                 out.push('>');
             }
             Kind::End => out.push_str("</>"),
-            Kind::Text => out.push_str(body),
+            Kind::Text | Kind::Reference | Kind::CData => out.push_str(body),
             _ => {}
         }
     }

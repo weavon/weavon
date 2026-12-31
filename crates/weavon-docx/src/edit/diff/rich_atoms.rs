@@ -393,7 +393,7 @@ fn parse_run_atoms(
                     }
                 }
             }
-            Kind::Text if in_t => t_buf.push_str(body),
+            Kind::Text | Kind::CData if in_t => t_buf.push_str(body),
             Kind::Reference if in_t => {
                 if let Some(ch) = decode_xml_ref(body) {
                     t_buf.push(ch);
@@ -492,7 +492,7 @@ fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
                 out.push('>');
             }
             Kind::End => out.push_str("</>"),
-            Kind::Text | Kind::Reference => out.push_str(body),
+            Kind::Text | Kind::Reference | Kind::CData => out.push_str(body),
             _ => {}
         }
     }

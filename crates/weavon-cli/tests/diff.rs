@@ -803,6 +803,265 @@ fn docx_diff_places_simple_field_data_inside_begin_fld_char() {
     );
 }
 
+fn replace_parts(bytes: &[u8], updates: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut arc = Archive::open(bytes, ArchiveLimits::default()).unwrap();
+    let names: Vec<String> = arc.entry_names().into_iter().map(str::to_owned).collect();
+    let mut zip = ArchiveWriter::new();
+    for name in &names {
+        let replacement = updates
+            .iter()
+            .find(|(part, _)| *part == name.as_str())
+            .map(|(_, data)| *data);
+        if let Some(data) = replacement {
+            zip.write_deflated(name, data).unwrap();
+        } else {
+            let data = arc.read(name).unwrap().unwrap();
+            zip.write_deflated(name, &data).unwrap();
+        }
+    }
+    for (part, data) in updates {
+        if !names.iter().any(|name| name == part) {
+            zip.write_deflated(part, data).unwrap();
+        }
+    }
+    zip.finish().unwrap()
+}
+
+#[test]
+fn docx_diff_counts_unchanged_parts_when_resolving_cross_part_list_splits() {
+    let work = Work::new("cross-part-unchanged-lists");
+    let md =
+        "1. One\n2. Two\n3. Three\n\nSee note.[^1]\n\n[^1]: Items\n\n    1. Red\n    2. Blue\n";
+    build_md_docx(&work, md, "notes-b.docx");
+    let notes_b = work.read("notes-b.docx");
+    let footnotes_b = String::from_utf8(read_part(&notes_b, "word/footnotes.xml")).unwrap();
+    assert!(
+        footnotes_b.contains(r#"w:val="1002""#),
+        "fixture footnote must use numId 1002: {footnotes_b}"
+    );
+    let footnotes_a = footnotes_b.replace(r#"w:val="1002""#, r#"w:val="1001""#);
+    let notes_a = replace_parts(&notes_b, &[("word/footnotes.xml", footnotes_a.as_bytes())]);
+    let mut doc_with_newline = read_part(&notes_b, "word/document.xml");
+    doc_with_newline.push(b'\n');
+    let notes_space = replace_parts(&notes_b, &[("word/document.xml", &doc_with_newline)]);
+
+    work.write("notes-a.docx", &notes_a);
+    work.write("notes-space.docx", &notes_space);
+
+    for (label, target) in [("bare", "notes-b.docx"), ("newline", "notes-space.docx")] {
+        let out = format!("notes-{label}-out.docx");
+        let (code, _, stderr) = work.run(&[
+            "diff",
+            "notes-a.docx",
+            target,
+            "--date",
+            "2026-12-31T00:00:00Z",
+            "-t",
+            "docx",
+            "-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        let out_bytes = work.read(&out);
+        assert_eq!(
+            read_part(&out_bytes, "word/document.xml"),
+            read_part(&notes_a, "word/document.xml"),
+            "{label}: unchanged body must stay byte-for-byte identical"
+        );
+        let out_footnotes = String::from_utf8(read_part(&out_bytes, "word/footnotes.xml")).unwrap();
+        assert_eq!(
+            out_footnotes.matches("<w:pPrChange ").count(),
+            2,
+            "{label}: expected two w:pPrChange elements in footnotes: {out_footnotes}"
+        );
+        let active_xml = strip_tag_blocks(&out_footnotes, "<w:pPrChange", "</w:pPrChange>");
+        assert_eq!(
+            attr_values(&active_xml, "w:numId", "w:val"),
+            vec!["1002", "1002"],
+            "{label}: active footnote list must stay on 1002: {out_footnotes}"
+        );
+        assert_eq!(
+            attr_values(&out_footnotes, "w:numId", "w:val"),
+            vec!["1002", "1001", "1002", "1001"],
+            "{label}: footnotes must record prior 1001 beside active 1002: {out_footnotes}"
+        );
+    }
+    assert_eq!(
+        read_part(&work.read("notes-bare-out.docx"), "word/footnotes.xml"),
+        read_part(&work.read("notes-newline-out.docx"), "word/footnotes.xml"),
+        "footnote diff must not depend on trailing XML whitespace in an unchanged body"
+    );
+
+    let header_rows = |num_id: &str| {
+        format!(
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                r#"<w:hdr xmlns:w="{W_NS}">"#,
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>H1</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>H2</w:t></w:r></w:p>"#,
+                r#"</w:hdr>"#
+            ),
+            W_NS = W_NS,
+            num_id = num_id,
+        )
+    };
+    let doc_xml = String::from_utf8(read_part(&notes_a, "word/document.xml")).unwrap();
+    let doc_with_hdr = doc_xml.replacen(
+        "<w:sectPr>",
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHdr88"/>"#,
+        1,
+    );
+    let ct_xml = String::from_utf8(read_part(&notes_a, "[Content_Types].xml")).unwrap();
+    let ct_with_hdr = ct_xml.replacen(
+        "</Types>",
+        r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>"#,
+        1,
+    );
+    let rels_xml = String::from_utf8(read_part(&notes_a, "word/_rels/document.xml.rels")).unwrap();
+    let rels_with_hdr = rels_xml.replacen(
+        "</Relationships>",
+        r#"<Relationship Id="rIdHdr88" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>"#,
+        1,
+    );
+    let hdr_a_xml = header_rows("1001");
+    let hdr_b_xml = header_rows("1002");
+    let header_a = replace_parts(
+        &notes_a,
+        &[
+            ("word/document.xml", doc_with_hdr.as_bytes()),
+            ("word/header1.xml", hdr_a_xml.as_bytes()),
+            ("[Content_Types].xml", ct_with_hdr.as_bytes()),
+            ("word/_rels/document.xml.rels", rels_with_hdr.as_bytes()),
+        ],
+    );
+    let header_b = replace_parts(&header_a, &[("word/header1.xml", hdr_b_xml.as_bytes())]);
+    let mut hdr_doc_space = doc_with_hdr.into_bytes();
+    hdr_doc_space.push(b'\n');
+    let header_space = replace_parts(&header_b, &[("word/document.xml", &hdr_doc_space)]);
+
+    work.write("header-a.docx", &header_a);
+    work.write("header-b.docx", &header_b);
+    work.write("header-space.docx", &header_space);
+
+    for (label, target) in [("bare", "header-b.docx"), ("newline", "header-space.docx")] {
+        let out = format!("header-{label}-out.docx");
+        let (code, _, stderr) = work.run(&[
+            "diff",
+            "header-a.docx",
+            target,
+            "--date",
+            "2026-12-31T00:00:00Z",
+            "-t",
+            "docx",
+            "-o",
+            &out,
+        ]);
+        assert_eq!(code, 0, "header {label}: {stderr}");
+        let out_bytes = work.read(&out);
+        assert_eq!(
+            read_part(&out_bytes, "word/document.xml"),
+            read_part(&header_a, "word/document.xml"),
+            "header {label}: unchanged body must stay byte-for-byte identical"
+        );
+        assert_eq!(
+            read_part(&out_bytes, "word/footnotes.xml"),
+            read_part(&header_a, "word/footnotes.xml"),
+            "header {label}: unchanged footnotes must stay byte-for-byte identical"
+        );
+        let out_hdr = String::from_utf8(read_part(&out_bytes, "word/header1.xml")).unwrap();
+        assert_eq!(
+            out_hdr.matches("<w:pPrChange ").count(),
+            2,
+            "header {label}: expected two w:pPrChange elements in header1: {out_hdr}"
+        );
+        let active_xml = strip_tag_blocks(&out_hdr, "<w:pPrChange", "</w:pPrChange>");
+        assert_eq!(
+            attr_values(&active_xml, "w:numId", "w:val"),
+            vec!["1002", "1002"],
+            "header {label}: active header list must stay on 1002: {out_hdr}"
+        );
+        assert_eq!(
+            attr_values(&out_hdr, "w:numId", "w:val"),
+            vec!["1002", "1001", "1002", "1001"],
+            "header {label}: header must record prior 1001 beside active 1002: {out_hdr}"
+        );
+    }
+    assert_eq!(
+        read_part(&work.read("header-bare-out.docx"), "word/header1.xml"),
+        read_part(&work.read("header-newline-out.docx"), "word/header1.xml"),
+        "header diff must not depend on trailing XML whitespace in an unchanged body"
+    );
+}
+
+#[test]
+fn docx_diff_tracks_cdata_only_field_data_changes() {
+    let work = Work::new("field-data-cdata");
+    build_md_docx(&work, "1\n", "literal.docx");
+    let literal = work.read("literal.docx");
+
+    let make_inline = |payload: &str| {
+        let field = format!(
+            r#"<w:fldSimple w:instr="SEQ Figure"><w:fldData><![CDATA[{payload}]]></w:fldData><w:r><w:t>1</w:t></w:r></w:fldSimple>"#
+        );
+        replace_doc_xml(&literal, |xml| {
+            let start = xml.find("<w:r>").expect("run start");
+            let end = xml[start..].find("</w:r>").expect("run end") + start + "</w:r>".len();
+            format!("{}{field}{}", &xml[..start], &xml[end..])
+        })
+    };
+
+    work.write("cdata-a.docx", &make_inline("YQ=="));
+    work.write("cdata-b.docx", &make_inline("Yg=="));
+
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "cdata-a.docx",
+        "cdata-b.docx",
+        "-t",
+        "docx",
+        "-o",
+        "cdata-out.docx",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+
+    let out_bytes = work.read("cdata-out.docx");
+    let doc_xml = String::from_utf8(read_part(&out_bytes, "word/document.xml")).unwrap();
+    assert!(
+        !doc_xml.contains("<w:fldSimple"),
+        "CDATA-only fldData change must expand into tracked complex field runs: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains("<w:del "),
+        "expected tracked deletion for old CDATA fldData: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains("<w:ins "),
+        "expected tracked insertion for new CDATA fldData: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains(
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData><![CDATA[YQ==]]></w:fldData></w:fldChar>"
+        ),
+        "expected deleted CDATA payload inside opening w:fldChar: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains(
+            "<w:fldChar w:fldCharType=\"begin\"><w:fldData><![CDATA[Yg==]]></w:fldData></w:fldChar>"
+        ),
+        "expected inserted CDATA payload inside opening w:fldChar: {doc_xml}"
+    );
+    assert_eq!(
+        read_md(&work, "cdata-out.docx", "accept"),
+        read_md(&work, "cdata-b.docx", "accept"),
+        "accept"
+    );
+    assert_eq!(
+        read_md(&work, "cdata-out.docx", "reject"),
+        read_md(&work, "cdata-a.docx", "reject"),
+        "reject"
+    );
+}
+
 #[test]
 fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
     let work = Work::new("rich-inline");

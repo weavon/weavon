@@ -255,7 +255,7 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                     out.push_str("</>");
                 }
             }
-            Kind::Text if skip_depth.is_none() => {
+            Kind::Text | Kind::Reference | Kind::CData if skip_depth.is_none() => {
                 let trimmed = body.trim();
                 if !trimmed.is_empty() {
                     out.push_str(trimmed);
