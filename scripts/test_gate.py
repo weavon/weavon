@@ -554,6 +554,34 @@ class WorkflowAuditTests(GateTestCase):
                 reason = self._audit_with(rel, lambda t: t.replace("Fetch the annotated release tag", "Fetch the tag"))
                 self.assertIn("must run the step 'Fetch the annotated release tag' before the gate step", reason)
 
+    def test_release_and_publish_workflows_attest_build_provenance(self) -> None:
+        for rel in (gate.workflow_audit.RELEASE, gate.workflow_audit.PUBLISH):
+            with self.subTest(workflow=rel):
+                text = (gate.ROOT / rel).read_text(encoding="utf-8")
+                self.assertRegex(text, r"actions/attest-build-provenance@[0-9a-f]{40}\b")
+                mutated = re.sub(
+                    r"actions/attest-build-provenance@[0-9a-f]{40}",
+                    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                    text,
+                )
+                with tempfile.TemporaryDirectory() as tmp:
+                    wf = Path(tmp) / rel
+                    wf.parent.mkdir(parents=True, exist_ok=True)
+                    wf.write_text(mutated, encoding="utf-8")
+                    problems = gate.workflow_audit.audit_workflow(Path(tmp), rel, gate.GATE_WORKFLOWS[rel])
+                self.assertTrue(
+                    any("actions/attest-build-provenance" in p for p in problems),
+                    problems,
+                )
+        proc = subprocess.run(
+            [sys.executable, "-B", str(gate.ROOT / "scripts/workflow_audit.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("workflow_audit: ok", proc.stdout)
+
     def test_ci_filters_only_rust_jobs(self) -> None:
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         data = gate.workflow_audit.workflow_yaml.loads(workflow)

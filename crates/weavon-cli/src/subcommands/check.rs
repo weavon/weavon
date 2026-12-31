@@ -2,6 +2,8 @@
 
 pub(crate) mod preflight;
 
+#[cfg(feature = "office-edit")]
+pub(super) use evidence::current_binary_sha256;
 #[cfg(feature = "pdf-edit")]
 pub(super) use evidence::current_time;
 
@@ -373,6 +375,7 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
     let mut args = Args::new("verify evidence", arguments);
     let mut file = None;
     let mut pin = None;
+    let mut expected_binary = None;
     let mut format = if json == crate::JsonMode::Output {
         DiagnosticFormat::Json
     } else {
@@ -383,6 +386,9 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
             Arg::Positional(path) if file.is_none() => file = Some(path),
             Arg::Positional(extra) => return Err(args.extra(extra)),
             Arg::Option("--verify-key") if pin.is_none() => pin = Some(args.text()?),
+            Arg::Option("--expected-binary-sha256") if expected_binary.is_none() => {
+                expected_binary = Some(args.text()?)
+            }
             Arg::Option("--format") => {
                 format = DiagnosticFormat::parse(args.text()?)
                     .ok_or_else(|| opt_err!("Give a valid format."))?
@@ -393,6 +399,7 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
     evidence::verify(
         file.ok_or_else(|| opt_err!("Use weavon verify evidence OUT.zip."))?,
         pin,
+        expected_binary,
         format,
     )
 }

@@ -303,7 +303,7 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
     let mut old = String::new();
     let mut paths = BTreeSet::new();
     let mut tree = String::new();
-    let mut groups = String::from("Commands:\n");
+    let mut groups = String::from("\nCommands:\n");
     for group in spec.rows("group") {
         let mut text = String::new();
         for r in spec

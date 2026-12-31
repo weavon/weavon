@@ -469,6 +469,28 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
                 problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot save the cache")
 
 
+ATTEST_ACTION = "actions/attest-build-provenance@"
+
+
+def is_attestation_only_job(job: object, job_steps: list[Step]) -> bool:
+    if not isinstance(job, dict) or "environment" in job or not job_steps:
+        return False
+    permissions = job_permissions(job)
+    write_scopes = {scope for scope, access in permissions.items() if access == "write"}
+    if write_scopes != {"id-token", "attestations"}:
+        return False
+    has_attest = False
+    for step in job_steps:
+        if "run" in step.data:
+            return False
+        uses = str(step.data.get("uses", ""))
+        if uses.startswith(ATTEST_ACTION):
+            has_attest = True
+        elif not uses.startswith("actions/download-artifact@"):
+            return False
+    return has_attest
+
+
 def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
     if rel != PUBLISH:
         return
@@ -476,9 +498,12 @@ def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[
         permissions = job_permissions(job)
         if permissions.get("id-token") != "write":
             continue
+        job_steps = [step for step in steps if step.job == job_id]
+        if is_attestation_only_job(job, job_steps):
+            continue
         if any(access == "write" for scope, access in permissions.items() if scope != "id-token"):
             problems.append(f"{rel} job {job_id!r}: a job with `id-token: write` must have no other write access")
-        for step in (step for step in steps if step.job == job_id):
+        for step in job_steps:
             if str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step):
                 problems.append(
                     f"{step.label}: a job with `id-token: write` must not check out or build the repository; "
@@ -487,6 +512,26 @@ def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[
             run = step.data.get("run")
             if isinstance(run, str) and any(PACKAGE_INSTALL.search(command) for command in run_commands(run)):
                 problems.append(f"{step.label}: a job with `id-token: write` must not install packages; use the tools of the runner image")
+
+
+def audit_attestations(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    if rel not in (RELEASE, PUBLISH):
+        return
+    attested = False
+    for step in steps:
+        uses = str(step.data.get("uses", ""))
+        if not uses.startswith(ATTEST_ACTION):
+            continue
+        attested = True
+        permissions = job_permissions(data["jobs"][step.job])
+        if permissions.get("id-token") != "write" or permissions.get("attestations") != "write":
+            problems.append(
+                f"{step.label}: a job using `actions/attest-build-provenance` needs `id-token: write` and `attestations: write`"
+            )
+    if not attested:
+        problems.append(
+            f"{rel}: add a pinned `actions/attest-build-provenance` step with `id-token: write` and `attestations: write`"
+        )
 
 
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:
@@ -502,4 +547,39 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
     audit_windows_shell(data, steps, problems)
     audit_supply_chain(rel, data, steps, problems)
     audit_id_token_jobs(rel, data, steps, problems)
+    audit_attestations(rel, data, steps, problems)
     return problems
+
+
+def main() -> int:
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import gate
+
+    problems: list[str] = []
+    for rel_path, calls in gate.GATE_WORKFLOWS.items():
+        if not (root / rel_path).is_file():
+            problems.append(f"{rel_path}: file missing")
+            continue
+        problems.extend(audit_workflow(root, rel_path, calls))
+    problems.extend(stale_non_check_steps(root))
+    problems.extend(tool_pins(root, "taiki-e/install-action@", gate.pinned_tool_input))
+    wf_dir = root / ".github/workflows"
+    if wf_dir.is_dir():
+        for wf in sorted(wf_dir.iterdir()):
+            rel = wf.relative_to(root).as_posix()
+            if wf.name.startswith("._") or wf.suffix not in {".yml", ".yaml"} or rel in gate.GATE_WORKFLOWS:
+                continue
+            problems.extend(audit_workflow(root, rel, {}))
+    if problems:
+        for item in problems:
+            print(f"FAIL {item}")
+        return 1
+    print("workflow_audit: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

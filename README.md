@@ -118,6 +118,12 @@ the archive matches its row in `SHA256SUMS.txt`, and `False` when it does not.
 $f = 'ARCHIVE.zip'; "$((Get-FileHash $f).Hash)  $f" -in (Get-Content SHA256SUMS.txt)
 ```
 
+To verify that a downloaded release archive or package came from this
+repository's release workflow, run
+`gh attestation verify ARCHIVE --repo weavon/weavon`, or check both the digest
+and the attestation with
+`python3 -B scripts/verify_release_download.py ARCHIVE --checksums SHA256SUMS.txt`.
+
 Homebrew installs from the Weavon tap on macOS and Linux, together with the
 shell completions for bash, zsh and fish.
 

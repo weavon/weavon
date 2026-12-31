@@ -251,8 +251,8 @@ fn command_selection_precedes_io_and_respects_arity() -> Result {
 fn suggestions_never_execute_a_guessed_command() -> Result {
     for (name, suggestion) in [
         ("accessible", "convert FILE"),
-        ("unplot", "extract chart"),
-        ("again", "update FILE"),
+        ("unplot", "help all"),
+        ("again", "help all"),
         ("decompile", "convert FILE.pdf"),
         ("sign", "pdf sign"),
         ("translate", "help all"),
@@ -1343,6 +1343,108 @@ fn minor_hints_reserved_help_folder_fix_and_docx_fill_set() -> Result {
         );
         let plain = dir.run(&["filled.docx", "-t", "plain"])?;
         assert_eq!(String::from_utf8(plain.stdout)?.trim(), "Hello Alice.");
+    }
+    Ok(())
+}
+
+#[test]
+fn public_help_and_redirects_hide_all_reserved_commands_and_stay_compact() -> Result {
+    let mut reserved = BTreeSet::new();
+    for line in weavon_data::cold::COMMAND_ACTIONS.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.get(3) == Some(&"reserved") {
+            reserved.insert(fields[1]);
+        }
+    }
+    assert_eq!(reserved.len(), 41);
+
+    let first = String::from_utf8(run(&["--help"])?.stdout)?.replace("\r\n", "\n");
+    assert!(
+        first.lines().count() <= 23,
+        "lines: {}",
+        first.lines().count()
+    );
+    assert!(
+        first.lines().map(str::len).max().unwrap_or(0) <= 80,
+        "width exceeded 80 columns"
+    );
+
+    let all = String::from_utf8(run(&["help", "all"])?.stdout)?.replace("\r\n", "\n");
+    assert!(
+        all.contains("\n\nCommands:\n"),
+        "expected blank line before Commands section in help all"
+    );
+    let commands_section = all
+        .split("\n\nCommands:\n")
+        .nth(1)
+        .and_then(|s| s.split("Native options:").next())
+        .ok_or("missing Commands section")?;
+    let mut listed = BTreeSet::new();
+    for line in commands_section.lines() {
+        if let Some(rest) = line.strip_prefix("    ") {
+            let mut parts = rest.split("  ").filter(|p| !p.is_empty());
+            let path = parts.next().ok_or("path")?.trim();
+            let summary = parts.next().ok_or("summary")?.trim();
+            assert!(
+                !reserved.contains(path),
+                "reserved command in help all: {path}"
+            );
+            assert!(!summary.is_empty(), "empty summary for {path}");
+            assert!(
+                !matches!(
+                    summary,
+                    "Inspect and edit PDF files" | "Edit DOCX, XLSX and PPTX files"
+                ),
+                "generic repeated summary for {path}: {summary}"
+            );
+            listed.insert(path.to_owned());
+        }
+    }
+    assert!(!listed.is_empty());
+
+    let json: serde_json::Value = serde_json::from_slice(&run(&["--help", "--json"])?.stdout)?;
+    for entry in json["tree"].as_array().ok_or("tree")? {
+        let path = entry["path"].as_str().ok_or("path")?;
+        assert!(
+            !reserved.contains(path),
+            "reserved command in --help --json: {path}"
+        );
+        assert!(
+            listed.contains(path),
+            "tree command missing from help all: {path}"
+        );
+    }
+
+    for group in [
+        "reading",
+        "changing",
+        "checking",
+        "building",
+        "connecting",
+        "installing",
+    ] {
+        let text = String::from_utf8(run(&["help", group])?.stdout)?;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("    ") {
+                let path = rest.split("  ").next().unwrap_or_default().trim();
+                assert!(
+                    !reserved.contains(path),
+                    "reserved command in help {group}: {path}"
+                );
+            }
+        }
+    }
+
+    for word in ["unplot", "again"] {
+        let out = run(&[word])?;
+        assert_eq!(out.status.code(), Some(6), "{word}");
+        let err = String::from_utf8(out.stderr)?;
+        for stub in &reserved {
+            assert!(
+                !err.contains(&format!("weavon {stub}")),
+                "redirect for {word} advertised reserved stub {stub}: {err}"
+            );
+        }
     }
     Ok(())
 }

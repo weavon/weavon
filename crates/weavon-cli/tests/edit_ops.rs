@@ -1859,3 +1859,30 @@ fn undo_rejects_copies_and_links_and_doctor_reports_an_orphan() {
         work.fails(&["edit", "undo", "doc.docx"]);
     }
 }
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn edit_json_receipt_binds_binary_input_output_and_checker_version() {
+    let work = Work::new("edit-receipt-binding");
+    let before = work.read("doc.docx");
+    let binary_sha256 = sha256_hex(&fs::read(env!("CARGO_BIN_EXE_weavon")).unwrap());
+    let json = work.ok(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net revenue",
+        "--replace",
+        "Gross revenue",
+        "-o",
+        "bound.docx",
+        "--json",
+    ]);
+    let after = work.read("bound.docx");
+    let receipt: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(receipt["schema"], "weavon.edit");
+    assert_eq!(receipt["checker_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(receipt["binary_sha256"], binary_sha256);
+    assert_eq!(receipt["input_sha256"], sha256_hex(&before));
+    assert_eq!(receipt["output_sha256"], sha256_hex(&after));
+}

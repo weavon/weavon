@@ -158,6 +158,26 @@ class ReleaseJobOrderTest(unittest.TestCase):
         self.assertIn("--profile release-assets", steps[check]["run"])
         self.assertIn("--assets artifacts", steps[check]["run"])
 
+    def test_verify_release_download_checks_checksums_and_builds_attestation_command(self):
+        import verify_release_download
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            archive = folder / f"weavon-{TAG}-aarch64-apple-darwin.tar.gz"
+            archive.write_bytes(b"release bytes\n")
+            digest = hashlib.sha256(b"release bytes\n").hexdigest()
+            sums = folder / "SHA256SUMS.txt"
+            sums.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+            self.assertEqual(verify_release_download.verify_checksum(archive, sums), [])
+            archive.write_bytes(b"tampered\n")
+            problems = verify_release_download.verify_checksum(archive, sums)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("SHA256SUMS.txt gives", problems[0])
+            self.assertEqual(
+                verify_release_download.attestation_command(archive),
+                ["gh", "attestation", "verify", str(archive), "--repo", "weavon/weavon"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

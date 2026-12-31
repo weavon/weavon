@@ -147,6 +147,8 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let report =
         |status: &str, result: &weavon::revision::Revision, changes: &str| -> Result<i32> {
             if json {
+                let binary_sha256 = super::check::current_binary_sha256()?;
+                let output_sha256 = result.digest.to_string();
                 let mut w = JsonWriter::new();
                 w.object(|w| {
                     w.field_str("schema", "weavon.edit")
@@ -154,6 +156,10 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
                         .field_str("destination", &name)
                         .field_str("status", status)
                         .field_bool("dry_run", job.dry)
+                        .field_str("checker_version", weavon::WEAVON_VERSION)
+                        .field_str("binary_sha256", &binary_sha256)
+                        .field_str("input_sha256", &before)
+                        .field_str("output_sha256", &output_sha256)
                         .field_raw("revision", &revision_json(result))
                         .field_raw("changes", changes.trim());
                 });
