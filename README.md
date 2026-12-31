@@ -120,8 +120,9 @@ $f = 'ARCHIVE.zip'; "$((Get-FileHash $f).Hash)  $f" -in (Get-Content SHA256SUMS.
 
 To verify that a downloaded release archive or package came from this
 repository's release workflow, run
-`gh attestation verify ARCHIVE --repo weavon/weavon`, or check both the digest
-and the attestation with
+`gh attestation verify --repo weavon/weavon --signer-workflow weavon/weavon/.github/workflows/release.yml -- ARCHIVE`.
+From a repository checkout, you can also check both the digest and the
+attestation in one command with
 `python3 -B scripts/verify_release_download.py ARCHIVE --checksums SHA256SUMS.txt`.
 
 Homebrew installs from the Weavon tap on macOS and Linux, together with the

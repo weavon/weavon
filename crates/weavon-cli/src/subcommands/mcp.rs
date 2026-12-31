@@ -9,6 +9,7 @@ pub(super) fn run(_arguments: &[String]) -> Result<i32> {
 }
 
 #[cfg(feature = "server")]
+#[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     use std::time::Duration;
     use weavon::memory::MemoryLimit;

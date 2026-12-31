@@ -1088,6 +1088,9 @@ INSTALL = {
 shasum -a 256 --check --ignore-missing SHA256SUMS.txt</code></pre>
 <p class="prose">On Windows, put the name of your archive in place of <code>ARCHIVE.zip</code> and run this command in PowerShell. It prints <code>True</code> when the archive matches its row in <code>SHA256SUMS.txt</code>.</p>
 <pre><code>$f = 'ARCHIVE.zip'; "$((Get-FileHash $f).Hash)  $f" -in (Get-Content SHA256SUMS.txt)</code></pre>
+<p class="prose">To check that a downloaded archive or package came from this repository's release workflow, verify its GitHub build provenance attestation with the GitHub CLI.</p>
+<pre><code>gh attestation verify --repo weavon/weavon --signer-workflow weavon/weavon/.github/workflows/release.yml -- ARCHIVE</code></pre>
+<p class="prose">To verify a pushed container image digest, run <code>gh attestation verify --repo weavon/weavon --signer-workflow weavon/weavon/.github/workflows/docker.yml oci://ghcr.io/weavon/weavon@DIGEST</code>.</p>
 <p class="prose">The published macOS ARM64 v{RB} release binary is {WEAVON_MB}.</p>
 <p class="prose small muted">The table shows the published v{RB} GitHub Release binary and archive sizes across all {D.RELEASE_TARGETS} targets.</p>
 <p class="prose small muted">Linux GNU archives require <code>GLIBC_2.35</code> (Ubuntu 22.04 or Debian 12 and newer). Static <code>musl</code> archives for <code>x86_64</code> and <code>aarch64</code> cover Alpine and older Linux, and Linux PyPI wheels target <code>manylinux_2_28</code> (<code>GLIBC 2.28</code>).</p>

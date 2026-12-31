@@ -44,7 +44,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
         let bytes = match archive.read(name) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
-                faults.insert(format!("{name} is missing"));
+                faults.insert(say!("{} is missing", name));
                 return None;
             }
             Err(error) => {
@@ -73,7 +73,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
                     let name = element.attr_local("PartName").unwrap_or_default();
                     let name = name.trim_start_matches('/').to_ascii_lowercase();
                     if !parts.contains(&name) {
-                        faults.insert(format!("{CONTENT_TYPES} names the missing part {name}"));
+                        faults.insert(say!("{} names the missing part {}", CONTENT_TYPES, name));
                     }
                     overrides.insert(name);
                 }
@@ -98,9 +98,9 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
         let Some((folder, file)) = name.rsplit_once("_rels/") else {
             continue;
         };
-        let source = format!(
-            "{folder}{}",
-            file.get(..file.len().saturating_sub(5)).unwrap_or_default()
+        let source = weavon_data::concat2(
+            folder,
+            file.get(..file.len().saturating_sub(5)).unwrap_or_default(),
         );
         let Some(doc) = read(name, &mut faults) else {
             continue;
@@ -123,7 +123,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
         }
     }
     if !office_document {
-        faults.insert(format!("{ROOT_RELS} has no officeDocument relationship"));
+        faults.insert(say!("{} has no officeDocument relationship", ROOT_RELS));
     }
     faults
 }

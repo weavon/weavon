@@ -122,7 +122,7 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
         ));
     }
     for finding in &report.findings {
-        let place = finding.page.map(|page| format!(" (page {page})"));
+        let place = finding.page.map(|page| say!(" (page {})", display: page));
         let class = match finding.kind.class() {
             AttackClass::Hide | AttackClass::Replace | AttackClass::HideAndReplace => say!(
                 " This is the shadow attack \"{}\".",
@@ -154,6 +154,7 @@ fn class_name(finding: &Finding) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn broken(reason: &BrokenReason) -> String {
     let text = match reason {
         BrokenReason::ByteRange(error) => return error.to_string(),
@@ -168,6 +169,7 @@ fn broken(reason: &BrokenReason) -> String {
     text.to_owned()
 }
 
+#[inline(never)]
 fn unverified(reason: &UnverifiedReason) -> String {
     let text = match reason {
         UnverifiedReason::Format => cold!("its format is not supported"),
@@ -186,6 +188,7 @@ fn kind_name(kind: SignatureKind) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn algorithm_text(algorithm: SignatureAlgorithm, key: &PublicKey) -> String {
     let hash = |hash| match hash {
         HashAlgorithm::Sha256 => "SHA-256",
@@ -221,6 +224,7 @@ fn change_text(kind: ChangeKind) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn utc(unix_seconds: i64) -> String {
     let (year, month, day) = civil_date(unix_seconds.div_euclid(86_400));
     let time = unix_seconds.rem_euclid(86_400).unsigned_abs();
@@ -366,6 +370,7 @@ fn write_json(out: &mut JsonWriter, report: &SignatureReport, len: u64) {
     });
 }
 
+#[inline(never)]
 pub(super) fn write_place(
     out: &mut JsonWriter,
     page: Option<usize>,

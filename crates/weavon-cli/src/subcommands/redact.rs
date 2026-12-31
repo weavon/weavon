@@ -47,6 +47,7 @@ use docx::{
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
+#[inline(never)]
 pub(super) fn private_error(error: crate::BoxError, machine: bool) -> crate::BoxError {
     if !machine {
         return error;
@@ -66,6 +67,7 @@ pub(super) fn job_id() -> Result<String> {
     Ok(format!("job_{:032x}", u128::from_le_bytes(bytes)))
 }
 
+#[inline(never)]
 pub(super) fn receipt(id: &str, status: &str) -> Result<i32> {
     let mut w = JsonWriter::new();
     w.object(|w| {
@@ -78,6 +80,7 @@ pub(super) fn receipt(id: &str, status: &str) -> Result<i32> {
     Ok(i32::from(status == "failed"))
 }
 
+#[inline(never)]
 pub(super) fn private_output(path: &Path) -> Result<()> {
     if path == Path::new("-")
         || path
@@ -90,6 +93,7 @@ pub(super) fn private_output(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn destination<'a>(
     input: &str,
     output: Option<&'a str>,
@@ -108,6 +112,7 @@ fn destination<'a>(
     Ok(file)
 }
 
+#[inline(never)]
 pub(super) fn require_matches<'a>(
     unmatched: &[usize],
     named: impl Fn(usize) -> Option<&'a str>,

@@ -20,6 +20,7 @@ pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> weavon::
     run_conversion_batch_inner(settings, inputs, false, false, None, false).map_err(Into::into)
 }
 
+#[inline(never)]
 pub(super) fn run_conversion_batch_inner(
     settings: Settings,
     inputs: Vec<String>,
@@ -210,6 +211,7 @@ pub(super) fn run_conversion_batch_inner(
     Ok(i32::from(failed > 0 || converted < jobs.len()))
 }
 
+#[inline(never)]
 fn plan_outputs(
     jobs: &[Job],
     outputs: &[String],
@@ -275,6 +277,7 @@ fn dispatch_order(count: usize, threads: usize, size: impl Fn(usize) -> u64) -> 
     order
 }
 
+#[inline(never)]
 fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: &mut Vec<String>) {
     let name = crate::display_path(input);
     let input = name.as_ref();
@@ -291,6 +294,7 @@ fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: 
 
 /// Refuses the options that need one output file. The workers run at the
 /// same time, so each would overwrite the one report file of the others.
+#[inline(never)]
 fn refuse_single_output_options(settings: &Settings) -> Result<()> {
     if settings.native.loss_report_file.is_some() {
         return Err(opt_err!(
@@ -320,6 +324,7 @@ fn refuse_single_output_options(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn batch_asset_optimizer(
     settings: &Settings,
     inputs: &[String],
@@ -340,6 +345,7 @@ fn batch_asset_optimizer(
     })
 }
 
+#[inline(never)]
 fn batch_persistent_cache(settings: &Settings) -> Option<PersistentCache> {
     if settings.sandbox || settings.native.no_cache {
         None
@@ -353,6 +359,7 @@ fn batch_persistent_cache(settings: &Settings) -> Option<PersistentCache> {
     }
 }
 
+#[inline(never)]
 fn batch_input_roots(inputs: &[String]) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut push_root = |path: &Path| {
@@ -406,6 +413,7 @@ fn batch_asset_read_policy(settings: &Settings, inputs: &[String]) -> AssetReadP
     clippy::too_many_arguments,
     reason = "batch worker receives settings, job paths, asset policy, caches, and the journal"
 )]
+#[inline(never)]
 fn convert_one(
     settings: &Settings,
     job: &Job,
@@ -621,6 +629,7 @@ fn collect_reader_warnings(ctx: &mut Context, messages: &mut String) -> bool {
 
 /// Writes the document of the conversion again as clean Markdown for
 /// `llms-full.txt`. The file is not read a second time.
+#[inline(never)]
 fn llms_entry(
     settings: &Settings,
     job: &Job,
@@ -665,6 +674,7 @@ fn llms_entry(
     })
 }
 
+#[inline(never)]
 fn write_llms_txt(output_dir: &str, entries: &[LlmsEntry], journal: &Journal) -> Result<()> {
     let site = decode(output_dir).file_name().map_or_else(
         || "Documentation".to_owned(),

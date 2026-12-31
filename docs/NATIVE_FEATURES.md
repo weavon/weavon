@@ -909,23 +909,25 @@ To save the input and the findings in a new ZIP file, give both the bundle name 
 
 ```sh
 weavon check --checks injection --format json --evidence report.zip notes.md
-weavon check --evidence report.zip
+weavon verify evidence report.zip
 ```
 
 The first command writes the bundle even when a finding causes exit code 1.
-The second command checks the signature, source digest, and ZIP structure.
-Exit code 0 means that the bundle is intact. A changed bundle gives exit code 1.
+The second command checks the signature, source digest, output digest, binary SHA-256 binding, and ZIP structure.
+By default, `weavon verify evidence` matches `binary_sha256` against the running `weavon` executable.
+Pass `--expected-binary-sha256 HEX` when verifying a bundle created by a different build on another machine.
+Exit code 0 means that the bundle is intact. A changed bundle or a legacy bundle without binary binding gives exit code 1.
 Verification does not run the checks again.
 
 With `--checks audit,injection`, the JSON report is one object. `findings` has the list of the findings, and `audit` has the loss report. The SARIF report has one run for the findings and one run for the audit. With only one of the two checks, the report keeps its form.
 
 By default, Weavon generates a new Ed25519 key for each bundle and discards the private key.
 Anyone can replace the entire bundle and sign it with a different key.
-To check the identity of the signer, get the public key from a trusted source.
+To check the identity of the signer, get the public key from a trusted source and pass `--verify-key`.
 
 ```sh
 weavon check --checks injection --signing-key seed --evidence signed.zip notes.md
-weavon check --verify-key public --evidence signed.zip
+weavon verify evidence --verify-key public --expected-binary-sha256 HEX signed.zip
 ```
 
 The signing key file contains the private Ed25519 seed.
@@ -936,8 +938,8 @@ Keep the seed private. The bundle contains the complete input, including hidden 
 The ZIP file contains three uncompressed entries in this order.
 
 - `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for standard input and for an unsafe name.
-- `record.json` contains the schema `weavon.check.evidence`, version 1, the source name, its SHA-256 digest, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp is zero.
-- `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digest bind the source to the record.
+- `record.json` contains the schema `weavon.check.evidence`, version 1, `checker_version`, `binary_sha256`, the source name, `input_sha256` (and `sha256`), `output_sha256`, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp uses that Unix epoch value.
+- `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digests bind the source, output, and binary to the record.
 
 The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.
 Use an existing directory and a new file name for the bundle.

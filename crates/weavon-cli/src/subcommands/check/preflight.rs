@@ -62,6 +62,7 @@ impl Finding {
     }
 }
 
+#[inline(never)]
 fn json(findings: &[Finding]) -> String {
     let mut w = JsonWriter::new();
     w.array(|w| {
@@ -113,6 +114,7 @@ pub(crate) fn wants_png(settings: &Settings) -> bool {
         || (settings.to.is_none() && settings.output_file.as_deref().is_some_and(is_png))
 }
 
+#[inline(never)]
 pub(crate) fn png(mut settings: Settings, mut inputs: Vec<String>) -> Result<i32> {
     let Some(path) = settings.output_file.take().filter(|path| is_png(path)) else {
         return Err(opt_err!("Use -o FILE.png for PNG output."));
@@ -191,6 +193,7 @@ pub(super) fn check(
     .write(format, fail)
 }
 
+#[inline(never)]
 fn run(
     mut settings: Settings,
     input: String,
@@ -323,6 +326,7 @@ fn files(path: &str, number: usize) -> (String, String) {
     (png, sidecar)
 }
 
+#[inline(never)]
 fn save(
     outputs: &mut StagedOutputs,
     (png, sidecar): (String, String),

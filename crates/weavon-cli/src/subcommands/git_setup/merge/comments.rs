@@ -67,6 +67,7 @@ fn set_id(marker: &mut Inline, id: Text) {
     }
 }
 
+#[inline(never)]
 pub(super) fn take(doc: &mut Pandoc) -> Comments {
     struct Take(Comments);
     impl VisitorMut for Take {
@@ -136,6 +137,7 @@ fn names_only_a_style(inline: &Inline) -> bool {
         && matches!(attr.attributes.as_slice(), [(key, _)] if key == "custom-style")
 }
 
+#[inline(never)]
 pub(super) fn put(doc: &mut Pandoc, comments: &Comments) {
     walk_inlines_mut(doc, |inline| {
         if let Some((Marker::Start, id)) = marker(inline)
@@ -199,6 +201,7 @@ pub(super) fn listed<'a>(doc: &Pandoc, comments: &'a Comments) -> Vec<Listed<'a>
     marked(doc, comments).list
 }
 
+#[inline(never)]
 fn marked<'a>(doc: &Pandoc, comments: &'a Comments) -> Marked<'a> {
     #[derive(Default)]
     struct Read {
@@ -271,6 +274,7 @@ fn set_of(len: usize, members: impl Iterator<Item = usize>) -> Vec<bool> {
 
 /// A repeated text has more than one possible partner. The unique texts in the
 /// same order in both documents limit the choice.
+#[inline(never)]
 fn same_units(
     old: &Marked<'_>,
     new: &Marked<'_>,
@@ -304,6 +308,7 @@ fn same_units(
     found
 }
 
+#[inline(never)]
 fn best_pairs(
     [olds, news]: [Range<usize>; 2],
     same: impl Fn(usize, usize) -> bool,
@@ -345,6 +350,7 @@ fn best_pairs(
     pairs
 }
 
+#[inline(never)]
 fn unit_maps(old: &Marked<'_>, new: &Marked<'_>) -> Vec<Option<UnitMap>> {
     let [old_places, new_places] = [old, new].map(|marked| {
         let mut places = HashMap::new();
@@ -423,6 +429,7 @@ fn set_pairs(found: &mut [Option<usize>], pairs: &[(usize, usize)]) {
     }
 }
 
+#[inline(never)]
 fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -> UnitPairs {
     let [olds, news] = units.map(|(marked, units)| {
         let words = units.iter().filter_map(|&at| {
@@ -501,6 +508,7 @@ const ANY_FIT: [Fit; 3] = [
 
 /// Two equal comments on different words are two comments, so a comment needs
 /// a fitting place in each case.
+#[inline(never)]
 fn pairs(old: &Marked<'_>, new: &Marked<'_>, fits: &[Fit]) -> Vec<Option<usize>> {
     let maps = unit_maps(old, new);
     let mut places = vec![None; old.list.len()];
@@ -560,6 +568,7 @@ fn pairs(old: &Marked<'_>, new: &Marked<'_>, fits: &[Fit]) -> Vec<Option<usize>>
 
 type PlaceInBase = Option<(usize, usize)>;
 
+#[inline(never)]
 fn places_in(base: &Marked<'_>, marked: &Marked<'_>) -> HashMap<Text, [PlaceInBase; 2]> {
     let maps = unit_maps(marked, base);
     let place = |kind: Marker, place: Place| {
@@ -592,6 +601,7 @@ impl FreeIds {
 
 type NewIds = HashMap<Text, Text>;
 
+#[inline(never)]
 fn new_ids(
     new: &Marked<'_>,
     known: &Marked<'_>,
@@ -609,6 +619,7 @@ fn new_ids(
     new_ids.collect()
 }
 
+#[inline(never)]
 fn rename(doc: &mut Pandoc, comments: &mut Comments, new_ids: &NewIds) {
     walk_inlines_mut(doc, |inline| {
         if let Some((_, id)) = marker(inline)

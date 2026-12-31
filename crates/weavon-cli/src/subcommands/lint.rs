@@ -142,6 +142,7 @@ impl<'a> Lint<'a> {
     }
 }
 
+#[inline(never)]
 pub(super) fn findings(
     lint: Lint<'_>,
     snapshot: Option<&[u8]>,
@@ -364,6 +365,7 @@ impl Keys {
     }
 }
 
+#[inline(never)]
 fn read_shared_keys(
     mut files: Vec<String>,
     project: Option<&Project>,
@@ -501,6 +503,7 @@ impl weavon::Host for BibliographyHost {
     }
 }
 
+#[inline(never)]
 fn read_keys(
     meta: Meta,
     base_dir: &str,
@@ -562,6 +565,7 @@ fn move_spans(diagnostic: &mut Diagnostic, file: Option<FileId>, sources: &Sourc
         });
 }
 
+#[inline(never)]
 fn span_from_error_message(message: &str, text: &str, file: FileId) -> Option<ByteSpan> {
     let (line, col) = parse_error_line_col(message)?;
     let target_line = line.saturating_sub(1) as usize;
@@ -650,6 +654,7 @@ fn safe_sibling_format(spec: &str) -> String {
 /// both chapter count and cumulative bytes read. Each sibling chapter that a
 /// bound, a trust check, a read error or a parse error skips counts in one
 /// `I_BOOK_SCAN` diagnostic.
+#[inline(never)]
 fn collect_book_chapter_targets(
     project: Option<&Project>,
     from: Option<&str>,
@@ -738,6 +743,7 @@ fn sibling_context() -> Context {
 /// After the last place or the last byte, the scan resolves no other entry
 /// and counts each of them as not read. Returns the targets, the chapters
 /// that the scan did not read, and the inputs that are chapters.
+#[inline(never)]
 fn scan_chapters<'c>(
     chapters: &'c [String],
     mut inputs: HashSet<PathBuf>,

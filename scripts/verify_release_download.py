@@ -2,11 +2,11 @@
 """Verify a downloaded Weavon release archive against SHA256SUMS.txt and GitHub build attestations.
 
 Usage:
-  python3 -B scripts/verify_release_download.py ARCHIVE [--checksums SHA256SUMS.txt] [--repo weavon/weavon]
+  python3 -B scripts/verify_release_download.py ARCHIVE [--checksums SHA256SUMS.txt] [--repo weavon/weavon] [--signer-workflow REPO/.github/workflows/release.yml]
 
 Checks:
   1. When --checksums is given, verifies the SHA-256 digest of ARCHIVE matches its row in SHA256SUMS.txt.
-  2. Runs `gh attestation verify ARCHIVE --repo REPO` to confirm the GitHub build provenance attestation.
+  2. Runs `gh attestation verify --repo REPO --signer-workflow WORKFLOW -- ARCHIVE` to confirm build provenance from the release workflow.
 """
 
 from __future__ import annotations
@@ -21,11 +21,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_checksums  # noqa: E402
 
 DEFAULT_REPO = "weavon/weavon"
+DEFAULT_RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml"
 
 
-def attestation_command(archive: Path, repo: str = DEFAULT_REPO) -> list[str]:
+def default_signer_workflow(repo: str = DEFAULT_REPO) -> str:
+    return f"{repo}/{DEFAULT_RELEASE_WORKFLOW_PATH}"
+
+
+def attestation_command(
+    archive: Path,
+    repo: str = DEFAULT_REPO,
+    signer_workflow: str | None = None,
+) -> list[str]:
     """Return the exact `gh attestation verify` command for a downloaded release artifact."""
-    return ["gh", "attestation", "verify", str(archive), "--repo", repo]
+    workflow = signer_workflow or default_signer_workflow(repo)
+    return ["gh", "attestation", "verify", "--repo", repo, "--signer-workflow", workflow, "--", str(archive)]
 
 
 def verify_checksum(archive: Path, checksums: Path) -> list[str]:
@@ -47,6 +57,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("archive", type=Path, help="Downloaded release archive or package to verify")
     parser.add_argument("--checksums", type=Path, help="Path to SHA256SUMS.txt from the same release")
     parser.add_argument("--repo", default=DEFAULT_REPO, help=f"GitHub repository owner/name (default: {DEFAULT_REPO})")
+    parser.add_argument(
+        "--signer-workflow",
+        help="GitHub signer workflow to require (default: <repo>/.github/workflows/release.yml)",
+    )
     args = parser.parse_args(argv)
 
     if not args.archive.is_file():
@@ -66,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     if shutil.which("gh") is None:
         print("verify_release_download: install the GitHub CLI (gh) to verify build provenance attestations", file=sys.stderr)
         return 2
-    cmd = attestation_command(args.archive, args.repo)
+    cmd = attestation_command(args.archive, args.repo, args.signer_workflow)
     proc = subprocess.run(cmd, check=False)
     return proc.returncode
 

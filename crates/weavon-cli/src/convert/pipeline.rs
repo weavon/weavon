@@ -90,6 +90,7 @@ pub(super) fn is_stream(path: &str) -> bool {
         && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
 
+#[inline(never)]
 fn maybe_standalone_pdf_check(
     settings: &Settings,
     inputs: &[String],
@@ -330,6 +331,7 @@ fn reads_packs(settings: &Settings) -> bool {
 }
 
 /// Resolves the input and the output formats, the reader and the PDF route.
+#[inline(never)]
 fn resolve_formats<'a>(
     job: &Job<'a>,
     context: &mut Context,
@@ -533,6 +535,7 @@ fn resolve_formats<'a>(
 
 /// Selects the writer and reads the template, the theme, the include files,
 /// the abbreviations and the metadata files.
+#[inline(never)]
 fn prepare_writer(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -719,6 +722,7 @@ fn prepare_writer(
 
 /// Sets the state of the context that the reader needs, and the names of
 /// the formats in the loss capture.
+#[inline(never)]
 fn configure_run(
     settings: &Settings,
     format: &FormatPlan<'_>,
@@ -776,6 +780,7 @@ fn is_epub(format: &str) -> bool {
 
 /// Reads the cover image as Pandoc does, by its name as it is: not in the
 /// resource path, and with no URI. The writer finds a file in more places.
+#[inline(never)]
 fn check_epub_cover(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<()> {
     let variable = match options.variables.get("epub-cover-image") {
         Some(weavon_templates::Val::Simple(text)) => Some(text.render(None)),
@@ -800,6 +805,7 @@ fn check_epub_cover(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     clippy::too_many_arguments,
     reason = "the writer phase takes the plans, the document, the loss capture and the staged media"
 )]
+#[inline(never)]
 fn write_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,

@@ -27,6 +27,7 @@ pub(super) struct Wording {
     pub(super) sync_error_names_folder: bool,
 }
 
+#[inline(never)]
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(weavon::read_regular_nofollow_file(path, Some(limit))
         .map_err(|error| native_io_error(&path.to_string_lossy(), &error))?)
@@ -37,6 +38,7 @@ fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
 }
 
 impl Wording {
+    #[inline(never)]
     pub(super) fn publish(
         &self,
         input: &Path,
@@ -104,6 +106,7 @@ impl Wording {
         }
     }
 
+    #[inline(never)]
     fn replace(
         &self,
         input: &Path,
@@ -150,6 +153,7 @@ impl Wording {
     }
 
     #[cfg(unix)]
+    #[inline(never)]
     pub(super) fn sync_parent(&self, path: &Path) -> Result<()> {
         let dir = path
             .parent()
@@ -168,6 +172,7 @@ impl Wording {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
         let path = temp_path(TEMPORARY, dest).map_err(|error| (self.error)(error.to_string()))?;
         let (temp, mut file) = at(dest, TempFile::create(path))?;
@@ -175,6 +180,7 @@ impl Wording {
         Ok(temp)
     }
 
+    #[inline(never)]
     pub(super) fn lock(&self, input: &Path) -> Result<TempFile> {
         let mut name = OsString::from(".");
         name.push(input.file_name().unwrap_or_default());
@@ -208,6 +214,7 @@ fn copy_access_mode(input: &Path, staged: &Path) -> io::Result<()> {
 
 pub(super) struct TempFile(pub(super) PathBuf);
 
+#[inline(never)]
 pub(super) fn regular(path: &Path) -> Option<fs::Metadata> {
     let meta = path.symlink_metadata().ok()?;
     #[cfg(unix)]
@@ -220,12 +227,14 @@ pub(super) fn regular(path: &Path) -> Option<fs::Metadata> {
     meta.is_file().then_some(meta)
 }
 
+#[inline(never)]
 pub(super) fn stable_read(path: &Path, limit: usize) -> Option<Vec<u8>> {
     let before = regular(path)?;
     let bytes = read(path, limit).ok()?;
     same_entry(path, &before).then_some(bytes)
 }
 
+#[inline(never)]
 fn same_entry(path: &Path, before: &fs::Metadata) -> bool {
     let Some(after) = regular(path) else {
         return false;

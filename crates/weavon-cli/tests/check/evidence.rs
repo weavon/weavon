@@ -622,6 +622,11 @@ fn check_evidence_binds_binary_input_output_and_checker_version() {
 
     let ok = work.run(&["verify", "evidence", "bound.zip"]);
     assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+    let ok_msg = text(&ok.stderr);
+    assert!(
+        ok_msg.contains("self-signed") && ok_msg.contains("matched running binary"),
+        "{ok_msg}"
+    );
 
     let ok_pinned = work.run(&[
         "verify",
@@ -635,6 +640,61 @@ fn check_evidence_binds_binary_input_output_and_checker_version() {
         Some(0),
         "{}",
         text(&ok_pinned.stderr)
+    );
+    assert!(
+        text(&ok_pinned.stderr).contains("matched --expected-binary-sha256"),
+        "{}",
+        text(&ok_pinned.stderr)
+    );
+
+    let wrong_key = SigningKey::from_seed([99; 32]).public_key().to_string();
+    work.write("wrong-pin.pub", &wrong_key);
+    let wrong_pin_and_bin = work.run(&[
+        "verify",
+        "evidence",
+        "bound.zip",
+        "--verify-key",
+        "wrong-pin.pub",
+        "--expected-binary-sha256",
+        &"0".repeat(64),
+    ]);
+    assert_eq!(wrong_pin_and_bin.status.code(), Some(1));
+    assert!(
+        text(&wrong_pin_and_bin.stderr).contains("--verify-key"),
+        "{}",
+        text(&wrong_pin_and_bin.stderr)
+    );
+
+    let legacy_key = SigningKey::from_seed([77; 32]);
+    let legacy_record = format!(
+        r#"{{"schema":"weavon.check.evidence","version":1,"tool_version":"0.3.3","source":"injected.html","sha256":"{source_sha256}","timestamp":0,"checks":["injection"],"findings":[]}}"#
+    );
+    let legacy_sig =
+        legacy_key.sign_with_domain(b"weavon.check.evidence.v1\0", legacy_record.as_bytes());
+    let mut legacy_seal = [0u8; 96];
+    legacy_seal[..32].copy_from_slice(legacy_key.public_key().as_bytes());
+    legacy_seal[32..].copy_from_slice(&legacy_sig.to_bytes());
+    let mut legacy_writer = ArchiveWriter::new();
+    legacy_writer
+        .write_stored("source/injected.html", &source)
+        .expect("source");
+    legacy_writer
+        .write_stored("record.json", legacy_record.as_bytes())
+        .expect("record");
+    legacy_writer
+        .write_stored("signature.txt", base64_encode(&legacy_seal).as_bytes())
+        .expect("seal");
+    std::fs::write(
+        work.0.join("legacy-v1.zip"),
+        legacy_writer.finish().expect("zip"),
+    )
+    .expect("write");
+    let legacy_out = work.run(&["verify", "evidence", "legacy-v1.zip"]);
+    assert_eq!(legacy_out.status.code(), Some(1));
+    assert!(
+        text(&legacy_out.stderr).contains("missing required binary binding"),
+        "{}",
+        text(&legacy_out.stderr)
     );
 
     let other_binary_sha = "0".repeat(64);

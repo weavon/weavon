@@ -292,6 +292,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
 }
 
+#[inline(never)]
 fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded>) -> Result<i32> {
     let (mut config, trusted, scripts) = match loaded {
         Some(loaded) => {
@@ -392,6 +393,7 @@ fn start_workers(
     Ok(())
 }
 
+#[inline(never)]
 fn run_multi_target_book(
     cli: &BookCli,
     extended: ExtendedConfig,
@@ -583,6 +585,7 @@ fn run_multi_target_book(
     Ok(i32::from(failed > 0 || built < plans.len()))
 }
 
+#[inline(never)]
 fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> {
     if !config.base.chapters.is_empty() {
         if !cli.positionals.is_empty() {
@@ -606,6 +609,7 @@ fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> 
 /// The output folder of a book and its real path. The command line names
 /// any folder, and `weavon.yaml` names a folder inside the project. The
 /// check comes before any folder is made, cleaned or written.
+#[inline(never)]
 fn book_output_root(
     cli: &BookCli,
     config: &ResolvedConfig,
@@ -645,6 +649,7 @@ fn book_persistent_cache(cli: &BookCli, project_dir: &str) -> Option<Arc<Persist
 /// Optimizes the images of the assembled book into the `assets` folder.
 /// Gives the URLs of the written assets and the summary line of the
 /// optimizer.
+#[inline(never)]
 fn optimize_book_assets(
     cli: &BookCli,
     config: &ResolvedConfig,
@@ -681,6 +686,7 @@ fn optimize_book_assets(
     ))
 }
 
+#[inline(never)]
 fn tally_book_targets(
     plans: &[TargetPlan],
     results: Vec<Mutex<Option<Result<()>>>>,
@@ -731,6 +737,7 @@ fn book_progress_status(cli: &BookCli, targets: usize) -> Option<crate::terminal
 
 /// Writes the statistics of the persistent cache when `verbose`, and the
 /// JSON summary on standard output when `json_summary`.
+#[inline(never)]
 fn report_cache_and_summary(
     verbose: bool,
     json_summary: bool,
@@ -800,6 +807,7 @@ fn is_self_contained_binary_target(format: &str) -> bool {
     clippy::too_many_arguments,
     reason = "target emission takes the assembled document, config, filters, plan, roots, media, shared caches, and the journal"
 )]
+#[inline(never)]
 fn emit_book_target(
     assembled: &Pandoc,
     extensions: Extensions,

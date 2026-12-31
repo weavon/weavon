@@ -23,6 +23,7 @@ mod verify;
 
 const MAX_BYTES: usize = 256 << 20;
 
+#[inline(never)]
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let json = mode == crate::JsonMode::Output;
     #[cfg(feature = "pdf-edit")]
@@ -103,7 +104,10 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
             hash
         );
         for (key, value) in &info {
-            text.push_str(&format!("{key}: {value}\n"));
+            text.push_str(key);
+            text.push_str(": ");
+            text.push_str(value);
+            text.push('\n');
         }
         text
     };

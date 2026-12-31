@@ -50,13 +50,27 @@ def compat_report(folder: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def edit_report(gate: corpus.Gate, edited_op: str | None) -> dict:
+def edit_report(gate: corpus.Gate, edited_op: str | None, *, office_provenance: bool = False) -> dict:
     reference = corpus.reference_output(gate)
 
     def output(case: corpus.Case) -> bytes | None:
         return reference(case) if case.op == edited_op else None
 
-    return {**corpus.run_report(gate, corpus.build_cases(gate), output), "input_faults": []}
+    report = {**corpus.run_report(gate, corpus.build_cases(gate), output), "input_faults": []}
+    if office_provenance:
+        report.update(
+            {
+                "producer": "weavon",
+                "binary_sha256": "a" * 64,
+                "weavon_version": "weavon (eval build)",
+                "checker_version": "0.0.0-test",
+                "checker_sha256": office_edit_corpus.checker_digest(),
+                "receipt_faults": [],
+            }
+        )
+    else:
+        report["producer"] = "verify"
+    return report
 
 
 def agent_score(models: int, calls: int) -> dict:
@@ -101,7 +115,8 @@ class CollectProofTest(unittest.TestCase):
         compat = compat_report(cls.reports)
         cls.save("mock.json", compat)
         cls.save("compat.json", {**compat, "backend": "weavon (test build)", "commit": COMMIT})
-        cls.save("office.json", edit_report(office_edit_corpus.GATE, edited_op=None))
+        cls.save("office.json", edit_report(office_edit_corpus.GATE, edited_op=None, office_provenance=True))
+        cls.save("office-verify.json", edit_report(office_edit_corpus.GATE, edited_op="docx.replace_text", office_provenance=False))
         cls.save("pdf.json", edit_report(pdf_edit_corpus.GATE, edited_op="rotate"))
         cls.save("agents.json", agent_score(models=3, calls=2))
         cls.save("agents-over.json", agent_score(models=3, calls=3))
@@ -258,6 +273,7 @@ class CollectProofTest(unittest.TestCase):
         self.save("pdf-faults.json", {**stale_pdf, "input_faults": ["inputs/pdf-0001.pdf: the input file changed or is missing"]})
         cases = (
             ("mock.json", "the report comes from the mock backend"),
+            ("office-verify.json", "did not come from office_edit_corpus.py run --weavon"),
             ("agents-two.json", "the score is inconclusive"),
             ("pdf-faults.json", "the run changed 1 input file"),
             ("pdf-old.json", "stale: the receipt names no corpus fac318605394 of pdf_corpus.lock"),
@@ -272,6 +288,22 @@ class CollectProofTest(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn(reason, out)
                 self.assertFalse(folder.exists(), "a failed write must write no receipt")
+
+    def test_check_fails_when_office_receipt_drops_provenance_or_uses_verify(self):
+        self.write(*self.all_reports())
+        for field in collect_proof.OFFICE_PROVENANCE_FIELDS:
+            with self.subTest(missing=field):
+                self.write(*self.all_reports())
+                stripped = {k: v for k, v in self.receipt("eval-office-edits").items() if k != field}
+                (self.dir / "eval-office-edits.json").write_text(json.dumps(stripped), encoding="utf-8")
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"$.{field} is required for eval-office-edits", out)
+        self.write(*self.all_reports())
+        self.plant("eval-office-edits", command="python3 tools/evals/office_edit_corpus.py verify CORPUS OUTPUTS --report REPORT")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("eval-office-edits command must run office_edit_corpus.py run --weavon", out)
 
     def test_eval_reports_need_the_commit_and_the_time(self):
         code, out = collect("--write", self.report("pdf.json"), "--dir", str(self.dir))

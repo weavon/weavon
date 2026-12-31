@@ -221,6 +221,7 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
 /// `{{field}}` escapes the data for the format of the template, as the
 /// reader of each row finds it. An explicit `--from` is checked first, so
 /// `--dry-run` also finds an unknown reader or an invalid extension.
+#[inline(never)]
 fn template_format(
     cli: &MergeCli<'_>,
     template_path: &str,
@@ -240,6 +241,7 @@ fn template_format(
 }
 
 /// The `--to` format, checked with its extensions before any row is planned.
+#[inline(never)]
 fn explicit_target(cli: &MergeCli<'_>, pdf_engine: &str) -> Result<Option<String>> {
     Ok(match cli.to {
         Some(raw) => {
@@ -256,6 +258,7 @@ fn explicit_target(cli: &MergeCli<'_>, pdf_engine: &str) -> Result<Option<String
 
 /// The `--filename` pattern, or `row-{{@index}}` with the extension of the
 /// output format.
+#[inline(never)]
 fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<String> {
     Ok(match cli.filename {
         Some(pattern) => {
@@ -283,6 +286,7 @@ fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<Str
     })
 }
 
+#[inline(never)]
 fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
     let mut args = Args::new("merge", arguments);
     let mut cli = MergeCli::default();
@@ -347,6 +351,7 @@ fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
     Ok(cli)
 }
 
+#[inline(never)]
 fn read_bounded(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Result<Vec<u8>> {
     let cap = (limit as u64).saturating_add(1);
     let mut bytes = Vec::new();
@@ -362,6 +367,7 @@ fn read_bounded(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Re
     Ok(bytes)
 }
 
+#[inline(never)]
 fn read_local_file(path: &str, limit: usize, context: &mut Context) -> Result<Vec<u8>> {
     if path == "-" {
         read_bounded(&mut std::io::stdin(), limit, "standard input")
@@ -383,6 +389,7 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec> {
     Ok(native_format_spec(spec).unwrap_or_else(|| FormatSpec::parse(spec)))
 }
 
+#[inline(never)]
 fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) -> Result<()> {
     if format_name == FormatId::Pdf {
         if pdf_engine == weavon_pdf::EMBEDDED_ENGINE {

@@ -1886,3 +1886,52 @@ fn edit_json_receipt_binds_binary_input_output_and_checker_version() {
     assert_eq!(receipt["input_sha256"], sha256_hex(&before));
     assert_eq!(receipt["output_sha256"], sha256_hex(&after));
 }
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn edit_undo_json_receipt_binds_binary_input_output_and_checker_version() {
+    let work = Work::new("edit-undo-receipt-binding");
+    let original = work.read("doc.docx");
+    let original_sha = sha256_hex(&original);
+    let binary_sha256 = sha256_hex(&fs::read(env!("CARGO_BIN_EXE_weavon")).unwrap());
+    let edit_json = work.ok(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "Net revenue",
+        "--replace",
+        "Gross revenue",
+        "--in-place",
+        "--expect-sha256",
+        &original_sha,
+        "--json",
+    ]);
+    let edited = work.read("doc.docx");
+    let edited_sha = sha256_hex(&edited);
+    assert_ne!(edited_sha, original_sha);
+    let edit_receipt: serde_json::Value = serde_json::from_str(&edit_json).unwrap();
+    assert_eq!(edit_receipt["status"], "changed");
+    assert_eq!(edit_receipt["input_sha256"], original_sha);
+    assert_eq!(edit_receipt["output_sha256"], edited_sha);
+
+    let list_json = work.ok(&["edit", "undo", "doc.docx", "--list", "--json"]);
+    let list_receipt: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+    assert_eq!(list_receipt["schema"], "weavon.edit");
+    assert_eq!(list_receipt["status"], "listed");
+    assert_eq!(list_receipt["checker_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(list_receipt["binary_sha256"], binary_sha256);
+    assert_eq!(list_receipt["input_sha256"], edited_sha);
+    assert_eq!(list_receipt["output_sha256"], edited_sha);
+
+    let undo_json = work.ok(&["edit", "undo", "doc.docx", "--json"]);
+    let restored = work.read("doc.docx");
+    assert_eq!(restored, original);
+    let undo_receipt: serde_json::Value = serde_json::from_str(&undo_json).unwrap();
+    assert_eq!(undo_receipt["schema"], "weavon.edit");
+    assert_eq!(undo_receipt["status"], "restored");
+    assert_eq!(undo_receipt["checker_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(undo_receipt["binary_sha256"], binary_sha256);
+    assert_eq!(undo_receipt["input_sha256"], edited_sha);
+    assert_eq!(undo_receipt["output_sha256"], original_sha);
+}

@@ -21,22 +21,43 @@ const MAX_RECORD: usize = 8 << 20;
 const MAX_BUNDLE: usize = MAX_SOURCE + MAX_RECORD + 1024;
 const MAX_KEY: usize = 66;
 const MAX_VALUES: usize = 1 << 20;
+const MAX_BINARY_BYTES: u64 = 512 << 20;
 
 static CURRENT_BINARY_SHA256: OnceLock<String> = OnceLock::new();
 
+#[inline(never)]
 pub(in crate::subcommands) fn current_binary_sha256() -> Result<String> {
     if let Some(digest) = CURRENT_BINARY_SHA256.get() {
         return Ok(digest.clone());
     }
-    let exe = std::env::current_exe().map_err(|e| crate::io_error("weavon", "current_exe", &e))?;
-    let mut file = std::fs::File::open(&exe)
-        .map_err(|e| crate::io_error(&exe.to_string_lossy(), "readFile", &e))?;
+    #[cfg(target_os = "linux")]
+    let (label, mut file) = {
+        let label = "/proc/self/exe".to_owned();
+        let file =
+            std::fs::File::open(&label).map_err(|e| crate::io_error(&label, "readFile", &e))?;
+        (label, file)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (label, mut file) = {
+        let exe =
+            std::env::current_exe().map_err(|e| crate::io_error("weavon", "current_exe", &e))?;
+        let resolved = exe.canonicalize().unwrap_or(exe);
+        let label = resolved.to_string_lossy().into_owned();
+        let file = weavon::open_regular_nofollow(&resolved)
+            .map_err(|e| crate::io_error(&label, "readFile", &e))?;
+        (label, file)
+    };
+    let io_err = |e: io::Error| crate::io_error(&label, "readFile", &e);
+    let meta = file.metadata().map_err(io_err)?;
+    if !meta.is_file() || meta.len() > MAX_BINARY_BYTES {
+        return Err(io_err!(
+            "The running executable is not a bounded regular file."
+        ));
+    }
     let mut hasher = Sha256Hasher::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let read = file
-            .read(&mut buf)
-            .map_err(|e| crate::io_error(&exe.to_string_lossy(), "readFile", &e))?;
+        let read = file.read(&mut buf).map_err(io_err)?;
         if read == 0 {
             break;
         }
@@ -47,6 +68,7 @@ pub(in crate::subcommands) fn current_binary_sha256() -> Result<String> {
     Ok(hex)
 }
 
+#[inline(never)]
 fn output_digest(findings: &str, audit: Option<&str>) -> String {
     let mut hasher = Sha256Hasher::new();
     hasher.update(findings.as_bytes());
@@ -57,98 +79,11 @@ fn output_digest(findings: &str, audit: Option<&str>) -> String {
     Sha256Digest::from_bytes(hasher.finish()).to_string()
 }
 
-fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
-    while let Some(&b) = bytes.get(i) {
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    i
-}
-
-fn scan_string_end(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start) != Some(&b'"') {
-        return None;
-    }
-    let mut i = start + 1;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\\' => i = i.checked_add(2)?,
-            b'"' => return Some(i + 1),
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-fn scan_value_end(bytes: &[u8], start: usize) -> Option<usize> {
-    match *bytes.get(start)? {
-        b'"' => scan_string_end(bytes, start),
-        b'{' | b'[' => {
-            let mut depth = 0usize;
-            let mut i = start;
-            while let Some(&b) = bytes.get(i) {
-                match b {
-                    b'"' => i = scan_string_end(bytes, i)?,
-                    b'{' | b'[' => {
-                        depth += 1;
-                        i += 1;
-                    }
-                    b'}' | b']' => {
-                        depth = depth.checked_sub(1)?;
-                        i += 1;
-                        if depth == 0 {
-                            return Some(i);
-                        }
-                    }
-                    _ => i += 1,
-                }
-            }
-            None
-        }
-        _ => {
-            let mut i = start;
-            while let Some(&b) = bytes.get(i) {
-                if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
-                    break;
-                }
-                i += 1;
-            }
-            (i > start).then_some(i)
-        }
-    }
-}
-
-fn extract_raw_field<'a>(bytes: &'a [u8], key: &str) -> Option<&'a str> {
-    let mut i = skip_ws(bytes, 0);
-    if bytes.get(i) != Some(&b'{') {
-        return None;
-    }
-    i = skip_ws(bytes, i + 1);
-    if bytes.get(i) == Some(&b'}') {
-        return None;
-    }
-    loop {
-        let key_end = scan_string_end(bytes, i)?;
-        let raw_key = std::str::from_utf8(bytes.get(i + 1..key_end - 1)?).ok()?;
-        i = skip_ws(bytes, key_end);
-        if bytes.get(i) != Some(&b':') {
-            return None;
-        }
-        let val_start = skip_ws(bytes, i + 1);
-        let val_end = scan_value_end(bytes, val_start)?;
-        if raw_key == key {
-            return std::str::from_utf8(bytes.get(val_start..val_end)?).ok();
-        }
-        i = skip_ws(bytes, val_end);
-        match bytes.get(i) {
-            Some(b',') => i = skip_ws(bytes, i + 1),
-            Some(b'}') => return None,
-            _ => return None,
-        }
-    }
+#[inline(never)]
+fn compact_json_str(raw: &str) -> String {
+    JsonTape::parse_with_max_values(raw.as_bytes(), MAX_VALUES)
+        .map(|tape| tape.root().to_compact_json())
+        .unwrap_or_else(|_| raw.to_owned())
 }
 
 fn is_lower_sha256_hex(text: &str) -> bool {
@@ -159,6 +94,7 @@ fn safe_name(name: &str) -> bool {
     name.len() <= 255 && !name.contains("..") && weavon::is_safe_media_segment(name)
 }
 
+#[inline(never)]
 fn record(
     name: &str,
     source: &[u8],
@@ -170,9 +106,11 @@ fn record(
     let input_sha256 = weavon::shared::sha256_hex(source);
     let findings = report.findings(DiagnosticFormat::Json);
     let findings_raw = findings.as_deref().unwrap_or("[]").trim_end();
+    let findings_compact = compact_json_str(findings_raw);
     let audit = report.audit(DiagnosticFormat::Json);
     let audit_raw = audit.as_deref().map(str::trim_end);
-    let output_sha256 = output_digest(findings_raw, audit_raw);
+    let audit_compact = audit_raw.map(compact_json_str);
+    let output_sha256 = output_digest(&findings_compact, audit_compact.as_deref());
     let mut json = JsonWriter::new();
     json.object(|out| {
         out.field_str("schema", SCHEMA)
@@ -200,6 +138,7 @@ fn record(
     json.into_string()
 }
 
+#[inline(never)]
 fn archive(
     name: &str,
     source: &[u8],
@@ -211,13 +150,15 @@ fn archive(
     seal[..32].copy_from_slice(key.as_bytes());
     seal[32..].copy_from_slice(&signature.to_bytes());
     let mut zip = ArchiveWriter::new();
-    zip.write_stored(&format!("source/{name}"), source).ok()?;
+    zip.write_stored(&weavon_data::concat2("source/", name), source)
+        .ok()?;
     zip.write_stored("record.json", record).ok()?;
     zip.write_stored("signature.txt", base64_encode(&seal).as_bytes())
         .ok()?;
     zip.finish().ok()
 }
 
+#[inline(never)]
 fn key_bytes(path: &str, sandbox: bool) -> Result<[u8; 32]> {
     let mut data = match sandbox {
         true => super::read_in_folder(path, MAX_KEY as u64)?,
@@ -321,6 +262,7 @@ pub(super) fn write(
     publish(Path::new(path), &bytes).map_err(|e| crate::io_error(path, "write evidence", &e))
 }
 
+#[inline(never)]
 fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
     let (header, rest) = bytes.split_first_chunk::<30>()?;
     let size = u32::from_le_bytes(header[18..22].try_into().ok()?) as usize;
@@ -335,26 +277,51 @@ fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+enum StructureOutcome {
+    Valid {
+        signer: PublicKey,
+        binary_sha256: String,
+    },
+    MissingBinaryBinding,
+    Invalid,
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
 enum VerifyOutcome {
     Valid(PublicKey),
+    MissingBinaryBinding,
     Invalid,
     BinaryMismatch { recorded: String, expected: String },
 }
 
+#[cfg(test)]
 fn verify_bytes(bytes: &[u8], expected_binary_sha256: &str) -> VerifyOutcome {
-    let Some(parsed) = verify_structure(bytes) else {
-        return VerifyOutcome::Invalid;
-    };
-    if parsed.1 != expected_binary_sha256 {
-        return VerifyOutcome::BinaryMismatch {
-            recorded: parsed.1,
-            expected: expected_binary_sha256.to_owned(),
-        };
+    match verify_structure(bytes) {
+        StructureOutcome::Invalid => VerifyOutcome::Invalid,
+        StructureOutcome::MissingBinaryBinding => VerifyOutcome::MissingBinaryBinding,
+        StructureOutcome::Valid {
+            signer,
+            binary_sha256,
+        } => {
+            if binary_sha256 != expected_binary_sha256 {
+                VerifyOutcome::BinaryMismatch {
+                    recorded: binary_sha256,
+                    expected: expected_binary_sha256.to_owned(),
+                }
+            } else {
+                VerifyOutcome::Valid(signer)
+            }
+        }
     }
-    VerifyOutcome::Valid(parsed.0)
 }
 
-fn verify_structure(bytes: &[u8]) -> Option<(PublicKey, String)> {
+#[inline(never)]
+fn verify_structure(bytes: &[u8]) -> StructureOutcome {
+    verify_structure_inner(bytes).unwrap_or(StructureOutcome::Invalid)
+}
+
+fn verify_structure_inner(bytes: &[u8]) -> Option<StructureOutcome> {
     let mut entries = bytes;
     let (path, source) = member(&mut entries, MAX_SOURCE)?;
     let (_, record) = member(&mut entries, MAX_RECORD)?;
@@ -373,31 +340,20 @@ fn verify_structure(bytes: &[u8]) -> Option<(PublicKey, String)> {
     key.verify_with_domain(DOMAIN, record, &signature).ok()?;
     let tape = JsonTape::parse_with_max_values(record, MAX_VALUES).ok()?;
     let root = tape.root();
-    root.lookup("timestamp")?.as_i64()?;
-    root.lookup("findings")?.as_array()?;
-    let checker_version = root.lookup("checker_version")?.as_str()?;
-    if checker_version.is_empty() {
-        return None;
-    }
-    let recorded_binary = root.lookup("binary_sha256")?.as_str()?;
-    if !is_lower_sha256_hex(recorded_binary) {
-        return None;
-    }
     let actual_input = weavon::shared::sha256_hex(source);
-    let recorded_input = root.lookup("input_sha256")?.as_str()?;
-    let recorded_output = root.lookup("output_sha256")?.as_str()?;
+    root.lookup("timestamp")?.as_i64()?;
+    let findings_val = root.lookup("findings")?;
+    findings_val.as_array()?;
+    if root.lookup("schema")?.as_str()? != SCHEMA
+        || root.lookup("version")?.as_u64()? != 1
+        || root.lookup("source")?.as_str()? != name
+        || root.lookup("sha256")?.as_str()? != actual_input
+    {
+        return None;
+    }
     let audit = root.lookup("audit");
     if let Some(loss) = audit {
         loss.as_object()?;
-    }
-    let raw_findings = extract_raw_field(record, "findings")?;
-    let raw_audit = if audit.is_some() {
-        Some(extract_raw_field(record, "audit")?)
-    } else {
-        None
-    };
-    if recorded_output != output_digest(raw_findings, raw_audit) {
-        return None;
     }
     let checks = root.lookup("checks");
     if let Some(checks) = checks {
@@ -407,19 +363,49 @@ fn verify_structure(bytes: &[u8]) -> Option<(PublicKey, String)> {
         }
     }
     let tool = root.lookup("tool_version");
-    if let Some(tool) = tool {
-        tool.as_str()?;
-    }
+    let tool_str = match tool {
+        Some(v) => Some(v.as_str()?),
+        None => None,
+    };
     let optional = [audit, checks, tool].iter().filter(|v| v.is_some()).count();
-    (root.len() == 10 + optional
-        && root.lookup("schema")?.as_str()? == SCHEMA
-        && root.lookup("version")?.as_u64()? == 1
-        && root.lookup("source")?.as_str()? == name
-        && root.lookup("sha256")?.as_str()? == actual_input
-        && recorded_input == actual_input)
-        .then(|| (key, recorded_binary.to_owned()))
+
+    let binary_opt = root.lookup("binary_sha256");
+    let input_opt = root.lookup("input_sha256");
+    let output_opt = root.lookup("output_sha256");
+    let checker_opt = root.lookup("checker_version");
+    let present_binding = [binary_opt, input_opt, output_opt, checker_opt]
+        .iter()
+        .filter(|v| v.is_some())
+        .count();
+    if present_binding < 4 {
+        return (root.len() == 6 + optional + present_binding)
+            .then_some(StructureOutcome::MissingBinaryBinding);
+    }
+    let checker_version = checker_opt?.as_str()?;
+    if checker_version.is_empty() || tool_str.is_some_and(|t| t != checker_version) {
+        return None;
+    }
+    let recorded_binary = binary_opt?.as_str()?;
+    if !is_lower_sha256_hex(recorded_binary) {
+        return None;
+    }
+    let recorded_input = input_opt?.as_str()?;
+    let recorded_output = output_opt?.as_str()?;
+    let compact_findings = findings_val.to_compact_json();
+    let compact_audit = audit.map(|v| v.to_compact_json());
+    if recorded_input != actual_input
+        || recorded_output != output_digest(&compact_findings, compact_audit.as_deref())
+        || root.len() != 10 + optional
+    {
+        return None;
+    }
+    Some(StructureOutcome::Valid {
+        signer: key,
+        binary_sha256: recorded_binary.to_owned(),
+    })
 }
 
+#[inline(never)]
 fn parse_expected_binary(expected: Option<&str>) -> Result<String> {
     match expected {
         Some(raw) => raw
@@ -439,7 +425,9 @@ pub(super) fn verify(
     expected_binary: Option<&str>,
     format: DiagnosticFormat,
 ) -> Result<i32> {
+    let explicit_binary = expected_binary.is_some();
     let expected_binary = parse_expected_binary(expected_binary)?;
+    let pinned = pin.map(|file| key_bytes(file, false)).transpose()?;
     let bytes =
         weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE)).map_err(|e| {
             if Path::new(path)
@@ -454,34 +442,56 @@ pub(super) fn verify(
                 crate::io_error(path, "readFile", &e)
             }
         })?;
-    let (severity, message) = match (verify_bytes(&bytes, &expected_binary), pin) {
-        (VerifyOutcome::Invalid, _) => (
+    let (severity, message) = match verify_structure(&bytes) {
+        StructureOutcome::Invalid => (
             Severity::Error,
             cold!("The evidence bundle is invalid or has changed.").to_owned(),
         ),
-        (VerifyOutcome::BinaryMismatch { recorded, expected }, _) => (
+        StructureOutcome::MissingBinaryBinding => (
             Severity::Error,
-            say!(
-                "The evidence binary SHA-256 {} does not match the expected binary SHA-256 {}.",
-                recorded,
-                expected
-            ),
+            cold!("The evidence bundle is missing required binary binding fields (legacy v1 format without binary_sha256).").to_owned(),
         ),
-        (VerifyOutcome::Valid(signer), Some(file))
-            if signer.as_bytes() != &key_bytes(file, false)? =>
+        StructureOutcome::Valid { signer, .. }
+            if pinned.is_some_and(|want| signer.as_bytes() != &want) =>
         {
             (
                 Severity::Error,
                 cold!("The evidence signer does not match --verify-key.").to_owned(),
             )
         }
-        (VerifyOutcome::Valid(signer), _) => (
-            Severity::Info,
+        StructureOutcome::Valid {
+            binary_sha256: recorded,
+            ..
+        } if recorded != expected_binary => (
+            Severity::Error,
             say!(
-                "The evidence bundle is intact. Ed25519 public key {}",
-                display: signer
+                "The evidence binary SHA-256 {} does not match the expected binary SHA-256 {}.",
+                recorded,
+                expected_binary
             ),
         ),
+        StructureOutcome::Valid { signer, .. } => {
+            let signer_note = if pinned.is_some() {
+                cold!("verified against --verify-key")
+            } else {
+                cold!("self-signed; pass --verify-key to verify signer identity")
+            };
+            let binary_note = if explicit_binary {
+                cold!("binary_sha256 matched --expected-binary-sha256")
+            } else {
+                cold!("binary_sha256 matched running binary")
+            };
+            let signer_hex = signer.to_string();
+            (
+                Severity::Info,
+                say!(
+                    "The evidence bundle is intact ({}, {}). Ed25519 public key {}",
+                    signer_note,
+                    binary_note,
+                    signer_hex.as_str()
+                ),
+            )
+        }
     };
     if format == DiagnosticFormat::Human {
         note(&message);
@@ -495,6 +505,7 @@ pub(super) fn verify(
     .write(format, super::FailOn::ERROR)
 }
 
+#[inline(never)]
 fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {
     use std::hash::BuildHasher;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -505,6 +516,7 @@ fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {
 }
 
 #[cfg(unix)]
+#[inline(never)]
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use nix::errno::Errno;
     use nix::fcntl::{AtFlags, OFlag, open, openat};
@@ -742,5 +754,33 @@ mod tests {
             b"blocker"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_evidence_distinguishes_legacy_v1_missing_binding_and_mismatched_versions() {
+        let key = SigningKey::from_seed([11; 32]);
+        let source = b"Legacy note.\n";
+        let sha = weavon::shared::sha256_hex(source);
+        let legacy_record = format!(
+            r#"{{"schema":"{SCHEMA}","version":1,"tool_version":"0.3.3","source":"a.md","sha256":"{sha}","timestamp":0,"checks":["injection"],"findings":[]}}"#
+        );
+        let legacy_zip = signed("a.md", source, legacy_record.as_bytes(), &key);
+        assert_eq!(
+            verify_bytes(&legacy_zip, TEST_BINARY_SHA),
+            VerifyOutcome::MissingBinaryBinding
+        );
+
+        let full = record("a.md", source, &empty_report(), &[], 0, TEST_BINARY_SHA);
+        let mismatched_version = full.replacen(
+            &format!(r#""tool_version":"{}""#, weavon::WEAVON_VERSION),
+            r#""tool_version":"0.0.0""#,
+            1,
+        );
+        assert_ne!(mismatched_version, full);
+        let mismatched_zip = signed("a.md", source, mismatched_version.as_bytes(), &key);
+        assert_eq!(
+            verify_bytes(&mismatched_zip, TEST_BINARY_SHA),
+            VerifyOutcome::Invalid
+        );
     }
 }

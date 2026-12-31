@@ -5,6 +5,7 @@ use weavon::Host;
 use super::args::{Arg, Args};
 use crate::native::trust::{PathStyle, RecordState, Store, config_identity, trust_file};
 
+#[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("trust", arguments);
     let (mut list, mut remove, mut file) = (false, false, None);

@@ -356,7 +356,7 @@ jobs:
           skip-existing: true
 
   attest-python-dist:
-    needs: [check-python-dist]
+    needs: [check-python-dist, publish-pypi]
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.pypi && !inputs.dry-run) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_PYPI == 'true')
@@ -477,7 +477,7 @@ jobs:
           npm publish "$tarball" "${flags[@]}"
 
   attest-npm-package:
-    needs: [verify-version, build-npm]
+    needs: [verify-version, build-npm, publish-npm]
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.npm && !inputs.dry-run) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_NPM == 'true')
@@ -593,6 +593,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: vscode-marketplace
+    outputs:
+      published: ${{ steps.publish.outputs.published || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -618,23 +620,28 @@ jobs:
           path: plugins/vscode/weavon.vsix
           if-no-files-found: error
       - name: Publish to the VS Code Marketplace
+        id: publish
         working-directory: plugins/vscode
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           if [[ "$DRY_RUN" == true ]]; then
             echo "Dry run. The extension is in the weavon-vscode artifact."
+            echo "published=false" >> "$GITHUB_OUTPUT"
           elif [[ -z "$VSCE_PAT" ]]; then
             echo "VSCE_PAT is not set. The extension is in the weavon-vscode artifact."
+            echo "published=false" >> "$GITHUB_OUTPUT"
           else
             ../../tools/publish/node_modules/.bin/vsce publish --packagePath weavon.vsix
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 
   attest-vscode:
     needs: [publish-vscode]
     if: >-
+      needs.publish-vscode.outputs.published == 'true' && (
       (github.event_name == 'workflow_dispatch' && inputs.vscode && !inputs.dry-run) ||
-      (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_VSCODE == 'true')
+      (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_VSCODE == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

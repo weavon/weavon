@@ -7,6 +7,7 @@ use crate::lists::PushAll as _;
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText;
 
+#[inline(never)]
 pub(super) fn load_cached_template(
     custom_path: Option<&str>,
     format: &str,
@@ -46,6 +47,7 @@ pub(super) fn css_items<'a>(target: &'a TargetConfig, config: &'a ResolvedConfig
     }
 }
 
+#[inline(never)]
 pub(super) fn apply_writer_css(
     opts: &mut WriterOptions,
     target: &TargetConfig,
@@ -71,6 +73,7 @@ const BOOK_COLUMNS_CSS: &str = "\
 const BOOK_CODE_SCROLL_CSS: &str =
     "div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n";
 
+#[inline(never)]
 pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
     config: &ResolvedConfig,
@@ -112,6 +115,7 @@ fn section_numbers(
 
 /// Returns the list of the sidebar: one link for each `(level, id, text)`
 /// entry, with the section number of the heading when it has one.
+#[inline(never)]
 fn sidebar_list(
     entries: &[(i64, String, String)],
     numbers: &HashMap<weavon::ast::Text, weavon::ast::Text>,
@@ -194,6 +198,7 @@ fn book_template_css(highlighting_css: &str, custom_css: &str) -> String {
     combined
 }
 
+#[inline(never)]
 pub(super) fn render_html_book(
     doc: &mut Pandoc,
     config: &ResolvedConfig,
@@ -419,6 +424,7 @@ pub(super) fn escape_js_single_quoted(value: &str) -> String {
     out
 }
 
+#[inline(never)]
 pub(super) fn load_inline_css(
     target: &TargetConfig,
     config: &ResolvedConfig,
@@ -440,6 +446,7 @@ pub(super) fn load_inline_css(
 /// Returns the `pdf-css` value for the PDF engine. The engine reads a value
 /// with no brace that ends with `.css` as a file. This function reads the
 /// file itself, so that only a file that the build checked is open.
+#[inline(never)]
 pub(super) fn load_pdf_css(
     meta: &mut weavon::ast::Meta,
     target: &TargetConfig,
@@ -502,6 +509,7 @@ fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
 }
 
 /// Generates a compact JSON search index (`search.json`) via [`JsonWriter`].
+#[inline(never)]
 pub(super) fn build_search_index(doc: &Pandoc) -> String {
     const MAX_SEARCH_BODY_CHARS: usize = 400;
 

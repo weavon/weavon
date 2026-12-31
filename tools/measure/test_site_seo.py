@@ -1149,7 +1149,7 @@ class SiteSeoTests(unittest.TestCase):
             "weavon-vs-carta.html": ("Where Carta is the better choice", "do not measure Carta"),
             "weavon-vs-ferrodoc.html": ("Where ferrodoc is the better choice", "do not measure ferrodoc"),
             "markitdown-alternative.html": ("Where MarkItDown is the better choice", "Azure Document Intelligence"),
-            "install.html": ("SHA-256", f"Rust {json.loads((SITE / 'data/facts.json').read_text(encoding='utf-8'))['values']['msrv']['value']} or later"),
+            "install.html": ("SHA-256", "gh attestation verify", f"Rust {json.loads((SITE / 'data/facts.json').read_text(encoding='utf-8'))['values']['msrv']['value']} or later"),
         }
         for name, needles in checks.items():
             text = (SITE / name).read_text(encoding="utf-8")
