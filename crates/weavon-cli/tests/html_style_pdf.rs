@@ -7,9 +7,9 @@
     reason = "integration test failures stop on unexpected I/O or process errors"
 )]
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use flate2::read::ZlibDecoder;
 use serde_json::Value;
@@ -53,6 +53,27 @@ impl Work {
             .env("WEAVON_NO_SYSTEM_FONTS", "1")
             .output()
             .expect("run weavon binary")
+    }
+
+    fn run_with_stdin(&self, args: &[&str], stdin: &[u8]) -> Output {
+        let mut child = Command::new(WEAVON)
+            .args(args)
+            .current_dir(&self.0)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG")
+            .env("WEAVON_NO_SYSTEM_FONTS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn weavon binary");
+        child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(stdin)
+            .expect("write stdin");
+        child.wait_with_output().expect("wait for weavon binary")
     }
 }
 
@@ -1117,6 +1138,283 @@ fn multi_file_shared_byte_cap_truncates_in_document_order_while_explicit_css_win
         assert!(
             String::from_utf8_lossy(&reversed_pdf).contains("/MediaBox [0 0 595."),
             "{reversed_name}: earlier head A4 must survive when later 1 MiB body CSS exceeds budget"
+        );
+    }
+}
+
+#[test]
+fn multi_output_build_preserves_html_styles_and_truncation_state_across_reused_reads() {
+    let work = Work::new("multi-output-reuse");
+    let full_comment = format!("/*{}*/", "x".repeat((1 << 20) - 4));
+    work.write("early.md", "<style>@page{size:A5}</style>\n\nFirst\n");
+    work.write(
+        "late.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>",
+    );
+    work.write(
+        "full.md",
+        format!("<style>{full_comment}</style>\n\nFirst\n"),
+    );
+
+    let two_pdfs = work.run(&[
+        "build",
+        "early.md",
+        "late.html",
+        "-o",
+        "a.pdf",
+        "-o",
+        "b.pdf",
+        "--diagnostics=json",
+    ]);
+    let two_stderr = String::from_utf8_lossy(&two_pdfs.stderr);
+    assert!(two_pdfs.status.success(), "two PDFs failed: {two_stderr}");
+    assert_eq!(two_stderr.trim(), "[]");
+    for name in ["a.pdf", "b.pdf"] {
+        let pdf = std::fs::read(work.path(name)).expect("read output pdf");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+            "{name}: expected A4 MediaBox on reused read"
+        );
+        let plain = work.run(&[name, "-t", "plain"]);
+        assert!(
+            plain.status.success(),
+            "{name} -t plain: {}",
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        let extracted = String::from_utf8_lossy(&plain.stdout);
+        let pos_first = extracted
+            .find("First")
+            .unwrap_or_else(|| panic!("{name}: missing First in:\n{extracted}"));
+        let pos_last = extracted
+            .find("Last")
+            .unwrap_or_else(|| panic!("{name}: missing Last in:\n{extracted}"));
+        assert!(
+            pos_first < pos_last,
+            "{name}: expected First before Last in:\n{extracted}"
+        );
+    }
+
+    let strict_reused = work.run(&[
+        "build",
+        "full.md",
+        "late.html",
+        "-V",
+        "pdf-css-strict=true",
+        "--diagnostics=json",
+        "-o",
+        "x.json",
+        "-o",
+        "reused.pdf",
+    ]);
+    assert!(
+        !strict_reused.status.success(),
+        "strict reused PDF must fail when truncated HTML styles are discarded"
+    );
+    assert_eq!(
+        strict_reused.status.code(),
+        Some(43),
+        "strict reused PDF exit code"
+    );
+    assert!(
+        !work.path("reused.pdf").exists(),
+        "strict reused PDF failure must not write reused.pdf"
+    );
+    let strict_stderr = String::from_utf8_lossy(&strict_reused.stderr);
+    assert!(
+        strict_stderr.contains("E_PDF_CSS_IGNORED") && strict_stderr.contains("style sheet byte"),
+        "expected E_PDF_CSS_IGNORED style sheet byte error on reused PDF, got {strict_stderr}"
+    );
+
+    let warn_reused = work.run(&[
+        "build",
+        "full.md",
+        "late.html",
+        "--diagnostics=json",
+        "-o",
+        "y.json",
+        "-o",
+        "reused-warn.pdf",
+    ]);
+    let warn_stderr = String::from_utf8_lossy(&warn_reused.stderr);
+    assert!(
+        warn_reused.status.success(),
+        "non-strict reused PDF failed: {warn_stderr}"
+    );
+    let diagnostics: Vec<Value> = serde_json::from_str(&warn_stderr)
+        .unwrap_or_else(|err| panic!("expected JSON diagnostics ({err}): {warn_stderr}"));
+    assert!(
+        diagnostics.iter().any(|d| {
+            d["code"] == "W_PDF_CSS_IGNORED"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("style sheet byte"))
+        }),
+        "expected W_PDF_CSS_IGNORED style sheet byte warning on reused PDF, got {diagnostics:?}"
+    );
+    let warn_pdf = std::fs::read(work.path("reused-warn.pdf")).expect("read reused-warn.pdf");
+    assert!(
+        String::from_utf8_lossy(&warn_pdf).contains("/MediaBox [0 0 612 "),
+        "reused-warn.pdf must keep Letter MediaBox after 1 MiB cap"
+    );
+}
+
+#[test]
+fn truncated_blank_css_prefix_consumes_shared_budget_across_modes_and_joins() {
+    let work = Work::new("blank-css-budget");
+    let late_rule = "@page{size:A4}";
+    let fill_comment = format!("/*{}*/", "x".repeat((1 << 20) - 4 - late_rule.len()));
+    let spaces = " ".repeat(late_rule.len());
+    work.write(
+        "fill.html",
+        format!("<html><head><style>{fill_comment}</style></head><body><p>First</p></body></html>"),
+    );
+    work.write(
+        "middle-prefix.html",
+        format!("<html><body><style>{spaces}@page{{size:A5}}</style><p>Middle</p></body></html>"),
+    );
+    work.write(
+        "middle-blank.html",
+        format!("<html><head><style>{spaces}</style></head><body><p>Middle</p></body></html>"),
+    );
+    work.write(
+        "middle-screen-blank.html",
+        format!(
+            "<html><head><style media=\"screen\">{spaces}</style></head><body><p>Middle</p></body></html>"
+        ),
+    );
+    work.write(
+        "late.html",
+        format!("<html><head><style>{late_rule}</style></head><body><p>Last</p></body></html>"),
+    );
+
+    for (op_label, op) in [("file-scope", "--file-scope"), ("build", "build")] {
+        for format in ["html", "html+raw_html"] {
+            for (mid_label, mid_file) in [
+                ("prefix", "middle-prefix.html"),
+                ("blank", "middle-blank.html"),
+            ] {
+                let out_name = format!("{op_label}-{format}-{mid_label}.pdf").replace('+', "_");
+                let out = work.run(&[
+                    op,
+                    "-f",
+                    format,
+                    "fill.html",
+                    mid_file,
+                    "late.html",
+                    "--diagnostics=json",
+                    "-o",
+                    &out_name,
+                ]);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{out_name}: {stderr}");
+                let diagnostics: Vec<Value> = serde_json::from_str(&stderr)
+                    .unwrap_or_else(|err| panic!("{out_name}: expected JSON ({err}): {stderr}"));
+                assert!(
+                    diagnostics.iter().any(|d| {
+                        d["code"] == "W_PDF_CSS_IGNORED"
+                            && d["message"]
+                                .as_str()
+                                .is_some_and(|m| m.contains("style sheet byte"))
+                    }),
+                    "{out_name}: expected W_PDF_CSS_IGNORED style sheet byte warning, got {diagnostics:?}"
+                );
+                let pdf = std::fs::read(work.path(&out_name)).expect("read cut pdf");
+                assert!(
+                    String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 612 "),
+                    "{out_name}: expected Letter MediaBox after blank prefix consumed remaining budget"
+                );
+            }
+
+            let screen_name = format!("{op_label}-{format}-screen.pdf").replace('+', "_");
+            let screen_out = work.run(&[
+                op,
+                "-f",
+                format,
+                "fill.html",
+                "middle-screen-blank.html",
+                "late.html",
+                "--diagnostics=json",
+                "-o",
+                &screen_name,
+            ]);
+            let screen_stderr = String::from_utf8_lossy(&screen_out.stderr);
+            assert!(
+                screen_out.status.success(),
+                "{screen_name}: {screen_stderr}"
+            );
+            assert_eq!(
+                screen_stderr.trim(),
+                "[]",
+                "{screen_name}: skipped media must not consume print budget"
+            );
+            let screen_pdf = std::fs::read(work.path(&screen_name)).expect("read screen pdf");
+            assert!(
+                String::from_utf8_lossy(&screen_pdf).contains("/MediaBox [0 0 595."),
+                "{screen_name}: skipped screen media must leave budget for late A4"
+            );
+        }
+    }
+}
+
+#[test]
+fn html_stdin_supports_json_and_pdf_together_for_styled_and_unstyled_inputs() {
+    let work = Work::new("stdin-multi-output");
+    let unstyled = b"<p>Last</p>";
+    let styled = b"<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>";
+
+    for format in ["html", "html+raw_html"] {
+        let fmt_slug = format.replace('+', "_");
+        for (kind, input, expected_box) in [
+            ("unstyled", &unstyled[..], "/MediaBox [0 0 612 "),
+            ("styled", &styled[..], "/MediaBox [0 0 595."),
+        ] {
+            let json_name = format!("stdin-{fmt_slug}-{kind}.json");
+            let pdf_name = format!("stdin-{fmt_slug}-{kind}.pdf");
+            let out = work.run_with_stdin(
+                &[
+                    "-f",
+                    format,
+                    "--diagnostics=json",
+                    "-o",
+                    &json_name,
+                    "-o",
+                    &pdf_name,
+                ],
+                input,
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "{format} {kind} multi-output stdin failed: {stderr}"
+            );
+            assert_eq!(stderr.trim(), "[]", "{format} {kind}: {stderr}");
+
+            let single_json = work.run_with_stdin(&["-f", format, "-t", "json"], input);
+            assert!(
+                single_json.status.success(),
+                "{format} {kind} single json failed: {}",
+                String::from_utf8_lossy(&single_json.stderr)
+            );
+            let multi_json = std::fs::read(work.path(&json_name)).expect("read multi json");
+            assert_eq!(
+                multi_json, single_json.stdout,
+                "{format} {kind}: multi-output JSON must be byte-identical to single-output JSON"
+            );
+
+            let pdf = std::fs::read(work.path(&pdf_name)).expect("read stdin pdf");
+            assert!(
+                String::from_utf8_lossy(&pdf).contains(expected_box),
+                "{format} {kind}: expected {expected_box}"
+            );
+        }
+
+        let unstyled_json =
+            std::fs::read(work.path(&format!("stdin-{fmt_slug}-unstyled.json"))).expect("read");
+        let styled_json =
+            std::fs::read(work.path(&format!("stdin-{fmt_slug}-styled.json"))).expect("read");
+        assert_eq!(
+            styled_json, unstyled_json,
+            "{format}: head <style> must not leak into Pandoc JSON output"
         );
     }
 }
