@@ -48,16 +48,16 @@ use docx::{
 pub use verify::{VerificationReport, verify_redacted_output};
 
 pub(super) fn private_error(error: crate::BoxError, machine: bool) -> crate::BoxError {
-    if error.native_code() == "E_NO_MATCH" {
+    if !machine {
         return error;
     }
-    if machine && matches!(*error, Error::Option(_)) {
+    if error.native_code() == "E_NO_MATCH" {
+        return weavon::error::no_match().into();
+    }
+    if matches!(*error, Error::Option(_)) {
         return opt_err!("Give redaction terms or a profile and a new output file.");
     }
-    if machine {
-        return app_err!("Redaction failed. Check the input and use a new output file.");
-    }
-    error
+    app_err!("Redaction failed. Check the input and use a new output file.")
 }
 
 pub(super) fn job_id() -> Result<String> {
@@ -108,13 +108,16 @@ fn destination<'a>(
     Ok(file)
 }
 
-fn require_matches(named: &[String], unmatched: &[usize]) -> Result<()> {
+pub(super) fn require_matches<'a>(
+    unmatched: &[usize],
+    named: impl Fn(usize) -> Option<&'a str>,
+) -> Result<()> {
     if unmatched.is_empty() {
         return Ok(());
     }
     let mut error = weavon::error::no_match();
     if let Error::App(message) = &mut error {
-        for term in unmatched.iter().filter_map(|&i| named.get(i)) {
+        for term in unmatched.iter().copied().filter_map(named) {
             let _ = write!(message, " --term {term:?}");
         }
     }
@@ -191,10 +194,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             },
         }
     }
-    let named = if json.enabled() || report_format == Some(true) {
-        0
-    } else {
-        rule.terms.len()
+    let named = match (json, report_format) {
+        (crate::JsonMode::Off, None) => rule.terms.len(),
+        _ => 0,
     };
     rule.terms.append(&mut file_terms);
     if dry_run && verify {
@@ -237,7 +239,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     } else {
         unmatched
     };
-    require_matches(&rule.terms[..named], &unmatched)?;
+    let named = &rule.terms[..named];
+    require_matches(&unmatched, |i| named.get(i).map(String::as_str))?;
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
     let unchecked = unchecked_images(&context.media);

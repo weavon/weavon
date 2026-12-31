@@ -411,22 +411,7 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::Convert => parse(request)
             .and_then(|request| convert_request(request, session))
             .and_then(|(output, context)| {
-                if context.compat_mode().is_compat() {
-                    return Ok(output.into_bytes());
-                }
-                let missing: Vec<_> = context
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
-                    .cloned()
-                    .collect();
-                if !missing.is_empty() {
-                    return Err(Failure::Convert(weavon_core::render_human(
-                        &missing,
-                        context.source_map(),
-                        false,
-                    )));
-                }
+                check_pdf_glyphs(&context).map_err(Failure::Convert)?;
                 Ok(output.into_bytes())
             }),
         Operation::ConvertWithLog => {
@@ -820,6 +805,32 @@ pub fn read_document(request: &[u8], mut session: Session) -> Result<Pandoc, Was
             .and_then(|request| Conversion::new(request, &mut session)?.read())
             .map_err(WasmOutput::from)
     })
+}
+
+/// Checks PDF output for callers that do not receive diagnostics.
+///
+/// # Errors
+///
+/// Returns the missing characters and font guidance when a native PDF substituted glyphs.
+pub fn check_pdf_glyphs(context: &Context) -> Result<(), String> {
+    if context.compat_mode().is_compat() {
+        return Ok(());
+    }
+    let missing: Vec<_> = context
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(weavon_core::render_human(
+            &missing,
+            context.source_map(),
+            false,
+        ))
+    }
 }
 
 /// Sets the default template of the format `writer`, for a host that calls a

@@ -375,6 +375,10 @@ def _source_bytes(source: Source, name: str = "source") -> bytes:
     )
 
 
+def _base_format(name: str) -> str:
+    return name.split("+", 1)[0].split("-", 1)[0].lower()
+
+
 def _c_string(value: Optional[str], name: str) -> Optional[bytes]:
     """Encodes a text argument as a NUL-terminated C string.
 
@@ -559,7 +563,9 @@ class WeavonClient:
         as bytes in ``reference_doc``. ``progress`` gets a dict with
         ``stage`` at the start of each stage.
         """
-        if progress is not None or (mode == CompatMode.NATIVE and to_format == "pdf"):
+        if progress is not None or (
+            mode == CompatMode.NATIVE and isinstance(to_format, str) and _base_format(to_format) == "pdf"
+        ):
             result = self.convert_with_diagnostics(
                 source, to_format, from_format,
                 mode=mode, main_content=main_content, clean=clean, base_url=base_url,

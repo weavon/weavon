@@ -16,7 +16,7 @@ use weavon_core::{
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
 use weavon_wasm::api::{
     CODE_CANCELLED, CODE_CONVERT, CODE_INVALID_ARG, CODE_PANIC, CODE_TIMEOUT, CODE_UTF8,
-    WasmOutput, set_default_template,
+    WasmOutput, check_pdf_glyphs, set_default_template,
 };
 use weavon_wasm::session::Session;
 
@@ -203,6 +203,11 @@ pub fn parse_document(
     Ok(doc)
 }
 
+fn check_pdf_output(bytes: &[u8], context: &Context) -> Result<(), EngineError> {
+    check_pdf_glyphs(context).map_err(|message| failed(&message))?;
+    check_output_size(bytes)
+}
+
 /// Renders an in-memory `Pandoc` AST directly to the requested format.
 #[allow(
     clippy::too_many_arguments,
@@ -234,7 +239,7 @@ pub fn render_document(
         let bytes = session.with_remote_images(context, |context| {
             weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)
         })?;
-        check_output_size(&bytes)?;
+        check_pdf_output(&bytes, context)?;
         return Ok(Output::Binary(bytes));
     }
 
@@ -307,7 +312,7 @@ pub fn render_pdf(
     let bytes = session.with_remote_images(context, |context| {
         write_embedded_pdf(doc, &options, context)
     })?;
-    check_output_size(&bytes)?;
+    check_pdf_output(&bytes, context)?;
     Ok(bytes)
 }
 

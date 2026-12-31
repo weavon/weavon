@@ -292,10 +292,10 @@ const EMPTY_EXTRACTION: &str = "W_EMPTY_EXTRACTION";
 pub(crate) fn warn_if_skipped(doc: &Pandoc, context: &mut Context) {
     if context.compat_mode().is_native()
         && doc.blocks.is_empty()
-        && context
-            .log()
-            .iter()
-            .any(|entry| matches!(entry, weavon::LogMessage::SkippedContent(..)))
+        && context.log().iter().any(|entry| {
+            matches!(entry, weavon::LogMessage::SkippedContent(text, _)
+                    if !(text.starts_with("<!--") && text.ends_with("-->")))
+        })
     {
         context.emit_diagnostic(weavon::Diagnostic::warning(
             EMPTY_EXTRACTION,

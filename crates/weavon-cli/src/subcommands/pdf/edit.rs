@@ -334,8 +334,11 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     streams
                 )));
             }
-            weavon::pdf_tools::require_terms(doc, targets)?;
-            Ok(())
+            let unmatched = weavon::pdf_tools::unmatched_terms(doc, targets)?;
+            return super::super::redact::require_matches(&unmatched, |i| match &targets[i] {
+                RedactTarget::Text { text, .. } => Some(text),
+                _ => None,
+            });
         }
     }
     .map_err(failed)

@@ -46,7 +46,7 @@ weavon.sniffFormat(bytes); // "html", "pdf", or null for plain text and Markdown
 
 `sniffFormat` returns `null` when no file signature matches, including plain text and Markdown, and `convert` defaults to `markdown` in that case. `compat: "pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->"` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. `"pandoc-3.13"` is an alias of `"pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->"`, so older code keeps working.
 
-For PDF output, `convert` and `convertBytes` throw `WeavonError` if the fonts lack a character. The error lists Unicode code points. For a preview, use `convertWithLog` or `convertBytesWithLog` and check for `W_PDF_GLYPH_MISSING`. A question mark replaces each missing character in the preview.
+For PDF output, `convert`, `convertBytes`, `Document.toPdf`, and `Document.toFormat` throw `WeavonError` if the fonts lack a character. The error lists Unicode code points. For a preview, use `convertWithLog` or `convertBytesWithLog` and check for `W_PDF_GLYPH_MISSING`. A question mark replaces each missing character in the preview.
 
 PPTX input omits speaker notes and hidden slides by default. Use `from: "pptx+x_notes+x_hidden"` to include both in a PDF.
 

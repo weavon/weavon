@@ -517,16 +517,13 @@ pub(crate) fn run_with(
         .native
         .loss_report
         .filter(|_| settings.native.mode.is_native());
-    let needs_info_log = settings.verbosity >= Verbosity::Info
+    let needs_info_log = settings.native.mode.is_native()
+        || settings.verbosity >= Verbosity::Info
         || settings.log_file.is_some()
         || settings.trace
-        || loss_format.is_some()
         || loss_report.is_some()
-        || runs_lua(&settings)
-        || (settings.native.mode.is_native() && settings.native.diagnostics.is_some());
-    if !needs_info_log {
-        context.set_record_info(false);
-    }
+        || runs_lua(&settings);
+    context.set_record_info(needs_info_log);
     if loss_format.is_some()
         && loss_report.is_none()
         && let Some(report) = &settings.native.loss_report_file

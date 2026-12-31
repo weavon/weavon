@@ -963,7 +963,7 @@ For PDF output with the embedded engine, each formula that the engine cannot typ
 
 ### `weavon redact`
 
-Each literal term must match the input. A missing term stops the command with exit code 4 before it writes a file. The text error names unmatched `--term` arguments. JSON errors omit term values. Text errors omit values read from `--terms-file`.
+Each literal term must match the input. A missing term stops the command with exit code 4 before it writes a file. By default, `weavon redact` and `weavon pdf redact` name unmatched `--term` arguments in text errors. JSON errors and errors with `--report` omit term values. Errors never show terms read from `--terms-file`.
 
 `weavon redact` removes personally identifiable information, API secrets, custom terms, regular expressions, document metadata, and embedded image metadata (EXIF, PNG text chunks, GIF comments).
 
