@@ -427,15 +427,150 @@ class RepoHygieneTests(unittest.TestCase):
     def test_public_words_match_whole_words_on_each_surface(self) -> None:
         root = make_clean_repo(self.tmp)
         make_command_contract(root)
-        words = ("print-grade hardened ergonomics fidelity world-class battle-tested leverage utilize "
+        words = ("print-grade hardened ergonomics ergonomic fidelity world-class battle-tested leverage utilize "
                  "seamlessly delve showcase underscore pivotal crucial vibrant landscape paradigm substrate flywheel").split()
-        pages = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "skills/demo/SKILL.md", "docs/adr/guide.md",
-                 "benchmarks/README.md", "packaging/pkg/README.md", "site/index.html", "site/llms.txt"]
+        pages = [
+            "README.md",
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "THIRD_PARTY_NOTICES.md",
+            "skills/demo/SKILL.md",
+            "docs/adr/guide.md",
+            "benchmarks/README.md",
+            "packaging/pkg/README.md",
+            "bindings/python/README.md",
+            "plugins/ocr/README.md",
+            "docker/sandbox/README.md",
+            "devcontainer-feature/weavon/README.md",
+            "packs/latex/README.md",
+            "site/index.html",
+            "site/llms.txt",
+        ]
         for page in pages:
             write(root, page, "underscores `landscape`, `portrait` and 16 by 9 landscape\n" + " ".join(words).upper())
         results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
         self.assertEqual(results, [f"{page}:2: replace '{word.upper()}' with plain language"
                                    for page in sorted(pages) for word in words])
+
+    def test_jsonld_scripts_and_release_cards_are_checked(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(
+            root,
+            "site/page.html",
+            '<script type="application/ld+json">{"@type":"FAQPage","text":"Weavon 0.1.0 matches Pandoc 3.13 with great ergonomics and Lossless DOCX."}</script>\n'
+            "<script>const ignored = 'Weavon 0.1.0 Pandoc 3.13 ergonomics';</script>\n"
+            "<p>690 documents with release 0.1.0, Pandoc 3.13 needs 34.00 s.</p>\n",
+        )
+        results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
+        self.assertEqual(
+            results,
+            [
+                "site/page.html:1: replace 'ergonomics' with plain language",
+                "site/page.html:1: replace 'Lossless DOCX' because Office conversion is not lossless",
+                "site/page.html:1: stale Weavon 0.1.0, expected 0.3.0",
+                "site/page.html:1: stale Pandoc 3.13, expected 3.14",
+                "site/page.html:3: stale Pandoc 3.13, expected 3.14",
+            ],
+        )
+
+    def test_overclaims_lossless_office_and_expired_future_targets_fail(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(
+            root,
+            "README.md",
+            "Lossless WebP is fine. Target sub-10 MB by v0.4.0.\n"
+            "Lossless DOCX round-trip with 100/100 fidelity_score and zero leaks by v0.3.0.\n",
+        )
+        write(root, "docs/UPGRADE-0.4.md", "Version 2 removes fidelity_score.\n")
+        results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
+        self.assertEqual(
+            results,
+            [
+                "README.md:2: replace '100/100' with factual check or event wording",
+                "README.md:2: replace 'fidelity_score' with factual check or event wording",
+                "README.md:2: replace 'zero leaks' with factual check or event wording",
+                "README.md:2: replace 'Lossless DOCX' because Office conversion is not lossless",
+                "README.md:2: stale future target 'by v0.3.0' at version 0.3.0",
+            ],
+        )
+
+    def test_quoted_command_arguments_do_not_trigger_unknown_option(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(root, "plugins/ocr/README.md", '```sh\nweavon chunk scan.pdf --overlap "other --pack DIR"\n```\n`weavon chunk --pack DIR`\n')
+        results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
+        self.assertEqual(results, ["plugins/ocr/README.md:4: unknown option '--pack' for 'weavon chunk'"])
+
+    def test_architecture_crates_matches_cargo_workspace_members_one_to_one(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(
+            root,
+            "Cargo.toml",
+            '[workspace]\nmembers = ["crates/weavon-alpha", "crates/weavon-beta"]\n\n'
+            '[workspace.package]\nversion = "0.3.0"\n',
+        )
+        write(
+            root,
+            "docs/ARCHITECTURE.md",
+            "# Architecture\n\n## Workspace crates\n\n"
+            "| Crate | Role |\n| --- | --- |\n"
+            "| [`weavon-alpha`](../crates/weavon-alpha/Cargo.toml) | Alpha |\n"
+            "| [`weavon-stale`](../crates/weavon-stale/Cargo.toml) | Stale |\n\n"
+            "## Other section\n\n| `not-a-crate` | Ignored |\n",
+        )
+        self.assertEqual(
+            hygiene.run_checks(root, only=["architecture-crates"])["architecture-crates"],
+            [
+                "docs/ARCHITECTURE.md:3: workspace crate 'weavon-beta' in Cargo.toml is missing from docs/ARCHITECTURE.md",
+                "docs/ARCHITECTURE.md:8: crate 'weavon-stale' in docs/ARCHITECTURE.md is not a workspace member in Cargo.toml",
+            ],
+        )
+        write(
+            root,
+            "docs/ARCHITECTURE.md",
+            "# Architecture\n\n## Workspace crates\n\n"
+            "| Crate | Role |\n| --- | --- |\n"
+            "| [`weavon-alpha`](../crates/weavon-alpha/Cargo.toml) | Alpha |\n"
+            "| [`weavon-beta`](../crates/weavon-beta/Cargo.toml) | Beta |\n",
+        )
+        self.assertEqual(hygiene.run_checks(root, only=["architecture-crates"])["architecture-crates"], [])
+
+    def test_pypi_pyo3_wheel_and_sdk_byte_identical_claims_are_enforced(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, ".github/workflows/publish.yml", 'env:\n  WEAVON_PYTHON_NATIVE: "1"\n')
+        write(
+            root,
+            "tools/site/site_copy.py",
+            'BAD = "Prebuilt Python ctypes wheels with optional PyO3 from source."\n'
+            '# facts:history-start\nHIST = "v0.2.0 shipped Python ctypes wheels"\n# facts:history-end\n',
+        )
+        write(
+            root,
+            "bindings/python/README.md",
+            "Pass mode=CompatMode.PANDOC for output that is byte-identical to Pandoc 3.15.\n",
+        )
+        write(
+            root,
+            "bindings/node/README.md",
+            "Pass compat: 'pandoc' for byte-identical text output; see docs/ISSUES.md for archive differences.\n",
+        )
+        write(
+            root,
+            "docs/ADR.md",
+            "Unsupported diagram classes (including `pikchr`) emit W_DIAGRAM_UNSUPPORTED.\n",
+        )
+        findings = hygiene.run_checks(root, only=["inventory-claims"])["inventory-claims"]
+        self.assertEqual(
+            findings,
+            [
+                "docs/ADR.md:1: 'Unsupported diagram classes (including `pikchr`)' is stale. Now `x_diagrams` renders `pikchr` in pure Rust",
+                "tools/site/site_copy.py:1: 'ctypes wheels' contradicts .github/workflows/publish.yml which builds native PyO3 wheels",
+                "bindings/python/README.md:1: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+            ],
+        )
 
     def test_release_oracle_and_crate_drift_ignore_marked_history(self) -> None:
         root = make_clean_repo(self.tmp)

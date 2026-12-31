@@ -156,6 +156,30 @@ class InventoryClaimsTests(ClaimTestCase):
         self.assertEqual(len(findings), 1, findings)
         self.assertTrue(findings[0].startswith("docs/NATIVE_FEATURES.md:3: 'have no address yet' is stale."), findings[0])
 
+    def test_pypi_wheel_claims_match_publish_workflow(self) -> None:
+        self.write(".github/workflows/publish.yml", 'env:\n  WEAVON_PYTHON_NATIVE: "1"\n')
+        self.write("site/install.html", "<p>Prebuilt wheels bundle libweavon_c via ctypes and optional PyO3.</p>\n")
+        findings = self.findings("inventory-claims")
+        self.assertEqual(
+            findings,
+            ["site/install.html:1: 'optional PyO3' contradicts .github/workflows/publish.yml which builds native PyO3 wheels"],
+        )
+        self.write("site/install.html", "<p>Prebuilt wheels bundle the native PyO3 extension and libweavon_c.</p>\n")
+        self.assertEqual(self.findings("inventory-claims"), [])
+
+    def test_unqualified_byte_identical_sdk_claim_fails(self) -> None:
+        self.write("site/pandoc-wasm-browser.html", "<p>Pass compat for byte-identical Pandoc output.</p>\n")
+        findings = self.findings("inventory-claims")
+        self.assertEqual(
+            findings,
+            ["site/pandoc-wasm-browser.html:1: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md"],
+        )
+        self.write(
+            "site/pandoc-wasm-browser.html",
+            "<p>Text matches exact bytes, data matches independent of key order, and archives match by content (docs/ISSUES.md).</p>\n",
+        )
+        self.assertEqual(self.findings("inventory-claims"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,9 +42,34 @@ VSCODE_CARD_RE = re.compile(r'<article class="install-card" id="vscode">.*?</art
 VSCODE_LSP_RE = re.compile(r"""["']lsp["']""")
 C_NAME_RE = re.compile(r"`(weavon_[a-z0-9_]+)`")
 CODE_NAME_RE = re.compile(r"`(\w+)`")
+PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
+PYO3_PUBLISH_RE = re.compile(r"""WEAVON_PYTHON_NATIVE\s*:\s*["']?1["']?|\bmaturin\b""")
+PYPI_STALE_WHEEL_RE = re.compile(
+    r"\bctypes\s+wheels?\b|\boptional\s+(?:source\s+)?PyO3\b"
+    r"|\bPyO3\s+(?:bindings?|module|extension)\s+(?:build|builds)\s+from\s+source\b"
+    r"|\blibweavon_c`?\s+wheel\s*\(`?ctypes`?\)"
+    r"|\bPyPI\s+wheel\s+calls\s+`?libweavon_c`?\s+through\s+`?ctypes`?",
+    re.IGNORECASE,
+)
+PYPI_WHEEL_FILES = (
+    "README.md",
+    "bindings/python/README.md",
+    "docs/*.md",
+    "tools/site/*.py",
+    "site/*.html",
+    "site/*.txt",
+)
+SDK_PARITY_FILES = (
+    "bindings/python/README.md",
+    "bindings/node/README.md",
+    "site/pandoc-python-node-bindings.html",
+    "site/pandoc-wasm-browser.html",
+)
+BYTE_IDENTICAL_RE = re.compile(r"\bbyte-identical\b", re.IGNORECASE)
 
 STALE_CLAIMS = (
     ("docs/NATIVE_FEATURES.md", "have no address yet", "slides have `pN/bM` addresses and spreadsheets have `SHEET/CELL:CELL`"),
+    ("docs/ADR.md", "Unsupported diagram classes (including `pikchr`)", "`x_diagrams` renders `pikchr` in pure Rust"),
 )
 
 
@@ -106,6 +131,62 @@ def section(root: Path, rel: str, heading: str) -> tuple[int, str]:
     return text.count("\n", 0, start) + 1, text[start : end if end >= 0 else len(text)]
 
 
+def _non_history_lines(text: str) -> Iterator[tuple[int, str]]:
+    in_history = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if "facts:history-start" in line:
+            in_history = True
+        if not in_history and "<!-- history -->" not in line and 'id="bench-v02-v03-changes"' not in line:
+            yield lineno, line
+        if "facts:history-end" in line:
+            in_history = False
+
+
+def check_pypi_wheel_claims(root: Path) -> list[str]:
+    workflow = root / PUBLISH_WORKFLOW
+    if not workflow.is_file() or not PYO3_PUBLISH_RE.search(workflow.read_text(encoding="utf-8")):
+        return []
+    findings: list[str] = []
+    candidates: list[str] = []
+    for pattern in PYPI_WHEEL_FILES:
+        if "*" not in pattern:
+            if (root / pattern).is_file():
+                candidates.append(pattern)
+        else:
+            parent_str, suffix = pattern.split("/*", 1)
+            parent = root / parent_str
+            if parent.is_dir():
+                for path in sorted(parent.rglob(f"*{suffix}")):
+                    if path.is_file():
+                        candidates.append(path.relative_to(root).as_posix())
+    for rel in sorted(set(candidates)):
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        for lineno, line in _non_history_lines(text):
+            match = PYPI_STALE_WHEEL_RE.search(line)
+            if match:
+                findings.append(
+                    f"{rel}:{lineno}: '{match.group(0)}' contradicts {PUBLISH_WORKFLOW} which builds native PyO3 wheels"
+                )
+    return findings
+
+
+def check_sdk_parity_claims(root: Path) -> list[str]:
+    findings: list[str] = []
+    for rel in SDK_PARITY_FILES:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for paragraph in PARAGRAPH_RE.finditer(text):
+            flat = html.unescape(" ".join(TAG_RE.sub(" ", paragraph.group(0)).split()))
+            if BYTE_IDENTICAL_RE.search(flat) and "docs/ISSUES.md" not in flat:
+                line = text.count("\n", 0, paragraph.start()) + 1
+                findings.append(
+                    f"{rel}:{line}: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md"
+                )
+    return findings
+
+
 def check_inventory_claims(root: Path) -> list[str]:
     findings: list[str] = []
 
@@ -134,4 +215,7 @@ def check_inventory_claims(root: Path) -> list[str]:
         if (position := text.find(claim)) >= 0:
             line = text.count("\n", 0, position) + 1
             findings.append(f"{rel}:{line}: '{claim}' is stale. Now {fact}")
+
+    findings += check_pypi_wheel_claims(root)
+    findings += check_sdk_parity_claims(root)
     return findings

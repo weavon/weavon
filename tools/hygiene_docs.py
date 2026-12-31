@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import html
 import re
+import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -115,9 +116,58 @@ def page_anchors(page: Path) -> set[str]:
 def public_page(rel: str) -> bool:
     if rel.startswith("site/"):
         return rel.endswith((".html", ".md")) or rel in {"site/llms.txt", "site/llms-full.txt"}
-    return rel in {"README.md", "CONTRIBUTING.md", "SECURITY.md"} or (
-        rel.endswith(".md") and rel.startswith(("docs/", "skills/", "packaging/", "benchmarks/"))
+    return rel in {"README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md"} or (
+        rel.endswith(".md")
+        and rel.startswith((
+            "docs/",
+            "skills/",
+            "packaging/",
+            "benchmarks/",
+            "bindings/",
+            "plugins/",
+            "docker/",
+            "devcontainer-feature/",
+            "packs/",
+        ))
     )
+
+
+def check_architecture_crates(root: Path) -> list[str]:
+    manifest = root / "Cargo.toml"
+    arch = root / "docs/ARCHITECTURE.md"
+    if not manifest.is_file() or not arch.is_file():
+        return []
+    members = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {}).get("members", [])
+    workspace_crates = {Path(member).name for member in members if member.startswith("crates/")}
+    if not workspace_crates:
+        return []
+    text = arch.read_text(encoding="utf-8")
+    heading = "## Workspace crates"
+    start = text.find(heading)
+    if start < 0:
+        return ["docs/ARCHITECTURE.md:1: missing '## Workspace crates' section"]
+    section_line = text.count("\n", 0, start) + 1
+    end = text.find("\n## ", start + len(heading))
+    section = text[start : end if end >= 0 else len(text)]
+    documented: dict[str, int] = {}
+    for offset, line in enumerate(section.splitlines()):
+        match = FIRST_CELL_RE.match(line)
+        if not match:
+            continue
+        names = BACKTICK_RE.findall(match.group(1))
+        if not names:
+            continue
+        crate = names[0]
+        documented.setdefault(crate, section_line + offset)
+    findings = [
+        f"docs/ARCHITECTURE.md:{section_line}: workspace crate '{crate}' in Cargo.toml is missing from docs/ARCHITECTURE.md"
+        for crate in sorted(workspace_crates - set(documented))
+    ]
+    findings += [
+        f"docs/ARCHITECTURE.md:{documented[crate]}: crate '{crate}' in docs/ARCHITECTURE.md is not a workspace member in Cargo.toml"
+        for crate in sorted(set(documented) - workspace_crates)
+    ]
+    return findings
 
 
 def link_targets(line: str, rel: str) -> Iterator[str]:
