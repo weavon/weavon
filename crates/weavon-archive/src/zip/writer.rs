@@ -277,9 +277,14 @@ impl ArchiveWriter {
         let time = le_u16(central, 12).unwrap_or(DOS_EPOCH.0);
         let date = le_u16(central, 14).unwrap_or(DOS_EPOCH.1);
         let external_attr = le_u32(central, 38).unwrap_or(UNIX_FILE_MODE << 16);
-        self.write_entry_raw(name, bytes, method, (time, date), external_attr, &mut || {
-            false
-        })
+        self.write_entry_raw(
+            name,
+            bytes,
+            method,
+            (time, date),
+            external_attr,
+            &mut || false,
+        )
     }
 
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {

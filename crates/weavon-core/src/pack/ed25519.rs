@@ -2,8 +2,8 @@ use std::fmt;
 use std::hint::black_box;
 
 use super::PackError;
-use super::field::Fe;
 use super::Sha512Hasher;
+use super::field::Fe;
 use crate::revision::Sha256Digest;
 
 /// The length of a seed, the secret key of RFC 8032, in bytes.

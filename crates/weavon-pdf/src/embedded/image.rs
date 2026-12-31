@@ -34,9 +34,9 @@ mod jpeg_info;
 mod png;
 
 use jpeg_info::parse_jpeg;
-use png::{PNG_SIGNATURE, decode_png};
 #[cfg(test)]
-use png::{inflate_reserve, sample, to_8_bits, unfilter};
+use png::inflate_reserve;
+use png::{PNG_SIGNATURE, decode_png};
 
 /// The largest width or height of an image, in pixels.
 pub(super) const MAX_DIMENSION: u32 = 8192;
@@ -858,35 +858,6 @@ impl Deflater {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unfilters_each_png_filter_type() {
-        let previous = [10u8, 20, 30, 40];
-        let mut sub = [1u8, 2, 3, 4];
-        unfilter(1, &mut sub, Some(&previous), 1).ok();
-        assert_eq!(sub, [1, 3, 6, 10]);
-        let mut up = [1u8, 2, 3, 4];
-        unfilter(2, &mut up, Some(&previous), 1).ok();
-        assert_eq!(up, [11, 22, 33, 44]);
-        let mut average = [1u8, 2, 3, 4];
-        unfilter(3, &mut average, Some(&previous), 1).ok();
-        assert_eq!(average, [6, 15, 25, 36]);
-        let mut paeth_row = [1u8, 2, 3, 4];
-        unfilter(4, &mut paeth_row, Some(&previous), 1).ok();
-        assert_eq!(paeth_row, [11, 22, 33, 44]);
-        assert!(unfilter(5, &mut [0u8], None, 1).is_err());
-    }
-
-    #[test]
-    fn reads_samples_at_each_depth() {
-        assert_eq!(sample(&[0b1011_0000], 2, 1), 1);
-        assert_eq!(sample(&[0b1110_0100], 1, 2), 2);
-        assert_eq!(sample(&[0xAB], 1, 4), 0xB);
-        assert_eq!(sample(&[0x12, 0x34], 0, 16), 0x1234);
-        assert_eq!(to_8_bits(1, 1), 255);
-        assert_eq!(to_8_bits(2, 2), 170);
-        assert_eq!(to_8_bits(0xABCD, 16), 0xAB);
-    }
 
     #[test]
     fn inflate_reserves_little_for_a_short_stream() {

@@ -1,4 +1,6 @@
-//! PNG chunks, scanline filters and encoding.
+//! PNG chunks, scanline filters, decoding and encoding.
+
+mod decode;
 
 use std::io::Write as _;
 
@@ -8,8 +10,9 @@ use flate2::write::ZlibEncoder;
 use crate::VectorError;
 use crate::raster::Rgba8;
 
-/// Standard 8-byte PNG file signature.
-const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+pub use decode::{
+    PNG_SIGNATURE, PngHeader, PngHeaderError, PngRow, PngScanError, decode_scanlines,
+};
 
 /// Encodes an 8-bit straight RGBA image as a valid PNG byte stream (`IHDR`
 /// color type 6, Paeth scanline filter, zlib-compressed `IDAT`, `IEND`).
@@ -81,7 +84,7 @@ fn encode(
         .map_err(|_| VectorError::Encoding("zlib compression finish failed"))?;
 
     let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
-    out.extend_from_slice(&PNG_SIGNATURE);
+    out.extend_from_slice(PNG_SIGNATURE);
 
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&image.width.to_be_bytes());
