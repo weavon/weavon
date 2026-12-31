@@ -1,6 +1,7 @@
 use std::fs;
-use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+
+use weavon_archive::zip::{Archive as ZipArchive, ArchiveLimits};
 
 use super::Fixture;
 use super::stability::{
@@ -294,25 +295,21 @@ fn a_stored_book_keeps_the_compression_method_of_each_entry() {
     one_command(&fixture, "");
     let oracle = fixture.program("oracle", &book(&package(IDENTIFIER), &navigation(UID)));
     assert!(records(&fixture, &oracle));
-    let mut stored = zip::ZipArchive::new(Cursor::new(stored_stdout(&fixture))).unwrap();
+    let bytes = stored_stdout(&fixture);
+    let mut stored = ZipArchive::open(&bytes, ArchiveLimits::default()).unwrap();
     let entries: Vec<_> = (0..stored.len())
         .map(|index| {
-            let mut entry = stored.by_index(index).unwrap();
-            let mut text = String::new();
-            entry.read_to_string(&mut text).unwrap();
-            (entry.compression(), text)
+            let method = stored.raw_entry(index).unwrap().method();
+            let text = String::from_utf8(stored.read_index(index).unwrap()).unwrap();
+            (method, text)
         })
         .collect();
-    let (stored, deflated) = (
-        zip::CompressionMethod::Stored,
-        zip::CompressionMethod::Deflated,
-    );
     assert_eq!(
         entries,
         [
-            (stored, MIMETYPE.1.to_owned()),
-            (deflated, package(IDENTIFIER).replace("%U", FIRST)),
-            (deflated, navigation(UID).replace("%U", FIRST)),
+            (0, MIMETYPE.1.to_owned()),
+            (8, package(IDENTIFIER).replace("%U", FIRST)),
+            (8, navigation(UID).replace("%U", FIRST)),
         ]
     );
 }

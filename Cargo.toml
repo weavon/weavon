@@ -200,7 +200,6 @@ weavon-buildutil = { path = "crates/weavon-buildutil", version = "=0.3.3" }
 weavon-alloc = { path = "crates/weavon-alloc", version = "=0.3.3" }
 zopfli = { version = "0.8.4", default-features = false, features = ["std", "zlib"] }
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
-zip = { version = "=9.5.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 weavon-lua = { path = "crates/weavon-lua", version = "=0.3.3" }
 # ADR 11: Lua 5.4.8 comes from the build script of `weavon-lua`, not from `lua-src`.
 mlua = { version = "=0.12.2", default-features = false, features = ["lua54"] }
