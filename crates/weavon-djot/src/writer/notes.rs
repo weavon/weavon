@@ -1,5 +1,5 @@
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Block, SortCold as _};
+use weavon_ast::{Block, SortColdFn as _};
 
 use super::Render;
 use super::out::Held;
@@ -38,7 +38,7 @@ impl Render<'_> {
         self.allow_section_div = false;
         let compat = self.context.compat_mode().is_compat();
         if compat {
-            self.notes.sort_cold_by(|a, b| {
+            self.notes.sort_cold_fn(|a, b| {
                 (a.heading.is_none(), &a.heading).cmp(&(b.heading.is_none(), &b.heading))
             });
         }

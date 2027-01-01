@@ -6,7 +6,7 @@
 mod dialect_inline;
 mod dialect_reader;
 mod dialect_writer;
-mod gather;
+pub(crate) use weavon_core::gather;
 mod inline;
 mod reader;
 mod scan;
@@ -17,8 +17,6 @@ mod vimwiki;
 mod writer;
 mod xwiki;
 mod zimwiki;
-
-use std::sync::Arc;
 
 use weavon_core::{
     Context, FormatId, Reader, ReaderOptions, Sources, TemplateWriter, Writer, WriterOptions,
@@ -48,34 +46,51 @@ impl Wiki {
 pub fn reader(format: &str) -> Option<Reader> {
     match FormatId::from_name(format) {
         Some(FormatId::Tikiwiki) => {
-            return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    tikiwiki::read(s, o, c).map_err(Into::into)
-                },
-            )));
+            return Some(Reader::text_fn(|s, o, c| {
+                tikiwiki::read(s, o, c).map_err(Into::into)
+            }));
         }
         Some(FormatId::Twiki) => {
-            return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    twiki::read(s, o, c).map_err(Into::into)
-                },
-            )));
+            return Some(Reader::text_fn(|s, o, c| {
+                twiki::read(s, o, c).map_err(Into::into)
+            }));
         }
         Some(FormatId::Vimwiki) => {
-            return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| {
-                    vimwiki::read(s, o, c).map_err(Into::into)
-                },
-            )));
+            return Some(Reader::text_fn(|s, o, c| {
+                vimwiki::read(s, o, c).map_err(Into::into)
+            }));
         }
         _ => {}
     }
     let wiki = Wiki::from_name(format)?;
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-            reader::read(wiki, sources, options, context).map_err(Into::into)
-        },
-    )))
+    Some(Reader::text_tagged(wiki as u8, read_wiki_tagged))
+}
+
+fn wiki_from_tag(tag: u8) -> Wiki {
+    match tag {
+        0 => Wiki::Media,
+        1 => Wiki::Doku,
+        2 => Wiki::Jira,
+        _ => Wiki::Creole,
+    }
+}
+
+fn read_wiki_tagged(
+    tag: u8,
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<weavon_ast::Pandoc> {
+    reader::read(wiki_from_tag(tag), sources, options, context).map_err(Into::into)
+}
+
+fn write_wiki_tagged(
+    tag: u8,
+    doc: &weavon_ast::Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<weavon_ast::Text> {
+    writer::write(wiki_from_tag(tag), doc, options, context).map_err(Into::into)
 }
 
 /// Returns the text writer for the selected wiki format.
@@ -97,11 +112,7 @@ pub fn writer(format: &str) -> Option<Writer> {
     if wiki == Wiki::Creole {
         return None;
     }
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &weavon_ast::Pandoc, options: &WriterOptions, context: &mut Context| {
-            writer::write(wiki, doc, options, context).map_err(Into::into)
-        },
-    ))))
+    Some(Writer::text_tagged(wiki as u8, true, write_wiki_tagged))
 }
 
 fn output_limit(context: &Context) -> u64 {

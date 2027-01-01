@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::align::Budget;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -98,7 +98,7 @@ pub(super) fn similar(
             seeds.push((places, at));
         }
     }
-    seeds.sort_cold_by_key(|(places, at)| (places.len(), *at));
+    seeds.sort_cold_fn(|a, b| (a.0.len(), a.1).cmp(&(b.0.len(), b.1)));
     let width = (quote.len() / 4).max(8);
     let mut votes: HashMap<u64, u32> = HashMap::new();
     let mut used = 0;
@@ -121,7 +121,7 @@ pub(super) fn similar(
     for (&diagonal, &votes) in &votes {
         windows.push((diagonal, votes));
     }
-    windows.sort_cold_by_key(|&(diagonal, votes)| (Reverse(votes), diagonal));
+    windows.sort_cold_fn(|a, b| (Reverse(a.1), a.0).cmp(&(Reverse(b.1), b.0)));
     windows.truncate(most);
     let slack = quote.len() / 3 + 8;
     let mut out: Vec<Match> = Vec::new();
@@ -138,7 +138,7 @@ pub(super) fn similar(
             }
         }
     }
-    out.sort_cold_by_key(|found| (found.cost, found.tokens.start));
+    out.sort_cold_fn(|a, b| (a.cost, a.tokens.start).cmp(&(b.cost, b.tokens.start)));
     out
 }
 

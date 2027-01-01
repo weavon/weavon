@@ -1,7 +1,7 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 /// The marker for the second display column of a wide character in the grid.
 const WIDE_FILL: char = '\0';
@@ -536,7 +536,7 @@ pub(super) fn grid_table<L: AsRef<str>>(
             x = x.max(end);
         }
     }
-    built.sort_cold_by_key(|(row, left, _)| (*row, *left));
+    built.sort_cold_fn(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     // Pandoc keeps paragraphs only when some cell has more than a single paragraph.
     let single_paragraphs = built.iter().all(|(_, _, cell)| {
         matches!(

@@ -1,9 +1,9 @@
 use std::{borrow::Cow, collections::HashSet, path::Path};
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_archive::media::{decode_data_uri, mime_from_extension};
-use weavon_ast::sort::SortCold;
 use weavon_ast::{
     Attr, Block, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text,
     json::{JsonTape, parse_value, write_escaped_str},
@@ -22,7 +22,7 @@ type Map<'a> = Vec<(Cow<'a, str>, Value<'a>)>;
 
 fn finish_map(mut fields: Map<'_>) -> Map<'_> {
     fields.reverse();
-    fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    fields.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     fields.dedup_by(|a, b| a.0 == b.0);
     fields
 }
@@ -118,7 +118,7 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
 /// The entries of a map in the order that Pandoc writes to a notebook.
 fn sorted(map: &OrderedMap<MetaValue>) -> Vec<(&Text, &MetaValue)> {
     let mut entries: Vec<_> = map.iter().collect();
-    entries.sort_cold_by_key(|(key, _)| *key);
+    entries.sort_cold_fn(|a, b| a.0.cmp(b.0));
     entries
 }
 
@@ -477,7 +477,7 @@ impl NotebookWriter<'_> {
             }
         });
         status?;
-        attachments.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        attachments.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         let writer = weavon_markdown_writer::writer("markdown").ok_or_else(budget_error)?;
         let mut options = self.options.clone();
         options.template = None;

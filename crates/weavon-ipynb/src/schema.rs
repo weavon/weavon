@@ -1,8 +1,8 @@
 use std::borrow::Cow;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::IntoText;
 
 use crate::{BoxError, CrateResult as Result};
-use weavon_ast::sort::SortCold;
 use weavon_ast::{
     MetaValue, OrderedMap,
     json::{JsonItems, JsonKind, JsonValue},
@@ -36,7 +36,7 @@ impl<'a> FromIterator<(&'a str, JsonValue<'a>)> for Object<'a> {
     fn from_iter<T: IntoIterator<Item = (&'a str, JsonValue<'a>)>>(iter: T) -> Self {
         let mut out: Vec<_> = iter.into_iter().collect();
         out.reverse();
-        out.sort_cold_by_key(|&(key, _)| key);
+        out.sort_cold_fn(|a, b| a.0.cmp(b.0));
         out.dedup_by_key(|pair| pair.0);
         Self(out)
     }
@@ -120,7 +120,7 @@ pub(crate) fn object(value: JsonValue<'_>) -> Option<Object<'_>> {
 
 fn fields(value: JsonValue<'_>) -> Object<'_> {
     let mut fields: Vec<_> = value.entries().collect();
-    fields.sort_cold_by_key(|&(key, _)| key);
+    fields.sort_cold_fn(|a, b| a.0.cmp(b.0));
     fields.dedup_by_key(|pair| pair.0);
     Object(fields)
 }

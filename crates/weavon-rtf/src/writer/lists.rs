@@ -153,8 +153,10 @@ fn list_marker(attrs: ListAttributes, index: usize, level: usize) -> String {
         attrs.style
     };
     let value = match style {
-        ListNumberStyle::UpperRoman => roman(number),
-        ListNumberStyle::LowerRoman => roman(number).to_ascii_lowercase(),
+        ListNumberStyle::UpperRoman | ListNumberStyle::LowerRoman if number > 0 => {
+            weavon_ast::roman_numeral(number, style == ListNumberStyle::UpperRoman)
+                .unwrap_or_else(|| number.to_string())
+        }
         ListNumberStyle::UpperAlpha | ListNumberStyle::LowerAlpha if number > 0 => {
             let base = if style == ListNumberStyle::UpperAlpha {
                 b'A'
@@ -176,23 +178,4 @@ fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
         _ => ("", "."),
     };
     weavon_data::concat3(open, value, close)
-}
-
-fn roman(mut number: i64) -> String {
-    if !(1..=3999).contains(&number) {
-        return weavon_data::i64_str(number);
-    }
-    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    let mut result = String::new();
-    for (value, digit) in VALUES
-        .into_iter()
-        .zip("M CM D CD C XC L XL X IX V IV I".split(' '))
-    {
-        let value = i64::from(value);
-        while number >= value {
-            result.push_str(digit);
-            number -= value;
-        }
-    }
-    result
 }

@@ -11,24 +11,27 @@ mod tree;
 mod writer;
 mod xhtml;
 
-use std::sync::Arc;
-
 use weavon_core::{FormatId, Reader, Writer};
 use weavon_html::EpubVersion;
 
 /// Returns the EPUB reader for EPUB 2 and EPUB 3 archives.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Epub).then(|| Reader::Binary(Arc::new(reader::EpubReader)))
+    (format == FormatId::Epub).then(|| Reader::binary_fn(reader::read_epub))
 }
 
 /// Returns the writer for the requested EPUB version.
 pub fn writer(format: &str) -> Option<Writer> {
-    let version = match FormatId::from_name(format) {
-        Some(FormatId::Epub2) => EpubVersion::Epub2,
-        Some(FormatId::Epub | FormatId::Epub3) => EpubVersion::Epub3,
-        _ => return None,
-    };
-    Some(Writer::Binary(Arc::new(writer::EpubWriter(version))))
+    match FormatId::from_name(format) {
+        Some(FormatId::Epub2) => Some(Writer::binary_template_fn(|doc, opts, ctx| {
+            writer::write_epub(doc, opts, ctx, EpubVersion::Epub2)
+        })),
+        Some(FormatId::Epub | FormatId::Epub3) => {
+            Some(Writer::binary_template_fn(|doc, opts, ctx| {
+                writer::write_epub(doc, opts, ctx, EpubVersion::Epub3)
+            }))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) use weavon_core::error::{BoxError, app_err};

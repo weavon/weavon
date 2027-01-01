@@ -210,7 +210,7 @@ impl<'a> Evaluator<'a, '_> {
                 ]))
             })),
             _ => {
-                return self.stop(pos, "For expression requires an Array or Dictionary");
+                return self.stop(pos, cold!("For expression requires an Array or Dictionary"));
             }
         };
         self.scopes.push(Bindings::default());
@@ -340,10 +340,10 @@ impl<'a> Evaluator<'a, '_> {
                     });
                     root
                 } else {
-                    return self.stop(base.pos, "Cannot update expression");
+                    return self.stop(base.pos, cold!("Cannot update expression"));
                 }
             }
-            _ => return self.stop(base.pos, "Cannot update expression"),
+            _ => return self.stop(base.pos, cold!("Cannot update expression")),
         };
         path.extend(fields.iter().map(|name| Value::Text((*name).into())));
         Ok(root)
@@ -403,10 +403,13 @@ impl<'a> Evaluator<'a, '_> {
                     }
                     items.items.get_mut(&name)
                 }
-                _ => return self.stop(pos, "Cannot update expression"),
+                _ => return self.stop(pos, cold!("Cannot update expression")),
             };
             let Some(slot) = slot else {
-                return self.stop(pos, "The array or dictionary does not contain the item.");
+                return self.stop(
+                    pos,
+                    cold!("The array or dictionary does not contain the item."),
+                );
             };
             let old = std::mem::replace(slot, Value::None);
             (*slot, result) = self.changed(old, path, key, args, pos)?;
@@ -417,7 +420,7 @@ impl<'a> Evaluator<'a, '_> {
                 return Ok((first, result));
             }
             if first.is_none() && weavon_ast::is_name!(key, "insert" | "remove") {
-                return self.stop(pos, "Expected an index or a key.");
+                return self.stop(pos, cold!("Expected an index or a key."));
             }
             match &mut value {
                 Value::Array(items) => {
@@ -431,7 +434,7 @@ impl<'a> Evaluator<'a, '_> {
                     if key == "push" {
                         items.push(first);
                     } else if index >= items.len() {
-                        return self.stop(pos, "The array does not contain the item.");
+                        return self.stop(pos, cold!("The array does not contain the item."));
                     } else if key == "insert" {
                         items.insert(index, args.next().unwrap_or(Value::None));
                     } else {
@@ -889,14 +892,14 @@ impl<'a> Evaluator<'a, '_> {
                     }
                     Err(
                         Interrupt::ControlEmpty(_, pos) | Interrupt::ControlEmptyContent(_, pos),
-                    ) => self.stop(pos, "Unexpected Typst loop control statement."),
+                    ) => self.stop(pos, cold!("Unexpected Typst loop control statement.")),
                     Err(Interrupt::ControlValue(boxed)) => {
-                        self.stop(boxed.2, "Unexpected Typst loop control statement.")
+                        self.stop(boxed.2, cold!("Unexpected Typst loop control statement."))
                     }
                     Err(other) => Err(other),
                 }
             }
-            _ => self.stop(pos, "Expected a Typst function."),
+            _ => self.stop(pos, cold!("Expected a Typst function.")),
         }
     }
 }

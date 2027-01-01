@@ -1,4 +1,4 @@
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::IntoText as _;
 
 use weavon_highlight::{Color, Registry, Style, TokenType};
@@ -157,7 +157,7 @@ pub(super) fn definitions(style: &Style) -> String {
         ", [ #lnum ]))\n     }\n     blocks = blocks + ln + EndLine()\n   }\n   block(fill: bgcolor, blocks)\n}",
     );
     let mut types = TokenType::ALL;
-    types.sort_cold_by_key(|t| t.name());
+    types.sort_cold_fn(|a, b| a.name().cmp(b.name()));
     for kind in types {
         let token = style.token_styles.get(&kind);
         let mut args = String::new();

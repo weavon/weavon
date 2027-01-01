@@ -5,31 +5,44 @@ use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 
 /// The commands that define macros for `latex_macros`.
-const DEFINITIONS: &[&str] = &[
-    "\\newcommand",
-    "\\renewcommand",
-    "\\providecommand",
-    "\\def",
-    "\\gdef",
-    "\\edef",
-    "\\xdef",
-    "\\let",
-    "\\DeclareMathOperator",
-    "\\newenvironment",
-    "\\renewenvironment",
-    "\\NewDocumentCommand",
-    "\\RenewDocumentCommand",
-    "\\ProvideDocumentCommand",
-    "\\DeclareDocumentCommand",
-    "\\NewExpandableDocumentCommand",
-    "\\RenewExpandableDocumentCommand",
-    "\\ProvideExpandableDocumentCommand",
-    "\\DeclareExpandableDocumentCommand",
-    "\\NewDocumentEnvironment",
-    "\\RenewDocumentEnvironment",
-    "\\ProvideDocumentEnvironment",
-    "\\DeclareDocumentEnvironment",
-];
+const DEFINITIONS: &str = concat!(
+    "\\newcommand \\renewcommand \\providecommand \\def \\gdef \\edef \\xdef \\let ",
+    "\\DeclareMathOperator \\newenvironment \\renewenvironment ",
+    "\\NewDocumentCommand \\RenewDocumentCommand \\ProvideDocumentCommand \\DeclareDocumentCommand ",
+    "\\NewExpandableDocumentCommand \\RenewExpandableDocumentCommand ",
+    "\\ProvideExpandableDocumentCommand \\DeclareExpandableDocumentCommand ",
+    "\\NewDocumentEnvironment \\RenewDocumentEnvironment ",
+    "\\ProvideDocumentEnvironment \\DeclareDocumentEnvironment"
+);
+
+fn is_definition_name(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "newcommand"
+            | "renewcommand"
+            | "providecommand"
+            | "def"
+            | "gdef"
+            | "edef"
+            | "xdef"
+            | "let"
+            | "DeclareMathOperator"
+            | "newenvironment"
+            | "renewenvironment"
+            | "NewDocumentCommand"
+            | "RenewDocumentCommand"
+            | "ProvideDocumentCommand"
+            | "DeclareDocumentCommand"
+            | "NewExpandableDocumentCommand"
+            | "RenewExpandableDocumentCommand"
+            | "ProvideExpandableDocumentCommand"
+            | "DeclareExpandableDocumentCommand"
+            | "NewDocumentEnvironment"
+            | "RenewDocumentEnvironment"
+            | "ProvideDocumentEnvironment"
+            | "DeclareDocumentEnvironment"
+    )
+}
 
 /// How the arguments of the last command of a text can continue on the
 /// next line.
@@ -280,10 +293,7 @@ fn is_definition_head(line: &str) -> bool {
     let s = line.trim_end_matches([' ', '\t', '*']);
     let name_start = s.trim_end_matches(is_haskell_alpha);
     let name = s.get(name_start.len()..).unwrap_or("");
-    name_start.ends_with('\\')
-        && !name.is_empty()
-        && name != "let"
-        && DEFINITIONS.iter().any(|d| d.get(1..) == Some(name))
+    name_start.ends_with('\\') && !name.is_empty() && name != "let" && is_definition_name(name)
 }
 
 /// Tells how the arguments of the command at the end of `line` can
@@ -335,14 +345,14 @@ fn arguments_after(line: &str) -> Arguments {
     let definer_name = definer.get(definer_start.len()..).unwrap_or("");
     if definer_start.ends_with('\\')
         && !weavon_ast::is_name!(definer_name, "def" | "gdef" | "edef" | "xdef" | "let")
-        && DEFINITIONS.iter().any(|d| d.get(1..) == Some(definer_name))
+        && is_definition_name(definer_name)
     {
         Arguments::AfterLineBreak
     } else if name == "parbox"
         || weavon_latex_reader::command_class(name) == weavon_latex_reader::CommandClass::Block
     {
         Arguments::AfterSpace
-    } else if DEFINITIONS.iter().any(|d| d.get(1..) == Some(name)) {
+    } else if is_definition_name(name) {
         Arguments::AfterLineBreak
     } else {
         Arguments::Closed
@@ -636,7 +646,7 @@ impl Cold<'_> {
     pub(crate) fn define_macros(&mut self, raw: &str) {
         if !self.counting
             && self.ext(Extension::LatexMacros)
-            && DEFINITIONS.iter().any(|d| raw.contains(d))
+            && DEFINITIONS.split(' ').any(|d| raw.contains(d))
         {
             crate::step(raw.len());
             self.note_ordered_tex(raw);

@@ -7,46 +7,60 @@ struct Vocabulary {
     property: &'static str,
     values: &'static str,
     exclusive_values: &'static str,
-    exclusive_groups: &'static [&'static str],
+    exclusive_groups: &'static str,
 }
 
-const ACCESS_MODE: Vocabulary = Vocabulary {
-    property: "schema:accessMode",
-    values: "auditory chartOnVisual chemOnVisual colorDependent diagramOnVisual mathOnVisual \
-             musicOnVisual tactile textOnVisual textual visual",
-    exclusive_values: "",
-    exclusive_groups: &[],
-};
-const FEATURE: Vocabulary = Vocabulary {
-    property: "schema:accessibilityFeature",
-    values: "annotations ARIA bookmarks index pageBreakMarkers pageNavigation printPageNumbers \
-             readingOrder structuralNavigation tableOfContents taggedPDF alternativeText \
-             audioDescription captions closedCaptions describedMath longDescription openCaptions \
-             signLanguage transcript displayTransformability synchronizedAudioText timingControl \
-             unlocked ChemML latex latex-chemistry MathML MathML-chemistry ttsMarkup \
-             highContrastAudio highContrastDisplay largePrint braille tactileGraphic tactileObject \
-             fullRubyAnnotations horizontalWriting rubyAnnotations verticalWriting \
-             withAdditionalWordSegmentation withoutAdditionalWordSegmentation",
-    exclusive_values: "none unknown",
-    exclusive_groups: &[],
-};
-const HAZARD: Vocabulary = Vocabulary {
-    property: "schema:accessibilityHazard",
-    values: "flashing motionSimulation sound noFlashingHazard noMotionSimulationHazard \
-             noSoundHazard unknownFlashingHazard unknownMotionSimulationHazard unknownSoundHazard",
-    exclusive_values: "none unknown",
-    exclusive_groups: &[
-        "flashing noFlashingHazard unknownFlashingHazard",
-        "motionSimulation noMotionSimulationHazard unknownMotionSimulationHazard",
-        "sound noSoundHazard unknownSoundHazard",
-    ],
-};
-const SUFFICIENT: Vocabulary = Vocabulary {
-    property: "schema:accessModeSufficient",
-    values: "auditory tactile textual visual",
-    exclusive_values: "",
-    exclusive_groups: &[],
-};
+fn vocabularies() -> [(Rule, Vocabulary); 4] {
+    [
+        (
+            Rule::AccessMode,
+            Vocabulary {
+                property: "schema:accessMode",
+                values: "auditory chartOnVisual chemOnVisual colorDependent diagramOnVisual mathOnVisual \
+                     musicOnVisual tactile textOnVisual textual visual",
+                exclusive_values: "",
+                exclusive_groups: "",
+            },
+        ),
+        (
+            Rule::AccessibilityFeature,
+            Vocabulary {
+                property: "schema:accessibilityFeature",
+                values: "annotations ARIA bookmarks index pageBreakMarkers pageNavigation printPageNumbers \
+                     readingOrder structuralNavigation tableOfContents taggedPDF alternativeText \
+                     audioDescription captions closedCaptions describedMath longDescription openCaptions \
+                     signLanguage transcript displayTransformability synchronizedAudioText timingControl \
+                     unlocked ChemML latex latex-chemistry MathML MathML-chemistry ttsMarkup \
+                     highContrastAudio highContrastDisplay largePrint braille tactileGraphic tactileObject \
+                     fullRubyAnnotations horizontalWriting rubyAnnotations verticalWriting \
+                     withAdditionalWordSegmentation withoutAdditionalWordSegmentation",
+                exclusive_values: "none unknown",
+                exclusive_groups: "",
+            },
+        ),
+        (
+            Rule::AccessibilityHazard,
+            Vocabulary {
+                property: "schema:accessibilityHazard",
+                values: "flashing motionSimulation sound noFlashingHazard noMotionSimulationHazard \
+                     noSoundHazard unknownFlashingHazard unknownMotionSimulationHazard unknownSoundHazard",
+                exclusive_values: "none unknown",
+                exclusive_groups: "flashing noFlashingHazard unknownFlashingHazard\n\
+                     motionSimulation noMotionSimulationHazard unknownMotionSimulationHazard\n\
+                     sound noSoundHazard unknownSoundHazard",
+            },
+        ),
+        (
+            Rule::AccessModeSufficient,
+            Vocabulary {
+                property: "schema:accessModeSufficient",
+                values: "auditory tactile textual visual",
+                exclusive_values: "",
+                exclusive_groups: "",
+            },
+        ),
+    ]
+}
 
 /// Returns the values of a property of the package. EPUB 2 writes a property
 /// as the `name` and `content` of a `meta` element.
@@ -105,12 +119,7 @@ pub(super) fn check(package: &XmlElement, part: &str, report: &mut Report) {
         });
     }
 
-    for (rule, vocabulary) in [
-        (Rule::AccessMode, ACCESS_MODE),
-        (Rule::AccessibilityFeature, FEATURE),
-        (Rule::AccessibilityHazard, HAZARD),
-        (Rule::AccessModeSufficient, SUFFICIENT),
-    ] {
+    for (rule, vocabulary) in vocabularies() {
         let mut values = values(package, vocabulary.property);
         if values.is_empty() {
             report.add(rule, part, || missing(vocabulary.property));
@@ -168,7 +177,7 @@ impl Vocabulary {
                 weavon_data::concat4("The `", self.property, problem, &quoted(value)) + "."
             });
         }
-        for group in self.exclusive_groups {
+        for group in self.exclusive_groups.lines() {
             let mut found = values.iter().filter(|value| has_word(group, value));
             if let Some(first) = found.next()
                 && let Some(second) = found.find(|value| *value != first)

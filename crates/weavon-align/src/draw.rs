@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::SortCold as _;
 use weavon_ast::align::Budget;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_scene::tree::{MetaPath, NodeKind, NodeRef, Slot};
 use weavon_scene::{
     Attach, Content, DrawingContent, DrawingId, DrawingPlacement, FloatAnchor, ParaId, SceneDoc,
@@ -312,7 +312,7 @@ fn drawings(
             },
         ));
     }
-    out.sort_cold_by_key(|&(section, z, _)| (section, z));
+    out.sort_cold_fn(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     for (section, _, drawn) in out {
         linked.drawn_sections.push(section);
         linked.drawn.push(drawn);
@@ -375,7 +375,7 @@ pub(crate) fn walk<'a, 't>(linked: &'a Linked<'_, 't>) -> Walk<'a, 't> {
         .iter()
         .filter_map(|(key, group)| Some((group.extras.get(group.done)?.1, *key)))
         .collect();
-    rest.sort_cold_by_key(|&(number, _)| number);
+    rest.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     for (_, key) in rest {
         flush(linked, groups.get_mut(&key), None, &mut steps);
     }

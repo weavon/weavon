@@ -10,8 +10,6 @@
 //! does not cover.
 
 use crate::gather::{Gather as _, one};
-use std::sync::Arc;
-
 use weavon_ast::json::{self, JsonKind};
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, OrderedMap, Pandoc,
@@ -30,12 +28,12 @@ use crate::reference::{self, Date, DateParts, JsonOut, Name, ReadError, Referenc
 
 /// Returns the reader when the format name is `csljson`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Csljson).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Csljson).then(|| Reader::text_fn(read))
 }
 
 /// Returns the writer when the format name is `csljson`.
 pub fn writer(format: &str) -> Option<Writer> {
-    (format == FormatId::Csljson).then(|| Writer::Text(Arc::new(write)))
+    (format == FormatId::Csljson).then(|| Writer::text_fn(write))
 }
 
 const TOO_DEEP: &str = "the CSL JSON input is nested too deeply";

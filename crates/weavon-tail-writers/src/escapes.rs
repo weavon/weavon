@@ -1,29 +1,17 @@
 const SLOTS: usize = 64;
 
-#[derive(Clone, Copy)]
-struct Line {
-    start: u8,
-    form: u8,
-    end: u8,
-}
-
-const EMPTY: Line = Line {
-    start: 0,
-    form: 0,
-    end: 0,
-};
-
 pub(crate) struct Escapes {
     char_and_form_lines: &'static str,
     first_bytes: [u64; 4],
-    lines_by_last_byte: [Line; SLOTS],
+    /// One more than the start of each line, or zero for a free slot.
+    lines_by_last_byte: [u8; SLOTS],
 }
 
 impl Escapes {
     pub(crate) const fn new(char_and_form_lines: &'static str) -> Self {
         let bytes = char_and_form_lines.as_bytes();
-        assert!(bytes.len() < 256);
-        let (mut first_bytes, mut lines) = ([0; 4], [EMPTY; SLOTS]);
+        assert!(bytes.len() < 255);
+        let (mut first_bytes, mut lines) = ([0; 4], [0; SLOTS]);
         let (mut start, mut count) = (0, 0);
         while start < bytes.len() {
             let first = bytes[start];
@@ -34,14 +22,10 @@ impl Escapes {
                 end += 1;
             }
             let mut slot = bytes[form - 1] as usize % SLOTS;
-            while lines[slot].form != 0 {
+            while lines[slot] != 0 {
                 slot = (slot + 1) % SLOTS;
             }
-            lines[slot] = Line {
-                start: start as u8,
-                form: form as u8,
-                end: end as u8,
-            };
+            lines[slot] = start as u8 + 1;
             count += 1;
             assert!(count < SLOTS);
             start = end + 1;
@@ -56,15 +40,10 @@ impl Escapes {
     fn form(&self, character: &[u8]) -> Option<&'static str> {
         let mut slot = usize::from(*character.last()?) % SLOTS;
         loop {
-            let line = self.lines_by_last_byte[slot];
-            let form = usize::from(line.form);
-            if form == 0 {
-                return None;
-            }
-            let listed = self.char_and_form_lines.as_bytes();
-            let listed = listed.get(usize::from(line.start)..form)?;
-            if listed.iter().eq(character) {
-                return self.char_and_form_lines.get(form..usize::from(line.end));
+            let start = usize::from(self.lines_by_last_byte[slot]).checked_sub(1)?;
+            let line = self.char_and_form_lines.get(start..)?;
+            if line.as_bytes().starts_with(character) {
+                return line.get(character.len()..)?.split('\n').next();
             }
             slot = (slot + 1) % SLOTS;
         }

@@ -7,9 +7,7 @@ use weavon_core::shared::is_haskell_alpha;
 mod graphicspath;
 mod options;
 
-pub use graphicspath::{
-    RawUse, graphicspath_folders, graphicspath_folders_by_use, graphicspath_folders_within,
-};
+pub use graphicspath::{RawUse, graphicspath_folders_by_use, graphicspath_folders_within};
 use options::{group_len, option_can_span_blank_lines, option_len, takes_no_option};
 
 use std::time::Instant;

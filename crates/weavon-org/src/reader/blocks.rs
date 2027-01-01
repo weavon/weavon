@@ -6,7 +6,7 @@ mod greater;
 mod sections;
 
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Format, Inline, SortCold as _, is_name};
+use weavon_ast::{Attr, Block, Format, Inline, SortColdFn as _, is_name};
 
 use crate::CrateResult as Result;
 use weavon_core::Extension;
@@ -174,7 +174,7 @@ fn planning_entries(mut line: &str) -> Vec<(&str, &str)> {
         entries.put((key, rest.at(..=end)));
         line = str_from(rest, end + 1);
     }
-    entries.sort_cold_by_key(|(key, _)| *key);
+    entries.sort_cold_fn(|a, b| a.0.cmp(b.0));
     entries
 }
 

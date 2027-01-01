@@ -86,17 +86,16 @@ impl Delimiters {
                     break;
                 }
             }
-            let marks: &[&str] = match wiki {
-                Wiki::Media => &[],
-                Wiki::Doku => &["**", "//", "__", "''", "%%"],
-                Wiki::Creole => &["**", "//"],
-                Wiki::Jira => &[
-                    "{*}", "{_}", "{-}", "{+}", "{^}", "{~}", "??", "*", "_", "-", "+", "^", "~",
-                ],
+            let marks = match wiki {
+                _ if !tail.starts_with(|c: char| c.is_ascii_punctuation()) => "",
+                Wiki::Media => "",
+                Wiki::Doku => "** // __ '' %%",
+                Wiki::Creole => "** //",
+                Wiki::Jira => "{*} {_} {-} {+} {^} {~} ?? * _ - + ^ ~",
             };
             let mark = marks
-                .iter()
-                .copied()
+                .split(' ')
+                .filter(|mark| !mark.is_empty())
                 .find(|mark| tail.starts_with(mark))
                 .or_else(|| (smart && tail.starts_with('"')).then_some("\""))
                 .or_else(|| {

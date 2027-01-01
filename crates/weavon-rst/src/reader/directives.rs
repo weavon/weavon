@@ -19,17 +19,20 @@ use super::{
     normalize_path, resolve_include_source, str_inline, too_large,
 };
 
-pub(super) const ADMONITIONS: &[&str] = &[
-    "attention",
-    "caution",
-    "danger",
-    "error",
-    "hint",
-    "important",
-    "note",
-    "tip",
-    "warning",
-];
+pub(super) fn is_admonition(kind: &str) -> bool {
+    is_name!(
+        kind,
+        "attention"
+            | "caution"
+            | "danger"
+            | "error"
+            | "hint"
+            | "important"
+            | "note"
+            | "tip"
+            | "warning"
+    )
+}
 
 pub(super) fn field_line(text: &str) -> Option<(&str, &str)> {
     let text = text.strip_prefix(':')?;
@@ -705,7 +708,7 @@ impl Parser<'_> {
         } = *d;
         let mut attr = attributes(Some(kind), fields);
         let mut content = Vec::new();
-        if ADMONITIONS.contains(&kind) {
+        if is_admonition(kind) {
             let mut title = kind.to_owned();
             if let Some(first) = title.get_mut(..1) {
                 first.make_ascii_uppercase();

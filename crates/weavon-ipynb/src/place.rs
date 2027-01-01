@@ -1,5 +1,5 @@
 use std::ops::Range;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::source::SourceSpan;
 use weavon_core::shared::str_from;
 
@@ -70,7 +70,7 @@ impl<'a> Place<'a> {
 
     pub(crate) fn fields(self) -> Vec<(&'a str, Self)> {
         let mut fields = self.children();
-        fields.sort_cold_by_key(|field| field.0);
+        fields.sort_cold_fn(|a, b| a.0.cmp(b.0));
         fields
     }
 

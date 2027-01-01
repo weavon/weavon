@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use super::{BUILTIN_COUNT, GROUPS, ZLIB_GROUPS};
+use super::{BUILTIN_COUNT, CSS_GROUP, GROUPS, ZLIB_GROUPS};
 use crate::clean::{self, LazySyntax, STREAMS, take_number, take_text};
 use crate::syntax::Syntax;
 #[cfg(test)]
@@ -29,11 +29,16 @@ fn decode_group(group: usize) -> Option<String> {
     };
     let &(end, len) = GROUPS.get(group)?;
     let bytes = SYNTAXES.get(start as usize..end as usize)?;
-    if group < ZLIB_GROUPS {
+    if group < ZLIB_GROUPS || group == CSS_GROUP {
         Some(weavon_core::inflate_text(bytes, len as usize))
     } else {
         String::from_utf8(weavon_core::lzma_decompress_prefix(bytes, len as usize)?).ok()
     }
+}
+
+pub(crate) fn style_css_parts() -> (&'static str, &'static str) {
+    let text = group_text(CSS_GROUP);
+    text.split_once('\0').unwrap_or((text, ""))
 }
 
 /// The streams of the syntax at `position` of a group. The group starts with

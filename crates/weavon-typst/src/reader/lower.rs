@@ -686,7 +686,7 @@ impl<'a> Evaluator<'a, '_> {
     pub(super) fn content(&mut self, value: Value<'a>, depth: usize, pos: usize) -> Result<Flow> {
         if depth == 0 {
             return Err(crate::BoxError::from(
-                self.fail(pos, "The Typst content is nested too deeply."),
+                self.fail(pos, cold!("The Typst content is nested too deeply.")),
             ));
         }
         Ok(match value {
@@ -795,7 +795,7 @@ impl<'a> Evaluator<'a, '_> {
     fn element(&mut self, element: &Element<'a>, depth: usize, pos: usize) -> Result<Flow> {
         if depth == 0 {
             return Err(crate::BoxError::from(
-                self.fail(pos, "The Typst content is nested too deeply."),
+                self.fail(pos, cold!("The Typst content is nested too deeply.")),
             ));
         }
         let depth = depth - 1;

@@ -8,8 +8,6 @@ mod inlines;
 mod reader;
 mod writer;
 
-use std::sync::Arc;
-
 use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Inline, Text};
 use weavon_core::shared::stringify;
@@ -17,13 +15,7 @@ use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 
 /// Returns the Djot reader for `djot`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Djot).then(|| {
-        Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
-        ))
-    })
+    (format == FormatId::Djot).then(|| Reader::text_fn(|s, o, c| unboxed(reader::read(s, o, c))))
 }
 
 /// Returns the Djot writer for `djot`.

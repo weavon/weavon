@@ -318,60 +318,37 @@ fn accent_command(mark: char) -> Option<char> {
     })
 }
 
-// Each row pairs composed Latin letters with their ASCII base letters.
-// These canonical decompositions come from the Unicode data in weavon-core.
-const LATIN_ACCENTS: &[(char, &str, &[u8])] = &[
-    ('\u{0300}', "ÀÈÌÒÙàèìòùǸǹẀẁỲỳ", b"AEIOUaeiouNnWwYy"),
-    (
-        '\u{0301}',
-        "ÁÉÍÓÚÝáéíóúýĆćĹĺŃńŔŕŚśŹźǴǵḰḱḾḿṔṕẂẃ",
-        b"AEIOUYaeiouyCcLlNnRrSsZzGgKkMmPpWw",
-    ),
-    (
-        '\u{0302}',
-        "ÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷẐẑ",
-        b"AEIOUaeiouCcGgHhJjSsWwYyZz",
-    ),
-    ('\u{0303}', "ÃÑÕãñõĨĩŨũṼṽẼẽỸỹ", b"ANOanoIiUuVvEeYy"),
-    ('\u{0304}', "ĀāĒēĪīŌōŪūȲȳḠḡ", b"AaEeIiOoUuYyGg"),
-    ('\u{0306}', "ĂăĔĕĞğĬĭŎŏŬŭ", b"AaEeGgIiOoUu"),
-    (
-        '\u{0307}',
-        "ĊċĖėĠġİŻżȦȧȮȯḂḃḊḋḞḟḢḣṀṁṄṅṖṗṘṙṠṡṪṫẆẇẊẋẎẏ",
-        b"CcEeGgIZzAaOoBbDdFfHhMmNnPpRrSsTtWwXxYy",
-    ),
-    ('\u{0308}', "ÄËÏÖÜäëïöüÿŸḦḧẄẅẌẍẗ", b"AEIOUaeiouyYHhWwXxt"),
-    ('\u{0309}', "ẢảẺẻỈỉỎỏỦủỶỷ", b"AaEeIiOoUuYy"),
-    ('\u{030a}', "ÅåŮůẘẙÅ", b"AaUuwyA"),
-    ('\u{030b}', "ŐőŰű", b"OoUu"),
-    (
-        '\u{030c}',
-        "ČčĎďĚěĽľŇňŘřŠšŤťŽžǍǎǏǐǑǒǓǔǦǧǨǩǰȞȟ",
-        b"CcDdEeLlNnRrSsTtZzAaIiOoUuGgKkjHh",
-    ),
-    ('\u{030f}', "ȀȁȄȅȈȉȌȍȐȑȔȕ", b"AaEeIiOoRrUu"),
-    ('\u{0311}', "ȂȃȆȇȊȋȎȏȒȓȖȗ", b"AaEeIiOoRrUu"),
-    (
-        '\u{0323}',
-        "ḄḅḌḍḤḥḲḳḶḷṂṃṆṇṚṛṢṣṬṭṾṿẈẉẒẓẠạẸẹỊịỌọỤụỴỵ",
-        b"BbDdHhKkLlMmNnRrSsTtVvWwZzAaEeIiOoUuYy",
-    ),
-    (
-        '\u{0327}',
-        "ÇçĢģĶķĻļŅņŖŗŞşŢţȨȩḐḑḨḩ",
-        b"CcGgKkLlNnRrSsTtEeDdHh",
-    ),
-    ('\u{0328}', "ĄąĘęĮįŲųǪǫ", b"AaEeIiUuOo"),
-    ('\u{0331}', "ḆḇḎḏḴḵḺḻṈṉṞṟṮṯẔẕẖ", b"BbDdKkLlNnRrTtZzh"),
-];
+const LATIN_ACCENTS: &str = concat!(
+    "\u{0300}ÀÈÌÒÙàèìòùǸǹẀẁỲỳ\tAEIOUaeiouNnWwYy\n",
+    "\u{0301}ÁÉÍÓÚÝáéíóúýĆćĹĺŃńŔŕŚśŹźǴǵḰḱḾḿṔṕẂẃ\tAEIOUYaeiouyCcLlNnRrSsZzGgKkMmPpWw\n",
+    "\u{0302}ÂÊÎÔÛâêîôûĈĉĜĝĤĥĴĵŜŝŴŵŶŷẐẑ\tAEIOUaeiouCcGgHhJjSsWwYyZz\n",
+    "\u{0303}ÃÑÕãñõĨĩŨũṼṽẼẽỸỹ\tANOanoIiUuVvEeYy\n",
+    "\u{0304}ĀāĒēĪīŌōŪūȲȳḠḡ\tAaEeIiOoUuYyGg\n",
+    "\u{0306}ĂăĔĕĞğĬĭŎŏŬŭ\tAaEeGgIiOoUu\n",
+    "\u{0307}ĊċĖėĠġİŻżȦȧȮȯḂḃḊḋḞḟḢḣṀṁṄṅṖṗṘṙṠṡṪṫẆẇẊẋẎẏ\tCcEeGgIZzAaOoBbDdFfHhMmNnPpRrSsTtWwXxYy\n",
+    "\u{0308}ÄËÏÖÜäëïöüÿŸḦḧẄẅẌẍẗ\tAEIOUaeiouyYHhWwXxt\n",
+    "\u{0309}ẢảẺẻỈỉỎỏỦủỶỷ\tAaEeIiOoUuYy\n",
+    "\u{030a}ÅåŮůẘẙÅ\tAaUuwyA\n",
+    "\u{030b}ŐőŰű\tOoUu\n",
+    "\u{030c}ČčĎďĚěĽľŇňŘřŠšŤťŽžǍǎǏǐǑǒǓǔǦǧǨǩǰȞȟ\tCcDdEeLlNnRrSsTtZzAaIiOoUuGgKkjHh\n",
+    "\u{030f}ȀȁȄȅȈȉȌȍȐȑȔȕ\tAaEeIiOoRrUu\n",
+    "\u{0311}ȂȃȆȇȊȋȎȏȒȓȖȗ\tAaEeIiOoRrUu\n",
+    "\u{0323}ḄḅḌḍḤḥḲḳḶḷṂṃṆṇṚṛṢṣṬṭṾṿẈẉẒẓẠạẸẹỊịỌọỤụỴỵ\tBbDdHhKkLlMmNnRrSsTtVvWwZzAaEeIiOoUuYy\n",
+    "\u{0327}ÇçĢģĶķĻļŅņŖŗŞşŢţȨȩḐḑḨḩ\tCcGgKkLlNnRrSsTtEeDdHh\n",
+    "\u{0328}ĄąĘęĮįŲųǪǫ\tAaEeIiUuOo\n",
+    "\u{0331}ḆḇḎḏḴḵḺḻṈṉṞṟṮṯẔẕẖ\tBbDdKkLlNnRrTtZzh",
+);
 
 fn latin_decomposition(c: char) -> Option<(char, char)> {
     if !matches!(c, '\u{00c0}'..='\u{024f}' | '\u{1e00}'..='\u{1eff}' | 'Å') {
         return None;
     }
-    LATIN_ACCENTS.iter().find_map(|(mark, letters, bases)| {
+    LATIN_ACCENTS.split('\n').find_map(|row| {
+        let mut chars = row.chars();
+        let mark = chars.next()?;
+        let (letters, bases) = chars.as_str().split_once('\t')?;
         let index = letters.chars().position(|letter| letter == c)?;
-        Some((char::from(*bases.get(index)?), *mark))
+        Some((char::from(*bases.as_bytes().get(index)?), mark))
     })
 }
 

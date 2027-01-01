@@ -17,7 +17,7 @@ pub(super) enum MathEnd {
 }
 
 /// The environments that `raw_tex` reads. Found with the oracle.
-pub(super) const MATH_ENVIRONMENTS: &[&str] = &[
+pub(super) const MATH_ENVIRONMENTS: weavon_ast::keyword::Column = weavon_ast::word_column!([
     "align",
     "align*",
     "alignat",
@@ -41,7 +41,7 @@ pub(super) const MATH_ENVIRONMENTS: &[&str] = &[
     "multline",
     "multline*",
     "subequations",
-];
+]);
 
 /// Trims outer ASCII spaces, tabs and newlines from math content, keeping a
 /// single outer newline when one was present and padding a trailing backslash

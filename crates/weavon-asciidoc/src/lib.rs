@@ -6,34 +6,28 @@
 mod reader;
 mod writer;
 
-use std::sync::Arc;
-
 use weavon_core::{Error, FormatId, Reader, TemplateWriter, Writer};
 
 /// Returns the reader for a supported format.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Asciidoc).then(|| {
-        Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
-        ))
-    })
+    (format == FormatId::Asciidoc)
+        .then(|| Reader::text_fn(|s, o, c| unboxed(reader::read(s, o, c))))
 }
 
 /// Returns the writer for a supported format.
 pub fn writer(format: &str) -> Option<Writer> {
-    let dialect = match FormatId::from_name(format) {
-        Some(FormatId::Asciidoc) => writer::Dialect::Modern,
-        Some(FormatId::Asciidoctor) => writer::Dialect::Asciidoctor,
-        Some(FormatId::AsciidocLegacy) => writer::Dialect::Legacy,
-        _ => return None,
-    };
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |document: &_, options: &_, context: &mut _| {
-            unboxed(writer::write(document, options, context, dialect))
-        },
-    ))))
+    match FormatId::from_name(format) {
+        Some(FormatId::Asciidoc) => Some(TemplateWriter::writer(|d, o, c| {
+            unboxed(writer::write(d, o, c, writer::Dialect::Modern))
+        })),
+        Some(FormatId::Asciidoctor) => Some(TemplateWriter::writer(|d, o, c| {
+            unboxed(writer::write(d, o, c, writer::Dialect::Asciidoctor))
+        })),
+        Some(FormatId::AsciidocLegacy) => Some(TemplateWriter::writer(|d, o, c| {
+            unboxed(writer::write(d, o, c, writer::Dialect::Legacy))
+        })),
+        _ => None,
+    }
 }
 
 #[cold]

@@ -366,10 +366,11 @@ impl<'a> Evaluator<'a, '_> {
             Ok(Some(text))
         })
         .map_err(|error| match error {
-            math::Error::Depth => self.fail(pos, "The Typst equation is nested too deeply."),
-            math::Error::Incomplete => {
-                self.fail(pos + source.len() + 1, "The Typst equation is incomplete.")
-            }
+            math::Error::Depth => self.fail(pos, cold!("The Typst equation is nested too deeply.")),
+            math::Error::Incomplete => self.fail(
+                pos + source.len() + 1,
+                cold!("The Typst equation is incomplete."),
+            ),
             math::Error::Evaluation(error) => error,
         })?;
         Ok(Item::Inline(Inline::Math(

@@ -4,7 +4,7 @@
 use crate::gather::Put as _;
 use std::collections::{HashMap, HashSet};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::json::show_char;
 use weavon_core::shared::xml_scan::{is_name_char, is_name_start, is_space, is_valid_xml_char};
 
@@ -534,7 +534,7 @@ impl Parser {
                 (resolved.local, resolved.namespace, idx, value)
             })
             .collect();
-        keyed.sort_cold_by(|a, b| {
+        keyed.sort_cold_fn(|a, b| {
             a.0.cmp(&b.0)
                 .then_with(|| a.1.cmp(&b.1))
                 .then(a.2.cmp(&b.2))

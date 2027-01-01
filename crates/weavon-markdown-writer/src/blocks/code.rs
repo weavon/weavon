@@ -1,55 +1,8 @@
-use std::cmp::Ordering;
-
 use super::*;
-
-/// The language names and file extensions that the highlighter of Pandoc
-/// knows (`pandoc --list-highlight-languages`, and common extensions).
-/// The first class of a code block that is in this list becomes the info
-/// string of a fence when the format has no code attributes.
-const LANGUAGES: &str = concat!(
-    "abc\nabnf\nactionscript\nada\nadb\nadoc\nads\nagda\napache\nasciidoc\nasm\nasn1\nasp\nats\nawk\nbash",
-    "\nbat\nbib\nbibtex\nboo\nc\nc++\ncabal\ncbl\ncc\ncfg\nchangelog\nclj\nclojure\ncmake\ncmd\ncob\ncobol\n",
-    "coffee\ncoldfusion\ncomments\ncommonlisp\nconf\ncontext\ncpp\ncrystal\ncs\ncss\ncsv\ncurry\ncxx\nd",
-    "\ndart\ndebiancontrol\ndefault\ndesktop\ndiff\ndjangotemplate\ndo\ndockerfile\ndosbat\ndot\ndoxy",
-    "gen\ndoxygenlua\ndtd\neiffel\nel\nelixir\nelixireex\nelixirheex\nelm\nemail\nerl\nerlang\nex\nexs\n",
-    "f\nf90\nf95\nfasm\nfortranfixed\nfortranfree\nfs\nfsharp\nfsx\ngap\ngcc\ngdscript\ngleam\nglsl\ngnu",
-    "assembler\ngo\ngpr\ngql\ngradle\ngraphql\ngroovy\nh\nhaml\nhamlet\nhaskell\nhaxe\nhh\nhpp\nhs\nhtm\nh",
-    "tml\nhx\nidl\nidr\nidris\nini\nisocpp\nj\njava\njavadoc\njavascript\njavascriptreact\njinja\njira\n",
-    "jl\njs\njson\njsp\njsx\njulia\nk\nkotlin\nkt\nl\nlatex\nless\nlex\nlhs\nlilypond\nlisp\nliteratecurry",
-    "\nliteratehaskell\nll\nllvm\nlogfile\nls\nlua\nm\nm4\nmakefile\nmandoc\nmarkdown\nmathematica\nmat",
-    "lab\nmaxima\nmd\nmediawiki\nmermaid\nmeson\nmetafont\nmips\nmk\nml\nmli\nmm\nmodelines\nmodula2\nmo",
-    "dula3\nmonobasic\nmustache\nnasm\nnginx\nnim\nninja\nnix\nnoweb\nobjectivec\nobjectivecpp\nocaml",
-    "\nocamllex\nocamlyacc\noctave\nodin\nopencl\norg\norgmode\np6\npas\npascal\npatch\nperl\nphp\npike\n",
-    "pl\npm\npod\npostscript\npovray\npowershell\npp\npro\nprolog\nprotobuf\nps1\npure\npurebasic\npure",
-    "script\npurs\npy\npython\nq\nqmd\nqml\nquarto\nr\nracket\nraku\nrb\nrdoc\nrelaxng\nrelaxngcompact\nr",
-    "est\nrhtml\nrkt\nrmarkdown\nrmd\nroff\nrs\nrst\nrtf\nruby\nrust\ns\nsas\nsass\nscala\nscheme\nsci\nscm",
-    "\nscss\nsed\nsgml\nsh\nsml\nsparql\nspdxcomments\nsql\nsqlmysql\nsqlpostgresql\nstan\nstata\nsty\ns",
-    "v\nsvg\nswift\nsystemverilog\ntcl\ntcsh\nterraform\ntex\ntexinfo\ntextile\ntf\ntlaplus\ntodo\ntoml",
-    "\nts\ntsx\ntyp\ntypescript\ntypst\nverilog\nvhd\nvhdl\nvue\nwiki\nxml\nxorg\nxsl\nxslt\nxul\ny\nyacc\ny",
-    "aml\nyml\nyy\nzig\nzsh",
-);
 
 /// Returns `true` when the class names a language that the highlighter knows.
 fn is_language(class: &str) -> bool {
-    let class = class.to_ascii_lowercase();
-    let (mut low, mut high) = (0, LANGUAGES.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let start = LANGUAGES
-            .at(low..middle)
-            .rfind('\n')
-            .map_or(low, |line_end| low + line_end + 1);
-        let end = LANGUAGES
-            .at(middle..high)
-            .find('\n')
-            .map_or(high, |line_end| middle + line_end);
-        match LANGUAGES.at(start..end).cmp(&class) {
-            Ordering::Less => low = end + 1,
-            Ordering::Equal => return true,
-            Ordering::Greater => high = start,
-        }
-    }
-    false
+    weavon_core::shared::is_highlight_language(class)
 }
 
 pub(super) enum CodeForm {
@@ -156,7 +109,9 @@ mod tests {
 
     #[test]
     fn languages_table_matches_pre_pack_fingerprint() {
-        let langs: Vec<&str> = LANGUAGES.split('\n').collect();
+        let langs: Vec<&str> = weavon_core::shared::highlight_languages()
+            .split('\n')
+            .collect();
         assert!(langs.windows(2).all(|pair| pair[0] < pair[1]));
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         for s in langs {

@@ -10,10 +10,13 @@ use super::*;
 /// The most tokens that one glue can take.
 const MAX_GLUE_TOKENS: usize = 64;
 
-/// The units that can follow the digits of a length in the same word.
-const UNITS: [&str; 12] = [
-    "pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "sp", "em", "ex", "mu",
-];
+/// `true` for a unit that can follow the digits of a length in the same word.
+fn is_unit(word: &str) -> bool {
+    weavon_ast::is_name!(
+        word,
+        "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
+    )
+}
 
 /// The index of the token where a glue stops the document. The error
 /// names that token.
@@ -374,12 +377,12 @@ fn length(words: &[(Kind, &str)], start: usize) -> Result<Option<usize>, Stops> 
         if unit == "true" {
             let after_sp = skip_spaces(words, at);
             if let Some(&(Kind::Letters, next_unit)) = words.get(after_sp)
-                && UNITS.contains(&next_unit)
+                && is_unit(next_unit)
             {
                 return Ok(Some(after_sp + 1));
             }
         }
-        if UNITS.contains(&stripped) {
+        if is_unit(stripped) {
             return Ok(Some(at));
         }
         return Err(Stops(frac_at.unwrap_or(at)));
@@ -388,7 +391,7 @@ fn length(words: &[(Kind, &str)], start: usize) -> Result<Option<usize>, Stops> 
     if matches!(words.get(after_sp), Some((Kind::Letters, "true"))) {
         let after_true = skip_spaces(words, after_sp + 1);
         if let Some(&(Kind::Letters, next_unit)) = words.get(after_true)
-            && UNITS.contains(&next_unit)
+            && is_unit(next_unit)
         {
             return Ok(Some(after_true + 1));
         }
@@ -429,5 +432,26 @@ fn glue_register_len(words: &[(Kind, &str)]) -> Option<usize> {
     match words.get(at) {
         Some((Kind::Word, _)) => Some(skip_spaces(words, at + 1)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, length};
+
+    #[test]
+    fn a_length_ends_after_a_whole_unit() {
+        let after_true = |unit| {
+            let words = [
+                (Kind::Letters, "2"),
+                (Kind::Letters, "true"),
+                (Kind::Letters, unit),
+            ];
+            length(&words, 0).ok().flatten()
+        };
+        assert_eq!(after_true("pt"), Some(3));
+        for part in ["p", "m", "t p", ""] {
+            assert_eq!(after_true(part), Some(1), "{part}");
+        }
     }
 }

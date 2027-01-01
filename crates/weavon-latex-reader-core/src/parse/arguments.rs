@@ -10,15 +10,10 @@ thread_local! {
 }
 
 impl<'a, 'c> Parser<'a, 'c> {
-    /// True when the group that the next token opens holds one group and
-    /// spaces before it, nothing else. Pandoc reads the inner group as the
-    /// argument: `\emph{{x}}` is `\emph{x}`, `\emph{{x} }` keeps a group.
-    pub fn whole_group_ahead(&self) -> bool {
-        self.whole_group_after(1)
-    }
-
-    /// `whole_group_ahead` for the group that opens `skip` tokens before the
-    /// next token: 0 after its `{` was consumed.
+    /// True when a group holds one group and spaces before it, nothing else.
+    /// The group opens `skip` tokens before the next token: 0 after its `{` was
+    /// consumed. Pandoc reads the inner group as the argument: `\emph{{x}}` is
+    /// `\emph{x}`, `\emph{{x} }` keeps a group.
     pub fn whole_group_after(&self, skip: usize) -> bool {
         if self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
             let base = self.raw_position();

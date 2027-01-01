@@ -575,37 +575,23 @@ fn names<'a>(attributes: &'a [BorrowedAttr<'a>]) -> impl Iterator<Item = String>
 }
 
 fn has_positive_name(attributes: &[BorrowedAttr<'_>]) -> bool {
-    const POSITIVE: [&str; 9] = [
-        "article", "content", "main", "post", "entry", "body", "story", "markdown", "prose",
-    ];
-    names(attributes).any(|name| POSITIVE.iter().any(|word| name.contains(word)))
+    const POSITIVE: &str = "article content main post entry body story markdown prose";
+    names(attributes).any(|name| POSITIVE.split(' ').any(|word| name.contains(word)))
 }
 
 fn has_negative_name(attributes: &[BorrowedAttr<'_>]) -> bool {
-    // A part of a name: `cookie` is in `cookiebanner`.
-    const PARTS: [&str; 16] = [
-        "cookie",
-        "consent",
-        "gdpr",
-        "sidebar",
-        "navbar",
-        "topbar",
-        "footer",
-        "breadcrumb",
-        "social",
-        "newsletter",
-        "subscribe",
-        "promo",
-        "advert",
-        "popup",
-        "comment-list",
-        "related-posts",
-    ];
-    // A full word between `-` or `_`: `toc` is in `post-toc`, not in `stock`.
-    const WORDS: [&str; 7] = ["share", "sharing", "modal", "toc", "ad", "ads", "comments"];
+    const PARTS: &str = concat!(
+        "cookie consent gdpr sidebar navbar topbar footer breadcrumb social ",
+        "newsletter subscribe promo advert popup comment-list related-posts"
+    );
     names(attributes).any(|name| {
-        PARTS.iter().any(|part| name.contains(part))
-            || name.split(['-', '_']).any(|word| WORDS.contains(&word))
+        PARTS.split(' ').any(|part| name.contains(part))
+            || name.split(['-', '_']).any(|word| {
+                weavon_ast::is_name!(
+                    word,
+                    "share" | "sharing" | "modal" | "toc" | "ad" | "ads" | "comments"
+                )
+            })
     })
 }
 

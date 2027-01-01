@@ -69,39 +69,43 @@ impl SsgDialect {
     /// Returns the callout kind name of the dialect.
     fn kind_name(self, kind: &CalloutKind) -> &str {
         use CalloutKind as K;
-        match self {
+        const NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
+            "note", "tip", "info", "warning", "danger", "caution", "error", "hint", "seealso", "",
+        ]);
+        let index: usize = match self {
             SsgDialect::DocusaurusMdx => match kind {
-                K::Tip | K::Success => "tip",
-                K::Info | K::Important | K::Abstract | K::Todo | K::Question => "info",
-                K::Warning | K::Caution => "warning",
-                K::Danger | K::Failure | K::Bug => "danger",
-                _ => "note",
+                K::Tip | K::Success => 1,
+                K::Info | K::Important | K::Abstract | K::Todo | K::Question => 2,
+                K::Warning | K::Caution => 3,
+                K::Danger | K::Failure | K::Bug => 4,
+                _ => 0,
             },
             // Material knows each standard kind, and other kinds take the
             // style of `note`.
-            SsgDialect::MkDocsMaterial => kind.as_str(),
+            SsgDialect::MkDocsMaterial => return kind.as_str(),
             SsgDialect::Hugo => match kind {
-                K::Tip | K::Success => "tip",
-                K::Info | K::Important | K::Abstract | K::Todo | K::Question => "info",
-                K::Warning | K::Caution | K::Danger | K::Failure | K::Bug => "warning",
-                _ => "note",
+                K::Tip | K::Success => 1,
+                K::Info | K::Important | K::Abstract | K::Todo | K::Question => 2,
+                K::Warning | K::Caution | K::Danger | K::Failure | K::Bug => 3,
+                _ => 0,
             },
             SsgDialect::AstroStarlight => match kind {
-                K::Tip | K::Success => "tip",
-                K::Warning | K::Caution => "caution",
-                K::Danger | K::Failure | K::Bug => "danger",
-                _ => "note",
+                K::Tip | K::Success => 1,
+                K::Warning | K::Caution => 5,
+                K::Danger | K::Failure | K::Bug => 4,
+                _ => 0,
             },
             SsgDialect::Myst => match kind {
                 K::Note | K::Tip | K::Important | K::Warning | K::Caution | K::Danger => {
-                    kind.as_str()
+                    return kind.as_str();
                 }
-                K::Failure | K::Bug => "error",
-                K::Success => "hint",
-                K::Quote => "seealso",
-                _ => "",
+                K::Failure | K::Bug => 6,
+                K::Success => 7,
+                K::Quote => 8,
+                _ => 9,
             },
-        }
+        };
+        NAMES.get(index)
     }
 }
 

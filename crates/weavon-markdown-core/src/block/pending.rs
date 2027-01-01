@@ -104,11 +104,6 @@ impl Parser {
         self.push_pending(PendingText::Owned(text_from(text)), false)
     }
 
-    /// Makes a placeholder inline from an already-owned `Text`, avoiding a copy.
-    pub fn placeholder_owned(&mut self, text: Text) -> Inline {
-        self.push_pending(PendingText::Owned(text), false)
-    }
-
     /// Makes a zero-copy placeholder inline borrowing `src[start..end]`.
     pub fn placeholder_shared(
         &mut self,

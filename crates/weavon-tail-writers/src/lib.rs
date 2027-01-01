@@ -14,59 +14,76 @@ mod resource;
 mod texinfo;
 mod xml;
 
-use std::sync::Arc;
-
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::shared::{chunks::inspect_tree, meta_context::meta_to_context};
-use weavon_core::{
-    Context, Error, FormatId, Reader, Result, TemplateWriter, Writer, WriterOptions,
-};
+use weavon_core::{Context, Error, FormatId, Reader, Result, Writer, WriterOptions};
 use weavon_layout::{Doc, Stream};
 use weavon_templates::{Template, Val};
 
 /// Returns a reader for the requested format, if available.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Xml).then(|| {
-        Reader::Text(Arc::new(
-            |sources: &weavon_core::Sources,
-             options: &weavon_core::ReaderOptions,
-             context: &mut Context| {
-                xml::read(sources, options, context).map_err(Into::into)
-            },
-        ))
-    })
+    (format == FormatId::Xml)
+        .then(|| Reader::text_fn(|s, o, c| xml::read(s, o, c).map_err(Into::into)))
 }
 
 /// Returns a writer for the requested format, if available.
 pub fn writer(format: &str) -> Option<Writer> {
-    type Render = fn(&Pandoc, &WriterOptions, &mut Context) -> CrateResult<String>;
-    let render: Render = match FormatId::from_name(format) {
-        Some(FormatId::Xml) => xml::write,
-        Some(FormatId::Chunkedhtml) => return Some(Writer::Binary(Arc::new(chunked::ChunkedHtml))),
-        Some(FormatId::Ansi) => ansi::write,
-        Some(FormatId::Context) => context::write,
-        Some(FormatId::Icml) => icml::write,
-        Some(FormatId::Texinfo) => texinfo::write,
+    let tag = match FormatId::from_name(format) {
+        Some(FormatId::Xml) => 0,
+        Some(FormatId::Chunkedhtml) => return Some(Writer::binary_template_fn(chunked::write)),
+        Some(FormatId::Ansi) => 1,
+        Some(FormatId::Context) => 2,
+        Some(FormatId::Icml) => 3,
+        Some(FormatId::Texinfo) => 4,
         _ => {
             let dialect = bbcode::Dialect::from_name(format)?;
-            return Some(Writer::Text(Arc::new(TemplateWriter(
-                move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-                    validate(doc, context)?;
-                    bbcode::write(dialect, doc, options, context)
-                        .map(weavon_core::shared::text_owned)
-                        .map_err(Into::into)
-                },
-            ))));
+            return Some(Writer::text_tagged(
+                dialect as u8,
+                true,
+                write_bbcode_tagged,
+            ));
         }
     };
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            validate(doc, context)?;
-            let output = render(doc, options, context).map_err(weavon_core::Error::from)?;
-            check_output(output.len(), output_limit(context))?;
-            Ok(weavon_core::shared::text_owned(output))
-        },
-    ))))
+    Some(Writer::text_tagged(tag, true, write_tail_tagged))
+}
+
+fn write_bbcode_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Result<weavon_ast::Text> {
+    let dialect = match tag {
+        0 => bbcode::Dialect::Base,
+        1 => bbcode::Dialect::Fluxbb,
+        2 => bbcode::Dialect::Hubzilla,
+        3 => bbcode::Dialect::Phpbb,
+        4 => bbcode::Dialect::Steam,
+        _ => bbcode::Dialect::Xenforo,
+    };
+    validate(doc, context)?;
+    bbcode::write(dialect, doc, options, context)
+        .map(weavon_core::shared::text_owned)
+        .map_err(Into::into)
+}
+
+fn write_tail_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Result<weavon_ast::Text> {
+    let render: fn(&Pandoc, &WriterOptions, &mut Context) -> CrateResult<String> = match tag {
+        0 => xml::write,
+        1 => ansi::write,
+        2 => context::write,
+        3 => icml::write,
+        _ => texinfo::write,
+    };
+    validate(doc, context)?;
+    let output = render(doc, options, context).map_err(weavon_core::Error::from)?;
+    check_output(output.len(), output_limit(context))?;
+    Ok(weavon_core::shared::text_owned(output))
 }
 
 fn validate(doc: &Pandoc, context: &Context) -> Result<()> {

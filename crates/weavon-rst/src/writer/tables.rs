@@ -3,7 +3,7 @@ use std::str::Split;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
-use weavon_ast::{ColSpec, ColWidth, Row, SortCold as _, Table};
+use weavon_ast::{ColSpec, ColWidth, Row, SortColdFn as _, Table};
 use weavon_core::shared::{blocks_to_inlines, text_from};
 use weavon_core::{Context, Error, WrapOption};
 use weavon_layout::{Doc, Tape, chomp, cr, hang, literal, real_length, tape_to_doc, vcat};
@@ -486,7 +486,7 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     let mut left = columns.saturating_sub(used);
     let columns = widths.iter_mut().zip(natural);
     let mut open: Vec<_> = columns.filter(|(width, _)| **width == 0).gather();
-    open.sort_cold_by_key(|(_, natural)| **natural);
+    open.sort_cold_fn(|a, b| a.1.cmp(b.1));
     let count = open.len();
     let (mut share, mut before) = (0, 0);
     for (position, (width, natural)) in open.into_iter().enumerate() {

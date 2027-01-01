@@ -8,7 +8,7 @@ mod trace;
 use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
 
-use weavon_ast::{SortCold as _, slicing::SliceExt as _};
+use weavon_ast::{SortColdFn as _, slicing::SliceExt as _};
 use weavon_core::shared::PushCold as _;
 
 use crate::CrateResult as Result;
@@ -17,21 +17,22 @@ use weavon_archive::{
     xml::{XmlBudget, XmlElement as Element, XmlError, XmlNode as Node, XmlOptions},
 };
 use weavon_ast::*;
-use weavon_core::{Context, ReaderOptions, Sources, TextReader};
+use weavon_core::{Context, ReaderOptions, Sources};
 
 use crate::{Dialect, entities::docbook_entity, limit_error, xml_error};
 
-pub(crate) struct XmlReader(pub(crate) Dialect);
-
-impl TextReader for XmlReader {
-    fn read(
-        &self,
-        sources: &Sources,
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
-        crate::unboxed(read_xml_inner(self.0, sources, options, context))
-    }
+pub(crate) fn read_tagged(
+    tag: u8,
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    crate::unboxed(read_xml_inner(
+        Dialect::from_tag(tag),
+        sources,
+        options,
+        context,
+    ))
 }
 
 fn read_xml_inner(
@@ -102,7 +103,7 @@ fn read_xml_inner(
         context,
         meta: Meta::default(),
     };
-    raw_table_widths.sort_cold_by_key(|width| width.0);
+    raw_table_widths.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     raw_table_widths.dedup_by_key(|width| width.0);
     state.index(&nodes, &raw_table_widths);
     let blocks = state.blocks(&nodes, 1, 0)?;
@@ -485,9 +486,9 @@ impl<'a> Read<'a, '_> {
                 }
             }
         }
-        raw_ids.sort_cold_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+        raw_ids.sort_cold_fn(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
         raw_ids.dedup_by(|a, b| a.0 == b.0);
-        self.table_widths.sort_cold_by_key(|width| width.0);
+        self.table_widths.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         let named = |(key, _, el)| Named {
             key,
             el,

@@ -119,11 +119,8 @@ impl<'a> Math<'a, '_> {
             false
         }
     }
-    fn scan(&mut self, predicate: impl Fn(char) -> bool) -> &'a str {
-        self.scan_dyn(&predicate)
-    }
     #[inline(never)]
-    fn scan_dyn(&mut self, predicate: &dyn Fn(char) -> bool) -> &'a str {
+    fn scan(&mut self, predicate: fn(char) -> bool) -> &'a str {
         let end = self.rest.find(|c| !predicate(c)).unwrap_or(self.rest.len());
         let word = weavon_core::shared::str_to(self.rest, end);
         self.rest = weavon_core::shared::str_from(self.rest, end);

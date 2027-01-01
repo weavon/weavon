@@ -5,7 +5,6 @@
 
 use std::borrow::Cow;
 use std::ops::ControlFlow;
-use std::sync::Arc;
 
 use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody};
 use weavon_core::shared::{
@@ -29,48 +28,66 @@ pub struct CsvOptions {
 
 /// Returns the reader for a supported format.
 pub fn reader(format: &str) -> Option<Reader> {
-    let (delimiter, quote) = match FormatId::from_name(format) {
-        Some(FormatId::Csv) => (b',', Some(b'"')),
-        Some(FormatId::Tsv) => (b'\t', None),
-        _ => return None,
-    };
-    let options = CsvOptions {
-        delimiter,
-        quote,
-        keep_space: false,
-    };
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            let mut remaining = context.limits.max_input_size;
-            let mut input = Cow::Borrowed("");
-            for (i, source) in sources.0.iter().enumerate() {
-                remaining = remaining
-                    .checked_sub(source.text.len() as u64 + u64::from(i > 0))
-                    .ok_or_else(input_limit)?;
-                let text = source.text.strip_prefix('\u{feff}').unwrap_or(&source.text);
-                if i == 0 && text.ends_with('\n') && !text.contains('\r') {
-                    input = Cow::Borrowed(text);
-                    continue;
-                }
-                let joined = input.to_mut();
-                if i > 0 {
-                    joined.push('\n');
-                }
-                joined.extend(text.split('\r'));
-                if !text.is_empty() && !joined.ends_with('\n') {
-                    remaining = remaining.checked_sub(1).ok_or_else(input_limit)?;
-                    joined.push('\n');
-                }
-            }
-            let mut doc = Pandoc::default();
-            if let Some(table) = table(&input, options, &context.limits, &|| {
-                context.check_deadline()
-            })? {
-                doc.blocks.push(Block::Table(Box::new(table)));
-            }
-            Ok(doc)
+    match FormatId::from_name(format) {
+        Some(FormatId::Csv) => Some(Reader::text_fn(read_csv)),
+        Some(FormatId::Tsv) => Some(Reader::text_fn(read_tsv)),
+        _ => None,
+    }
+}
+
+fn read_csv(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    read_delimited(
+        sources,
+        CsvOptions {
+            delimiter: b',',
+            quote: Some(b'"'),
+            keep_space: false,
         },
-    )))
+        context,
+    )
+}
+
+fn read_tsv(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    read_delimited(
+        sources,
+        CsvOptions {
+            delimiter: b'\t',
+            quote: None,
+            keep_space: false,
+        },
+        context,
+    )
+}
+
+fn read_delimited(sources: &Sources, options: CsvOptions, context: &mut Context) -> Result<Pandoc> {
+    let mut remaining = context.limits.max_input_size;
+    let mut input = Cow::Borrowed("");
+    for (i, source) in sources.0.iter().enumerate() {
+        remaining = remaining
+            .checked_sub(source.text.len() as u64 + u64::from(i > 0))
+            .ok_or_else(input_limit)?;
+        let text = source.text.strip_prefix('\u{feff}').unwrap_or(&source.text);
+        if i == 0 && text.ends_with('\n') && !text.contains('\r') {
+            input = Cow::Borrowed(text);
+            continue;
+        }
+        let joined = input.to_mut();
+        if i > 0 {
+            joined.push('\n');
+        }
+        joined.extend(text.split('\r'));
+        if !text.is_empty() && !joined.ends_with('\n') {
+            remaining = remaining.checked_sub(1).ok_or_else(input_limit)?;
+            joined.push('\n');
+        }
+    }
+    let mut doc = Pandoc::default();
+    if let Some(table) = table(&input, options, &context.limits, &|| {
+        context.check_deadline()
+    })? {
+        doc.blocks.push(Block::Table(Box::new(table)));
+    }
+    Ok(doc)
 }
 
 /// Returns the writer for a supported format.

@@ -300,18 +300,13 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
 
 #[inline(never)]
 fn plain_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
-    for &(key, field) in &[
-        ("abstract", "abstract"),
-        ("edition", "edition"),
-        ("chapter", "chapter-number"),
-        ("volumes", "number-of-volumes"),
-        ("pagetotal", "number-of-pages"),
-        ("version", "version"),
-        ("origpublisher", "original-publisher"),
-        ("origlocation", "original-publisher-place"),
-        ("venue", "event-place"),
-        ("keywords", "keyword"),
-    ] {
+    const FIELDS: &str = concat!(
+        "abstract:abstract edition:edition chapter:chapter-number ",
+        "volumes:number-of-volumes pagetotal:number-of-pages version:version ",
+        "origpublisher:original-publisher origlocation:original-publisher-place ",
+        "venue:event-place keywords:keyword"
+    );
+    for (key, field) in FIELDS.split(' ').filter_map(|pair| pair.split_once(':')) {
         if let Some(value) = record.get(key) {
             let mut parts = if field == "abstract" {
                 record.paragraphs(value)?
@@ -646,9 +641,7 @@ fn date_metadata(date: Date) -> Option<Text> {
     }
 }
 
-pub(crate) const MONTHS: [&str; 12] = [
-    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-];
+pub(crate) const MONTHS: &str = "jan feb mar apr may jun jul aug sep oct nov dec";
 
 fn year_month_day(record: &Record<'_>) -> Option<Text> {
     let year = record.get("year")?;
@@ -657,7 +650,7 @@ fn year_month_day(record: &Record<'_>) -> Option<Text> {
         if let Some(month) = record.get("month").and_then(|month| {
             parse_i64(month).or_else(|| {
                 MONTHS
-                    .iter()
+                    .split(' ')
                     .zip(1..)
                     .find_map(|(name, number)| name.eq_ignore_ascii_case(month).then_some(number))
             })

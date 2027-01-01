@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_archive::gather::{Put as _, one};
-use weavon_ast::{OrderedMap, SortCold as _, is_name, match_name, slicing::SliceExt as _};
+use weavon_ast::{OrderedMap, SortColdFn as _, is_name, match_name, slicing::SliceExt as _};
 use weavon_core::shared::{str_from, str_range, text_from};
 
 use crate::CrateResult as Result;
@@ -323,7 +323,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
     // Pandoc inherits from the last entry with an identifier.
     let ids = entries.iter().map(|entry| entry.id.as_str());
     let mut by_id: Vec<(&str, usize)> = ids.zip(0..).collect();
-    by_id.sort_cold_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
+    by_id.sort_cold_fn(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
     by_id.dedup_by_key(|entry| entry.0);
     let frame = |index: usize, budget: &mut u64| -> Result<Frame> {
         let fields = &entries[index].fields;

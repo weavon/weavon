@@ -14,7 +14,7 @@ pub(super) struct Word {
     pub(super) end: usize,
 }
 
-const NEGATIONS: [&str; 57] = [
+const NEGATIONS: &[&str] = &[
     "not", "no", "nor", "never", "neither", "none", "without", "cannot", "nothing", "nobody",
     "nowhere", "except", "unless", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent",
     "wont", "wouldnt", "shouldnt", "couldnt", "cant", "mustnt", "shant", "hasnt", "havent",
@@ -23,7 +23,7 @@ const NEGATIONS: [&str; 57] = [
     "non", "nunquam", "нет", "не", "不", "未", "無",
 ];
 
-const NUMBER_WORDS: [&str; 41] = [
+const NUMBER_WORDS: &[&str] = &[
     "zero",
     "one",
     "two",
@@ -67,9 +67,13 @@ const NUMBER_WORDS: [&str; 41] = [
     "dozen",
 ];
 
-const DUTIES: [&str; 8] = [
+const DUTIES: &[&str] = &[
     "may", "must", "shall", "will", "can", "should", "could", "might",
 ];
+
+fn is_negation(word: &str) -> bool {
+    weavon_ast::is_name!(word, in NEGATIONS)
+}
 
 /// The symbols that change the meaning of a number or a formula.
 const SYMBOLS: &str =
@@ -77,11 +81,14 @@ const SYMBOLS: &str =
 
 /// What a word means for a change of the quote.
 pub(super) fn sense(norm: &str) -> ChangeKind {
-    if NEGATIONS.contains(&norm) {
+    if is_negation(norm) {
         return ChangeKind::Negation;
     }
     let is_symbol = norm.chars().all(|c| SYMBOLS.contains(c) || c == '-');
-    if is_symbol || norm.starts_with(|c: char| c.is_numeric()) || NUMBER_WORDS.contains(&norm) {
+    if is_symbol
+        || norm.starts_with(|c: char| c.is_numeric())
+        || weavon_ast::is_name!(norm, in NUMBER_WORDS)
+    {
         return ChangeKind::Number;
     }
     ChangeKind::Word
@@ -89,7 +96,7 @@ pub(super) fn sense(norm: &str) -> ChangeKind {
 
 /// `true` for a word that a scanner error must not explain.
 fn is_protected(norm: &str) -> bool {
-    sense(norm) != ChangeKind::Word || DUTIES.contains(&norm)
+    sense(norm) != ChangeKind::Word || weavon_ast::is_name!(norm, in DUTIES)
 }
 
 fn is_number(norm: &str) -> bool {
@@ -209,33 +216,33 @@ fn normal(raw: &str) -> String {
 
 /// Letter shapes that a scanner takes for each other, at any place of a
 /// word.
-const STRONG: [(&str, &str); 7] = [
-    ("0", "o"),
-    ("1", "l"),
-    ("1", "i"),
-    ("5", "s"),
-    ("8", "b"),
-    ("rn", "m"),
-    ("vv", "w"),
+const STRONG: [[[u8; 2]; 2]; 7] = [
+    [*b" 0", *b" o"],
+    [*b" 1", *b" l"],
+    [*b" 1", *b" i"],
+    [*b" 5", *b" s"],
+    [*b" 8", *b" b"],
+    [*b"rn", *b" m"],
+    [*b"vv", *b" w"],
 ];
 
 /// Letter shapes that also make other true words, for example `fail` and
 /// `fall`. They count only in a long word, and not at its start.
-const WEAK: [(&str, &str); 14] = [
-    ("l", "i"),
-    ("t", "l"),
-    ("t", "f"),
-    ("t", "i"),
-    ("c", "e"),
-    ("c", "o"),
-    ("u", "n"),
-    ("h", "b"),
-    ("h", "n"),
-    ("v", "y"),
-    ("g", "q"),
-    ("cl", "d"),
-    ("ri", "n"),
-    ("li", "h"),
+const WEAK: [[[u8; 2]; 2]; 14] = [
+    [*b" l", *b" i"],
+    [*b" t", *b" l"],
+    [*b" t", *b" f"],
+    [*b" t", *b" i"],
+    [*b" c", *b" e"],
+    [*b" c", *b" o"],
+    [*b" u", *b" n"],
+    [*b" h", *b" b"],
+    [*b" h", *b" n"],
+    [*b" v", *b" y"],
+    [*b" g", *b" q"],
+    [*b"cl", *b" d"],
+    [*b"ri", *b" n"],
+    [*b"li", *b" h"],
 ];
 
 const LONG_WORD: usize = 5;
@@ -271,12 +278,16 @@ pub(super) fn drift(quote: &str, source: &str) -> Option<u32> {
     }
     let longest = a.len().max(b.len());
     let most = 1 + longest as u32 / 8;
-    let find = |table: &[(&str, &str)], i: usize, j: usize| -> Option<(usize, usize)> {
-        let ends = |word: &[char], end: usize, part: &str| {
-            let length = part.len();
-            end >= length && part.chars().eq(word.at(end - length..end).iter().copied())
+    let find = |table: &[[[u8; 2]; 2]], i: usize, j: usize| -> Option<(usize, usize)> {
+        let ends = |word: &[char], end: usize, part: &[u8]| {
+            let start = end.checked_sub(part.len());
+            start.is_some_and(|start| {
+                let letters = word.at(start..end).iter().copied();
+                letters.eq(part.iter().copied().map(char::from))
+            })
         };
-        table.iter().find_map(|&(x, y)| {
+        table.iter().find_map(|pair| {
+            let [x, y] = pair.each_ref().map(|shape| shape.trim_ascii_start());
             if ends(&a, i, x) && ends(&b, j, y) {
                 Some((x.len(), y.len()))
             } else if ends(&a, i, y) && ends(&b, j, x) {
@@ -307,7 +318,7 @@ pub(super) fn drift(quote: &str, source: &str) -> Option<u32> {
                 best = best.min(from(x, y) + 1);
             }
             let first = i.min(j) == 1;
-            if first && find(&[("l", "i")], i, j).is_some() {
+            if first && find(&[[*b" l", *b" i"]], i, j).is_some() {
                 best = best.min(from(1, 1) + 1);
             }
             if longest >= LONG_WORD
@@ -348,7 +359,7 @@ pub(super) fn is_split(first: &str, second: &str, whole: &str) -> bool {
     {
         return false;
     }
-    whole == "cannot" || !NEGATIONS.contains(&first) && !NEGATIONS.contains(&second)
+    whole == "cannot" || !is_negation(first) && !is_negation(second)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Reads the collation columns that the build script packs.
 
 use crate::gather::Put as _;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use super::{ENDS, Element, Node, Table, Tailoring, child_key};
 
@@ -156,7 +156,7 @@ pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> 
             None => break,
         }
     }
-    table.children.sort_cold_by_key(|&(key, _)| key);
+    table.children.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     for entry in sequences {
         let node = table.node_of(entry.sequence());
         table.nodes.get_mut(node)?.value = Some(entry.value);

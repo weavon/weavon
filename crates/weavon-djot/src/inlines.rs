@@ -3,7 +3,7 @@ use weavon_core::shared::is_haskell_alphanum;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortCold as _, Target};
+use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, SortColdFn as _, Target};
 use weavon_core::shared::PushCold as _;
 use weavon_core::shared::emoji_from_alias;
 
@@ -770,7 +770,7 @@ fn parentheses(source: &str) -> Vec<(usize, usize)> {
             pairs.push((start, index));
         }
     }
-    pairs.sort_cold_by_key(|&(k, _)| k);
+    pairs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     pairs
 }
 

@@ -43,7 +43,7 @@ mod element;
 mod error;
 pub mod eval;
 pub mod filter;
-mod gather;
+pub(crate) use weavon_core::gather;
 mod haskell;
 mod item_cache;
 pub mod json;
@@ -60,7 +60,6 @@ mod unicode_class;
 mod xml;
 
 pub use error::CiteprocError;
-pub use filter::{PageLabel, biblatex_page_label};
 pub use lang::{Lang, parse_lang, render_lang};
 pub use loader::{
     DEFAULT_STYLE_FILE, LOCALES_FOLDER, locale_path, parse_style, read_default_style, read_locale,

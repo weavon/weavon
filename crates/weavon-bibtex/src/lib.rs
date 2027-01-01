@@ -11,7 +11,6 @@ mod syntax;
 mod write;
 use std::borrow::Cow;
 use std::ops::Range;
-use std::sync::Arc;
 use weavon_archive::gather::one;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{str_from, str_to, text_from, text_owned};
@@ -22,7 +21,6 @@ use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pa
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
-    WriterOptions,
 };
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
@@ -32,52 +30,59 @@ type Located = (Range<usize>, MetaValue);
 
 /// Returns the text reader for BibTeX, BibLaTeX or RIS.
 pub fn reader(format: &str) -> Option<Reader> {
-    let format = match FormatId::from_name(format) {
-        Some(FormatId::Bibtex) => BibFormat::BibTeX,
-        Some(FormatId::Biblatex) => BibFormat::BibLaTeX,
-        Some(FormatId::Ris) => BibFormat::Ris,
+    let tag = match FormatId::from_name(format) {
+        Some(FormatId::Bibtex) => 0,
+        Some(FormatId::Biblatex) => 1,
+        Some(FormatId::Ris) => 2,
         Some(FormatId::Endnotexml) => {
-            return Some(Reader::Text(Arc::new(
-                |s: &Sources, o: &ReaderOptions, c: &mut Context| unboxed(endnote::read(s, o, c)),
-            )));
+            return Some(Reader::text_fn(|s, o, c| unboxed(endnote::read(s, o, c))));
         }
         _ => return None,
     };
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            let text = joined(sources, context)?;
-            let mut start = 0;
-            let locations = Locations::Sources(
-                sources
-                    .0
-                    .iter()
-                    .map(|source| {
-                        let location = (start, source.name.as_str());
-                        start += source.text.len()
-                            + usize::from(!source.text.is_empty() && !source.text.ends_with('\n'))
-                            + 1;
-                        location
-                    })
-                    .collect(),
-            );
-            let references = read_references(context, &text, format, &locations, None)?;
-            Ok(document(references, format != BibFormat::Ris, context))
-        },
-    )))
+    Some(Reader::text_tagged(tag, read_bib_tagged))
+}
+
+fn read_bib_tagged(
+    tag: u8,
+    sources: &Sources,
+    _: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    let format = match tag {
+        0 => BibFormat::BibTeX,
+        1 => BibFormat::BibLaTeX,
+        _ => BibFormat::Ris,
+    };
+    let text = joined(sources, context)?;
+    let mut start = 0;
+    let locations = Locations::Sources(
+        sources
+            .0
+            .iter()
+            .map(|source| {
+                let location = (start, source.name.as_str());
+                start += source.text.len()
+                    + usize::from(!source.text.is_empty() && !source.text.ends_with('\n'))
+                    + 1;
+                location
+            })
+            .collect(),
+    );
+    let references = read_references(context, &text, format, &locations, None)?;
+    Ok(document(references, format != BibFormat::Ris, context))
 }
 
 /// Returns the text writer for BibTeX or BibLaTeX.
 pub fn writer(format: &str) -> Option<Writer> {
-    let latex = match FormatId::from_name(format) {
-        Some(FormatId::Bibtex) => false,
-        Some(FormatId::Biblatex) => true,
-        _ => return None,
-    };
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            unboxed(write::write(doc, options, context, latex))
-        },
-    ))))
+    match FormatId::from_name(format) {
+        Some(FormatId::Bibtex) => Some(TemplateWriter::writer(|doc, options, context| {
+            unboxed(write::write(doc, options, context, false))
+        })),
+        Some(FormatId::Biblatex) => Some(TemplateWriter::writer(|doc, options, context| {
+            unboxed(write::write(doc, options, context, true))
+        })),
+        _ => None,
+    }
 }
 
 fn joined<'a>(sources: &'a Sources, context: &Context) -> CrateResult<Cow<'a, str>> {
@@ -355,6 +360,7 @@ fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use weavon_core::WriterOptions;
 
     use super::*;
 

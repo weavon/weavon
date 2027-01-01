@@ -9,11 +9,9 @@ use weavon_ast::walk::{query_inlines, walk_inlines_mut};
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::shared::chunks::{Chunk, split_into_chunks};
 use weavon_core::shared::{auto_identifier, stringify, stringify_meta};
-use weavon_core::{BinaryWriter, Context, Error, WriterOptions};
+use weavon_core::{Context, Error, WriterOptions};
 use weavon_html::shared::{escape_attribute, escape_text};
 use weavon_templates::{Context as TemplateContext, Val};
-
-pub(super) struct ChunkedHtml;
 
 struct Section {
     id: String,
@@ -32,19 +30,12 @@ struct Page {
     blocks: Vec<Block>,
 }
 
-impl BinaryWriter for ChunkedHtml {
-    fn renders_template(&self) -> bool {
-        true
-    }
-
-    fn write(
-        &self,
-        doc: &Pandoc,
-        options: &WriterOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Vec<u8>> {
-        write_inner(doc, options, context).map_err(Into::into)
-    }
+pub(super) fn write(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<u8>> {
+    write_inner(doc, options, context).map_err(Into::into)
 }
 
 fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Vec<u8>> {

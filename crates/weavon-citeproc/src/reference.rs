@@ -3,6 +3,7 @@
 //! (`citeproc` 0.14.1.1), with their `FromJSON` and `ToJSON` instances.
 
 use crate::gather::{Gather as _, Put as _, one};
+use weavon_ast::SortColdFn as _;
 use weavon_ast::sort::SortCold;
 
 use std::collections::BTreeMap;
@@ -160,7 +161,7 @@ pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Ma
     for (key, value) in object {
         raw.put((Variable::new(key), value));
     }
-    raw.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    raw.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     raw.dedup_by(|a, b| a.0 == b.0);
     let mut reference = Reference::default();
     let mut fields = Vec::with_capacity(raw.len());
@@ -728,17 +729,15 @@ fn iso_parts(text: &str) -> Option<DateParts> {
 
 #[inline(never)]
 fn raw_date_old(raw: &str) -> Option<Date> {
-    const MONTHS: [&str; 12] = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ];
-    const SEASONS: [&str; 4] = ["spr", "sum", "fal", "win"];
+    const MONTHS: &str = "jan feb mar apr may jun jul aug sep oct nov dec";
+    const SEASONS: &str = "spr sum fal win";
     let text_month = |text: &str| -> Option<i64> {
         let key: String = text.chars().take(3).collect::<String>().to_lowercase();
         let found = MONTHS
-            .iter()
-            .position(|m| *m == key)
+            .split(' ')
+            .position(|m| m == key)
             .map(|n| n + 1)
-            .or_else(|| SEASONS.iter().position(|s| *s == key).map(|n| n + 13))?;
+            .or_else(|| SEASONS.split(' ').position(|s| s == key).map(|n| n + 13))?;
         i64::try_from(found).ok()
     };
     let month = |text: &str| read_as_int(text).or_else(|| text_month(text));

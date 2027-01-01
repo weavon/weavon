@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Write;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
@@ -726,7 +726,7 @@ fn highlighting_commands(theme: &weavon_highlight::Style) -> String {
         "\\definetype [highlight]\n  [escape=yes]\n",
     ));
     let mut tokens = weavon_highlight::TokenType::ALL;
-    tokens.sort_cold_by_key(|token| token.name());
+    tokens.sort_cold_fn(|a, b| a.name().cmp(b.name()));
     for token in tokens {
         let style = theme.token_styles.get(&token).copied().unwrap_or_default();
         let mut body = String::new();

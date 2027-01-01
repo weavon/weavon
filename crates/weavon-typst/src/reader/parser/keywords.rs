@@ -7,7 +7,7 @@ impl<'a> Parser<'a> {
         Ok(weavon_ast::match_name! { word,
             "" => {
                 return Err(crate::BoxError::from(
-                    self.fail("Expected a Typst expression."),
+                    self.fail(cold!("Expected a Typst expression.")),
                 ));
             },
             "let" => return self.let_expr(depth),
@@ -161,7 +161,9 @@ impl<'a> Parser<'a> {
                     self.whitespace(true)?;
                 }
                 if names.is_empty() {
-                    return Err(crate::BoxError::from(self.fail("Expected an import name.")));
+                    return Err(crate::BoxError::from(
+                        self.fail(cold!("Expected an import name.")),
+                    ));
                 }
             }
             if group {

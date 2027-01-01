@@ -452,41 +452,6 @@ fn render_attributes_into(out: &mut String, attributes: &[(String, String)]) {
     }
 }
 
-const CSS_START: &str = concat!(
-    "html { -webkit-text-size-adjust: 100%; }\n",
-    "pre > code.sourceCode { white-space: pre; position: relative; }\n",
-    "pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }\n",
-    "pre > code.sourceCode > span:empty { height: 1.2em; }\n",
-    ".sourceCode { overflow: visible; }\n",
-    "code.sourceCode > span { color: inherit; text-decoration: inherit; }\n",
-    "div.sourceCode { margin: 1em 0; }\n",
-    "pre.sourceCode { margin: 0; }\n",
-    "@media screen {\n",
-    "div.sourceCode { overflow: auto; }\n",
-    "}\n",
-    "@media print {\n",
-    "pre > code.sourceCode { white-space: pre-wrap; }\n",
-    "pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }\n",
-    "}\n",
-    "pre.numberSource code\n",
-    "  { counter-reset: source-line 0; }\n",
-    "pre.numberSource code > span\n",
-    "  { position: relative; left: -4em; counter-increment: source-line; }\n",
-    "pre.numberSource code > span > a:first-child::before\n",
-    "  { content: counter(source-line);\n",
-    "    position: relative; left: -1em; text-align: right; vertical-align: baseline;\n",
-    "    border: none; display: inline-block;\n",
-    "    -webkit-touch-callout: none; -webkit-user-select: none;\n",
-    "    -khtml-user-select: none; -moz-user-select: none;\n",
-    "    -ms-user-select: none; user-select: none;\n",
-    "    padding: 0 4px; width: 4em;\n",
-);
-
-const CSS_UNDERLINE: &str = concat!(
-    " }\n@media screen {\n",
-    "pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }\n}",
-);
-
 /// The CSS of a style, equal to the `highlighting-css` template variable of
 /// Pandoc. It is skylighting's `styleToCss` without its final newline.
 ///
@@ -498,7 +463,8 @@ const CSS_UNDERLINE: &str = concat!(
 /// # Ok::<(), &str>(())
 /// ```
 pub fn style_css(style: &Style) -> String {
-    let mut css = String::from(CSS_START);
+    let (css_start, css_underline) = crate::registry::style_css_parts();
+    let mut css = String::from(css_start);
     let out = &mut css;
     let number_background = style.line_number_background_color;
     push_color(out, "    background-color: ", number_background, ";\n");
@@ -515,7 +481,7 @@ pub fn style_css(style: &Style) -> String {
     push_color(out, "color: ", style.default_color, ";");
     out.push(' ');
     push_color(out, "background-color: ", style.background_color, ";");
-    out.push_str(CSS_UNDERLINE);
+    out.push_str(css_underline);
     let mut token_lines: Vec<String> = style
         .token_styles
         .iter()

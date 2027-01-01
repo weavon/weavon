@@ -211,16 +211,11 @@ fn reference(record: &XmlElement) -> MetaValue {
             inline_fields(&mut fields, titles, tag, key);
         }
     }
-    for &(tag, key) in &[
-        ("abstract", "abstract"),
-        ("isbn", "isbn"),
-        ("number", "number"),
-        ("orig-pub", "original-publisher"),
-        ("pages", "pages"),
-        ("pub-location", "publisher-place"),
-        ("publisher", "publisher"),
-        ("volume", "volume"),
-    ] {
+    const FIELDS: &str = concat!(
+        "abstract:abstract isbn:isbn number:number orig-pub:original-publisher ",
+        "pages:pages pub-location:publisher-place publisher:publisher volume:volume"
+    );
+    for (tag, key) in FIELDS.split(' ').filter_map(|pair| pair.split_once(':')) {
         inline_fields(&mut fields, record, tag, key);
     }
     sorted(fields)

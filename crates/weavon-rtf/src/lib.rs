@@ -3,8 +3,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use std::sync::Arc;
-
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 
 mod blocks;
@@ -14,13 +12,7 @@ mod writer;
 
 /// Returns the reader for the RTF format.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Rtf).then(|| {
-        Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| { unboxed(reader::read(s, o, c)) },
-        ))
-    })
+    (format == FormatId::Rtf).then(|| Reader::text_fn(|s, o, c| unboxed(reader::read(s, o, c))))
 }
 
 /// Returns the writer for the RTF format.
