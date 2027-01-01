@@ -1,7 +1,6 @@
 //! Packs the string tables of `weavon::shield` into an LZMA blob.
 
 use std::env;
-use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -93,6 +92,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/shield");
     println!("cargo:rerun-if-changed=src/shield/intent/kind.rs");
+    println!("cargo:rerun-if-changed=src/shield/tables/format.rs");
     let out_dir = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
@@ -100,26 +100,14 @@ fn main() -> io::Result<()> {
     if fields.iter().any(|field| field.contains('\0')) {
         return Err(invalid("shield text with a null byte"));
     }
-    let mut raw = String::new();
-    let mut ranges = String::new();
-    for (name, text) in [
-        ("RULES", fields.join("\0")),
-        ("COLORS", pack_colors()?),
-        ("PATTERNS", pack_patterns()?),
-    ] {
-        let start = raw.len();
-        raw.push_str(&text);
-        writeln!(
-            ranges,
-            "const {name}: std::ops::Range<usize> = {start}..{};",
-            raw.len()
-        )
-        .map_err(io::Error::other)?;
+    let sections = [fields.join("\0"), pack_colors()?, pack_patterns()?];
+    if sections.iter().any(|section| section.contains('\n')) {
+        return Err(invalid("shield section with a newline"));
     }
+    let raw = sections.join("\n");
     fs::write(
         out_dir.join("shield.lzma"),
         weavon_buildutil::lzma_compress(raw.as_bytes())?,
     )?;
-    fs::write(out_dir.join("shield_tables.rs"), ranges)?;
     Ok(())
 }
