@@ -1,6 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_latex_reader_core::parse::{is_env_word, skip_table_ws};
+use weavon_latex_reader_core::parse::{discard_plain_rows, is_env_word, skip_table_ws};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn try_fast_table(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
@@ -53,68 +53,91 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut saw_head_rule = false;
         let mut extra_bumps = 0usize;
         let mut scratch = Inlines(Vec::new());
-        loop {
-            steps += 1;
-            if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+        let mut table_plain =
+            self.context.deadline().is_some() || self.context.cancel_token().is_some();
+        let parsed = (|| -> R<Option<usize>> {
+            loop {
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
+                pos = skip_table_ws(tokens, pos, true, &mut steps, self.context)?;
+                if tokens.get(pos).is_some_and(|tok| {
+                    tok.tag() == KindTag::Symbol && tok.raw_payload() == u32::from(b'\\')
+                }) {
+                    return Ok(None);
+                }
+                let Some((next_pos, rule)) =
+                    self.skip_fast_table_rules(pos, is_longtable, saw_head_rule, &mut steps)?
+                else {
+                    return Ok(None);
+                };
+                pos = next_pos;
+                if rule && !saw_head_rule && !rows.is_empty() {
+                    saw_head_rule = true;
+                    if rows.len() == 1
+                        && let Some(first) = rows.pop()
+                    {
+                        head.push(first);
+                    }
+                }
+                if tokens.get(pos).is_some_and(|t| t.tag() == KindTag::Word)
+                    && is_env_word(tokens, pos, input, "end", name)
+                {
+                    if self.extensions.contains(Extension::LatexMacros)
+                        && self.macros.contains_key("end")
+                    {
+                        return Ok(None);
+                    }
+                    pos += 4;
+                    break;
+                }
+                let total_rows = head.len().saturating_add(rows.len());
+                if pos >= tokens.len()
+                    || total_rows.saturating_add(1).saturating_mul(columns) > cell_limit
+                {
+                    return Ok(None);
+                }
+                let Some((row, next_pos)) = self.scan_fast_table_row(
+                    pos,
+                    name,
+                    columns,
+                    code_text,
+                    macro_mask,
+                    env_non_empty,
+                    &mut extra_bumps,
+                    &mut steps,
+                    &mut scratch,
+                    &mut table_plain,
+                )?
+                else {
+                    return Ok(None);
+                };
+                pos = next_pos;
+                rows.push(row);
+            }
+            if self.context.check_deadline().is_err() {
                 return Err(Stop::Late);
             }
-            pos = skip_table_ws(tokens, pos, true, &mut steps, self.context)?;
-            if tokens.get(pos).is_some_and(|tok| {
-                tok.tag() == KindTag::Symbol && tok.raw_payload() == u32::from(b'\\')
-            }) {
-                return Ok(false);
-            }
-            let Some((next_pos, rule)) =
-                self.skip_fast_table_rules(pos, is_longtable, saw_head_rule, &mut steps)?
-            else {
-                return Ok(false);
-            };
-            pos = next_pos;
-            if rule && !saw_head_rule && !rows.is_empty() {
-                saw_head_rule = true;
-                if rows.len() == 1
-                    && let Some(first) = rows.pop()
-                {
-                    head.push(first);
+            Ok(Some(pos))
+        })();
+        let pos = match parsed {
+            Ok(Some(pos)) => pos,
+            Ok(None) => {
+                if table_plain {
+                    discard_plain_rows(&mut head);
+                    discard_plain_rows(&mut rows);
                 }
+                return Ok(false);
             }
-            if tokens.get(pos).is_some_and(|t| t.tag() == KindTag::Word)
-                && is_env_word(tokens, pos, input, "end", name)
-            {
-                if self.extensions.contains(Extension::LatexMacros)
-                    && self.macros.contains_key("end")
-                {
-                    return Ok(false);
+            Err(err) => {
+                if table_plain {
+                    discard_plain_rows(&mut head);
+                    discard_plain_rows(&mut rows);
                 }
-                pos += 4;
-                break;
+                return Err(err);
             }
-            let total_rows = head.len().saturating_add(rows.len());
-            if pos >= tokens.len()
-                || total_rows.saturating_add(1).saturating_mul(columns) > cell_limit
-            {
-                return Ok(false);
-            }
-            let Some((row, next_pos)) = self.scan_fast_table_row(
-                pos,
-                name,
-                columns,
-                code_text,
-                macro_mask,
-                env_non_empty,
-                &mut extra_bumps,
-                &mut steps,
-                &mut scratch,
-            )?
-            else {
-                return Ok(false);
-            };
-            pos = next_pos;
-            rows.push(row);
-        }
-        if self.context.check_deadline().is_err() {
-            return Err(Stop::Late);
-        }
+        };
         self.bumps += (pos - start_pos) + extra_bumps;
         self.position = pos;
         self.expansion_call = None;

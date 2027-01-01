@@ -10,6 +10,66 @@ impl<'a, 'c> Parser<'a, 'c> {
     )]
     pub fn scan_fast_table_row(
         &self,
+        pos: usize,
+        name: &str,
+        columns: usize,
+        code_text: bool,
+        macro_mask: u128,
+        env_non_empty: bool,
+        extra_bumps: &mut usize,
+        steps: &mut usize,
+        scratch: &mut Inlines,
+        all_plain: &mut bool,
+    ) -> R<Option<(Row, usize)>> {
+        let mut cells = Vec::with_capacity(columns);
+        let result = self.scan_fast_table_cells(
+            pos,
+            name,
+            columns,
+            code_text,
+            macro_mask,
+            env_non_empty,
+            extra_bumps,
+            steps,
+            scratch,
+            &mut cells,
+            all_plain,
+        );
+        match result {
+            Ok(Some(end_pos)) => {
+                while cells.len() < columns {
+                    cells.push(Cell::default());
+                }
+                Ok(Some((
+                    Row {
+                        attr: Attr::default(),
+                        cells,
+                    },
+                    end_pos,
+                )))
+            }
+            Ok(None) => {
+                if *all_plain {
+                    discard_plain_cells(&mut cells);
+                }
+                Ok(None)
+            }
+            Err(err) => {
+                if *all_plain {
+                    discard_plain_cells(&mut cells);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    #[inline(never)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal zero-copy row scanner passing borrow state"
+    )]
+    fn scan_fast_table_cells(
+        &self,
         mut pos: usize,
         name: &str,
         columns: usize,
@@ -19,10 +79,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         extra_bumps: &mut usize,
         steps: &mut usize,
         scratch: &mut Inlines,
-    ) -> R<Option<(Row, usize)>> {
+        cells: &mut Vec<Cell>,
+        all_plain: &mut bool,
+    ) -> R<Option<usize>> {
         let tokens = &self.tokens;
         let input = self.input;
-        let mut cells = Vec::with_capacity(columns);
         loop {
             if cells.len() >= columns {
                 return Ok(None);
@@ -32,11 +93,14 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Err(Stop::Late);
             }
             pos = skip_table_ws(tokens, pos, false, steps, self.context)?;
-            if let Some((cell, next_pos, row_done)) = try_single_word_cell(tokens, pos, input) {
+            if let Some((cell, next_pos, row_done, cell_plain)) =
+                try_single_word_cell(tokens, pos, input)
+            {
+                *all_plain &= cell_plain;
                 cells.push(cell);
                 pos = next_pos;
                 if row_done {
-                    if let Some(after_end) = finish_row_terminator(tokens, pos, &cells) {
+                    if let Some(after_end) = finish_row_terminator(tokens, pos, cells) {
                         pos = after_end;
                         break;
                     }
@@ -78,8 +142,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                     continue;
                 }
                 let Some(&tok) = tokens.get(pos) else {
-                    if plain && self.context.check_deadline().is_err() {
-                        discard_plain(scratch);
+                    if self.context.check_deadline().is_err() {
+                        if plain {
+                            discard_plain(scratch);
+                        }
                         return Err(Stop::Late);
                     }
                     return Ok(None);
@@ -174,6 +240,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 return Err(Stop::Late);
             }
+            *all_plain &= plain;
             let trimmed = take_cell(scratch);
             let cell = if trimmed.is_empty() {
                 Cell::default()
@@ -189,7 +256,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .get(pos)
                     .is_some_and(|tok| tok.tag() == KindTag::Symbol)
                 {
-                    let Some(after_end) = finish_row_terminator(tokens, pos, &cells) else {
+                    let Some(after_end) = finish_row_terminator(tokens, pos, cells) else {
                         return Ok(None);
                     };
                     pos = after_end;
@@ -197,16 +264,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 break;
             }
         }
-        while cells.len() < columns {
-            cells.push(Cell::default());
-        }
-        Ok(Some((
-            Row {
-                attr: Attr::default(),
-                cells,
-            },
-            pos,
-        )))
+        Ok(Some(pos))
     }
 
     fn cell_window(&self, pos: usize, scratch: &mut Inlines) -> R<usize> {
@@ -244,6 +302,25 @@ fn inline_only(item: &Inline) -> bool {
 
 fn discard_plain(scratch: &mut Inlines) {
     std::mem::forget(scratch.0.drain(..));
+}
+
+fn discard_plain_cells(cells: &mut [Cell]) {
+    for cell in cells {
+        for block in &mut cell.content {
+            if let Block::Plain(inlines) = block {
+                std::mem::forget(inlines.drain(..));
+            }
+        }
+    }
+}
+
+/// Releases inline-only cell vectors in `rows` without scanning each element.
+/// Callers must pass only rows whose cells contain exclusively non-heap-allocated
+/// inline values.
+pub fn discard_plain_rows(rows: &mut [Row]) {
+    for row in rows {
+        discard_plain_cells(&mut row.cells);
+    }
 }
 
 fn take_cell(scratch: &mut Inlines) -> Vec<Inline> {
@@ -292,7 +369,11 @@ fn finish_row_terminator(tokens: &[Tok], mut pos: usize, cells: &[Cell]) -> Opti
 }
 
 #[inline]
-fn try_single_word_cell(tokens: &[Tok], pos: usize, input: &str) -> Option<(Cell, usize, bool)> {
+fn try_single_word_cell(
+    tokens: &[Tok],
+    pos: usize,
+    input: &str,
+) -> Option<(Cell, usize, bool, bool)> {
     let tok = *tokens.get(pos)?;
     if !tok.span.is_source() || tok.tag() != KindTag::Letters {
         return None;
@@ -308,14 +389,16 @@ fn try_single_word_cell(tokens: &[Tok], pos: usize, input: &str) -> Option<(Cell
         _ => return None,
     };
     let s = tok.span.byte_start();
-    let text = input.at(s..s + tok.span.len());
+    let word = text_from(input.at(s..s + tok.span.len()));
+    let is_inline = !word.is_heap_allocated();
     Some((
         Cell {
-            content: vec![Block::Plain(vec![Inline::Str(text_from(text))])],
+            content: vec![Block::Plain(vec![Inline::Str(word)])],
             ..Cell::default()
         },
         next_pos,
         row_done,
+        is_inline,
     ))
 }
 
@@ -522,6 +605,7 @@ mod tests {
             let mut extra = 0usize;
             let mut steps = 0usize;
             let mut scratch = Inlines::default();
+            let mut all_plain = true;
             let ok = parser.scan_fast_table_row(
                 0,
                 "tabular",
@@ -532,6 +616,7 @@ mod tests {
                 &mut extra,
                 &mut steps,
                 &mut scratch,
+                &mut all_plain,
             );
             assert!(
                 matches!(ok, Ok(Some(_))),
@@ -552,6 +637,7 @@ mod tests {
             let mut extra = 0usize;
             let mut steps = 0usize;
             let mut scratch = Inlines::default();
+            let mut all_plain = true;
             let result = parser.scan_fast_table_row(
                 0,
                 "tabular",
@@ -562,6 +648,7 @@ mod tests {
                 &mut extra,
                 &mut steps,
                 &mut scratch,
+                &mut all_plain,
             );
             assert!(
                 matches!(result, Err(Stop::Late)),
@@ -575,5 +662,65 @@ mod tests {
         assert!(inline_only(&Inline::Space));
         assert!(!inline_only(&Inline::Str("b".repeat(100).into())));
         assert!(!inline_only(&Inline::LineBreak));
+    }
+
+    #[test]
+    fn single_word_cells_track_heap_text_and_discard_plain_rows_empties_inline_cells() {
+        let short_input = "a & b \\\\";
+        let mut context = Context::pure();
+        let parser = Parser::new(
+            short_input,
+            Extensions::empty(),
+            &mut context,
+            dummy_hooks(),
+        )
+        .unwrap();
+        let mut extra = 0;
+        let mut steps = 0;
+        let mut scratch = Inlines::default();
+        let mut all_plain = true;
+        let (row, _) = parser
+            .scan_fast_table_row(
+                0,
+                "tabular",
+                2,
+                false,
+                0,
+                false,
+                &mut extra,
+                &mut steps,
+                &mut scratch,
+                &mut all_plain,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(all_plain);
+        let mut rows = vec![row];
+        discard_plain_rows(&mut rows);
+        for cell in &rows[0].cells {
+            assert_eq!(cell.content, vec![Block::Plain(Vec::new())]);
+        }
+
+        let long_word = format!("{} & b \\\\", "x".repeat(64));
+        let mut context = Context::pure();
+        let parser =
+            Parser::new(&long_word, Extensions::empty(), &mut context, dummy_hooks()).unwrap();
+        let mut all_plain = true;
+        let res = parser
+            .scan_fast_table_row(
+                0,
+                "tabular",
+                2,
+                false,
+                0,
+                false,
+                &mut extra,
+                &mut steps,
+                &mut scratch,
+                &mut all_plain,
+            )
+            .unwrap();
+        assert!(res.is_some());
+        assert!(!all_plain);
     }
 }
