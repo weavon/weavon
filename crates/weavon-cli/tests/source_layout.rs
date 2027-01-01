@@ -160,7 +160,32 @@ fn read_text(format: &str, text: &str, context: &mut Context) -> weavon::ast::Pa
         .unwrap()
 }
 
+fn names_poppler(version: &[u8]) -> bool {
+    String::from_utf8_lossy(version)
+        .to_ascii_lowercase()
+        .contains("poppler")
+}
+
+fn is_poppler(tool: &str) -> bool {
+    static PDFTOTEXT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static PDFTOPPM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let cell = match tool {
+        "pdftotext" => &PDFTOTEXT,
+        "pdftoppm" => &PDFTOPPM,
+        _ => unreachable!("{tool} is not a Poppler tool used by source_layout"),
+    };
+    *cell.get_or_init(|| {
+        std::process::Command::new(tool)
+            .arg("-v")
+            .output()
+            .is_ok_and(|out| names_poppler(&out.stdout) || names_poppler(&out.stderr))
+    })
+}
+
 fn render_pdftoppm_pages(pdf_bytes: &[u8], tag: &str) -> Option<Vec<Vec<u8>>> {
+    if !is_poppler("pdftoppm") {
+        return None;
+    }
     let dir = std::env::temp_dir().join(format!("weavon-visual-reg-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(err) = std::fs::create_dir_all(&dir) {
@@ -219,6 +244,9 @@ fn render_pdftoppm_gray_dpi(
     tag: &str,
     dpi: u32,
 ) -> Option<Vec<(usize, usize, Vec<u8>)>> {
+    if !is_poppler("pdftoppm") {
+        return None;
+    }
     let dir = std::env::temp_dir().join(format!(
         "weavon-gray-reg-{}-{tag}-{dpi}",
         std::process::id()
@@ -347,6 +375,9 @@ fn all_header_rect_rows(pdf_bytes: &[u8]) -> Vec<Vec<f64>> {
 }
 
 fn pdftotext_bbox(pdf_bytes: &[u8], tag: &str) -> Option<String> {
+    if !is_poppler("pdftotext") {
+        return None;
+    }
     let dir = std::env::temp_dir().join(format!("weavon-bbox-reg-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(err) = std::fs::create_dir_all(&dir) {
@@ -459,6 +490,19 @@ fn pdf_text_origins(pdf_bytes: &[u8]) -> Vec<(f64, f64)> {
 }
 
 #[test]
+fn poppler_banner_detection_rejects_xpdf_pdftotext() {
+    assert!(names_poppler(
+        b"pdftotext version 26.08.0\n\
+          Copyright 2005-2026 The Poppler Developers - http://poppler.freedesktop.org\n\
+          Copyright 1996-2011, 2022 Glyph & Cog, LLC\n"
+    ));
+    assert!(!names_poppler(
+        b"pdftotext version 4.06 [www.xpdfreader.com]\n\
+          Copyright 1996-2025 Glyph & Cog, LLC\n"
+    ));
+}
+
+#[test]
 fn word_drop_cap_and_canceled_drop_cap_stay_on_one_page_at_body_size() {
     let body_text = "nce upon a time in a quiet valley surrounded by tall pines, a bookbinder checked every margin and line height carefully. ".repeat(5);
     let direct_doc = format!(
@@ -557,6 +601,8 @@ fn markdown_pipe_table_explicit_html_widths_and_docx_table_padding_render_cleanl
     let html_doc = read_text("html", &html, &mut html_ctx);
     let html_pdf =
         write_embedded_pdf(&html_doc, &EmbeddedPdfOptions::default(), &mut html_ctx).unwrap();
+    let html_surface = weavon_pdf::extract_pdf_audit_surface(&html_pdf).unwrap();
+    assert_eq!(html_surface.page_texts.len(), 1);
     let html_widths = first_page_header_widths(&html_pdf);
     assert_eq!(html_widths.len(), 2);
     assert!(
@@ -601,6 +647,7 @@ fn markdown_pipe_table_explicit_html_widths_and_docx_table_padding_render_cleanl
     let doc = read("docx", &bytes, &mut context);
     let tbl_pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut context).unwrap();
     let tbl_surface = weavon_pdf::extract_pdf_audit_surface(&tbl_pdf).unwrap();
+    assert_eq!(tbl_surface.page_texts.len(), 1);
     assert!(
         tbl_surface.page_texts[0].1.contains("DefaultPad")
             && tbl_surface.page_texts[0].1.contains("CustomPad")
@@ -661,14 +708,23 @@ fn word_table_repeated_header_and_exact_row_height_render_visible_cell_ink() {
     let header_pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
     let surface = weavon_pdf::extract_pdf_audit_surface(&header_pdf).unwrap();
     assert!(
-        surface.page_texts.iter().any(|(_, t)| t.contains('A')),
-        "repeated header table lost cell A from extracted text: {:?}",
+        surface
+            .page_texts
+            .iter()
+            .any(|(_, t)| t.contains('A') && t.contains('B') && t.contains("Head1")),
+        "repeated header table lost cell text from extracted text: {:?}",
         surface.page_texts
     );
     let origins = pdf_text_origins(&header_pdf);
     assert!(
         origins.iter().all(|&(_, y)| (72.0..=720.0).contains(&y)),
         "repeated header table placed text outside content box [72, 720]: {origins:?}"
+    );
+    assert!(
+        origins
+            .iter()
+            .any(|&(x, y)| (71.5..72.5).contains(&x) && (72.0..630.0).contains(&y)),
+        "repeated header table must place cell A below the 90pt header: {origins:?}"
     );
     if let Some(bbox) = pdftotext_bbox(&header_pdf, "docx-tblheader") {
         assert!(bbox.contains(">A<"), "pdftotext lost A: {bbox}");
@@ -724,6 +780,13 @@ fn word_table_repeated_header_and_exact_row_height_render_visible_cell_ink() {
     let mut ctx = capturing();
     let doc = read("docx", &exact_bytes, &mut ctx);
     let exact_pdf = write_embedded_pdf(&doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    let exact_surface = weavon_pdf::extract_pdf_audit_surface(&exact_pdf).unwrap();
+    assert_eq!(exact_surface.page_texts.len(), 1);
+    assert!(
+        exact_surface.page_texts[0].1.contains('A') && exact_surface.page_texts[0].1.contains('B'),
+        "exact 30pt row lost cell A or B from extracted text: {:?}",
+        exact_surface.page_texts
+    );
     let exact_origins = pdf_text_origins(&exact_pdf);
     assert!(
         exact_origins
