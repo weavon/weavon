@@ -131,7 +131,9 @@ pub(super) fn cid_system_info(info: Option<CidSystemInfo>) -> String {
     push_literal(&mut out, info.registry.as_bytes());
     out.push_str(" /Ordering ");
     push_literal(&mut out, info.ordering.as_bytes());
-    let _ = write!(out, " /Supplement {} >>", info.supplement);
+    out.push_str(" /Supplement ");
+    push_i64(&mut out, info.supplement);
+    out.push_str(" >>");
     out
 }
 
@@ -159,7 +161,8 @@ pub(super) fn write_fonts(
         push_font_name(&mut resource, variant.id);
         if let Codes::Pictures(first) = variant.codes {
             let font = pictures::write_picture_font(file, face, first, context)?;
-            let _ = write!(entries, " /{resource} {font} 0 R");
+            push_parts(&mut entries, &[" /", &resource]);
+            push_ref(&mut entries, font);
             continue;
         }
         if face.outlined {
@@ -185,7 +188,7 @@ pub(super) fn write_fonts(
             (false, true) => "-Oblique",
             (false, false) => "",
         };
-        let name = format!("{}{suffix}", objects.name);
+        let name = weavon_ast::join_text!(objects.name, suffix);
         let flags = 4
             | u32::from(mono)
             | if variant.italic { 64 } else { 0 }
@@ -197,17 +200,27 @@ pub(super) fn write_fonts(
         };
         let [x1, y1, x2, y2] = objects.bbox;
         let (descriptor, cid, type0) = (file.alloc(), file.alloc(), file.alloc());
-        file.object_fmt(
+        file.object(
             descriptor,
-            format_args!(
-                "<< /Type /FontDescriptor /FontName /{name} /Flags {flags} /FontBBox [{x1} {y1} {x2} {y2}] /ItalicAngle {} /Ascent {} /Descent {} /CapHeight {} /StemV {} /FontWeight {} /{} {} 0 R >>",
+            &say!(
+                "<< /Type /FontDescriptor /FontName /{} /Flags {} /FontBBox [{} {} {} {}] /ItalicAngle {} /Ascent {} /Descent {} /CapHeight {} /StemV {} /FontWeight {} /{} {} 0 R >>",
+                name,
+                flags,
+                x1,
+                y1,
+                x2,
+                y2,
                 Num(angle),
                 objects.ascent,
                 objects.descent,
                 objects.cap_height,
                 if bold { 120 } else { 80 },
                 if bold { 700 } else { 400 },
-                if objects.kind == Program::TrueType { "FontFile2" } else { "FontFile3" },
+                if objects.kind == Program::TrueType {
+                    "FontFile2"
+                } else {
+                    "FontFile3"
+                },
                 objects.program
             ),
         )?;
@@ -216,11 +229,16 @@ pub(super) fn write_fonts(
         } else {
             ("CIDFontType0", "")
         };
-        file.object_fmt(
+        file.object(
             cid,
-            format_args!(
-                "<< /Type /Font /Subtype /{subtype} /BaseFont /{name} /CIDSystemInfo {} /FontDescriptor {descriptor} 0 R /W {}{map} >>",
-                objects.system_info, objects.widths
+            &say!(
+                "<< /Type /Font /Subtype /{} /BaseFont /{} /CIDSystemInfo {} /FontDescriptor {} 0 R /W {}{} >>",
+                subtype,
+                name,
+                objects.system_info,
+                descriptor,
+                objects.widths,
+                map
             ),
         )?;
         let direction = if variant.codes == Codes::Upright {
@@ -228,14 +246,18 @@ pub(super) fn write_fonts(
         } else {
             'H'
         };
-        file.object_fmt(
+        file.object(
             type0,
-            format_args!(
-                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-{direction} /DescendantFonts [{cid} 0 R] /ToUnicode {} 0 R >>",
+            &say!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /{} /Encoding /Identity-{} /DescendantFonts [{} 0 R] /ToUnicode {} 0 R >>",
+                name,
+                direction,
+                cid,
                 objects.to_unicode
             ),
         )?;
-        let _ = write!(entries, " /{resource} {type0} 0 R");
+        push_parts(&mut entries, &[" /", &resource]);
+        push_ref(&mut entries, type0);
     }
     Ok(WrittenFonts { entries, maps })
 }
@@ -458,12 +480,15 @@ pub(super) fn w_array(widths: &[(u16, u16)], upem: i64) -> String {
     for &(glyph, advance) in widths {
         let width = (i64::from(advance) * 1000 + upem / 2) / upem;
         if prev.is_some_and(|p| p.checked_add(1) == Some(glyph)) {
-            let _ = write!(out, " {width}");
+            out.push(' ');
+            push_i64(&mut out, width);
         } else {
             if prev.is_some() {
                 out.push_str("] ");
             }
-            let _ = write!(out, "{glyph} [{width}");
+            push_u64(&mut out, u64::from(glyph));
+            out.push_str(" [");
+            push_i64(&mut out, width);
         }
         prev = Some(glyph);
     }

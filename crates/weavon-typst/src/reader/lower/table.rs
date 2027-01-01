@@ -110,7 +110,7 @@ impl<'a> Evaluator<'a, '_> {
             }
         }
         Ok(Table {
-            col_specs: specs,
+            col_specs: specs.into(),
             head: TableHead {
                 rows: head,
                 ..TableHead::default()

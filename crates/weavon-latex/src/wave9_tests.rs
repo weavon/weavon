@@ -65,7 +65,7 @@ fn sample_table(attr: Attr, caption: Vec<Block>) -> Table {
             short: None,
             long: caption,
         },
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![row(vec![text("24")])],
             ..TableBody::default()

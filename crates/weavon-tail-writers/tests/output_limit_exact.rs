@@ -32,7 +32,7 @@ fn code(text: &str) -> Inline {
 fn table(style: &str) -> Block {
     Block::Table(Box::new(Table {
         attr: Attr::new("", vec![], vec![("custom-style".into(), style.into())]),
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         ..Table::default()
     }))
 }

@@ -64,7 +64,8 @@ fn table(columns: usize, rows: Vec<Vec<Block>>, title: &str) -> Block {
                 width: ColWidth::ColWidthDefault,
             };
             columns
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: rows
                 .into_iter()

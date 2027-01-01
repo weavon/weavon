@@ -300,7 +300,14 @@ pub(crate) struct ParaProps {
     /// Whether `w:pStyle` was explicitly specified on the paragraph itself.
     pub has_explicit_style: bool,
     /// Whether the paragraph has a drop-cap frame (`w:framePr/@w:dropCap`).
-    pub drop_cap: bool,
+    pub drop_cap: Option<bool>,
+}
+
+impl ParaProps {
+    #[inline]
+    pub(crate) fn is_drop_cap(&self) -> bool {
+        self.drop_cap.unwrap_or(false)
+    }
 }
 
 fn parse_jc_alignment(jc: &str) -> Alignment {
@@ -402,10 +409,10 @@ impl ParaProps {
                     }
                 }
                 KnownTag::FramePr => {
-                    if let Some(dc) = ns.w_attr(child, "dropCap")
-                        && (dc.eq_ignore_ascii_case("drop") || dc.eq_ignore_ascii_case("margin"))
-                    {
-                        p.drop_cap = true;
+                    if let Some(dc) = ns.w_attr(child, "dropCap") {
+                        p.drop_cap = Some(
+                            dc.eq_ignore_ascii_case("drop") || dc.eq_ignore_ascii_case("margin"),
+                        );
                     }
                 }
                 KnownTag::RPr if extras.r_pr.is_none() => {
@@ -435,8 +442,8 @@ impl ParaProps {
         if other.indent_hanging.is_some() {
             self.indent_hanging = other.indent_hanging;
         }
-        if other.drop_cap {
-            self.drop_cap = true;
+        if other.drop_cap.is_some() {
+            self.drop_cap = other.drop_cap;
         }
     }
 }

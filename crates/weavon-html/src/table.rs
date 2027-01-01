@@ -727,7 +727,7 @@ mod tests {
         context: &mut Context,
     ) -> weavon_core::Result<weavon_core::Output> {
         let table = Table {
-            col_specs: vec![weavon_ast::ColSpec::default(); columns],
+            col_specs: vec![weavon_ast::ColSpec::default(); columns].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![row(Vec::new()); rows],
                 ..weavon_ast::TableBody::default()

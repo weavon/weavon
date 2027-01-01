@@ -311,7 +311,7 @@ impl Parser {
             }
         }
         Ok(Block::Table(Box::new(Table {
-            col_specs: columns,
+            col_specs: columns.into(),
             head: TableHead {
                 rows: head_rows,
                 ..TableHead::default()

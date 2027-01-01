@@ -189,7 +189,7 @@ fn rejects_ragged_tables_that_exceed_the_cell_limit() {
 fn writers_apply_the_cell_limit_before_padding_tables() {
     let doc = Pandoc {
         blocks: vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); 4],
+            col_specs: vec![ColSpec::default(); 4].into(),
             bodies: vec![TableBody {
                 body: vec![Row::default(); 3],
                 ..TableBody::default()

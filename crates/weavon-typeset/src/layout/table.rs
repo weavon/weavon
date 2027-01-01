@@ -16,6 +16,7 @@ pub(super) struct TableGeometry<'a> {
     pub(super) size: f64,
     pub(super) lh: f64,
     pub(super) pad: Pad,
+    pub(super) max_height: f64,
     /// Each paragraph of a cell keeps its own line height, as in Word. Else
     /// the lines of the cells of a row share their baselines.
     pub(super) word: bool,
@@ -218,6 +219,7 @@ impl<'d> Layout<'d, '_> {
                 left += width;
             }
 
+            let pad = pad.clamp_y(page_room, lh);
             let layouts = self.band_row_layouts(&flows, &elems, band, &widths, pad, size)?;
             let rows: Vec<TableRow> = layouts
                 .into_iter()
@@ -233,6 +235,7 @@ impl<'d> Layout<'d, '_> {
                 size,
                 lh,
                 pad,
+                max_height: page_room.max(lh),
                 word: word.is_some(),
             };
             let height = |rows: &[TableRow]| -> f64 {
@@ -244,7 +247,7 @@ impl<'d> Layout<'d, '_> {
             let room = page_room - lh - pad.y();
             let mut repeat = Repeat::NONE;
             if head_height <= room {
-                repeat.head = head;
+                (repeat.head, repeat.head_reserve) = (head, head_height);
             }
             if head_height + foot_height <= room {
                 (repeat.foot, repeat.reserve) = (foot, foot_height);
@@ -291,6 +294,7 @@ impl<'d> Layout<'d, '_> {
 
     /// The column widths of `table`. The grid of its Word source gives them.
     /// Else the column specs and the content give them.
+    #[inline(never)]
     pub(super) fn table_widths(
         &self,
         table: &Table,
@@ -306,7 +310,10 @@ impl<'d> Layout<'d, '_> {
                 let area = self.table_area(0.0, w);
                 source.widths(natural.len(), w, area.end - area.start)
             })
-            .unwrap_or_else(|| column_widths(table, natural, minimum, w, padding))
+            .unwrap_or_else(|| {
+                let redistribute = table.col_specs.is_automatic();
+                column_widths(table, natural, minimum, w, padding, redistribute)
+            })
     }
 
     fn band_row_layouts(
@@ -335,7 +342,12 @@ impl<'d> Layout<'d, '_> {
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size)?;
+                let cell_pad = cell
+                    .pad
+                    .unwrap_or(pad)
+                    .clamp_x(width, cell.min_width.max(size));
+                let (cell_lines, boxes) =
+                    self.wrap_cell(cell, (width - cell_pad.x()).max(1.0), size)?;
                 cell_layouts.push(CellLayout {
                     col: local_col,
                     span: local_span,
@@ -344,6 +356,7 @@ impl<'d> Layout<'d, '_> {
                     fill: cell.fill,
                     edges: cell.edges,
                     valign: cell.valign,
+                    pad: Some(cell_pad),
                     lines: cell_lines,
                     boxes,
                     elem: if cell.col < band.start {
@@ -377,6 +390,7 @@ impl<'d> Layout<'d, '_> {
         Ok(layouts)
     }
 
+    #[inline(never)]
     pub(super) fn build_table_flows(
         &mut self,
         table: &'d Table,
@@ -492,6 +506,7 @@ impl<'d> Layout<'d, '_> {
                     let fill = word.map_or(fill, |cell| cell.fill);
                     let edges = word.map(|cell| cell.edges);
                     let valign = word.map_or(0.0, |cell| cell.valign);
+                    let cell_pad = word.and_then(|cell| cell.pad);
                     let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
                     let (pieces, mut paras) =
                         self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
@@ -529,6 +544,8 @@ impl<'d> Layout<'d, '_> {
                         fill,
                         edges,
                         valign,
+                        pad: cell_pad,
+                        min_width: cell_min,
                         pieces,
                         paras,
                     });
@@ -586,6 +603,7 @@ impl<'d> Layout<'d, '_> {
     /// Adds the paragraphs of a Word cell to `out`. The paragraphs of a list
     /// and of a block quote, which the reader makes from an indent, keep their
     /// own formats.
+    #[inline(never)]
     fn word_flow(
         &mut self,
         blocks: &'d [Block],
@@ -696,6 +714,7 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn wrap_cell(
         &mut self,
         cell: &CellFlow,

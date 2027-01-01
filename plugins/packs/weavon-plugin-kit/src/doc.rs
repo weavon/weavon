@@ -634,7 +634,7 @@ pub fn table(head: Vec<Vec<Block>>, rows: Vec<Vec<Vec<Block>>>) -> Block {
     Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default(); columns],
+        col_specs: vec![ColSpec::default(); columns].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: head_rows,

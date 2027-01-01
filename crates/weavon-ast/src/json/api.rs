@@ -667,7 +667,7 @@ mod tests {
                 short: Some(vec![Inline::Note(vec![simple.clone()])]),
                 long: vec![simple.clone()],
             },
-            col_specs: vec![],
+            col_specs: vec![].into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {

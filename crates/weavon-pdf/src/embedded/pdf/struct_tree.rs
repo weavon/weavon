@@ -90,14 +90,15 @@ pub(super) fn tree_objects(
         } else {
             id_at(&ids, elem.parent)
         };
-        let mut body = format!("<< /Type /StructElem /S /{} /P {parent} 0 R", elem.tag);
+        let mut body = say!("<< /Type /StructElem /S /{} /P {} 0 R", elem.tag, parent);
         if elem.tag == "Note" {
             let note_id = join_text!("note-", note_ids.len() + 1);
-            let _ = write!(body, " /ID ({note_id})");
+            push_parts(&mut body, &[" /ID (", &note_id, ")"]);
             note_ids.put((note_id, elem_id));
         }
         if let Some(page) = first_page {
-            let _ = write!(body, " /Pg {} 0 R", id_at(page_ids, page));
+            body.push_str(" /Pg");
+            push_ref(&mut body, id_at(page_ids, page));
         }
         let mut kids = Vec::new();
         for kid in &elem.kids {
@@ -109,9 +110,10 @@ pub(super) fn tree_objects(
                 Kid::Mcid { page, mcid } if Some(page) == first_page => {
                     kids.put(mcid.to_string());
                 }
-                Kid::Mcid { page, mcid } => kids.push(format!(
-                    "<< /Type /MCR /Pg {} 0 R /MCID {mcid} >>",
-                    id_at(page_ids, page)
+                Kid::Mcid { page, mcid } => kids.push(say!(
+                    "<< /Type /MCR /Pg {} 0 R /MCID {} >>",
+                    id_at(page_ids, page),
+                    mcid
                 )),
                 Kid::Annot(index) => {
                     if let Some(Some(annot)) = annots.get(index) {
@@ -126,12 +128,12 @@ pub(super) fn tree_objects(
                 }
             }
         }
-        let _ = write!(body, " /K [{}]", kids.join(" "));
+        push_parts(&mut body, &[" /K [", &kids.join(" "), "]"]);
         if let Some(alt) = &elem.alt {
-            let _ = write!(body, " /Alt {}", text_string(alt));
+            push_parts(&mut body, &[" /Alt ", &text_string(alt)]);
         }
         if vertical && id == DOCUMENT {
-            body.push_str(" /A << /O /Layout /WritingMode /TbRl >>");
+            body.push_str(cold!(" /A << /O /Layout /WritingMode /TbRl >>"));
         } else if let Some(attributes) = &elem.attributes {
             body.push_str(" /A << ");
             push_attributes(&mut body, attributes);
@@ -147,12 +149,16 @@ pub(super) fn tree_objects(
             .iter()
             .map(|id| join_text!(id_at(&ids, *id), " 0 R"))
             .collect();
-        let _ = write!(nums, " {page} [{}]", refs.join(" "));
+        nums.push(' ');
+        push_u64(&mut nums, page as u64);
+        push_parts(&mut nums, &[" [", &refs.join(" "), "]"]);
     }
     let mut next_key = tree.parents.len();
     for (annot, owner) in annots.iter().zip(&owners) {
         if let (Some(annot), Some(owner)) = (annot, owner) {
-            let _ = write!(nums, " {} {} 0 R", annot.key, id_at(&ids, *owner));
+            nums.push(' ');
+            push_u64(&mut nums, annot.key as u64);
+            push_ref(&mut nums, id_at(&ids, *owner));
             next_key = next_key.max(annot.key + 1);
         }
     }
@@ -168,12 +174,15 @@ pub(super) fn tree_objects(
         join_text!(" /IDTree << /Names [", names.join(" "), "] >>")
     };
     objects.push((
-            root,
-            format!(
-                "<< /Type /StructTreeRoot /K {} 0 R /ParentTree {parent_tree} 0 R /ParentTreeNextKey {next_key}{id_tree} >>",
-                id_at(&ids, DOCUMENT)
-            ),
-        ));
+        root,
+        say!(
+            "<< /Type /StructTreeRoot /K {} 0 R /ParentTree {} 0 R /ParentTreeNextKey {}{} >>",
+            id_at(&ids, DOCUMENT),
+            parent_tree,
+            next_key,
+            id_tree
+        ),
+    ));
     TreeObjects {
         root,
         objects,
@@ -184,7 +193,7 @@ pub(super) fn tree_objects(
 fn push_attributes(out: &mut String, attributes: &Attributes) {
     match attributes {
         Attributes::Direction(direction) => {
-            out.push_str("/O /Layout /WritingMode ");
+            out.push_str(cold!("/O /Layout /WritingMode "));
             out.push_str(match direction {
                 Direction::Rtl => "/RlTb",
                 Direction::Ltr => "/LrTb",
@@ -192,7 +201,10 @@ fn push_attributes(out: &mut String, attributes: &Attributes) {
         }
         Attributes::Placement { block, bbox } => {
             let placement = if *block { "Block" } else { "Inline" };
-            push_parts(out, &["/O /Layout /Placement /", placement, " /BBox "]);
+            push_parts(
+                out,
+                &[cold!("/O /Layout /Placement /"), placement, " /BBox "],
+            );
             push_rect(out, *bbox);
         }
         Attributes::Cell {

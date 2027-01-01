@@ -710,7 +710,7 @@ fn each_known_key_is_data_or_needs_trust_or_warns() {
     };
     let mut empty = host(&[("/p/weavon.yaml", "")]);
     let base = data_of(load("/p/weavon.yaml", None, &mut empty).unwrap());
-    for key in KNOWN_KEYS.split_whitespace() {
+    for key in known_keys().split_whitespace() {
         for value in values {
             let text = format!("{key}: {value}\n");
             let mut host = host(&[("/p/weavon.yaml", text.as_str())]);

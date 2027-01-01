@@ -226,7 +226,7 @@ impl State<'_> {
             && (attributes.option("header") && attributes.options.len() == 1 || implicit);
         let footer = attributes.option("footer") && !attributes.option("header");
         let mut table = Table {
-            col_specs: specs,
+            col_specs: specs.into(),
             ..Table::default()
         };
         table.caption = self.caption(attributes.title, depth)?;

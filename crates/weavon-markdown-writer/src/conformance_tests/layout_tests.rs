@@ -63,7 +63,7 @@ fn table_rows_keep_the_padding_of_pandoc() {
         )
     };
     let table = Block::Table(Box::new(Table {
-        col_specs: [
+        col_specs: ([
             Alignment::AlignCenter,
             Alignment::AlignRight,
             Alignment::AlignLeft,
@@ -72,7 +72,8 @@ fn table_rows_keep_the_padding_of_pandoc() {
             align,
             width: ColWidth::ColWidthDefault,
         })
-        .to_vec(),
+        .to_vec())
+        .into(),
         head: TableHead {
             rows: vec![row(["head", "b", "long"])],
             ..TableHead::default()

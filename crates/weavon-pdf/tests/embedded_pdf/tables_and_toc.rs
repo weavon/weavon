@@ -10,7 +10,7 @@ fn table_renders_code_blocks_lists_blockquotes_and_tracks_rowspan() {
     let table = Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default(); 3],
+        col_specs: vec![ColSpec::default(); 3].into(),
         head: TableHead::default(),
         bodies: vec![TableBody {
             body: vec![
@@ -170,7 +170,7 @@ fn wide_100_column_table_preserves_all_columns_and_warns_overflow() {
     let table = Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default(); 100],
+        col_specs: vec![ColSpec::default(); 100].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {
@@ -242,7 +242,7 @@ fn honors_toc_number_sections_offset_abstract_caption_below_lof_and_lot() {
             short: None,
             long: vec![para("Quarterly Metrics Table")],
         },
-        col_specs: vec![ColSpec::default(); 2],
+        col_specs: vec![ColSpec::default(); 2].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {
@@ -409,7 +409,7 @@ fn each_contents_list_has_a_caption_and_entries_only() {
     let table = Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: caption("Latency"),
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         head: TableHead::default(),
         bodies: vec![TableBody {
             body: vec![row],
@@ -1106,4 +1106,192 @@ fn a_banner_cell_background_is_clipped_to_each_column_band() {
         assert!(*artifact && *x == left, "{fills:?}");
         assert!(x + width <= page_width - left + 0.01, "{fills:?}");
     }
+}
+
+#[test]
+fn wide_markdown_pipe_table_reclaims_unused_column_width_for_prose() {
+    let cell = |s: &str| weavon_ast::Cell {
+        content: vec![Block::Plain(words(s))],
+        ..weavon_ast::Cell::default()
+    };
+    let row = |cells: &[&str]| weavon_ast::Row {
+        attr: Attr::default(),
+        cells: cells.iter().map(|s| cell(s)).collect(),
+    };
+    let col_specs = vec![
+        ColSpec {
+            align: Alignment::AlignDefault,
+            width: ColWidth::ColWidth(3.0 / 14.0),
+        },
+        ColSpec {
+            align: Alignment::AlignRight,
+            width: ColWidth::ColWidth(4.0 / 14.0),
+        },
+        ColSpec {
+            align: Alignment::AlignRight,
+            width: ColWidth::ColWidth(4.0 / 14.0),
+        },
+        ColSpec {
+            align: Alignment::AlignDefault,
+            width: ColWidth::ColWidth(3.0 / 14.0),
+        },
+    ];
+    let table = Block::Table(Box::new(weavon_ast::Table {
+        attr: Attr::default(),
+        caption: weavon_ast::Caption::default(),
+        col_specs: weavon_ast::ColSpecs::automatic(col_specs),
+        head: weavon_ast::TableHead {
+            attr: Attr::default(),
+            rows: vec![row(&[
+                "Component",
+                "Throughput (docs/s)",
+                "Peak RSS (MiB)",
+                "Notes",
+            ])],
+        },
+        bodies: vec![weavon_ast::TableBody {
+            body: vec![
+                row(&[
+                    "Markdown reader",
+                    "1240",
+                    "18.4",
+                    "Handles CommonMark + GFM + Pandoc extensions",
+                ]),
+                row(&[
+                    "DOCX reader",
+                    "410",
+                    "15.7",
+                    "Preserves styles, comments, footnotes, and OMML math",
+                ]),
+                row(&[
+                    "PDF reader",
+                    "85",
+                    "42.1",
+                    "Multi-column academic papers with dense tables and figures",
+                ]),
+            ],
+            ..weavon_ast::TableBody::default()
+        }],
+        foot: weavon_ast::TableFoot::default(),
+    }));
+    let pipe_doc = doc(&[], vec![table]);
+    let mut pipe_ctx = Context::pure();
+    let pdf = write_embedded_pdf(
+        &pipe_doc,
+        &EmbeddedPdfOptions {
+            css: Some("th { background: #eeeeff; }".to_owned()),
+            ..EmbeddedPdfOptions::default()
+        },
+        &mut pipe_ctx,
+    )
+    .unwrap();
+    check_structure(&pdf);
+    let page = &content_streams(&pdf)[0];
+    let mut cols: Vec<(f64, f64)> = filled_rects(page, "0.93 0.93 1")
+        .into_iter()
+        .map(|([x, _, w, _], _)| (x, w))
+        .collect();
+    cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(cols.len(), 4, "expected 4 columns, got {cols:?}");
+    let notes_w = cols[3].1;
+    let rss_w = cols[2].1;
+    assert!(
+        notes_w > rss_w * 1.8 && notes_w >= 180.0,
+        "prose Notes column ({notes_w:.1}pt) must reclaim unused width from narrow numeric columns (Peak RSS={rss_w:.1}pt); cols={cols:?}"
+    );
+
+    let short_first_30_70 = Block::Table(Box::new(weavon_ast::Table {
+        attr: Attr::default(),
+        caption: weavon_ast::Caption::default(),
+        col_specs: vec![
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidth(0.30),
+            },
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidth(0.70),
+            },
+        ]
+        .into(),
+        head: weavon_ast::TableHead {
+            attr: Attr::default(),
+            rows: vec![row(&["Left", "Right"])],
+        },
+        bodies: vec![weavon_ast::TableBody {
+            body: vec![row(&[
+                "X",
+                "This is a longer paragraph with many small words to wrap over multiple lines. This is a longer paragraph with many small words to wrap over multiple lines.",
+            ])],
+            ..weavon_ast::TableBody::default()
+        }],
+        foot: weavon_ast::TableFoot::default(),
+    }));
+    let explicit_pdf = table_pdf(short_first_30_70, "th { background: #eeeeff; }");
+    let explicit_page = &content_streams(&explicit_pdf)[0];
+    let mut explicit_cols: Vec<(f64, f64)> = filled_rects(explicit_page, "0.93 0.93 1")
+        .into_iter()
+        .map(|([x, _, w, _], _)| (x, w))
+        .collect();
+    explicit_cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(
+        explicit_cols.len(),
+        2,
+        "expected 2 columns, got {explicit_cols:?}"
+    );
+    assert!(
+        (explicit_cols[0].1 - 140.4).abs() < 0.2 && (explicit_cols[1].1 - 327.6).abs() < 0.2,
+        "explicit 30/70 table with short first column must keep 140.4/327.6 pt widths, got {explicit_cols:?}"
+    );
+
+    let explicit_doc = doc(
+        &[],
+        vec![Block::Table(Box::new(weavon_ast::Table {
+            attr: Attr::default(),
+            caption: weavon_ast::Caption::default(),
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidth(0.30),
+                },
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidth(0.70),
+                },
+            ]
+            .into(),
+            head: weavon_ast::TableHead {
+                attr: Attr::default(),
+                rows: vec![row(&["Left", "Right"])],
+            },
+            bodies: vec![weavon_ast::TableBody {
+                body: vec![row(&[
+                    "X",
+                    "This is a longer paragraph with many small words to wrap over multiple lines. This is a longer paragraph with many small words to wrap over multiple lines.",
+                ])],
+                ..weavon_ast::TableBody::default()
+            }],
+            foot: weavon_ast::TableFoot::default(),
+        }))],
+    );
+    let reused_pdf = write_embedded_pdf(
+        &explicit_doc,
+        &EmbeddedPdfOptions {
+            css: Some("th { background: #eeeeff; }".to_owned()),
+            ..EmbeddedPdfOptions::default()
+        },
+        &mut pipe_ctx,
+    )
+    .unwrap();
+    let reused_page = &content_streams(&reused_pdf)[0];
+    let mut reused_cols: Vec<(f64, f64)> = filled_rects(reused_page, "0.93 0.93 1")
+        .into_iter()
+        .map(|([x, _, w, _], _)| (x, w))
+        .collect();
+    reused_cols.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(reused_cols.len(), 2);
+    assert!(
+        (reused_cols[0].1 - 140.4).abs() < 0.2 && (reused_cols[1].1 - 327.6).abs() < 0.2,
+        "reused Context must not leak auto table widths to a different document, got {reused_cols:?}"
+    );
 }

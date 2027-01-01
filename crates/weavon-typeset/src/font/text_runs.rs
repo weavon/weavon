@@ -26,6 +26,19 @@ impl Fonts {
         placed.iter().map(|glyph| glyph.advance + glyph.kern).sum()
     }
 
+    /// Returns the ink `(ascent, descent)` of `text` at size 1 from glyph
+    /// outlines (`glyf` or `CFF`), or `None` when no glyph has an outline.
+    #[inline(never)]
+    pub(crate) fn ink_bounds(
+        &self,
+        text: &str,
+        font: Font,
+        prefer_cjk: bool,
+    ) -> Option<(f64, f64)> {
+        let (placed, _, _) = self.place_with_cjk_pref(text, font, Direction::Ltr, prefer_cjk);
+        self.placed_vertical_bounds(&placed, true)
+    }
+
     /// Returns the width, the ascent and the descent of a text at size 1.
     /// The call records no glyph use.
     pub(crate) fn extent(&self, text: &str, font: Font) -> Extent {
@@ -34,30 +47,46 @@ impl Fonts {
 
     /// Returns the width, the ascent and the descent of a text at size 1 shaped
     /// in the given direction. The call records no glyph use.
+    #[inline(never)]
     pub(crate) fn extent_with_dir(&self, text: &str, font: Font, dir: Direction) -> Extent {
         let (placed, _, _) = self.place(text, font, dir);
-        let mut extent = Extent::default();
-        for glyph in &placed {
-            extent.width += glyph.advance + glyph.kern;
+        let width = placed.iter().map(|glyph| glyph.advance + glyph.kern).sum();
+        let (ascent, descent) = self
+            .placed_vertical_bounds(&placed, false)
+            .unwrap_or((0.0, 0.0));
+        Extent {
+            width,
+            ascent,
+            descent,
+        }
+    }
+
+    #[inline(never)]
+    fn placed_vertical_bounds(&self, placed: &[Placed], ink_box: bool) -> Option<(f64, f64)> {
+        let mut found = false;
+        let mut ascent = 0.0f64;
+        let mut descent = 0.0f64;
+        for glyph in placed {
             let Some(face_entry) = self.faces.get(glyph.face) else {
                 continue;
             };
             let data = face_entry.data.face();
             let upem = f64::from(data.units_per_em().max(1));
-            if let Some(bbox) = data.bbox(GlyphId(glyph.glyph)) {
+            let bbox = if ink_box {
+                data.ink_box(GlyphId(glyph.glyph))
+            } else {
+                data.bbox(GlyphId(glyph.glyph))
+            };
+            if let Some(bbox) = bbox {
+                found = true;
                 let [_, rise] = glyph.offset;
-                let asc = f64::from(bbox.y_max) / upem + rise;
-                let desc = -f64::from(bbox.y_min) / upem - rise;
-                if glyph.scale == 1.0 {
-                    extent.ascent = extent.ascent.max(asc);
-                    extent.descent = extent.descent.max(desc);
-                } else {
-                    extent.ascent = extent.ascent.max(asc * glyph.scale);
-                    extent.descent = extent.descent.max(desc * glyph.scale);
-                }
+                let asc = (f64::from(bbox.y_max) / upem + rise) * glyph.scale;
+                let desc = (-f64::from(bbox.y_min) / upem - rise) * glyph.scale;
+                ascent = ascent.max(asc);
+                descent = descent.max(desc);
             }
         }
-        extent
+        found.then_some((ascent, descent))
     }
 
     /// Returns the width of a text at size 1 shaped in the given direction.

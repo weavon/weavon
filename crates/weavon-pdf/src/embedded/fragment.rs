@@ -52,11 +52,24 @@ fn compile_fragment(
         packages.push_str("\\usepackage{tikz}\n");
     }
     if source.contains("pgfplots") || source.contains("\\begin{axis}") {
-        packages.push_str("\\usepackage{pgfplots}\n\\pgfplotsset{compat=newest}\n");
+        packages.push_str(cold!(
+            "\\usepackage{pgfplots}
+\\pgfplotsset{compat=newest}
+"
+        ));
     }
-    // No object streams, so the importer reads each object directly.
-    let document = format!(
-        "\\ifdefined\\pdfobjcompresslevel\\pdfobjcompresslevel=0\\fi\n\\ifdefined\\pdfvariable\\pdfvariable objcompresslevel=0\\fi\n\\documentclass[preview,border=1pt]{{standalone}}\n{packages}{preamble}\n\\begin{{document}}\n{source}\n\\end{{document}}\n"
+    let document = say!(
+        "\\ifdefined\\pdfobjcompresslevel\\pdfobjcompresslevel=0\\fi
+\\ifdefined\\pdfvariable\\pdfvariable objcompresslevel=0\\fi
+\\documentclass[preview,border=1pt]{standalone}
+{}{}
+\\begin{document}
+{}
+\\end{document}
+",
+        packages,
+        preamble,
+        source
     );
     let tex_path: Text = text_owned(weavon_ast::join_text!(dir, "/fragment.tex"));
     let pdf_path: Text = text_owned(weavon_ast::join_text!(dir, "/fragment.pdf"));

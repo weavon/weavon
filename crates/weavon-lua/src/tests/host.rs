@@ -825,6 +825,327 @@ fn pandoc_read_keeps_the_outer_office_shadow() {
 }
 
 #[test]
+fn pandoc_read_isolates_outer_auto_tables_and_lua_round_trip_tracks_table_identity() {
+    use weavon_core::{CompatMode, Reader, ReaderOptions, Sources};
+
+    let prose =
+        "This is a longer paragraph with many small words to wrap over multiple lines. ".repeat(3);
+    let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
+    let identical_md = format!(
+        "| Left | Right |\n| ---- | ----- |\n| X | {prose} |\n| A | AutoRow |\n\nBetween.\n\n\
+         | Left | Right |\n| -------- | ---------- |\n| X | {prose} |\n| E | ExactRow |\n"
+    );
+
+    let auto_flags = |blocks: &[Block]| -> Vec<bool> {
+        let mut flags = Vec::new();
+        for block in blocks {
+            weavon_ast::walk::query_blocks(block, |block| {
+                if let Block::Table(table) = block {
+                    flags.push(table.col_specs.is_automatic());
+                }
+            });
+        }
+        flags
+    };
+
+    let parse_md = |text: &str, ctx: &mut Context| {
+        let mut opts = ReaderOptions::default();
+        opts.extensions = weavon::default_extensions("markdown");
+        let Reader::Text(reader) =
+            weavon::formats::reader_with_mode("markdown", ctx.compat_mode()).unwrap()
+        else {
+            panic!("markdown reader must be text")
+        };
+        reader.read(&Sources::from_text(text), &opts, ctx).unwrap()
+    };
+
+    let mut env = environment();
+    env.mode = Mode::Full;
+    env.readers = weavon::formats::reader;
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let md_doc = parse_md(&auto_md, &mut ctx);
+    let json_text = weavon_ast::json::to_json(&md_doc);
+    let Reader::Text(json_reader) =
+        weavon::formats::reader_with_mode("json", ctx.compat_mode()).unwrap()
+    else {
+        panic!("json reader must be text")
+    };
+    let mut json_doc = json_reader
+        .read(
+            &Sources::from_text(&json_text),
+            &ReaderOptions::default(),
+            &mut ctx,
+        )
+        .unwrap();
+    let nested_md_src = format!(
+        "function Pandoc(d) local _ = pandoc.read([[{}]], 'markdown') return d end",
+        auto_md.trim_end()
+    );
+    apply_filter(
+        &mut json_doc,
+        &LuaFilter {
+            path: "nested-md.lua",
+            source: nested_md_src.as_bytes(),
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&json_doc.blocks),
+        vec![false],
+        "nested markdown read must not leak auto-table sizing into outer JSON document"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut doc = parse_md(&auto_md, &mut ctx);
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "nested-plain.lua",
+            source: b"function Pandoc(d) local _ = pandoc.read('other', 'markdown') return d end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&doc.blocks),
+        vec![true],
+        "nested plain markdown read must preserve outer auto-table sizing"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut doc = parse_md(&identical_md, &mut ctx);
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "swap.lua",
+            source: b"function Pandoc(d) local x=d.blocks[1] d.blocks[1]=d.blocks[3] d.blocks[3]=x return d end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    let Block::Table(first) = &doc.blocks[0] else {
+        panic!("expected table at 0")
+    };
+    let Block::Table(second) = &doc.blocks[2] else {
+        panic!("expected table at 2")
+    };
+    assert!(
+        !first.col_specs.is_automatic(),
+        "swapped explicit table must not be auto"
+    );
+    assert!(
+        second.col_specs.is_automatic(),
+        "swapped auto table must stay auto"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut doc = parse_md(&auto_md, &mut ctx);
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "edited.lua",
+            source: b"function Str(s) if s.text=='X' then return pandoc.Str('Y') end end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(auto_flags(&doc.blocks), vec![true]);
+
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "inspect.lua",
+            source: b"function Table(t) if #t.colspecs == 2 then t.identifier = 'inspected' end return t end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(auto_flags(&doc.blocks), vec![true]);
+
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "explicit.lua",
+            source: b"function Table(t) t.colspecs={{'AlignDefault',0.5},{'AlignDefault',0.5}} return t end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&doc.blocks),
+        vec![false],
+        "explicit colspecs assignment must clear auto-table sizing"
+    );
+
+    let _pool = crate::enable_thread_pool();
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut doc = parse_md(&identical_md, &mut ctx);
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "swap-pooled.lua",
+            source: b"function Pandoc(d) local x=d.blocks[1] d.blocks[1]=d.blocks[3] d.blocks[3]=x return d end",
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    let Block::Table(first) = &doc.blocks[0] else {
+        panic!("expected table at 0")
+    };
+    let Block::Table(second) = &doc.blocks[2] else {
+        panic!("expected table at 2")
+    };
+    assert!(!first.col_specs.is_automatic());
+    assert!(second.col_specs.is_automatic());
+}
+
+#[test]
+fn pandoc_read_preserves_auto_table_sizing_on_returned_and_inserted_tables() {
+    use weavon_core::{CompatMode, Reader, ReaderOptions, Sources};
+
+    let prose =
+        "This is a longer paragraph with many small words to wrap over multiple lines. ".repeat(3);
+    let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
+    let identical_md = format!(
+        "| Left | Right |\n| ---- | ----- |\n| X | {prose} |\n| A | AutoRow |\n\nBetween.\n\n\
+         | Left | Right |\n| -------- | ---------- |\n| X | {prose} |\n| E | ExactRow |\n"
+    );
+
+    let auto_flags = |blocks: &[Block]| -> Vec<bool> {
+        let mut flags = Vec::new();
+        for block in blocks {
+            weavon_ast::walk::query_blocks(block, |block| {
+                if let Block::Table(table) = block {
+                    flags.push(table.col_specs.is_automatic());
+                }
+            });
+        }
+        flags
+    };
+
+    let parse_md = |text: &str, ctx: &mut Context| {
+        let mut opts = ReaderOptions::default();
+        opts.extensions = weavon::default_extensions("markdown");
+        let Reader::Text(reader) =
+            weavon::formats::reader_with_mode("markdown", ctx.compat_mode()).unwrap()
+        else {
+            panic!("markdown reader must be text")
+        };
+        reader.read(&Sources::from_text(text), &opts, ctx).unwrap()
+    };
+
+    let mut env = environment();
+    env.mode = Mode::Full;
+    env.readers = weavon::formats::reader;
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut doc = parse_md(&auto_md, &mut ctx);
+    let insert_src = format!(
+        "function Pandoc(d) local x = pandoc.read([[{}]], 'markdown') d.blocks:insert(x.blocks[1]) return d end",
+        auto_md.trim_end()
+    );
+    apply_filter(
+        &mut doc,
+        &LuaFilter {
+            path: "insert-read.lua",
+            source: insert_src.as_bytes(),
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&doc.blocks),
+        vec![true, true],
+        "inserting a table from pandoc.read must keep automatic sizing on both tables"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let md_doc = parse_md(&auto_md, &mut ctx);
+    let json_text = weavon_ast::json::to_json(&md_doc);
+    let Reader::Text(json_reader) =
+        weavon::formats::reader_with_mode("json", ctx.compat_mode()).unwrap()
+    else {
+        panic!("json reader must be text")
+    };
+    let mut json_doc = json_reader
+        .read(
+            &Sources::from_text(&json_text),
+            &ReaderOptions::default(),
+            &mut ctx,
+        )
+        .unwrap();
+    apply_filter(
+        &mut json_doc,
+        &LuaFilter {
+            path: "insert-into-json.lua",
+            source: insert_src.as_bytes(),
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&json_doc.blocks),
+        vec![false, true],
+        "inserting pandoc.read table into JSON doc must size only the inserted table automatically"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut return_doc = parse_md(&auto_md, &mut ctx);
+    let return_src = format!(
+        "function Pandoc(d) return pandoc.read([[{}]], 'markdown') end",
+        auto_md.trim_end()
+    );
+    apply_filter(
+        &mut return_doc,
+        &LuaFilter {
+            path: "return-read.lua",
+            source: return_src.as_bytes(),
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&return_doc.blocks),
+        vec![true],
+        "returning pandoc.read directly must keep automatic sizing"
+    );
+
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    let mut swap_doc = parse_md(&auto_md, &mut ctx);
+    let swap_src = format!(
+        "function Pandoc(d) local x = pandoc.read([[{}]], 'markdown') x.blocks[1], x.blocks[3] = x.blocks[3], x.blocks[1] return x end",
+        identical_md.trim_end()
+    );
+    apply_filter(
+        &mut swap_doc,
+        &LuaFilter {
+            path: "swap-read.lua",
+            source: swap_src.as_bytes(),
+        },
+        &env,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        auto_flags(&swap_doc.blocks),
+        vec![false, true],
+        "swapping tables inside a pandoc.read document must preserve per-table sizing"
+    );
+}
+
+#[test]
 fn constructor_errors_and_table_bodies_are_those_of_pandoc_3_14() {
     // Each expected text is the output of `pandoc lua` of Pandoc 3.14.
     let error = |call: &str| {

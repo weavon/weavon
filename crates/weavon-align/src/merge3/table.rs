@@ -298,7 +298,7 @@ impl Merger<'_, '_> {
         Some(Table {
             attr: merge_attr(&base.attr, &ours.attr, &theirs.attr)?,
             caption: self.caption(&base.caption, &ours.caption, &theirs.caption),
-            col_specs,
+            col_specs: col_specs.into(),
             head,
             bodies: merged,
             foot: TableFoot {

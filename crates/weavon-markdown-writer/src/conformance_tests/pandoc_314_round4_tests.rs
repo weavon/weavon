@@ -66,7 +66,7 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
 
     // 2. Table row_head_columns clamps col_span; spanned grid uses only 1-col relative widths.
     let rh_table = Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default(), ColSpec::default()],
+        col_specs: vec![ColSpec::default(), ColSpec::default()].into(),
         bodies: vec![TableBody {
             row_head_columns: 1,
             body: vec![Row {
@@ -92,7 +92,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                 width: ColWidth::ColWidth(0.5),
             },
             ColSpec::default(),
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![
@@ -120,7 +121,7 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
 
     // 3. Recursive is_simple_cell + heading note breaks_as_spaces in HTML & pipe tables.
     let underline_lb_table = Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {
@@ -159,7 +160,7 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
     let mut col2 = WriterOptions::default();
     col2.columns = 2;
     let sp2_table = Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {
@@ -187,7 +188,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidth(0.5),
-        }],
+        }]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {
@@ -249,7 +251,7 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
         write(
             "gfm",
             vec![Block::Table(Box::new(Table {
-                col_specs: vec![ColSpec::default()],
+                col_specs: vec![ColSpec::default()].into(),
                 caption: Caption {
                     short: None,
                     long: vec![Block::Para(vec![Inline::LineBreak]), Block::Para(vec![]),],
@@ -633,7 +635,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                 col_specs: vec![ColSpec {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidth(0.15),
-                }],
+                }]
+                .into(),
                 bodies: vec![TableBody {
                     attr: Attr::default(),
                     row_head_columns: 0,
@@ -819,7 +822,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                 col_specs: vec![ColSpec {
                     align: Alignment::AlignRight,
                     width: ColWidth::ColWidthDefault,
-                }],
+                }]
+                .into(),
                 head: weavon_ast::TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -850,7 +854,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                 col_specs: vec![ColSpec {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidthDefault,
-                }],
+                }]
+                .into(),
                 bodies: vec![TableBody {
                     body: vec![Row {
                         attr: Attr::default(),
@@ -876,7 +881,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                 col_specs: vec![ColSpec {
                     align: Alignment::AlignLeft,
                     width: ColWidth::ColWidthDefault,
-                }],
+                }]
+                .into(),
                 head: weavon_ast::TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -940,7 +946,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 bodies: vec![TableBody {
                     body: vec![
                         Row {
@@ -1011,7 +1018,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 head: weavon_ast::TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -1369,7 +1377,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 bodies: vec![TableBody {
                     body: vec![Row {
                         attr: Attr::default(),
@@ -1412,7 +1421,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 head: weavon_ast::TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -1560,7 +1570,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                     col_specs: vec![ColSpec {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
-                    }],
+                    }]
+                    .into(),
                     ..Table::default()
                 }
             ))]])],
@@ -1576,7 +1587,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: weavon_ast::TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -1639,7 +1651,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidthDefault,
                 },
-            ],
+            ]
+            .into(),
             bodies: vec![TableBody {
                 body: vec![
                     Row {
@@ -1691,7 +1704,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidthDefault,
                 },
-            ],
+            ]
+            .into(),
             head: weavon_ast::TableHead {
                 attr: Attr::default(),
                 rows: vec![
@@ -1876,7 +1890,8 @@ fn round4_tables_inlines_raw_refs_and_escapes_match_pandoc_314() {
                             align: Alignment::AlignDefault,
                             width: ColWidth::ColWidthDefault,
                         },
-                    ],
+                    ]
+                    .into(),
                     ..Table::default()
                 })),
                 Block::HorizontalRule,

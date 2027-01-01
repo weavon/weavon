@@ -658,7 +658,7 @@ impl<'r> Builder<'r> {
                 short: None,
                 long: caption,
             },
-            col_specs: vec![ColSpec::default(); columns as usize],
+            col_specs: vec![ColSpec::default(); columns as usize].into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: head,

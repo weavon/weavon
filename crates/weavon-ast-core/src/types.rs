@@ -1,4 +1,4 @@
-use crate::OrderedMap;
+use crate::{ColSpecs, OrderedMap};
 
 use compact_str::CompactString;
 
@@ -188,14 +188,19 @@ fn copy(text: &Text) -> Text {
 
 /// Copies a list through one shared function for each element type.
 #[inline(never)]
-fn copy_list<T: Clone>(list: &[T]) -> Vec<T> {
+pub(crate) fn copy_list<T: Clone>(list: &[T]) -> Vec<T> {
     list.to_vec()
 }
 
 /// Compares two lists through one shared function for each element type.
 #[inline(never)]
-fn same_list<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+pub(crate) fn same_list<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     a == b
+}
+
+#[inline(never)]
+fn copy_table(table: &Table) -> Box<Table> {
+    Box::new(table.clone())
 }
 
 /// Copies a list of lists with [`copy_list`].
@@ -222,7 +227,7 @@ impl Clone for Block {
             ),
             Self::Header(x) => Self::Header(Box::new((x.0, x.1.clone(), copy_list(&x.2)))),
             Self::HorizontalRule => Self::HorizontalRule,
-            Self::Table(x) => Self::Table(x.clone()),
+            Self::Table(x) => Self::Table(copy_table(x)),
             Self::Figure(x) => Self::Figure(Box::new((x.0.clone(), x.1.clone(), copy_list(&x.2)))),
             Self::Div(x) => Self::Div(Box::new((x.0.clone(), copy_list(&x.1)))),
         }
@@ -612,7 +617,7 @@ pub struct Table {
     /// The table caption.
     pub caption: Caption,
     /// One specification for each column.
-    pub col_specs: Vec<ColSpec>,
+    pub col_specs: ColSpecs,
     /// The table head.
     pub head: TableHead,
     /// The table bodies.

@@ -10,14 +10,9 @@ mod objects;
 
 pub(super) use objects::image_file;
 
-const BLEND_MODES: &str = "Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge \
-    ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity";
-const INTENTS: &str = "RelativeColorimetric AbsoluteColorimetric Perceptual Saturation";
-/// The filters of an inline image, with their short names (ISO 32000-1, Table 94). PDF/A-2
-/// does not permit LZW (ISO 19005-2, 6.1.10).
-const INLINE_FILTERS: &str = "ASCIIHexDecode AHx ASCII85Decode A85 FlateDecode Fl \
-    RunLengthDecode RL CCITTFaxDecode CCF DCTDecode DCT";
-const PROCESS_COLORANTS: &str = "Cyan Magenta Yellow Black";
+fn intents() -> &'static str {
+    cold!("RelativeColorimetric AbsoluteColorimetric Perceptual Saturation")
+}
 
 fn is_one_of(name: &str, names: &str) -> bool {
     names.split(' ').any(|known| known == name)
@@ -224,8 +219,15 @@ impl Walk<'_, '_> {
 
     fn is_blend_mode(&mut self, mode: &Object) -> bool {
         let mode = self.doc.resolve(mode).unwrap_or(Object::Null);
-        mode.as_name()
-            .is_some_and(|mode| is_one_of(mode, BLEND_MODES))
+        mode.as_name().is_some_and(|mode| {
+            is_one_of(
+                mode,
+                cold!(
+                    "Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge \
+                    ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity"
+                ),
+            )
+        })
     }
 
     /// Checks a halftone, or the halftone of `colorant` in a halftone of type
@@ -239,7 +241,7 @@ impl Walk<'_, '_> {
         let has_transfer = !self.entry(dict, "TransferFunction").is_null();
         let needs_transfer = match colorant {
             Some("Default") => has_transfer,
-            Some(colorant) => !is_one_of(colorant, PROCESS_COLORANTS),
+            Some(colorant) => !is_one_of(colorant, cold!("Cyan Magenta Yellow Black")),
             None => false,
         };
         if has_transfer != needs_transfer {
@@ -266,7 +268,7 @@ impl Walk<'_, '_> {
         if !intent.is_null()
             && !intent
                 .as_name()
-                .is_some_and(|name| is_one_of(name, INTENTS))
+                .is_some_and(|name| is_one_of(name, intents()))
         {
             self.refuse(note!("has a rendering intent that PDF does not define"));
         }
@@ -355,7 +357,7 @@ impl Walk<'_, '_> {
     fn inline_entry(&mut self, key: &str, value: &Object) {
         let is_one_of = |names| value.as_name().is_some_and(|name| is_one_of(name, names));
         match key {
-            "Intent" if !is_one_of(INTENTS) => {
+            "Intent" if !is_one_of(intents()) => {
                 self.refuse(note!("has a rendering intent that PDF does not define"));
             }
             "I" | "Interpolate" if matches!(value, Object::Bool(true)) => {
@@ -365,7 +367,11 @@ impl Walk<'_, '_> {
                 Some(filters) => filters
                     .iter()
                     .for_each(|filter| self.inline_entry(key, filter)),
-                None if !is_one_of(INLINE_FILTERS) => {
+                None if !is_one_of(cold!(
+                    "ASCIIHexDecode AHx ASCII85Decode A85 FlateDecode Fl \
+                    RunLengthDecode RL CCITTFaxDecode CCF DCTDecode DCT"
+                )) =>
+                {
                     self.refuse(note!(
                         "has an inline image with a filter that PDF/A-2 does not permit"
                     ));
@@ -387,7 +393,7 @@ impl Walk<'_, '_> {
                     continue;
                 }
                 Ok(Some(Token::Keyword(b"ri"))) => {
-                    if intent.is_some_and(|name| !is_one_of(&name, INTENTS)) {
+                    if intent.is_some_and(|name| !is_one_of(&name, intents())) {
                         self.refuse(note!("has a rendering intent that PDF does not define"));
                     }
                     Ok(())

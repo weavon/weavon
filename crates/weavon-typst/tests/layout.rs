@@ -64,7 +64,7 @@ fn div(id: &str, blocks: Vec<Block>) -> Block {
 
 fn cell(content: Vec<Block>, written: &str) -> (Vec<Block>, String) {
     let table = Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {

@@ -567,7 +567,7 @@ impl<'a> Decoder<'a> {
         Ok(Table {
             attr,
             caption,
-            col_specs,
+            col_specs: col_specs.into(),
             head: TableHead {
                 attr: h_attr,
                 rows: h_rows,

@@ -433,7 +433,8 @@ fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
         col_specs: vec![weavon_ast::ColSpec {
             align: weavon_ast::Alignment::AlignDefault,
             width: weavon_ast::ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         head: weavon_ast::TableHead {
             attr: Attr::default(),
             rows: Vec::new(),

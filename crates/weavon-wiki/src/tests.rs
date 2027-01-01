@@ -804,7 +804,8 @@ fn wiki_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {

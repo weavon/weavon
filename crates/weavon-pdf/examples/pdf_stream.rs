@@ -170,7 +170,7 @@ fn typeset(pages: &str, path: &str, threads: Option<&str>) -> Result<()> {
         blocks.push(Block::Table(Box::new(Table {
             attr: Attr::default(),
             caption: Caption::default(),
-            col_specs: vec![ColSpec::default(); 4],
+            col_specs: vec![ColSpec::default(); 4].into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![head],

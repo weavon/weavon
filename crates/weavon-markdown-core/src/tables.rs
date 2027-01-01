@@ -5,8 +5,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{Extension, Extensions};
 
 use weavon_ast::{
-    Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody,
-    TableFoot, TableHead,
+    Alignment, Attr, Block, Caption, Cell, ColSpec, ColSpecs, ColWidth, Inline, Row, Table,
+    TableBody, TableFoot, TableHead,
 };
 
 mod pipes;
@@ -68,6 +68,22 @@ pub trait CellParser {
     ) -> PipePiJoin {
         PipePiJoin::None
     }
+}
+
+fn pipe_dashes_are_auto(sep: &[(Alignment, usize)]) -> bool {
+    let mut min_d = usize::MAX;
+    let mut max_d = 0usize;
+    for &(align, width) in sep {
+        let colons = match align {
+            Alignment::AlignCenter => 2,
+            Alignment::AlignLeft | Alignment::AlignRight => 1,
+            Alignment::AlignDefault => 0,
+        };
+        let d = width.saturating_sub(colons);
+        min_d = min_d.min(d);
+        max_d = max_d.max(d);
+    }
+    max_d <= 3 || max_d.saturating_sub(min_d) <= 1
 }
 
 pub struct TableOptions {
@@ -211,7 +227,7 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
 /// The parts of a parsed table, before the caption is added.
 pub struct Parts {
     /// One specification for each column.
-    pub col_specs: Vec<ColSpec>,
+    pub col_specs: ColSpecs,
     /// The head rows.
     pub head: Vec<Row>,
     /// The body rows.
@@ -647,7 +663,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
         s.len() > options.columns && weavon_layout::real_length(s) > options.columns
     });
     let total: usize = sep.iter().map(|(_, width)| width).sum();
-    let col_specs = sep
+    let specs: Vec<ColSpec> = sep
         .iter()
         .map(|(align, width)| ColSpec {
             align: *align,
@@ -658,6 +674,11 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
             },
         })
         .collect();
+    let col_specs = if wide && total > 0 && pipe_dashes_are_auto(sep) {
+        ColSpecs::automatic(specs)
+    } else {
+        ColSpecs::new(specs)
+    };
     let parts = Parts {
         col_specs,
         head,

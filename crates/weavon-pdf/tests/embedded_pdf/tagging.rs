@@ -107,7 +107,8 @@ fn marks_repeated_table_headers_as_artifacts() {
                 width: ColWidth::ColWidthDefault,
             };
             2
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row("Key", "Value")],

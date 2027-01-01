@@ -8,7 +8,7 @@ use crate::lint::RuleLevel;
 use crate::{BoxError, WeavonResult as Result};
 
 use super::trust::PdfFallback;
-use super::{ConfigOrigin, ExtendedConfig, KNOWN_KEYS, ResolvedConfig, TargetConfig};
+use super::{ConfigOrigin, ExtendedConfig, ResolvedConfig, TargetConfig, known_keys};
 
 #[cold]
 #[inline(never)]
@@ -358,12 +358,13 @@ pub(super) fn apply(
         },
         "metadata" | "variables" => return apply_text_map(base, key, node, origin, path),
         _ => {
+            let keys = known_keys();
             let warning = if key == "profiles" {
                 at_line(path, node, "`profiles` has no effect inside a profile. Put it at the top level of weavon.yaml.")
-            } else if KNOWN_KEYS.split(' ').any(|known| known == key) {
+            } else if keys.split(' ').any(|known| known == key) {
                 at_line(path, node, &format!("`{key}` has no effect in weavon.yaml. Use a defaults file with -d instead."))
             } else {
-                unknown_key(path, key, key, node, KNOWN_KEYS)
+                unknown_key(path, key, key, node, keys)
             };
             base.unknown_key_warnings.push(warning);
             return Ok(());

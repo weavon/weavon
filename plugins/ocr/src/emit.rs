@@ -94,7 +94,7 @@ fn table(attr: Attr, rows: &[Vec<String>]) -> Table {
     let mut rows = rows.iter();
     Table {
         attr,
-        col_specs: vec![ColSpec::default(); columns],
+        col_specs: vec![ColSpec::default(); columns].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: rows.next().map(row).into_iter().collect(),

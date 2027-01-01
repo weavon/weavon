@@ -60,7 +60,7 @@ fn image(depth: usize) -> Inline {
 
 fn one_cell(content: Block) -> Block {
     Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 attr: Attr::default(),

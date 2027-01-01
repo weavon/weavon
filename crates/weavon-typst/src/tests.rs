@@ -1058,7 +1058,7 @@ fn writer_keeps_the_break_after_the_last_block_of_a_cell() -> Result<()> {
     ];
     for (content, expected) in cases {
         let table = Table {
-            col_specs: vec![ColSpec::default()],
+            col_specs: vec![ColSpec::default()].into(),
             bodies: vec![TableBody {
                 body: vec![Row {
                     cells: vec![Cell {
@@ -1266,7 +1266,7 @@ fn table_figure_kind_applies_to_the_wrapper() -> Result<()> {
             short: None,
             long: vec![Block::Plain(vec![Inline::Str("Summary".into())])],
         },
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         ..Table::default()
     };
     let output = write_blocks(vec![Block::Table(Box::new(table))])?;
@@ -1827,7 +1827,7 @@ fn typst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() -> Result<()> {
     );
     assert_eq!(
         render(vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             head: weavon_ast::TableHead {
                 rows: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {

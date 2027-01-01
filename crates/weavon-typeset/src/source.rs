@@ -1097,7 +1097,8 @@ mod tests {
                     width: ColWidth::ColWidthDefault,
                 };
                 COLS
-            ],
+            ]
+            .into(),
             head: TableHead::default(),
             bodies: vec![TableBody {
                 attr: Attr::default(),

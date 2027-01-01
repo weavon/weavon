@@ -246,7 +246,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 short: None,
                 long: Vec::new(),
             },
-            col_specs,
+            col_specs: col_specs.into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: head_rows,

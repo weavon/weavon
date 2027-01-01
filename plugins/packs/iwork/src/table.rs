@@ -486,7 +486,7 @@ pub(crate) fn table(
     release(grid.cells, units);
     Ok(Some(Block::Table(Box::new(Table {
         caption,
-        col_specs,
+        col_specs: col_specs.into(),
         bodies: vec![TableBody {
             body,
             ..TableBody::default()

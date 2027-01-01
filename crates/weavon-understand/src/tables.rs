@@ -110,7 +110,7 @@ impl TableModel<'_> {
         }
         let body = rows.split_off(header);
         let block = Block::Table(Box::new(Table {
-            col_specs,
+            col_specs: col_specs.into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows,

@@ -132,6 +132,7 @@ typedef struct {
 } weavon_value_source;
 
 static const char weavon_types_key = 0;
+static const char weavon_colspecs_set_key = 0;
 
 extern void weavon_drop_value_rs(void *value);
 
@@ -306,6 +307,14 @@ static int weavon_object_newindex(lua_State *L) {
   lua_pushvalue(L, 2);
   if (lua_rawget(L, lua_upvalueindex(SETTERS)) != LUA_TNIL) {
     weavon_ensure_cache(L);
+    if (lua_type(L, 2) == LUA_TSTRING) {
+      size_t len = 0;
+      const char *key = lua_tolstring(L, 2, &len);
+      if (len == 8 && memcmp(key, "colspecs", 8) == 0) {
+        lua_pushboolean(L, 1);
+        lua_rawsetp(L, -2, &weavon_colspecs_set_key);
+      }
+    }
     lua_pushvalue(L, 2);
     lua_pushvalue(L, 3);
     lua_rawset(L, -3);
@@ -321,6 +330,13 @@ static int weavon_object_newindex(lua_State *L) {
   }
   lua_pushliteral(L, "Cannot set unknown property.");
   return lua_error(L);
+}
+
+int weavon_colspecs_assigned(lua_State *L, int cache_idx) {
+  int assigned =
+      lua_rawgetp(L, cache_idx, &weavon_colspecs_set_key) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return assigned;
 }
 
 int weavon_make_object_access(lua_State *L) {

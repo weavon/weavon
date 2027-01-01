@@ -635,6 +635,12 @@ impl<V: Decode> Decode for OrderedMap<V> {
     }
 }
 
+impl Decode for crate::ColSpecs {
+    fn decode(value: Value<'_>) -> Decoded<Self> {
+        Vec::<ColSpec>::decode(value).map(Self::new)
+    }
+}
+
 /// The content of the constructor `Table` of `Block`. The errors name that constructor.
 impl Decode for Table {
     fn decode(value: Value<'_>) -> Decoded<Self> {

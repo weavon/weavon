@@ -18,7 +18,8 @@ fn header_row_span_never_drops_body_cells_in_pptx() {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -126,7 +127,8 @@ fn pptx_table_caption_emits_footnote_on_notes_slide() {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 head: TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -202,7 +204,7 @@ fn pptx_table_caption_image_short_and_note_order_match_pandoc() {
                     Target::new("dot.svg", ""),
                 )])],
             },
-            col_specs: two_cols.clone(),
+            col_specs: two_cols.clone().into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -258,7 +260,7 @@ fn pptx_table_caption_image_short_and_note_order_match_pandoc() {
                         Inline::Note(vec![Block::Para(vec![Inline::Str("SecondCap".into())])]),
                     ])],
                 },
-                col_specs: two_cols.clone(),
+                col_specs: two_cols.clone().into(),
                 head: TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -366,7 +368,8 @@ fn pptx_mixed_header_and_body_row_spans_never_drop_later_cells() {
                     width: ColWidth::ColWidthDefault,
                 };
                 3
-            ],
+            ]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -434,7 +437,8 @@ fn pptx_table_short_only_caption_preserved_in_native_and_omitted_in_compat() {
                     width: ColWidth::ColWidthDefault,
                 };
                 2
-            ],
+            ]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -536,7 +540,8 @@ fn pptx_table_caption_figure_before_paragraph_keeps_input_order() {
                     width: ColWidth::ColWidthDefault,
                 };
                 2
-            ],
+            ]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {

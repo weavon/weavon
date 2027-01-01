@@ -182,9 +182,9 @@ pub(super) fn is_roman_numeral(token: &str) -> bool {
         }
     };
     consume("mmm mm m");
-    consume("cm dccc dcc dc d cd ccc cc c");
-    consume("xc lxxx lxx lx l xl xxx xx x");
-    consume("ix viii vii vi v iv iii ii i");
+    consume(cold!("cm dccc dcc dc d cd ccc cc c"));
+    consume(cold!("xc lxxx lxx lx l xl xxx xx x"));
+    consume(cold!("ix viii vii vi v iv iii ii i"));
     i == bytes.len()
 }
 

@@ -6,9 +6,22 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use weavon_buildutil::zlib;
+use weavon_buildutil::lzma_compress;
 
 const COLD_TEXTS: &[(&str, &str)] = &[
+    (
+        "XMP_HEADER",
+        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+<rdf:Description rdf:about=\"\" \
+xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
+xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" \
+xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
+xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n\
+<dc:format>application/pdf</dc:format>\n",
+    ),
     (
         "PDFUA_EXTENSION",
         "<rdf:Description rdf:about=\"\" \
@@ -39,6 +52,50 @@ xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n\
     (
         "CONTAINER_TAGS",
         "Art Aside Document DocumentFragment Index NonStruct Part Private Sect TOC",
+    ),
+    (
+        "CMEX_SLOTS",
+        concat!(
+            "()[]⌊⌋⌈⌉{}⟨⟩∣∥/\\",
+            "()()[]⌊⌋⌈⌉{}⟨⟩/\\",
+            "()[]⌊⌋⌈⌉{}⟨⟩/\\/\\",
+            "⎛⎞⎡⎤⎣⎦⎢⎥⎧⎫⎩⎭⎨⎬⎪⏐",
+            "⎝⎠⎜⎟⟨⟩⨆⨆∮∮⨀⨀⨁⨁⨂⨂",
+            "∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁",
+            "∐∐ˆˆˆ˜˜˜[]⌊⌋⌈⌉{}",
+            "√√√√⎷⏐┌‖↑↓╭╮╰╯⇑⇓",
+        ),
+    ),
+    (
+        "CMSY_SLOTS",
+        concat!(
+            "−·×∗÷⋄±∓⊕⊖⊗⊘⊙◯∘∙",
+            "≍≡⊆⊇≤≥≼≽∼≈⊂⊃≪≫≺≻",
+            "←→↑↓↔↗↘≃⇐⇒⇑⇓⇔↖↙∝",
+            "′∞∈∋△▽̸↦∀∃¬∅ℜℑ⊤⊥",
+            "ℵABCDEFGHIJKLMNOPQRSTUVWXYZ∪∩⊎∧∨",
+            "⊢⊣⌊⌋⌈⌉{}⟨⟩∣∥↕⇕∖≀",
+            "√∐∇∫⊔⊓⊑⊒§†‡¶♣♢♡♠",
+        ),
+    ),
+    (
+        "CMMI_SLOTS",
+        concat!(
+            "ΓΔΘΛΞΠΣΥΦΨΩαβγδϵ",
+            "ζηθικλμνξπρστυϕχ",
+            "ψωεϑϖϱςφ↼↽⇀⇁↩↪▷◁",
+            "0123456789.,</>⋆",
+            "∂ABCDEFGHIJKLMNOPQRSTUVWXYZ♭♮♯⌣⌢",
+            "ℓabcdefghijklmnopqrstuvwxyzıȷ℘⃗⁀",
+        ),
+    ),
+    (
+        "MATH_GLYPHS",
+        "parenleft ( parenright ) bracketleft [ bracketright ] braceleft { braceright } \
+angbracketleft ⟨ angbracketright ⟩ floorleft ⌊ floorright ⌋ ceilingleft ⌈ ceilingright ⌉ \
+vextendsingle ∣ barex ∣ vextenddouble ∥ summation ∑ product ∏ integral ∫ union ⋃ \
+intersection ⋂ radical √ asteriskmath ∗ circledot ⊙ simequal ≃ suppress \u{0337} \
+planckover2pi1 ℏ",
     ),
 ];
 
@@ -145,6 +202,6 @@ fn main() -> io::Result<()> {
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     fs::write(out.join("messages.rs"), format!("&{messages:?}"))?;
-    fs::write(out.join("cold_tables.zlib"), zlib(&raw)?)?;
+    fs::write(out.join("cold_tables.lzma"), lzma_compress(&raw)?)?;
     fs::write(out.join("cold_tables.rs"), ranges)
 }

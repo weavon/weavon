@@ -654,8 +654,10 @@ impl StoryTable {
                 .iter()
                 .filter(|cell| cell.row == index && cell.rows == 1);
             let heights = cells.map(|cell| {
-                let width = cell.width(&columns) - self.pad.x();
-                cell.story.estimated_height(width) + self.pad.y()
+                let cell_w = cell.width(&columns);
+                let cell_pad = cell.format.pad.unwrap_or(self.pad).clamp_x(cell_w, 1.0);
+                let width = (cell_w - cell_pad.x()).max(1.0);
+                cell.story.estimated_height(width) + cell_pad.y()
             });
             heights.fold(rule.least, f64::max)
         };

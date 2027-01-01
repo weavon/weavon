@@ -46,7 +46,8 @@ fn writer_limits_work_on_a_two_mib_stack() {
                         width: ColWidth::ColWidthDefault
                     };
                     500
-                ],
+                ]
+                .into(),
                 head: weavon_ast::TableHead {
                     rows: vec![Row::default(); 100],
                     ..Default::default()
@@ -293,7 +294,8 @@ fn nested_tables_fit_on_a_two_mib_stack() {
                 col_specs: vec![ColSpec {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidthDefault,
-                }],
+                }]
+                .into(),
                 bodies: vec![TableBody {
                     body: vec![Row {
                         cells: vec![Cell {
@@ -1156,7 +1158,8 @@ fn header_row_span_never_drops_body_cells_in_docx() {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {
@@ -1221,7 +1224,8 @@ fn mixed_header_and_body_row_spans_never_drop_later_cells_in_docx() {
                     width: ColWidth::ColWidthDefault,
                 };
                 3
-            ],
+            ]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {

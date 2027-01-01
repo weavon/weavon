@@ -569,7 +569,7 @@ pub(crate) fn extract_ruled_tables(
         let table = Table {
             attr: Attr::default(),
             caption: Caption::default(),
-            col_specs: vec![ColSpec::default(); num_cols],
+            col_specs: vec![ColSpec::default(); num_cols].into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: head,

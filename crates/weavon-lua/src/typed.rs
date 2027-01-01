@@ -48,6 +48,7 @@ mod ffi {
     unsafe extern "C-unwind" {
         pub(super) fn weavon_new_value(state: *mut lua_State) -> c_int;
         pub(super) fn weavon_value(state: *mut lua_State, index: c_int) -> *mut c_void;
+        pub(super) fn weavon_colspecs_assigned(state: *mut lua_State, cache_idx: c_int) -> c_int;
     }
 }
 
@@ -232,9 +233,9 @@ pub(crate) fn replace_node(lua: &Lua, value: &Value, node: Node) -> bool {
 
 #[allow(
     unsafe_code,
-    reason = "reads the user value of a userdata with the Lua C API"
+    reason = "reads the user value and colspecs-assigned flag of a userdata with the Lua C API"
 )]
-pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
+pub(crate) fn cache_of_with_colspecs(lua: &Lua, value: &Value) -> Option<(Table, bool)> {
     if !matches!(value, Value::UserData(_)) {
         return None;
     }
@@ -242,7 +243,8 @@ pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
         let state = raw.state();
         // SAFETY: the stack has room for the userdata and for its metatable or
         // its user value, and the block leaves the stack as it was.
-        // `weavon_value` and `lua_getiuservalue` raise no error.
+        // `weavon_value`, `lua_getiuservalue`, and `weavon_colspecs_assigned`
+        // raise no error.
         unsafe {
             if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
                 return None;
@@ -253,11 +255,22 @@ pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
                 return None;
             }
             let found = mlua::ffi::lua_getiuservalue(state, -1, 1) == mlua::ffi::LUA_TTABLE;
-            let cache = found.then(|| Table::from_stack(-1, raw).ok()).flatten();
+            let result = found
+                .then(|| {
+                    let assigned = ffi::weavon_colspecs_assigned(state, -1) != 0;
+                    Table::from_stack(-1, raw)
+                        .ok()
+                        .map(|cache| (cache, assigned))
+                })
+                .flatten();
             mlua::ffi::lua_pop(state, 2);
-            cache
+            result
         }
     })
+}
+
+pub(crate) fn cache_of(lua: &Lua, value: &Value) -> Option<Table> {
+    cache_of_with_colspecs(lua, value).map(|(cache, _)| cache)
 }
 
 #[allow(

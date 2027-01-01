@@ -848,7 +848,7 @@ fn native_callouts_are_shaded_tables_with_a_left_border() {
 fn simple_table(attr: Attr) -> Block {
     Block::Table(Box::new(Table {
         attr,
-        col_specs: vec![Default::default()],
+        col_specs: vec![Default::default()].into(),
         bodies: vec![weavon_ast::TableBody {
             body: vec![weavon_ast::Row {
                 cells: vec![weavon_ast::Cell {
@@ -1218,7 +1218,8 @@ fn two_col_table(head: (&str, &str), body_rows: Vec<weavon_ast::Row>) -> Block {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

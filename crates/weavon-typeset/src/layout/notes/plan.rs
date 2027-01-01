@@ -257,13 +257,18 @@ impl<'d> Layout<'d, '_> {
                     let lines =
                         self.wrap_table_cell(&pieces, width, m.size, self.s.text_align, dir)?;
                     let mut line_gap = gap;
-                    for line in lines {
-                        let (above, below) = line.line_vertical_extra(m.size, m.lh, &self.ts);
+                    for (idx, line) in lines.iter().enumerate() {
+                        let (above, below) =
+                            Line::vertical_extra_at(&lines, idx, false, m.size, m.lh, &self.ts);
                         let (above, below) = (above.max(0.0), below.max(0.0));
                         units.push(Unit {
                             gap: line_gap,
                             height: m.lh + above + below,
-                            kind: UnitKind::Line { line, para, above },
+                            kind: UnitKind::Line {
+                                line: line.clone(),
+                                para,
+                                above,
+                            },
                         });
                         line_gap = 0.0;
                     }

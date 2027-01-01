@@ -43,7 +43,7 @@ fn table(rows: &[[&str; 2]]) -> Block {
             .collect(),
     };
     Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default(); 2],
+        col_specs: vec![ColSpec::default(); 2].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row(&["Fruit", "Count"])],

@@ -281,7 +281,7 @@ fn redline_table_divs_and_adjacent_inline_spans_render_with_color_and_spacing() 
     let table = Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

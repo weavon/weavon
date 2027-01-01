@@ -35,6 +35,15 @@ the status `no_recorded_events`. It says only what the converter recorded.
   `--compat` option accepts the same names as before.
 - Use `weavon_ast::Text` for document strings. It replaces the export of
   `CompactString`.
+- Construct `Table::col_specs` with `weavon_ast::ColSpecs::new` or `.into()`
+  from a `Vec<ColSpec>`. `ColSpecs` dereferences to `Vec<ColSpec>` for reads
+  and mutations. Mutable access to the underlying vector or mutable iteration
+  makes the widths explicit, even if the values stay the same. Call
+  `is_automatic()` to check whether automatic pipe-table widths are still
+  active, and `into_vec()` to recover the inner `Vec<ColSpec>`.
+  `ColSpecs::clone` keeps automatic pipe-table width provenance, while
+  `table.col_specs.to_vec().into()` produces explicit widths. Structural
+  equality and Pandoc JSON ignore automatic provenance.
 - Replace the array `API_VERSION` with the slice `PANDOC_API_VERSION`. The
   array held the version that an earlier release wrote.
 - Remove calls to `Error::uncaught_io`. It returned the error unchanged.

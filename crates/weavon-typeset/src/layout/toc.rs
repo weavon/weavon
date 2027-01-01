@@ -202,7 +202,8 @@ impl<'d> Layout<'d, '_> {
         let mut lines = self.wrap_prose_with_dir(pieces, x, cur_w, base, align, base_dir)?;
         let mut idx = 0;
         while let Some(cur_line) = lines.get(idx) {
-            let (above, below) = cur_line.line_vertical_extra(base, lh, &self.ts);
+            let (above, below) =
+                Line::vertical_extra_at(&lines, idx, self.s.vertical, base, lh, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             let page_before = self.page;
             self.ensure(lh + above + below)?;

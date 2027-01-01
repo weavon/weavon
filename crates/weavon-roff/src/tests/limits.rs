@@ -147,12 +147,13 @@ fn table_widths_are_finite_numbers() {
     ] {
         let doc = Pandoc {
             blocks: vec![Block::Table(Box::new(Table {
-                col_specs: [width, 0.5]
+                col_specs: ([width, 0.5]
                     .map(|width| ColSpec {
                         width: ColWidth::ColWidth(width),
                         ..ColSpec::default()
                     })
-                    .to_vec(),
+                    .to_vec())
+                .into(),
                 bodies: vec![TableBody {
                     body: vec![Row::default()],
                     ..TableBody::default()
@@ -194,7 +195,7 @@ fn a_table_stops_at_the_cancel_and_the_output_limit() {
     }));
     let table = |columns, body| Pandoc {
         blocks: vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); columns],
+            col_specs: vec![ColSpec::default(); columns].into(),
             bodies: vec![TableBody {
                 body,
                 ..TableBody::default()

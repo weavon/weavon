@@ -604,7 +604,8 @@ fn repaired_tables_and_figure_layout_match_oracle() {
                     width: ColWidth::ColWidthDefault
                 };
                 cols
-            ],
+            ]
+            .into(),
             head: TableHead {
                 rows: head,
                 ..TableHead::default()

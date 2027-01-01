@@ -57,7 +57,7 @@ fn cuts(text: &str, points: &[usize]) -> Vec<usize> {
 fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
     let body = rows.split_off(head.min(rows.len()));
     let mut table = Table {
-        col_specs: cols,
+        col_specs: cols.into(),
         ..Table::default()
     };
     table.head.rows = rows;

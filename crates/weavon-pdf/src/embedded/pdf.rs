@@ -57,10 +57,10 @@ use fonts::{GlyphMaps, WrittenFonts, write_fonts};
 pub(super) use fonts::{remap_glyphs, unusable_face};
 #[cfg(test)]
 use metadata::xml_escape;
-use metadata::{Real, language_tag, write_outlines, xmp};
+use metadata::{Real, language_tag, push_real, write_outlines, xmp};
 use struct_tree::{AnnotRef, tree_objects};
 pub(super) use syntax::{Num, pdf_date, push_literal, text_string};
-use syntax::{date_parts, push_i64, push_rect, uri_string};
+use syntax::{date_parts, push_digits, push_i64, push_rect, push_ref, uri_string};
 use xobjects::{rect_text, write_form, write_image, write_imported_documents};
 
 /// External PDF documents to prepend before and append after the body pages.
@@ -157,7 +157,10 @@ impl PdfFile {
         if let Some(slot) = self.offsets.get_mut((id as usize).saturating_sub(1)) {
             *slot = Some(start);
         }
-        let _ = std::io::Write::write_fmt(&mut self.buf, format_args!("{id} 0 obj\n"));
+        let mut head = String::new();
+        push_u64(&mut head, u64::from(id));
+        head.push_str(" 0 obj\n");
+        self.buf.extend_from_slice(head.as_bytes());
         start
     }
 
@@ -192,13 +195,8 @@ impl PdfFile {
 
     #[inline(never)]
     fn object(&mut self, id: u32, body: &str) -> Result<()> {
-        self.object_fmt(id, format_args!("{body}"))
-    }
-
-    #[inline(never)]
-    fn object_fmt(&mut self, id: u32, args: fmt::Arguments<'_>) -> Result<()> {
         let start = self.begin(id);
-        let _ = std::io::Write::write_fmt(&mut self.buf, args);
+        self.buf.extend_from_slice(body.as_bytes());
         self.count_tokens(start);
         self.end()
     }
@@ -207,16 +205,11 @@ impl PdfFile {
     /// with a leading space.
     #[inline(never)]
     fn stream(&mut self, id: u32, entries: &str, data: &[u8]) -> Result<()> {
-        self.stream_fmt(id, format_args!("{entries}"), data)
-    }
-
-    #[inline(never)]
-    fn stream_fmt(&mut self, id: u32, entries: fmt::Arguments<'_>, data: &[u8]) -> Result<()> {
         let start = self.begin(id);
-        let _ = std::io::Write::write_fmt(
-            &mut self.buf,
-            format_args!("<< /Length {}{entries} >>\nstream\n", data.len()),
-        );
+        let mut head = String::from("<< /Length ");
+        push_u64(&mut head, data.len() as u64);
+        push_parts(&mut head, &[entries, " >>\nstream\n"]);
+        self.buf.extend_from_slice(head.as_bytes());
         self.count_tokens(start);
         self.buf.extend_from_slice(data);
         self.stream_bytes += data.len();
@@ -227,59 +220,55 @@ impl PdfFile {
     /// Writes a stream object with the data compressed by zlib.
     #[inline(never)]
     fn flate_stream(&mut self, id: u32, entries: &str, data: &[u8]) -> Result<()> {
-        self.flate_stream_fmt(id, format_args!("{entries}"), data)
-    }
-
-    #[inline(never)]
-    fn flate_stream_fmt(
-        &mut self,
-        id: u32,
-        entries: fmt::Arguments<'_>,
-        data: &[u8],
-    ) -> Result<()> {
         let stream = Flate::new(&mut Deflater::default(), data)?;
         self.compressed_stream(id, entries, &stream)
     }
 
-    fn compressed_stream(
-        &mut self,
-        id: u32,
-        entries: fmt::Arguments<'_>,
-        stream: &Flate,
-    ) -> Result<()> {
+    fn compressed_stream(&mut self, id: u32, entries: &str, stream: &Flate) -> Result<()> {
         self.plain_bytes += stream.plain_bytes;
-        self.stream_fmt(
-            id,
-            format_args!(" /Filter /FlateDecode{entries}"),
-            &stream.data,
-        )
+        let dict = weavon_ast::join_text!(" /Filter /FlateDecode", entries);
+        self.stream(id, &dict, &stream.data)
     }
 
     #[inline(never)]
     fn finish(mut self, root: u32, info: u32, id_seed: &[u8], threads: usize) -> Result<Vec<u8>> {
         let mut id = String::with_capacity(32);
         for &byte in &file_digest(&self.buf, id_seed, threads)[..16] {
-            let _ = write!(id, "{byte:02x}");
+            id.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+            id.push(char::from(b"0123456789abcdef"[usize::from(byte & 0xF)]));
         }
         let start = self.buf.len();
         let size = self.offsets.len() + 1;
-        let _ = std::io::Write::write_fmt(
-            &mut self.buf,
-            format_args!("xref\n0 {size}\n0000000000 65535 f \n"),
-        );
+        let xref = weavon_ast::join_text!("xref\n0 ", size, "\n0000000000 65535 f \n");
+        self.buf.extend_from_slice(xref.as_bytes());
         for offset in &self.offsets {
             let offset = offset.ok_or_else(|| {
                 pdf_err(cold!("The embedded PDF engine left an object unwritten."))
             })?;
-            let _ =
-                std::io::Write::write_fmt(&mut self.buf, format_args!("{offset:010} 00000 n \n"));
+            let mut row = [b'0'; 20];
+            row[10..].copy_from_slice(b" 00000 n \n");
+            let mut n = offset;
+            for slot in row[..10].iter_mut().rev() {
+                *slot = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+            self.buf.extend_from_slice(&row);
         }
-        let _ = std::io::Write::write_fmt(
-            &mut self.buf,
-            format_args!(
-                "trailer\n<< /Size {size} /Root {root} 0 R /Info {info} 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{start}\n%%EOF\n"
-            ),
+        let trailer = say!(
+            "trailer
+<< /Size {} /Root {} 0 R /Info {} 0 R /ID [<{}> <{}>] >>
+startxref
+{}
+%%EOF
+",
+            size,
+            root,
+            info,
+            id,
+            id,
+            start
         );
+        self.buf.extend_from_slice(trailer.as_bytes());
         self.check()?;
         Ok(self.buf)
     }
@@ -358,7 +347,7 @@ pub(super) fn assemble(
     let image_ids = &ids.images;
 
     if let Some(gs_id) = watermark_gs_id {
-        file.object(gs_id, "<< /Type /ExtGState /ca 0.16 /CA 0.16 >>")?;
+        file.object(gs_id, cold!("<< /Type /ExtGState /ca 0.16 /CA 0.16 >>"))?;
     }
 
     let fonts = write_fonts(&mut file, &rendered.fonts, context)?;
@@ -368,21 +357,24 @@ pub(super) fn assemble(
     } = &fonts;
     let mut resource_dict = weavon_ast::join_text!("<< /Font <<", font_entries, " >>");
     if let Some(gs_id) = watermark_gs_id {
-        let _ = write!(
-            resource_dict,
-            " /ExtGState << /{WATERMARK_GS_NAME} {gs_id} 0 R >>"
-        );
+        resource_dict.push_str(&weavon_ast::join_text!(
+            " /ExtGState << /",
+            WATERMARK_GS_NAME,
+            " ",
+            gs_id,
+            " 0 R >>"
+        ));
     }
     if image_ids.is_empty() {
-        resource_dict.push_str(" /ProcSet [/PDF /Text] >>");
+        resource_dict.push_str(cold!(" /ProcSet [/PDF /Text] >>"));
     } else {
         resource_dict.push_str(" /XObject <<");
-        for (index, (id, _)) in image_ids.iter().enumerate() {
+        for (index, &(id, _)) in image_ids.iter().enumerate() {
             resource_dict.push(' ');
             push_image_name(&mut resource_dict, index);
-            let _ = write!(resource_dict, " {id} 0 R");
+            push_ref(&mut resource_dict, id);
         }
-        resource_dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
+        resource_dict.push_str(cold!(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>"));
     }
     file.object(resources, &resource_dict)?;
     drop(resource_dict);
@@ -397,7 +389,14 @@ pub(super) fn assemble(
 
     let dest = |page: usize, x: f64, y: f64| {
         let page_id = page_ids.get(page).map_or(0, |p| p.0);
-        format!("[{page_id} 0 R /XYZ {} {} null]", Num(x), Num(y))
+        let mut out = String::from("[");
+        push_u64(&mut out, u64::from(page_id));
+        out.push_str(" 0 R /XYZ ");
+        push_num(&mut out, x);
+        out.push(' ');
+        push_num(&mut out, y);
+        out.push_str(" null]");
+        out
     };
 
     let annot_refs = write_annots(&mut file, rendered, &ids.annots, &dest)?;
@@ -439,46 +438,16 @@ pub(super) fn assemble(
         file.object(id, &body)?;
     }
 
-    let date = pdf_date(stamp.seconds);
-    let mut info_dict = String::from("<<");
-    if let Some(title) = &info.title {
-        let _ = write!(info_dict, " /Title {}", text_string(title));
-    }
-    if !info.authors.is_empty() {
-        let _ = write!(
-            info_dict,
-            " /Author {}",
-            text_string(&info.authors.join(", "))
-        );
-    }
-    let _ = write!(
-        info_dict,
-        " /Creator (Weavon) /Producer (Weavon Embedded PDF Engine) /CreationDate ({date}) /ModDate ({date}) >>"
-    );
-    file.object(info_id, &info_dict)?;
-
     let lang_code = language_tag(&info.lang);
-    file.stream(
+    let intents = write_info_and_intents(
+        &mut file,
+        info_id,
         metadata,
-        " /Type /Metadata /Subtype /XML",
-        xmp(info, &lang_code, stamp.seconds, profile).as_bytes(),
+        info,
+        &lang_code,
+        stamp.seconds,
+        profile,
     )?;
-    let intents = match profile.archive {
-        Some(_) => {
-            let icc = srgb_v2_icc();
-            if icc.is_empty() {
-                return Err(pdf_err(cold!(
-                    "The sRGB color profile for PDF/A is missing."
-                )));
-            }
-            let id = file.alloc();
-            file.flate_stream(id, " /N 3", icc)?;
-            format!(
-                " /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile {id} 0 R >>]"
-            )
-        }
-        None => String::new(),
-    };
 
     let names = if rendered.named_dests.is_empty() {
         String::new()
@@ -489,7 +458,7 @@ pub(super) fn assemble(
             if *page < page_ids.len() {
                 body.push(' ');
                 push_literal(&mut body, name.as_bytes());
-                let _ = write!(body, " {}", dest(*page, *x, *y));
+                push_parts(&mut body, &[" ", &dest(*page, *x, *y)]);
             }
         }
         body.push_str(" ] >>");
@@ -504,18 +473,26 @@ pub(super) fn assemble(
     let mark_info = if has_attachments && !profile.ua {
         ""
     } else {
-        " /MarkInfo << /Marked true >>"
+        cold!(" /MarkInfo << /Marked true >>")
     };
     let direction = if rendered.is_vertical() {
         " /Direction /R2L"
     } else {
         ""
     };
-    file.object_fmt(
+    file.object(
         catalog,
-        format_args!(
-            "<< /Type /Catalog /Pages {pages} 0 R{outlines}{names} /Lang {lang} /ViewerPreferences << /DisplayDocTitle true{direction} >>{mark_info} /StructTreeRoot {} 0 R /Metadata {metadata} 0 R{intents} >>",
-            tree.root
+        &say!(
+            "<< /Type /Catalog /Pages {} 0 R{}{} /Lang {} /ViewerPreferences << /DisplayDocTitle true{} >>{} /StructTreeRoot {} 0 R /Metadata {} 0 R{} >>",
+            pages,
+            outlines,
+            names,
+            lang,
+            direction,
+            mark_info,
+            tree.root,
+            metadata,
+            intents
         ),
     )?;
     let proves_ua = profile.ua
@@ -526,6 +503,54 @@ pub(super) fn assemble(
         bytes: file.finish(catalog, info_id, &stamp.id_seed, threads)?,
         proves_ua,
     })
+}
+
+fn write_info_and_intents(
+    file: &mut PdfFile,
+    info_id: u32,
+    metadata: u32,
+    info: &DocInfo,
+    lang_code: &str,
+    seconds: i64,
+    profile: Profile,
+) -> Result<String> {
+    let date = pdf_date(seconds);
+    let mut info_dict = String::from("<<");
+    if let Some(title) = &info.title {
+        push_parts(&mut info_dict, &[" /Title ", &text_string(title)]);
+    }
+    if !info.authors.is_empty() {
+        push_parts(
+            &mut info_dict,
+            &[" /Author ", &text_string(&info.authors.join(", "))],
+        );
+    }
+    info_dict.push_str(&say!(
+        " /Creator (Weavon) /Producer (Weavon Embedded PDF Engine) /CreationDate ({}) /ModDate ({}) >>",
+        date,
+        date
+    ));
+    file.object(info_id, &info_dict)?;
+    file.stream(
+        metadata,
+        cold!(" /Type /Metadata /Subtype /XML"),
+        xmp(info, lang_code, seconds, profile).as_bytes(),
+    )?;
+    let Some(_) = profile.archive else {
+        return Ok(String::new());
+    };
+    let icc = srgb_v2_icc();
+    if icc.is_empty() {
+        return Err(pdf_err(cold!(
+            "The sRGB color profile for PDF/A is missing."
+        )));
+    }
+    let id = file.alloc();
+    file.flate_stream(id, " /N 3", icc)?;
+    Ok(say!(
+        " /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile {} 0 R >>]",
+        id
+    ))
 }
 
 fn check_attachments(
@@ -658,11 +683,14 @@ fn write_annots(
         let parent = tagged.as_ref().map_or(String::new(), |tagged| {
             weavon_ast::join_text!(" /StructParent ", tagged.key)
         });
-        file.object_fmt(
+        file.object(
             id,
-            format_args!(
-                "<< /Type /Annot /Subtype /Link /Rect {} /Border [0 0 0] {target} /F 4{contents}{parent} >>",
-                rect_text(annot.rect)
+            &say!(
+                "<< /Type /Annot /Subtype /Link /Rect {} /Border [0 0 0] {} /F 4{}{} >>",
+                rect_text(annot.rect),
+                target,
+                contents,
+                parent
             ),
         )?;
         annot_refs.put(tagged);
@@ -775,7 +803,7 @@ fn write_page_tree(
             Some(stream) => stream,
             None => compress_page(&mut deflater, content, maps)?,
         };
-        file.compressed_stream(content_id, format_args!(""), &stream)?;
+        file.compressed_stream(content_id, "", &stream)?;
         let (pw, ph) = rendered
             .page_sizes
             .get(index)
@@ -783,18 +811,24 @@ fn write_page_tree(
             .unwrap_or((rendered.width, rendered.height));
         let media_box = weavon_ast::join_text!("[0 0 ", Num(pw), " ", Num(ph), "]");
         let mut annots = String::new();
-        for id in page_annots {
-            let _ = write!(annots, " {id} 0 R");
+        for &id in page_annots {
+            push_ref(&mut annots, id);
         }
         let annots = if annots.is_empty() {
             String::new()
         } else {
             weavon_ast::join_text!(" /Annots [", annots, " ]")
         };
-        file.object_fmt(
+        file.object(
             page_id,
-            format_args!(
-                "<< /Type /Page /Parent {pages} 0 R /MediaBox {media_box} /Resources {resources} 0 R /Contents {content_id} 0 R{annots} /StructParents {index} /Tabs /S >>"
+            &say!(
+                "<< /Type /Page /Parent {} 0 R /MediaBox {} /Resources {} 0 R /Contents {} 0 R{} /StructParents {} /Tabs /S >>",
+                pages,
+                media_box,
+                resources,
+                content_id,
+                annots,
+                index
             ),
         )?;
     }
@@ -819,16 +853,17 @@ fn write_page_tree(
         .chain(append_page_ids.iter().flatten());
     let mut kids = String::new();
     let mut count = 0;
-    for (id, _) in all_pages {
+    for &(id, _) in all_pages {
         if count > 0 {
             kids.push(' ');
         }
-        let _ = write!(kids, "{id} 0 R");
+        push_u64(&mut kids, u64::from(id));
+        kids.push_str(" 0 R");
         count += 1;
     }
-    file.object_fmt(
+    file.object(
         pages,
-        format_args!("<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
+        &say!("<< /Type /Pages /Kids [{}] /Count {} >>", kids, count),
     )
 }
 

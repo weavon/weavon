@@ -35,7 +35,9 @@ impl From<CosError> for StrErr {
         match error {
             CosError::Malformed { reason, .. } => reason.into(),
             CosError::Encrypted => cold!("the file is encrypted").into(),
-            CosError::Limit(Limit::DecodedLen | Limit::TotalDecodedLen) => TOO_MANY_BYTES.into(),
+            CosError::Limit(Limit::DecodedLen | Limit::TotalDecodedLen) => {
+                cold!("the streams of the page need too many bytes").into()
+            }
             error => error.to_string().into(),
         }
     }
@@ -79,8 +81,6 @@ impl From<RawObject> for Obj {
     }
 }
 
-const TOO_MANY_BYTES: &str = "the streams of the page need too many bytes";
-
 impl<'a> Source<'a> {
     pub(super) fn open(file: &'a SliceSource<&'a [u8]>, budget: usize) -> IResult<Self> {
         let limits = CosLimits {
@@ -110,7 +110,10 @@ impl<'a> Source<'a> {
 
     /// Takes `bytes` from the budget.
     pub(super) fn charge(&mut self, bytes: usize) -> IResult<()> {
-        self.budget = self.budget.checked_sub(bytes).ok_or(TOO_MANY_BYTES)?;
+        self.budget = self
+            .budget
+            .checked_sub(bytes)
+            .ok_or_else(|| cold!("the streams of the page need too many bytes"))?;
         Ok(())
     }
 

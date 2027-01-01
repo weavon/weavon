@@ -243,7 +243,7 @@ fn a_large_table_splits_between_rows_with_its_header() {
         content: vec![Block::Plain(vec![Inline::Str(text.into())])],
         ..weavon_ast::Cell::default()
     };
-    table.col_specs = vec![weavon_ast::ColSpec::default(); 2];
+    table.col_specs = vec![weavon_ast::ColSpec::default(); 2].into();
     table.head.rows = vec![Row {
         attr: Attr::default(),
         cells: vec![cell("name"), cell("value")],

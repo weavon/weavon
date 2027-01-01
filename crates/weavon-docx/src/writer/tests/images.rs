@@ -371,7 +371,7 @@ fn compat_image_text_width_follows_the_first_section_of_the_reference() {
             format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/>{body}</w:body></w:document>"#);
         let reference = replace_entry(&base, "word/document.xml", &document);
         let table = weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default(); 2],
+            col_specs: vec![weavon_ast::ColSpec::default(); 2].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row::default()],
                 ..weavon_ast::TableBody::default()

@@ -17,7 +17,7 @@ use crate::bridge::ChangedObjects;
 use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::properties::set_property;
 use crate::tree::{Field, Kind, Node};
-use crate::typed::{cache_of, node_type_name, with_node};
+use crate::typed::{cache_of_with_colspecs, node_type_name, with_node};
 use crate::walk::check_node;
 
 use mlua::{Lua, Table, Value};
@@ -45,7 +45,8 @@ impl Cx<'_> {
             .unwrap_or_else(|| Err(mismatch(self.lua, type_name, value)))
         };
         let is_version = type_name == "Version";
-        let Some(cache) = cache_of(self.lua, value).filter(|cache| is_version || !cache.is_empty())
+        let Some((cache, colspecs_assigned)) = cache_of_with_colspecs(self.lua, value)
+            .filter(|(cache, _)| is_version || !cache.is_empty())
         else {
             return base();
         };
@@ -70,7 +71,7 @@ impl Cx<'_> {
             ));
         };
         if active.shallow.get() {
-            return self.apply_cache(&active, base()?, address, &cache);
+            return self.apply_cache(&active, base()?, address, &cache, colspecs_assigned);
         }
         let (done, outermost) = {
             let converted = active.converted.read_ref();
@@ -96,12 +97,12 @@ impl Cx<'_> {
                 ChangedObjects::InnermostFirst(order) => order,
                 ChangedObjects::UniqueAndShallow => {
                     let _shallow = ShallowConversion::enter(&active);
-                    return self.apply_cache(&active, node, address, &cache);
+                    return self.apply_cache(&active, node, address, &cache, colspecs_assigned);
                 }
                 // A converter of Lua code can give a new value at each call, so
                 // each occurrence converts again, in order.
                 ChangedObjects::NoneOrConverter => {
-                    return self.apply_cache(&active, node, address, &cache);
+                    return self.apply_cache(&active, node, address, &cache, colspecs_assigned);
                 }
                 ChangedObjects::TooDeep => {
                     return Err(PeekError::throw(depth_message(self.max_depth)));
@@ -118,9 +119,9 @@ impl Cx<'_> {
                     self.check_budget()?;
                 }
             }
-            return self.apply_cache(&active, node, address, &cache);
+            return self.apply_cache(&active, node, address, &cache, colspecs_assigned);
         }
-        let result = self.apply_cache(&active, node, address, &cache);
+        let result = self.apply_cache(&active, node, address, &cache, colspecs_assigned);
         active.store(address, result.clone());
         result
     }
@@ -131,6 +132,7 @@ impl Cx<'_> {
         mut node: Node,
         address: usize,
         cache: &Table,
+        colspecs_assigned: bool,
     ) -> Peek<Node> {
         let _active = ActiveObject::enter(active, address)?;
         let mut properties = Vec::new();
@@ -139,7 +141,7 @@ impl Cx<'_> {
         }
         for (key, value) in &properties {
             if let Value::String(key) = key {
-                node = set_property(self, node, &key.text(), value)?;
+                node = set_property(self, node, &key.text(), value, colspecs_assigned)?;
             }
         }
         check_node(self, &node)?;

@@ -45,7 +45,7 @@ pub(super) fn is_valid_tounicode_stream(
             }
             Ok(true)
         }
-        Ok(_) => Err("/ToUnicode is not a stream".to_owned()),
+        Ok(_) => Err(say!("/ToUnicode is not a stream")),
         Err(err) => Err(say!("could not resolve /ToUnicode: {}", err)),
     }
 }

@@ -110,25 +110,31 @@ impl<'a> Painter<'a> {
 
     pub(super) fn xobject(&mut self, id: u32) -> String {
         self.xobjects.push(id);
-        format!("X{}", self.xobjects.len() - 1)
+        weavon_ast::join_text!("X", self.xobjects.len() - 1)
     }
 
     #[inline(never)]
     pub(super) fn finish(self) -> Result<u32> {
         let mut body = String::from("<<");
         for (kind, prefix, entries) in [
-            ("ExtGState", 'G', &self.gstates),
-            ("Shading", 'S', &self.shadings),
+            ("ExtGState", " /G", &self.gstates),
+            ("Shading", " /S", &self.shadings),
         ] {
-            let _ = write!(body, " /{kind} <<");
+            push_parts(&mut body, &[" /", kind, " <<"]);
             for (index, entry) in entries.iter().enumerate() {
-                let _ = write!(body, " /{prefix}{index} << {entry} >>");
+                body.push_str(prefix);
+                push_u64(&mut body, index as u64);
+                push_parts(&mut body, &[" << ", entry, " >>"]);
             }
             body.push_str(" >>");
         }
         body.push_str(" /XObject <<");
-        for (index, id) in self.xobjects.iter().enumerate() {
-            let _ = write!(body, " /X{index} {id} 0 R");
+        for (index, &id) in self.xobjects.iter().enumerate() {
+            body.push_str(" /X");
+            push_u64(&mut body, index as u64);
+            body.push(' ');
+            push_u64(&mut body, u64::from(id));
+            body.push_str(" 0 R");
         }
         body.push_str(" >> >>");
         self.file.object(self.resources, &body)?;
@@ -244,7 +250,7 @@ impl<'a> Painter<'a> {
                 Part::Outside(backdrop, source),
             ],
             mode => {
-                let blend = format!("/BM /{}", blend_mode(mode));
+                let blend = weavon_ast::join_text!("/BM /", blend_mode(mode));
                 let mut content = String::new();
                 self.push_group(&mut content, backdrop, None);
                 self.push_group(&mut content, source, Some(blend));
@@ -253,7 +259,7 @@ impl<'a> Painter<'a> {
                 return Ok(());
             }
         };
-        let invert = " /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+        let invert = cold!(" /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>");
         for part in parts {
             let (group, mask) = match *part {
                 Part::All(group) => (group, None),
@@ -272,17 +278,16 @@ impl<'a> Painter<'a> {
             Space::Rgb => "RGB",
             Space::Gray => "Gray",
         };
-        self.file.flate_stream_fmt(
-            id,
-            format_args!(
-                " /Type /XObject /Subtype /Form /BBox [{} {} {} {}] /Group << /S /Transparency /I true /CS /Device{space} >> /Resources {resources} 0 R",
-                Num(x1.floor()),
-                Num(y1.floor()),
-                Num(x2.ceil()),
-                Num(y2.ceil())
-            ),
-            content.as_bytes(),
-        )?;
+        let dict = say!(
+            " /Type /XObject /Subtype /Form /BBox [{} {} {} {}] /Group << /S /Transparency /I true /CS /Device{} >> /Resources {} 0 R",
+            Num(x1.floor()),
+            Num(y1.floor()),
+            Num(x2.ceil()),
+            Num(y2.ceil()),
+            space,
+            resources,
+        );
+        self.file.flate_stream(id, &dict, content.as_bytes())?;
         Ok(id)
     }
 
@@ -303,12 +308,16 @@ impl<'a> Painter<'a> {
                 self.gstates.len() - 1
             }
         };
-        let _ = write!(out, "/G{index} gs ");
+        out.push_str("/G");
+        push_u64(out, index as u64);
+        out.push_str(" gs ");
     }
 
     fn push_color(&mut self, out: &mut String, color: Color) {
         if color.alpha < 1.0 {
-            self.push_state(out, format!("/ca {}", Real(f64::from(color.alpha))));
+            let mut state = String::from("/ca ");
+            push_real(&mut state, f64::from(color.alpha));
+            self.push_state(out, state);
         }
         push_parts(out, &[&components(color, Channel::Color), "rg "]);
     }
@@ -331,7 +340,9 @@ impl<'a> Painter<'a> {
             let mask = self.group(&content, Space::Gray, area)?;
             self.push_state(out, soft_mask("Luminosity", mask, ""));
         } else if alpha < 1.0 {
-            self.push_state(out, format!("/ca {}", Real(f64::from(alpha))));
+            let mut state = String::from("/ca ");
+            push_real(&mut state, f64::from(alpha));
+            self.push_state(out, state);
         }
         self.shade(out, fill, Channel::Color, area);
         out.push_str("Q\n");
@@ -394,47 +405,84 @@ impl<'a> Painter<'a> {
             }
         };
         let (from, to) = ends(&stops);
-        let mut body = format!(
-            "/ShadingType {kind} /ColorSpace /Device{} /Coords [",
+        let mut body = say!(
+            "/ShadingType {} /ColorSpace /Device{} /Coords [",
+            kind,
             match channel {
                 Channel::Color => "RGB",
                 Channel::Alpha => "Gray",
             }
         );
         for value in coords {
-            let _ = write!(body, "{} ", Real(value));
+            push_real(&mut body, value);
+            body.push(' ');
         }
-        let _ = write!(
-            body,
+        body.push_str(&say!(
             "] /Domain [{} {}] /Extend [true true] /Function {}",
             Real(from),
             Real(to),
             ramp(&stops, channel)
-        );
+        ));
         self.shadings.push(body);
-        let _ = write!(out, "/S{} sh ", self.shadings.len() - 1);
+        out.push_str("/S");
+        push_u64(out, (self.shadings.len() - 1) as u64);
+        out.push_str(" sh ");
     }
 }
 
 fn soft_mask(kind: &str, group: u32, more: &str) -> String {
-    format!("/SMask << /Type /Mask /S /{kind} /G {group} 0 R{more} >>")
+    say!(
+        "/SMask << /Type /Mask /S /{} /G {} 0 R{} >>",
+        kind,
+        group,
+        more
+    )
 }
 
 /// PDF has no sum of two layers, and `Screen` is the nearest mode.
-fn blend_mode(mode: CompositeMode) -> String {
-    match mode {
-        CompositeMode::Plus => "Screen".to_owned(),
-        mode => format!("{mode:?}"),
-    }
+fn blend_mode(mode: CompositeMode) -> &'static str {
+    let index = match mode {
+        CompositeMode::Multiply => 2,
+        CompositeMode::Plus | CompositeMode::Screen => 3,
+        CompositeMode::Overlay => 4,
+        CompositeMode::Darken => 5,
+        CompositeMode::Lighten => 6,
+        CompositeMode::ColorDodge => 7,
+        CompositeMode::ColorBurn => 8,
+        CompositeMode::HardLight => 9,
+        CompositeMode::SoftLight => 10,
+        CompositeMode::Difference => 11,
+        CompositeMode::Exclusion => 12,
+        CompositeMode::Hue => 13,
+        CompositeMode::Saturation => 14,
+        CompositeMode::Color => 15,
+        CompositeMode::Luminosity => 16,
+        _ => 0,
+    };
+    cold!(
+        "Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge \
+        ColorBurn HardLight SoftLight Difference Exclusion Hue Saturation Color Luminosity"
+    )
+    .split(' ')
+    .nth(index)
+    .unwrap_or("Normal")
 }
 
 fn components(color: Color, channel: Channel) -> String {
+    let mut out = String::new();
     match channel {
-        Channel::Alpha => format!("{} ", Real(f64::from(color.alpha))),
-        Channel::Color => [color.red, color.green, color.blue]
-            .map(|value| format!("{} ", Real(f64::from(value) / 255.0)))
-            .concat(),
+        Channel::Alpha => {
+            push_real(&mut out, f64::from(color.alpha));
+            out.push(' ');
+        }
+        Channel::Color => {
+            for value in [color.red, color.green, color.blue] {
+                push_real(&mut out, f64::from(value) / 255.0);
+                out.push(' ');
+            }
+        }
     }
+    out
 }
 
 fn ramp(stops: &[ColorStop], channel: Channel) -> String {
@@ -444,27 +492,29 @@ fn ramp(stops: &[ColorStop], channel: Channel) -> String {
         if a.offset >= b.offset {
             continue;
         }
-        // A transparent color does not tint the colors next to it.
         let tint = |own: &ColorStop, other: &ColorStop| {
             let visible = channel == Channel::Alpha || own.color.alpha > 0.0;
             components(if visible { own.color } else { other.color }, channel)
         };
         if !functions.is_empty() {
-            let _ = write!(bounds, "{} ", Real(f64::from(a.offset)));
+            push_real(&mut bounds, f64::from(a.offset));
+            bounds.push(' ');
         }
-        let _ = write!(
-            functions,
+        functions.push_str(&say!(
             "<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [{}] /C1 [{}] >> ",
             tint(a, b),
             tint(b, a)
-        );
+        ));
         encode.push_str("0 1 ");
     }
     let (from, to) = ends(stops);
-    format!(
-        "<< /FunctionType 3 /Domain [{} {}] /Functions [{functions}] /Bounds [{bounds}] /Encode [{encode}] >>",
+    say!(
+        "<< /FunctionType 3 /Domain [{} {}] /Functions [{}] /Bounds [{}] /Encode [{}] >>",
         Real(from),
-        Real(to)
+        Real(to),
+        functions,
+        bounds,
+        encode
     )
 }
 
@@ -592,15 +642,16 @@ fn sweep(
         let angle = f64::from(wedge) * step;
         let color = color_at(&stops, offset(angle + step / 2.0) as f32);
         push_parts(out, &[&components(color, channel), operator]);
-        let _ = write!(out, "{} {} m ", Num(x), Num(y));
+        push_num(out, x);
+        out.push(' ');
+        push_num(out, y);
+        out.push_str(" m ");
         for angle in [angle, angle + step, (angle + 2.0 * step).min(360.0)] {
             let (sin, cos) = angle.to_radians().sin_cos();
-            let _ = write!(
-                out,
-                "{} {} l ",
-                Num(x + radius * cos),
-                Num(y + radius * sin)
-            );
+            push_num(out, x + radius * cos);
+            out.push(' ');
+            push_num(out, y + radius * sin);
+            out.push_str(" l ");
         }
         out.push_str("f\n");
     }
@@ -670,14 +721,11 @@ fn area_before(matrix: &Affine, area: Area) -> Option<Area> {
 }
 
 fn push_box(out: &mut String, [x1, y1, x2, y2]: Area) {
-    let _ = write!(
-        out,
-        "{} {} {} {} re ",
-        Num(x1),
-        Num(y1),
-        Num(x2 - x1),
-        Num(y2 - y1)
-    );
+    for value in [x1, y1, x2 - x1, y2 - y1] {
+        push_num(out, value);
+        out.push(' ');
+    }
+    out.push_str("re ");
 }
 
 #[derive(Default)]

@@ -514,7 +514,8 @@ fn cross_ref_doc() -> Pandoc {
             col_specs: vec![weavon_ast::ColSpec {
                 align: weavon_ast::Alignment::AlignDefault,
                 width: weavon_ast::ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: weavon_ast::TableHead {
                 attr: Attr::default(),
                 rows: Vec::new(),

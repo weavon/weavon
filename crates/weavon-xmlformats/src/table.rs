@@ -238,7 +238,7 @@ pub(crate) fn read_fb2<'a>(
     let (head, body) = rows.split_at(head);
     let mut table = Table {
         attr: id(el),
-        col_specs: vec![ColSpec::default(); cols],
+        col_specs: vec![ColSpec::default(); cols].into(),
         ..Table::default()
     };
     table.head.rows = convert_rows(state, head, cols, false, &[], level, depth)?;

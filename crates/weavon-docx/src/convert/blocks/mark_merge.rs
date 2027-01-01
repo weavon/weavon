@@ -16,7 +16,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let needs_merge = items.iter().any(|item| match item {
             BodyItem::Para(p) => {
-                p.props.drop_cap
+                p.props.is_drop_cap()
                     || matches!(
                         (&self.options.track_changes, &p.mark_change),
                         (TrackChanges::RejectChanges, ParaMarkChange::Inserted(_))
@@ -43,7 +43,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         for (index, item) in items.into_iter().enumerate() {
             match item {
                 BodyItem::Para(p) => {
-                    let next_mode = if p.props.drop_cap {
+                    let next_mode = if p.props.is_drop_cap() {
                         MergeMode::Direct
                     } else {
                         match (&self.options.track_changes, &p.mark_change) {

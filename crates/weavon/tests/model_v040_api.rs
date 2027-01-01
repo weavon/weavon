@@ -119,3 +119,47 @@ fn a_reader_can_recover_only_registered_input_ids() {
     let nodes: weavon_ast::source::SpanTable = SpanTable::new();
     assert!(nodes.is_empty());
 }
+
+#[test]
+fn table_column_specs_carry_value_provenance_and_deref_like_a_vec() {
+    use weavon_ast::{Alignment, ColSpec, ColSpecs, ColWidth, Table};
+
+    let specs = vec![
+        ColSpec {
+            align: Alignment::AlignLeft,
+            width: ColWidth::ColWidth(0.5),
+        },
+        ColSpec {
+            align: Alignment::AlignRight,
+            width: ColWidth::ColWidth(0.5),
+        },
+    ];
+    let explicit: weavon::ast::ColSpecs = specs.clone().into();
+    let auto = ColSpecs::automatic(specs.clone());
+    assert!(!explicit.is_automatic());
+    assert!(auto.is_automatic());
+    assert_eq!(auto, explicit);
+    assert_eq!(auto, specs);
+    assert_eq!(auto.len(), 2);
+
+    let mut table = Table {
+        col_specs: auto.clone(),
+        ..Table::default()
+    };
+    assert!(table.col_specs.is_automatic());
+    assert!(table.clone().col_specs.is_automatic());
+    assert!(!ColSpecs::from(table.col_specs.to_vec()).is_automatic());
+
+    fn observe_mut_ref(specs: &mut ColSpecs) -> bool {
+        specs.is_automatic()
+    }
+    let mut borrowed = auto.clone();
+    assert!(observe_mut_ref(&mut borrowed));
+    assert!(borrowed.is_automatic());
+    let _ = borrowed.iter_mut();
+    assert!(!borrowed.is_automatic());
+
+    table.col_specs[0].width = ColWidth::ColWidth(0.5);
+    assert!(!table.col_specs.is_automatic());
+    assert_eq!(table.col_specs.into_vec(), specs);
+}

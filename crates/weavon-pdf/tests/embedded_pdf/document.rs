@@ -520,7 +520,8 @@ fn repeats_table_headers_across_pages() {
                 width: ColWidth::ColWidthDefault,
             };
             2
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row("Key", "Value")],
@@ -732,7 +733,8 @@ fn table_rows_stay_above_the_bottom_margin() {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

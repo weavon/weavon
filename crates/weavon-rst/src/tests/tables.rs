@@ -32,7 +32,7 @@ fn table() -> Vec<Block> {
         ..Default::default()
     };
     vec![Block::Table(Box::new(Table {
-        col_specs: vec![column, column],
+        col_specs: vec![column, column].into(),
         head: TableHead {
             rows: vec![row(vec![cell(&["a"]), cell(&["b"])])],
             ..Default::default()
@@ -240,7 +240,7 @@ fn notes_of_nested_tables(levels: usize, cells: usize) -> usize {
         let mut row_cells = vec![Cell::default(); cells];
         row_cells[0].content = content;
         blocks = vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); 2],
+            col_specs: vec![ColSpec::default(); 2].into(),
             bodies: vec![TableBody {
                 body: vec![row(row_cells)],
                 ..Default::default()

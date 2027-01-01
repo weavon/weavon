@@ -15,7 +15,7 @@ fn pptx_native_keeps_first_row_in_body_without_header_row() {
     let rows = [row("North", "42"), row("South", "17")];
     let doc = Pandoc {
         blocks: vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default(); 2],
+            col_specs: vec![weavon_ast::ColSpec::default(); 2].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: rows.to_vec(),
                 ..weavon_ast::TableBody::default()

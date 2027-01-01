@@ -39,86 +39,108 @@ pub(super) fn xml_escape(text: &str) -> String {
 /// information dictionary, so both agree.
 pub(super) fn xmp(info: &DocInfo, lang: &str, seconds: i64, profile: Profile) -> String {
     let (year, month, day, in_day) = date_parts(seconds);
-    let date = format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        in_day / 3600,
-        in_day % 3600 / 60,
-        in_day % 60
-    );
-    let mut out = String::from(
-        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
-         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
-         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-         <rdf:Description rdf:about=\"\" \
-         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
-         xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
-         xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" \
-         xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
-         xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n\
-         <dc:format>application/pdf</dc:format>\n",
-    );
+    let mut date = String::with_capacity(20);
+    push_digits(&mut date, year, 4);
+    for (sep, value) in [
+        ('-', i64::from(month)),
+        ('-', i64::from(day)),
+        ('T', in_day / 3600),
+        (':', in_day % 3600 / 60),
+        (':', in_day % 60),
+    ] {
+        date.push(sep);
+        push_digits(&mut date, value, 2);
+    }
+    date.push('Z');
+    let mut out = crate::cold_tables::text(crate::cold_tables::XMP_HEADER).to_owned();
     if let Some(title) = &info.title {
-        let _ = writeln!(
-            out,
+        out.push_str(&say!(
             "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>",
             xml_escape(title)
-        );
+        ));
+        out.push('\n');
     }
     if !info.authors.is_empty() {
-        // One entry that equals the `/Author` entry, as PDF/A requires.
-        let _ = writeln!(
-            out,
+        out.push_str(&say!(
             "<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>",
             xml_escape(&info.authors.join(", "))
-        );
+        ));
+        out.push('\n');
     }
-    let _ = write!(
-        out,
-        "<dc:language><rdf:Bag><rdf:li>{lang}</rdf:li></rdf:Bag></dc:language>\n\
-         <xmp:CreateDate>{date}</xmp:CreateDate>\n\
-         <xmp:ModifyDate>{date}</xmp:ModifyDate>\n\
-         <xmp:MetadataDate>{date}</xmp:MetadataDate>\n\
-         <xmp:CreatorTool>Weavon</xmp:CreatorTool>\n\
-         <pdf:Producer>Weavon Embedded PDF Engine</pdf:Producer>\n"
-    );
+    out.push_str(&say!(
+        "<dc:language><rdf:Bag><rdf:li>{}</rdf:li></rdf:Bag></dc:language>
+<xmp:CreateDate>{}</xmp:CreateDate>
+<xmp:ModifyDate>{}</xmp:ModifyDate>
+<xmp:MetadataDate>{}</xmp:MetadataDate>
+<xmp:CreatorTool>Weavon</xmp:CreatorTool>
+<pdf:Producer>Weavon Embedded PDF Engine</pdf:Producer>
+",
+        lang,
+        date,
+        date,
+        date
+    ));
     if let Some(level) = profile.archive {
-        let _ = writeln!(
-            out,
-            "<pdfaid:part>2</pdfaid:part>\n<pdfaid:conformance>{level}</pdfaid:conformance>"
-        );
+        out.push_str(&say!(
+            "<pdfaid:part>2</pdfaid:part>
+<pdfaid:conformance>{}</pdfaid:conformance>
+",
+            level
+        ));
     }
     if profile.ua {
-        out.push_str("<pdfuaid:part>1</pdfuaid:part>\n");
+        out.push_str(cold!("<pdfuaid:part>1</pdfuaid:part>"));
+        out.push('\n');
     }
     out.push_str("</rdf:Description>\n");
     if profile.archive.is_some() && profile.ua {
-        // PDF/A-2 needs an extension schema for each property outside the
-        // XMP specification, such as `pdfuaid:part`.
         out.push_str(crate::cold_tables::text(
             crate::cold_tables::PDFUA_EXTENSION,
         ));
     }
-    out.push_str("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"r\"?>");
+    out.push_str(cold!(
+        "</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end=\"r\"?>"
+    ));
     out
 }
 
 /// A number with up to six decimals, for matrix entries.
 pub(super) struct Real(pub(super) f64);
 
+#[inline(never)]
+pub(super) fn push_real(out: &mut String, value: f64) {
+    let value = if value.is_finite() {
+        value.clamp(-1e9, 1e9)
+    } else {
+        0.0
+    };
+    let scaled = (value * 1_000_000.0).round() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    push_u64(out, abs / 1_000_000);
+    let mut frac = abs % 1_000_000;
+    if frac != 0 {
+        out.push('.');
+        while frac != 0 {
+            out.push(char::from(b'0' + (frac / 100_000) as u8));
+            frac = (frac % 100_000) * 10;
+        }
+    }
+}
+
 impl fmt::Display for Real {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let value = if self.0.is_finite() {
-            self.0.clamp(-1e9, 1e9)
-        } else {
-            0.0
-        };
-        let text = format!("{value:.6}");
-        let text = text.trim_end_matches('0').trim_end_matches('.');
-        f.write_str(if text == "-0" || text.is_empty() {
-            "0"
-        } else {
-            text
-        })
+        let mut text = String::new();
+        push_real(&mut text, self.0);
+        f.write_str(&text)
     }
 }
 
@@ -195,33 +217,38 @@ pub(super) fn write_outlines(
             " 0 R"
         );
         if let Some(before) = prev.get(index).copied().flatten() {
-            let _ = write!(body, " /Prev {} 0 R", id_of(before));
+            body.push_str(" /Prev");
+            push_ref(&mut body, id_of(before));
         }
         if let Some(after) = next.get(index).copied().flatten() {
-            let _ = write!(body, " /Next {} 0 R", id_of(after));
+            body.push_str(" /Next");
+            push_ref(&mut body, id_of(after));
         }
         if let Some(ch) = children.get(index)
             && let (Some(&first), Some(&last)) = (ch.first(), ch.last())
         {
-            let _ = write!(
-                body,
+            body.push_str(&say!(
                 " /First {} 0 R /Last {} 0 R /Count {}",
                 id_of(first),
                 id_of(last),
                 descendants.get(index).copied().unwrap_or(0)
-            );
+            ));
         }
-        let _ = write!(
-            body,
-            " /Dest {} >>",
-            dest(outline.page, outline.x, outline.y)
+        push_parts(
+            &mut body,
+            &[" /Dest ", &dest(outline.page, outline.x, outline.y), " >>"],
         );
         file.object(id_of(index), &body)?;
     }
     let first = top.first().map_or(0, |&index| id_of(index));
     let last = top.last().map_or(0, |&index| id_of(index));
-    file.object_fmt(
+    file.object(
         root,
-        format_args!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {count} >>"),
+        &say!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            first,
+            last,
+            count
+        ),
     )
 }

@@ -778,7 +778,8 @@ fn mixed_blocks(text: &str) -> Vec<Block> {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![row(text)],

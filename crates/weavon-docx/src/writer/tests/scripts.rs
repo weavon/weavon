@@ -41,7 +41,8 @@ fn native_docx_emits_rtl_bidi_table_and_complex_script_styles() {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {
@@ -302,7 +303,8 @@ fn native_docx_propagates_rtl_table_dir_to_above_and_below_captions() {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

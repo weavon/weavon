@@ -16,6 +16,7 @@ pub(crate) struct SourceCell {
     pub(crate) valign: f64,
     /// The height of the empty paragraphs at the end of the cell, in points.
     pub(crate) tail: f64,
+    pub(crate) pad: Option<Pad>,
 }
 
 /// The space between the edges of a table cell and its lines, in points.
@@ -44,6 +45,33 @@ impl Pad {
     pub(crate) fn y(&self) -> f64 {
         self.top + self.bottom
     }
+
+    pub(crate) fn clamp_x(self, width: f64, min_inner: f64) -> Self {
+        let (start, end) = clamp_pair(self.start, self.end, width, min_inner);
+        Self { start, end, ..self }
+    }
+
+    pub(crate) fn clamp_y(self, height: f64, min_inner: f64) -> Self {
+        let (top, bottom) = clamp_pair(self.top, self.bottom, height, min_inner);
+        Self {
+            top,
+            bottom,
+            ..self
+        }
+    }
+}
+
+#[inline(never)]
+fn clamp_pair(a: f64, b: f64, limit: f64, min_inner: f64) -> (f64, f64) {
+    let a = a.max(0.0);
+    let b = b.max(0.0);
+    let sum = a + b;
+    let max_pad = (limit - min_inner.clamp(0.0, limit.max(0.0))).max(0.0);
+    if sum <= max_pad || sum <= 0.0 {
+        return (a, b);
+    }
+    let scale = max_pad / sum;
+    (a * scale, b * scale)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -204,6 +232,7 @@ pub(super) fn source_cell(format: &CellFormat, tail: f64) -> SourceCell {
             _ => 0.0,
         },
         tail,
+        pad: format.margins.map(pad),
     }
 }
 

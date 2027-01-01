@@ -39,6 +39,7 @@ pub(super) struct ParaProps {
     tabs: Vec<TabStop>,
     num: Option<u32>,
     level: Option<u8>,
+    pub(super) drop_cap: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -116,7 +117,8 @@ impl ParaProps {
             outline_level,
             shading,
             num,
-            level
+            level,
+            drop_cap
         );
         table::over_sides(&mut self.borders, &top.borders);
         self.tabs.extend_from_slice(&top.tabs);
@@ -223,6 +225,13 @@ impl ParaProps {
                     p.outline_level = w("val")
                         .and_then(|v| v.trim().parse::<u8>().ok())
                         .map(OutlineLevel::new);
+                },
+                "framePr" => {
+                    if let Some(dc) = w("dropCap") {
+                        p.drop_cap = Some(
+                            dc.eq_ignore_ascii_case("drop") || dc.eq_ignore_ascii_case("margin"),
+                        );
+                    }
                 },
                 _ => {}
             }

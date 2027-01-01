@@ -1860,7 +1860,7 @@ fn pptx_compat_drops_the_trailing_space_of_a_table_cell() {
         ..Row::default()
     };
     let table = weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); 2],
+        col_specs: vec![weavon_ast::ColSpec::default(); 2].into(),
         head: TableHead {
             rows: vec![row("a", "b")],
             ..TableHead::default()

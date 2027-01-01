@@ -308,11 +308,19 @@ impl<'d> Layout<'d, '_> {
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let mut h = 0.0f64;
         let measured = self.measure_lines(inlines, &style, w, size, align, &mut |layout, lines| {
-            let height = |line: &Line| {
-                let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
-                lh + a.max(0.0) + b.max(0.0)
-            };
-            h = lines.iter().map(height).sum();
+            h = (0..lines.len())
+                .map(|idx| {
+                    let (a, b) = Line::vertical_extra_at(
+                        lines,
+                        idx,
+                        layout.s.vertical,
+                        size,
+                        lh,
+                        &layout.ts,
+                    );
+                    lh + a.max(0.0) + b.max(0.0)
+                })
+                .sum();
         });
         self.inline_block = prev_inline_block;
         measured?;
@@ -552,10 +560,11 @@ impl<'d> Layout<'d, '_> {
             let page_lines = ((self.top()
                 - self.bottom()
                 - 2.0 * (self.reserved_bottom_pad() + extra_pad)
-                - pads)
+                - pads
+                + 0.01)
                 / table_lh)
                 .floor();
-            return Ok(if height <= page_lines * table_lh {
+            return Ok(if height <= page_lines * table_lh + 0.01 {
                 height + pads
             } else {
                 table_lh + pads

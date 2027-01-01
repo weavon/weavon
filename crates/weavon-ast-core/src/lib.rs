@@ -10,6 +10,7 @@
 
 #[doc(hidden)]
 pub mod case_fold;
+mod col_specs;
 pub mod json;
 #[doc(hidden)]
 pub mod keyword;
@@ -21,6 +22,7 @@ pub mod slicing;
 mod types;
 pub mod ucd;
 
+pub use col_specs::ColSpecs;
 pub use ordered_map::OrderedMap;
 pub use types::*;
 

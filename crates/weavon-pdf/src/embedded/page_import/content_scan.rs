@@ -7,16 +7,16 @@ pub(super) fn strip_bare_pagination_footer(
     resources: &Obj,
     fonts: &mut FooterFonts<'_>,
 ) {
-    const MARKER: &[u8] = b"/Artifact <</Type /Pagination /Subtype /Footer>> BDC";
+    let marker = cold!("/Artifact <</Type /Pagination /Subtype /Footer>> BDC").as_bytes();
     let mut out = Vec::with_capacity(content.len());
     let mut pos = 0usize;
     let mut changed = false;
-    while let Some(rel) = find(content, MARKER, pos) {
-        let end_rel = find(content, b"EMC", rel + MARKER.len());
+    while let Some(rel) = find(content, marker, pos) {
+        let end_rel = find(content, b"EMC", rel + marker.len());
         let Some(emc_pos) = end_rel else {
             break;
         };
-        let block = content.at(rel + MARKER.len()..emc_pos);
+        let block = content.at(rel + marker.len()..emc_pos);
         let nested = find(block, b"BDC", 0).is_some() || find(block, b"BMC", 0).is_some();
         if !nested && is_bare_page_number_block(block, resources, fonts) {
             out.extend_from_slice(content.at(pos..rel));

@@ -376,6 +376,12 @@ impl StructuralHash for ColSpec {
     }
 }
 
+impl StructuralHash for crate::ColSpecs {
+    fn structural_hash(&self, state: &mut KeyHasher) {
+        self.as_slice().structural_hash(state);
+    }
+}
+
 impl<T: StructuralHash> StructuralHash for [T] {
     fn structural_hash(&self, state: &mut KeyHasher) {
         self.len().hash(state);

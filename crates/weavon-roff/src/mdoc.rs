@@ -562,7 +562,7 @@ impl<'a> Parser<'a> {
             row.cells.resize_with(cols, Cell::default);
         }
         Ok(Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); cols],
+            col_specs: vec![ColSpec::default(); cols].into(),
             bodies: vec![TableBody {
                 body: rows,
                 ..TableBody::default()

@@ -44,7 +44,8 @@ fn table(columns: usize, width: ColWidth, rows: Vec<Row>) -> Block {
                 ..ColSpec::default()
             };
             columns
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: rows,
             ..TableBody::default()

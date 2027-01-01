@@ -512,8 +512,8 @@ impl StyleSheet {
         if direct.indent_hanging.is_some() {
             resolved_p.indent_hanging = direct.indent_hanging;
         }
-        if direct.drop_cap {
-            resolved_p.drop_cap = true;
+        if direct.drop_cap.is_some() {
+            resolved_p.drop_cap = direct.drop_cap;
         }
         resolved_p.has_explicit_style = direct.has_explicit_style;
         resolved_p.direct_indent_left = direct.direct_indent_left;

@@ -184,7 +184,7 @@ fn w007_table_without_header() {
         ..Cell::default()
     };
     let table = Table {
-        col_specs: vec![weavon_ast::ColSpec::default()],
+        col_specs: vec![weavon_ast::ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 attr: Attr::default(),

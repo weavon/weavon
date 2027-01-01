@@ -389,7 +389,7 @@ fn build_table(rows: Vec<Row>, width: usize, has_header: bool, spec: &Directive)
     Block::Table(Box::new(Table {
         attr: Attr::new(spec.id.as_str(), Vec::new(), Vec::new()),
         caption,
-        col_specs: vec![ColSpec::default(); width],
+        col_specs: vec![ColSpec::default(); width].into(),
         head: TableHead {
             rows: head_rows,
             ..TableHead::default()

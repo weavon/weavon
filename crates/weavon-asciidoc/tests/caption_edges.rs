@@ -31,7 +31,7 @@ fn table(caption: &str) -> Pandoc {
     };
     doc.blocks.push(Block::Table(Box::new(Table {
         caption,
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![cell],
