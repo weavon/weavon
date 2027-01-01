@@ -443,7 +443,6 @@ class RepoHygieneTests(unittest.TestCase):
             "plugins/ocr/README.md",
             "docker/sandbox/README.md",
             "devcontainer-feature/weavon/README.md",
-            "packs/latex/README.md",
             "site/index.html",
             "site/llms.txt",
         ]

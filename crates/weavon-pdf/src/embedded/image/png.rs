@@ -1,89 +1,10 @@
 use super::*;
-use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::CopyExt as _;
+use weavon_vector::png::{
+    self as vec_png, PngHeader, PngHeaderError, PngRow, PngScanError, decode_scanlines,
+};
 
-// PNG.
-
-pub(super) const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-
-pub(super) struct PngHeader {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) depth: u8,
-    pub(super) color_type: u8,
-    pub(super) interlace: u8,
-}
-
-impl PngHeader {
-    pub(super) fn channels(&self) -> usize {
-        match self.color_type {
-            2 => 3,
-            4 => 2,
-            6 => 4,
-            _ => 1,
-        }
-    }
-
-    pub(super) fn row_stride(&self, width: usize) -> Option<usize> {
-        let bits = self.channels() * usize::from(self.depth);
-        width
-            .checked_mul(bits)
-            .and_then(|row_bits| row_bits.checked_add(7))
-            .map(|row_bits| row_bits / 8)
-    }
-
-    /// The passes that have a pixel.
-    fn passes(&self) -> Vec<Pass> {
-        let steps: &[_] = if self.interlace == 0 {
-            &ONE_PASS
-        } else {
-            &ADAM7_PASSES
-        };
-        let mut passes = Vec::with_capacity(steps.len());
-        for steps in steps {
-            let [first, top, step, row_step] = steps.map(usize::from);
-            let width = (self.width as usize).saturating_sub(first).div_ceil(step);
-            let height = (self.height as usize)
-                .saturating_sub(top)
-                .div_ceil(row_step);
-            if width > 0 && height > 0 {
-                passes.put(Pass {
-                    first,
-                    top,
-                    step,
-                    row_step,
-                    width,
-                    height,
-                });
-            }
-        }
-        passes
-    }
-}
-
-/// The column and the row of the first pixel of each pass, and the distance
-/// between two columns and between two rows.
-const ADAM7_PASSES: [[u8; 4]; 7] = [
-    [0, 0, 8, 8],
-    [4, 0, 8, 8],
-    [0, 4, 4, 8],
-    [2, 0, 4, 4],
-    [0, 2, 2, 4],
-    [1, 0, 2, 2],
-    [0, 1, 1, 2],
-];
-
-/// The one pass of an image without interlace.
-const ONE_PASS: [[u8; 4]; 1] = [[0, 0, 1, 1]];
-
-struct Pass {
-    first: usize,
-    top: usize,
-    step: usize,
-    row_step: usize,
-    width: usize,
-    height: usize,
-}
+pub(super) const PNG_SIGNATURE: &[u8] = vec_png::PNG_SIGNATURE;
 
 /// The buffer sizes of a PNG image, from its header.
 pub(super) struct PngLayout {
@@ -112,21 +33,9 @@ impl PngLayout {
                 MAX_IMAGE_BYTES
             ))
         };
-        let mut raw_len = 0usize;
-        for pass in header.passes() {
-            let stride = header.row_stride(pass.width).ok_or_else(too_large)?;
-            raw_len = stride
-                .checked_add(1)
-                .and_then(|row| row.checked_mul(pass.height))
-                .and_then(|len| raw_len.checked_add(len))
-                .ok_or_else(too_large)?;
-        }
-        let out_channels = if matches!(header.color_type, 2 | 3 | 6) {
-            3
-        } else {
-            1
-        };
-        let has_alpha = matches!(header.color_type, 4 | 6) || transparency;
+        let raw_len = header.raw_len().ok_or_else(too_large)?;
+        let out_channels = header.out_channels();
+        let has_alpha = header.has_alpha(transparency);
         let downscale_cap = if header.interlace == 1 {
             // Interlaced downscaling uses u64 accumulators (8x bytes per channel + count).
             MAX_IMAGE_BYTES / 10
@@ -173,20 +82,8 @@ pub(super) fn png_chunk(
     bytes: &[u8],
     pos: usize,
 ) -> std::result::Result<(&[u8], &[u8], usize), Failure> {
-    weavon_vector::png::read_chunk(bytes, pos)
+    vec_png::read_chunk(bytes, pos)
         .ok_or_else(|| skip_str(cold!("the PNG file has a truncated chunk").into()))
-}
-
-fn read_png_scanline(reader: &mut dyn Read, buf: &mut [u8]) -> std::result::Result<(), Failure> {
-    let mut filled = 0usize;
-    while filled < buf.len() {
-        match reader.read(buf.at_mut(filled..)) {
-            Ok(0) => return skip(note!("the PNG image data is truncated")),
-            Ok(n) => filled += n,
-            Err(_) => return skip(note!("the PNG image data is corrupt")),
-        }
-    }
-    Ok(())
 }
 
 /// Decodes a non-interlaced or Adam7-interlaced PNG file to 8-bit color and
@@ -232,8 +129,6 @@ pub(super) fn decode_png(
     let height = header.height as usize;
     let dw = dst_w as usize;
     let dh = dst_h as usize;
-    let bits = header.channels() * usize::from(header.depth);
-    let filter_step = (bits / 8).max(1);
 
     let limit = u64::try_from(raw_len).unwrap_or(u64::MAX).saturating_add(1);
     let mut reader = ZlibDecoder::new(compressed.as_slice()).take(limit);
@@ -249,7 +144,6 @@ pub(super) fn decode_png(
         dh,
         out_channels,
         has_alpha,
-        filter_step,
         color_len,
         alpha_len,
     };
@@ -371,32 +265,11 @@ struct PngRows<'a> {
     dh: usize,
     out_channels: usize,
     has_alpha: bool,
-    filter_step: usize,
     color_len: usize,
     alpha_len: usize,
 }
 
 type Planes = (Vec<u8>, Vec<u8>);
-
-/// The pixels of one row of a pass.
-#[derive(Default)]
-struct Row {
-    /// The row in the image.
-    y: usize,
-    /// The column of the first pixel in the image.
-    first: usize,
-    /// The distance between two pixels in the image.
-    step: usize,
-    color: Vec<u8>,
-    alpha: Vec<u8>,
-}
-
-impl Row {
-    fn clear(&mut self) {
-        self.color.clear();
-        self.alpha.clear();
-    }
-}
 
 /// The sums of the pixels that fall in each pixel of a smaller image.
 struct Sums {
@@ -418,7 +291,7 @@ impl Sums {
 
     /// Takes the pixels of `row`. The first `dw` sums from `start` get the
     /// `width` pixels of a full row.
-    fn add(&mut self, start: usize, row: &mut Row, width: usize, dw: usize) {
+    fn add(&mut self, start: usize, row: &mut PngRow, width: usize, dw: usize) {
         for (px, rgb) in row.color.chunks_exact(self.channels).enumerate() {
             let d = start + (row.first + px * row.step) * dw / width;
             let mut weight = 1;
@@ -462,7 +335,7 @@ impl PngRows<'_> {
         let (width, height, dw, dh) = (self.width, self.height, self.dw, self.dh);
         let channels = self.out_channels;
         let is_interlaced = self.header.interlace != 0;
-        let mut row = Row::default();
+        let mut row = PngRow::default();
         let mut planes = Planes::default();
         if dw != width || dh != height {
             planes.0.reserve(self.color_len);
@@ -505,44 +378,33 @@ impl PngRows<'_> {
         Ok(planes)
     }
 
-    /// Appends the pixels of each row to `row`, then calls `visit`, which can
-    /// take them.
     fn each_row(
         &self,
         reader: &mut dyn Read,
         context: &Context,
-        row: &mut Row,
-        visit: &mut dyn FnMut(&mut Row),
+        row: &mut PngRow,
+        visit: &mut dyn FnMut(&mut PngRow),
     ) -> std::result::Result<(), Failure> {
-        for pass in self.header.passes() {
-            (row.first, row.step) = (pass.first, pass.step);
-            let stride = self.header.row_stride(pass.width).unwrap_or(0);
-            let mut scanline = vec![0u8; stride + 1];
-            let mut previous = vec![0u8; stride];
-            for y in 0..pass.height {
-                if y % 64 == 0 {
-                    context.check_deadline()?;
-                }
-                read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline.copy_at(0);
-                let current = scanline.at_mut(1..);
-                let above = (y > 0).then_some(previous.as_slice());
-                unfilter(filter, current, above, self.filter_step)?;
-                convert_row(
-                    current,
-                    self.header,
-                    pass.width,
-                    self.palette,
-                    self.transparency,
-                    &mut row.color,
-                    self.has_alpha.then_some(&mut row.alpha),
-                )?;
-                previous.copy_all(current);
-                row.y = pass.top + y * pass.row_step;
-                visit(row);
+        decode_scanlines(
+            self.header,
+            self.palette,
+            self.transparency,
+            reader,
+            row,
+            visit,
+            &mut || context.check_deadline().map_err(Failure::from),
+        )
+        .map_err(|error| match error {
+            PngScanError::Truncated => skip_str(note!("the PNG image data is truncated").into()),
+            PngScanError::Corrupt => skip_str(note!("the PNG image data is corrupt").into()),
+            PngScanError::UnknownFilter(filter) => {
+                skip_str(say!("the PNG file has the unknown row filter {}", filter))
             }
-        }
-        Ok(())
+            PngScanError::PaletteIndexOutOfRange => {
+                skip_str(note!("the PNG file uses a color outside its palette").into())
+            }
+            PngScanError::Caller(failure) => failure,
+        })
     }
 }
 
@@ -550,39 +412,24 @@ impl PngRows<'_> {
 pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Failure> {
     let width = be32(data, 0).unwrap_or(0);
     let height = be32(data, 4).unwrap_or(0);
-    let (depth, color_type, compression, filter, interlace) =
-        (data[8], data[9], data[10], data[11], data[12]);
     check_input_dimensions(width, height)?;
-    if compression != 0 || filter != 0 {
-        return skip(note!(
-            "the PNG file uses an unknown compression or filter method"
-        ));
-    }
-    if interlace > 1 {
-        return skip(say!(
+    PngHeader::parse(data).map_err(|error| match error {
+        PngHeaderError::InvalidLength => {
+            skip_str(note!("the PNG file has an invalid header chunk").into())
+        }
+        PngHeaderError::ZeroDimensions => skip_str(note!("the image has no pixels").into()),
+        PngHeaderError::UnsupportedCompressionOrFilter => {
+            skip_str(note!("the PNG file uses an unknown compression or filter method").into())
+        }
+        PngHeaderError::UnsupportedInterlace(interlace) => skip_str(say!(
             "the PNG file uses an unknown interlace method {}",
             interlace
-        ));
-    }
-    let valid = match color_type {
-        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
-        3 => matches!(depth, 1 | 2 | 4 | 8),
-        2 | 4 | 6 => matches!(depth, 8 | 16),
-        _ => false,
-    };
-    if !valid {
-        return skip(say!(
+        )),
+        PngHeaderError::UnsupportedColorDepth { color_type, depth } => skip_str(say!(
             "the PNG file has color type {} with bit depth {}",
             color_type,
             depth
-        ));
-    }
-    Ok(PngHeader {
-        width,
-        height,
-        depth,
-        color_type,
-        interlace,
+        )),
     })
 }
 
@@ -593,105 +440,4 @@ pub(super) fn inflate_reserve(compressed: usize, expected: usize) -> usize {
     expected
         .min(compressed.saturating_mul(4))
         .min(INFLATE_RESERVE)
-}
-
-/// Reverses the PNG filter of one row in place.
-pub(super) fn unfilter(
-    filter: u8,
-    current: &mut [u8],
-    previous: Option<&[u8]>,
-    step: usize,
-) -> std::result::Result<(), Failure> {
-    if weavon_core::shared::png::unfilter(filter, current, previous, step) {
-        Ok(())
-    } else {
-        skip(say!("the PNG file has the unknown row filter {}", filter))
-    }
-}
-
-/// Returns sample `index` of a row at the bit depth of the file.
-pub(super) fn sample(row: &[u8], index: usize, depth: u8) -> u16 {
-    match depth {
-        16 => u16::from_be_bytes([
-            row.get(2 * index).copied().unwrap_or(0),
-            row.get(2 * index + 1).copied().unwrap_or(0),
-        ]),
-        8 => u16::from(row.get(index).copied().unwrap_or(0)),
-        _ => {
-            let depth = usize::from(depth);
-            let bit = index * depth;
-            let shift = 8usize.saturating_sub(depth + bit % 8);
-            u16::from((row.get(bit / 8).copied().unwrap_or(0) >> shift) & ((1u8 << depth) - 1))
-        }
-    }
-}
-
-/// Scales a sample to 8 bits.
-pub(super) fn to_8_bits(value: u16, depth: u8) -> u8 {
-    match depth {
-        16 => (value >> 8) as u8,
-        8 => value as u8,
-        _ => (u32::from(value) * 255)
-            .checked_div((1u32 << depth.min(16)).saturating_sub(1))
-            .unwrap_or(0) as u8,
-    }
-}
-
-/// Appends the 8-bit color samples and the alpha samples of one row.
-pub(super) fn convert_row(
-    row: &[u8],
-    header: &PngHeader,
-    row_width: usize,
-    palette: Option<&[u8]>,
-    transparency: Option<&[u8]>,
-    color: &mut Vec<u8>,
-    mut alpha: Option<&mut Vec<u8>>,
-) -> std::result::Result<(), Failure> {
-    let depth = header.depth;
-    let channels = header.channels();
-    let key = |offset: usize| transparency.and_then(|data| be16(data, offset));
-    for x in 0..row_width {
-        let base = x * channels;
-        let opacity = match header.color_type {
-            0 => {
-                let gray = sample(row, base, depth);
-                color.push(to_8_bits(gray, depth));
-                if key(0) == Some(gray) { 0 } else { 255 }
-            }
-            2 => {
-                let rgb = [0, 1, 2].map(|channel| sample(row, base + channel, depth));
-                color.extend(rgb.map(|value| to_8_bits(value, depth)));
-                let keys = [key(0), key(2), key(4)];
-                if keys.iter().zip(rgb).all(|(key, value)| *key == Some(value)) {
-                    0
-                } else {
-                    255
-                }
-            }
-            3 => {
-                let index = usize::from(sample(row, base, depth));
-                let entries = palette.unwrap_or_default();
-                let Some(entry) = entries.get(index * 3..index * 3 + 3) else {
-                    return skip(note!("the PNG file uses a color outside its palette"));
-                };
-                color.extend_from_slice(entry);
-                transparency
-                    .and_then(|table| table.get(index).copied())
-                    .unwrap_or(255)
-            }
-            4 => {
-                color.push(to_8_bits(sample(row, base, depth), depth));
-                to_8_bits(sample(row, base + 1, depth), depth)
-            }
-            _ => {
-                let rgb = [0, 1, 2].map(|channel| sample(row, base + channel, depth));
-                color.extend(rgb.map(|value| to_8_bits(value, depth)));
-                to_8_bits(sample(row, base + 3, depth), depth)
-            }
-        };
-        if let Some(alpha) = alpha.as_deref_mut() {
-            alpha.push(opacity);
-        }
-    }
-    Ok(())
 }

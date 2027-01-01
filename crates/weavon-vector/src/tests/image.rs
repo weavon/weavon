@@ -141,3 +141,94 @@ fn an_image_with_fewer_pixels_than_its_size_is_not_drawn() {
     let resources = emit_pdf_with_effects(&scene, &mut ops, None, 1 << 20, &|| true).unwrap();
     assert_eq!(resources.xobjects.len(), 0, "{ops}");
 }
+
+fn png_data_uri(width: u32, height: u32, color_type: u8, raw: &[u8], trns: &[u8]) -> String {
+    use std::io::Write as _;
+
+    fn push_chunk(out: &mut Vec<u8>, kind: [u8; 4], body: &[u8]) {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(body);
+        let mut crc = flate2::Crc::new();
+        crc.update(&kind);
+        crc.update(body);
+        out.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(raw).unwrap();
+    let idat = enc.finish().unwrap();
+
+    let mut out = crate::png::PNG_SIGNATURE.to_vec();
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = color_type;
+    push_chunk(&mut out, *b"IHDR", &ihdr);
+    if !trns.is_empty() {
+        push_chunk(&mut out, *b"tRNS", trns);
+    }
+    push_chunk(&mut out, *b"IDAT", &idat);
+    push_chunk(&mut out, *b"IEND", &[]);
+
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::with_capacity(out.len().div_ceil(3) * 4);
+    for chunk in out.chunks(3) {
+        let a = u32::from(chunk[0]);
+        let b = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let c = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (a << 16) | (b << 8) | c;
+        b64.push(TABLE[((n >> 18) & 63) as usize] as char);
+        b64.push(TABLE[((n >> 12) & 63) as usize] as char);
+        b64.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        b64.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    format!("data:image/png;base64,{b64}")
+}
+
+#[test]
+fn svg_png_trns_requires_exact_key_length_for_gray_and_rgb() {
+    let valid_gray = png_data_uri(2, 1, 0, &[0, 0, 5], &[0, 0]);
+    let oversized_gray = png_data_uri(2, 1, 0, &[0, 0, 5], &[0, 0, 0, 1]);
+    let valid_rgb = png_data_uri(2, 1, 2, &[0, 0, 0, 0, 1, 2, 3], &[0, 0, 0, 0, 0, 0]);
+    let oversized_rgb = png_data_uri(2, 1, 2, &[0, 0, 0, 0, 1, 2, 3], &[0; 8]);
+
+    for (label, uri, expected_left_alpha, expect_soft_mask) in [
+        ("valid_gray", valid_gray, 0u8, true),
+        ("oversized_gray", oversized_gray, 255u8, false),
+        ("valid_rgb", valid_rgb, 0u8, true),
+        ("oversized_rgb", oversized_rgb, 255u8, false),
+    ] {
+        let tag = image(&uri, r#"preserveAspectRatio="none""#);
+        let (img, notices) = raster(&tag);
+        assert!(notices.is_empty(), "{label}: {notices:?}");
+        assert_eq!(
+            img.pixel(10, 20).unwrap()[3],
+            expected_left_alpha,
+            "{label}"
+        );
+        assert_eq!(img.pixel(70, 20).unwrap()[3], 255, "{label}");
+
+        let (_, resources) = effects_pdf(&tag);
+        if expect_soft_mask {
+            assert_eq!(resources.xobjects.len(), 2, "{label}");
+            assert_eq!(resources.xobjects[1].soft_mask, Some(0), "{label}");
+            let PdfXObjectData::Image(alpha) = &resources.xobjects[0].data else {
+                panic!("{label}: expected soft mask image");
+            };
+            assert_eq!(alpha.as_slice(), [0, 255], "{label}");
+        } else {
+            assert_eq!(resources.xobjects.len(), 1, "{label}");
+            assert_eq!(resources.xobjects[0].soft_mask, None, "{label}");
+        }
+    }
+}

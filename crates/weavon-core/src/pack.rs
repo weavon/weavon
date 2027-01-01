@@ -32,7 +32,6 @@ mod manifest;
 mod plugin_descriptor;
 mod product;
 mod scan;
-mod sha512;
 mod wvpk;
 
 #[cfg(test)]
@@ -57,10 +56,59 @@ pub use install::{InstallOutcome, PackStore, StageOutcome, StagedPack, install_p
 pub use manifest::{PERMITTED_LICENCES, PackFileEntry, PackManifest};
 pub use plugin_descriptor::{PluginDescriptor, PluginFormat};
 pub use product::{PackProduct, PackRuntime, ProductPolicy};
-pub use sha512::{Sha512Hasher, sha384, sha512};
 pub use wvpk::{
     PackBuilder, UnverifiedPack, VerifiedPack, unverified_plugin_descriptor, verify_pack,
 };
+
+/// Returns the SHA-384 digest of `data`.
+///
+/// ```
+/// let digest = weavon_core::pack::sha384(b"abc");
+/// assert_eq!(digest[..4], [0xcb, 0x00, 0x75, 0x3f]);
+/// ```
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    weavon_base::hash::Sha384::digest(data).into_bytes()
+}
+
+/// Returns the SHA-512 digest of `data`.
+///
+/// ```
+/// let digest = weavon_core::pack::sha512(b"abc");
+/// assert_eq!(digest[..4], [0xdd, 0xaf, 0x35, 0xa1]);
+/// ```
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    weavon_base::hash::Sha512::digest(data).into_bytes()
+}
+
+/// A SHA-512 digest that takes its input in pieces. A domain tag and a
+/// message go in as two pieces, with no copy into one buffer.
+#[derive(Clone, Default)]
+pub struct Sha512Hasher {
+    engine: weavon_base::hash::Sha512,
+}
+
+impl fmt::Debug for Sha512Hasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sha512Hasher").finish_non_exhaustive()
+    }
+}
+
+impl Sha512Hasher {
+    /// Returns the hasher of the empty input.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds `data` to the end of the input.
+    pub fn update(&mut self, data: &[u8]) {
+        self.engine.update(data);
+    }
+
+    /// Returns the digest of the input.
+    pub fn finish(self) -> [u8; 64] {
+        self.engine.finalize().into_bytes()
+    }
+}
 
 /// The domain tag of a pack signature, by rule 4. The signed message is
 /// the tag followed by the manifest.
@@ -188,5 +236,79 @@ impl PackLimits {
 impl Default for PackLimits {
     fn default() -> Self {
         PackLimits::new(&Limits::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sha512Hasher, sha384, sha512};
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn sha512_gives_the_fips_180_4_example_digests() {
+        assert_eq!(
+            hex(&sha512(b"")),
+            "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
+             47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+        );
+        assert_eq!(
+            hex(&sha512(b"abc")),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+             2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+        assert_eq!(
+            hex(&sha512(
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+                  hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            )),
+            "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018\
+             501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
+        );
+        assert_eq!(
+            hex(&sha512(&vec![b'a'; 1_000_000])),
+            "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb\
+             de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+        );
+    }
+
+    #[test]
+    fn sha384_gives_the_fips_180_4_example_digests() {
+        assert_eq!(
+            hex(&sha384(b"")),
+            "38b060a751ac96384cd9327eb1b1e36a21fdb71114be0743\
+             4c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+        );
+        assert_eq!(
+            hex(&sha384(b"abc")),
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163\
+             1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        );
+        assert_eq!(
+            hex(&sha384(
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+                  hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            )),
+            "09330c33f71147e83d192fc782cd1b4753111b173b3b05d2\
+             2fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+        );
+    }
+
+    #[test]
+    fn sha512_hasher_gives_the_same_digest_at_each_split() {
+        let data: Vec<u8> = (0..400u32).map(|n| (n * 13 % 251) as u8).collect();
+        for len in [0, 1, 111, 112, 113, 127, 128, 129, 239, 256, 400] {
+            let whole = sha512(&data[..len]);
+            for split in 0..=len {
+                let mut hasher = Sha512Hasher::new();
+                let (left, right) = data[..len].split_at(split);
+                hasher.update(left);
+                hasher.update(b"");
+                hasher.update(right);
+                assert_eq!(hasher.finish(), whole, "len {len} split {split}");
+            }
+        }
     }
 }

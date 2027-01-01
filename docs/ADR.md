@@ -146,12 +146,13 @@ They were written afterwards from the merge records of that time (now in the Git
 
 ## ADR 9: ZIP containers use the crate `zip` 9.5.0 (2026-11-10)
 
-In v0.2.0, `weavon-archive` reads and writes ZIP containers for conversion.
-The conformance harness still uses the `zip` crate. This entry records the
-previous conversion backend.
+`weavon-archive` now reads and writes ZIP containers for both conversion and
+the conformance harness, and `zip` is no longer a workspace dependency. This
+entry records the previous backend.
 
-- **Status.** Superseded for conversion. Commit `de8e5c3` (v0.2.0) removed
-  `zip` from `weavon-archive`. Only `crates/weavon-harness` still depends on `zip`.
+- **Status.** Superseded. Commit `de8e5c3` (v0.2.0) removed `zip` from
+  `weavon-archive`, and `crates/weavon-harness` later moved onto
+  `weavon-archive`.
 - **Context.** Weavon must read and write the containers of `docx`, `odt`,
   `epub` and `pptx`. The input is untrusted. The harness unpacks each
   archive into a map from entry name to contents. It skips directories and

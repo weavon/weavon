@@ -1,9 +1,9 @@
 //! Comparison of a Weavon result with the oracle result.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
 
 use serde::{Deserialize, Serialize};
+use weavon_archive::zip::{Archive as ZipArchive, ArchiveLimits};
 use weavon_core::FormatId;
 
 use crate::cases::{Outcome, OutputDigest, Stdout, Unit, UnitKind};
@@ -86,33 +86,28 @@ pub(crate) struct Archive {
 /// Reads an archive. An archive that is not valid, that is too large or that
 /// has two entries with one name gives `None`.
 pub(crate) fn read_archive(bytes: &[u8]) -> Option<Archive> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-    if archive.len() > MAX_ARCHIVE_ENTRIES || archive.has_duplicate_names() {
-        return None;
-    }
+    let limits = ArchiveLimits {
+        max_input: u64::MAX,
+        max_entries: MAX_ARCHIVE_ENTRIES,
+        max_total: MAX_ARCHIVE_BYTES,
+        max_entry: MAX_ARCHIVE_BYTES,
+        max_ratio: None,
+    };
+    let mut archive = ZipArchive::open(bytes, limits).ok()?;
     let mut entries = BTreeMap::new();
     let mut first: Option<(u64, String, bool)> = None;
-    let mut total = 0u64;
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).ok()?;
-        let name = file.name().ok()?.into_owned();
-        let start = file.header_start();
+        let raw = archive.raw_entry(index).ok()?;
+        let name = std::str::from_utf8(raw.name()).ok()?.to_owned();
+        let start = raw.local_header_offset();
         if first.as_ref().is_none_or(|(offset, _, _)| start < *offset) {
-            let stored = file.compression() == zip::CompressionMethod::Stored;
+            let stored = raw.method() == 0;
             first = Some((start, name.clone(), stored));
         }
-        if file.is_dir() {
+        if name.ends_with('/') || name.ends_with('\\') {
             continue;
         }
-        let mut contents = Vec::new();
-        file.by_ref()
-            .take(MAX_ARCHIVE_BYTES - total + 1)
-            .read_to_end(&mut contents)
-            .ok()?;
-        total += contents.len() as u64;
-        if total > MAX_ARCHIVE_BYTES {
-            return None;
-        }
+        let contents = archive.read_index(index).ok()?;
         if entries
             .insert(name, weavon_core::shared::sha256_hex(&contents))
             .is_some()
@@ -400,10 +395,9 @@ pub(crate) fn compare(unit: &Unit, expected: &Outcome, actual: &Outcome) -> Verd
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use super::*;
     use crate::cases::Stdin;
+    use weavon_archive::zip::ArchiveWriter;
 
     fn unit(kind: UnitKind, to: Option<&str>) -> Unit {
         Unit {
@@ -471,18 +465,15 @@ mod tests {
     }
 
     fn zip_bytes(entries: &[(&str, &[u8])], stored: bool) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut writer = ArchiveWriter::new();
         for (name, contents) in entries {
-            let method = if stored {
-                zip::CompressionMethod::Stored
+            if stored {
+                writer.write_stored(name, contents).unwrap();
             } else {
-                zip::CompressionMethod::Deflated
-            };
-            let options = zip::write::SimpleFileOptions::default().compression_method(method);
-            writer.start_file(*name, options).unwrap();
-            writer.write_all(contents).unwrap();
+                writer.write_deflated(name, contents).unwrap();
+            }
         }
-        writer.finish().unwrap().into_inner()
+        writer.finish().unwrap()
     }
 
     #[test]
@@ -665,32 +656,35 @@ mod tests {
     }
 
     /// One entry of a test archive: name, contents, compression method,
-    /// compression level and modification year.
-    type TestEntry<'a> = (&'a str, &'a [u8], zip::CompressionMethod, Option<i64>, u16);
+    /// and modification year.
+    type TestEntry<'a> = (&'a str, &'a [u8], bool, u16);
 
     fn archive_bytes(entries: &[TestEntry<'_>]) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for (name, contents, method, level, year) in entries {
-            let time = zip::DateTime::from_date_and_time(*year, 1, 2, 3, 4, 6).unwrap();
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(*method)
-                .compression_level(*level)
-                .last_modified_time(time);
-            writer.start_file(*name, options).unwrap();
-            writer.write_all(contents).unwrap();
+        let mut writer = ArchiveWriter::new();
+        for (name, contents, deflated, year) in entries {
+            let unix_seconds = i64::from(year.saturating_sub(1970)) * 365 * 86_400 + 86_400;
+            if *deflated {
+                writer
+                    .write_deflated_with_time(name, contents, Some(unix_seconds))
+                    .unwrap();
+            } else {
+                writer
+                    .write_stored_with_time(name, contents, Some(unix_seconds))
+                    .unwrap();
+            }
         }
-        writer.finish().unwrap().into_inner()
+        writer.finish().unwrap()
     }
 
-    const STORED: zip::CompressionMethod = zip::CompressionMethod::Stored;
-    const DEFLATED: zip::CompressionMethod = zip::CompressionMethod::Deflated;
+    const STORED: bool = false;
+    const DEFLATED: bool = true;
     const PAGE: &[u8] = b"<html><body><p>Some text, some text, some text.</p></body></html>\n";
 
     fn oracle_archive() -> Vec<u8> {
         archive_bytes(&[
-            ("mimetype", b"application/epub+zip", STORED, None, 2023),
-            ("index.html", PAGE, DEFLATED, Some(9), 2023),
-            ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+            ("mimetype", b"application/epub+zip", STORED, 2023),
+            ("index.html", PAGE, DEFLATED, 2023),
+            ("sitemap.json", b"{}", DEFLATED, 2023),
         ])
     }
 
@@ -707,12 +701,28 @@ mod tests {
     fn a_command_zip_on_stdout_ignores_time_stamps_and_compression_level() {
         let expected = oracle_archive();
         let actual = archive_bytes(&[
-            ("mimetype", b"application/epub+zip", STORED, None, 2030),
-            ("sitemap.json", b"{}", STORED, None, 2030),
-            ("index.html", PAGE, DEFLATED, Some(1), 2030),
+            ("mimetype", b"application/epub+zip", STORED, 2030),
+            ("sitemap.json", b"{}", STORED, 2030),
+            ("index.html", PAGE, STORED, 2030),
         ]);
         assert_ne!(expected, actual);
         let (verdict, difference) = command_verdict(&expected, &actual);
+        assert!(!verdict.bytes_ok && verdict.content_ok && verdict.pass);
+        assert_eq!(difference, None);
+
+        let method_only = archive_bytes(&[
+            ("mimetype", b"application/epub+zip", STORED, 2023),
+            ("index.html", PAGE, STORED, 2023),
+            ("sitemap.json", b"{}", DEFLATED, 2023),
+        ]);
+        let exp_zip = ZipArchive::open(&expected, ArchiveLimits::default()).unwrap();
+        let act_zip = ZipArchive::open(&method_only, ArchiveLimits::default()).unwrap();
+        let exp_page = exp_zip.raw_entry(1).unwrap();
+        let act_page = act_zip.raw_entry(1).unwrap();
+        assert_ne!(exp_page.method(), act_page.method());
+        assert_ne!(exp_page.data(), act_page.data());
+        assert_ne!(expected, method_only);
+        let (verdict, difference) = command_verdict(&expected, &method_only);
         assert!(!verdict.bytes_ok && verdict.content_ok && verdict.pass);
         assert_eq!(difference, None);
     }
@@ -723,41 +733,41 @@ mod tests {
         let cases: [(Vec<u8>, &str); 5] = [
             (
                 archive_bytes(&[
-                    ("mimetype", b"application/epub+zip", STORED, None, 2023),
-                    ("index.html", b"<p>changed</p>", DEFLATED, Some(9), 2023),
-                    ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+                    ("mimetype", b"application/epub+zip", STORED, 2023),
+                    ("index.html", b"<p>changed</p>", DEFLATED, 2023),
+                    ("sitemap.json", b"{}", DEFLATED, 2023),
                 ]),
                 "ZIP stdout: different entry \"index.html\"",
             ),
             (
                 archive_bytes(&[
-                    ("mimetype", b"application/epub+zip", STORED, None, 2023),
-                    ("index.html", PAGE, DEFLATED, Some(9), 2023),
+                    ("mimetype", b"application/epub+zip", STORED, 2023),
+                    ("index.html", PAGE, DEFLATED, 2023),
                 ]),
                 "ZIP stdout: missing entry \"sitemap.json\"",
             ),
             (
                 archive_bytes(&[
-                    ("mimetype", b"application/epub+zip", STORED, None, 2023),
-                    ("index.html", PAGE, DEFLATED, Some(9), 2023),
-                    ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
-                    ("extra.css", b"p {}", DEFLATED, Some(9), 2023),
+                    ("mimetype", b"application/epub+zip", STORED, 2023),
+                    ("index.html", PAGE, DEFLATED, 2023),
+                    ("sitemap.json", b"{}", DEFLATED, 2023),
+                    ("extra.css", b"p {}", DEFLATED, 2023),
                 ]),
                 "ZIP stdout: extra entry \"extra.css\"",
             ),
             (
                 archive_bytes(&[
-                    ("index.html", PAGE, DEFLATED, Some(9), 2023),
-                    ("mimetype", b"application/epub+zip", STORED, None, 2023),
-                    ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+                    ("index.html", PAGE, DEFLATED, 2023),
+                    ("mimetype", b"application/epub+zip", STORED, 2023),
+                    ("sitemap.json", b"{}", DEFLATED, 2023),
                 ]),
                 "ZIP stdout: first entry \"mimetype\", weavon gives \"index.html\"",
             ),
             (
                 archive_bytes(&[
-                    ("mimetype", b"application/epub+zip", DEFLATED, Some(9), 2023),
-                    ("index.html", PAGE, DEFLATED, Some(9), 2023),
-                    ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+                    ("mimetype", b"application/epub+zip", DEFLATED, 2023),
+                    ("index.html", PAGE, DEFLATED, 2023),
+                    ("sitemap.json", b"{}", DEFLATED, 2023),
                 ]),
                 "ZIP stdout: first entry \"mimetype\" is compressed, the oracle stores it",
             ),
@@ -829,30 +839,30 @@ mod tests {
         };
         let expected = oracle_archive();
         let reordered = archive_bytes(&[
-            ("mimetype", b"application/epub+zip", STORED, None, 2030),
-            ("sitemap.json", b"{}", DEFLATED, Some(1), 2030),
-            ("index.html", PAGE, DEFLATED, Some(1), 2030),
+            ("mimetype", b"application/epub+zip", STORED, 2030),
+            ("sitemap.json", b"{}", DEFLATED, 2030),
+            ("index.html", PAGE, DEFLATED, 2030),
         ]);
         assert!(write("epub", &expected, &reordered));
         let mimetype_later = archive_bytes(&[
-            ("index.html", PAGE, DEFLATED, Some(9), 2023),
-            ("mimetype", b"application/epub+zip", STORED, None, 2023),
-            ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+            ("index.html", PAGE, DEFLATED, 2023),
+            ("mimetype", b"application/epub+zip", STORED, 2023),
+            ("sitemap.json", b"{}", DEFLATED, 2023),
         ]);
         assert!(!write("epub", &expected, &mimetype_later));
         let compressed = archive_bytes(&[
-            ("mimetype", b"application/epub+zip", DEFLATED, Some(9), 2023),
-            ("index.html", PAGE, DEFLATED, Some(9), 2023),
-            ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+            ("mimetype", b"application/epub+zip", DEFLATED, 2023),
+            ("index.html", PAGE, DEFLATED, 2023),
+            ("sitemap.json", b"{}", DEFLATED, 2023),
         ]);
         assert!(!write("epub", &expected, &compressed));
         let docx = archive_bytes(&[
-            ("[Content_Types].xml", b"<Types/>", DEFLATED, Some(9), 2023),
-            ("word/document.xml", PAGE, DEFLATED, Some(9), 2023),
+            ("[Content_Types].xml", b"<Types/>", DEFLATED, 2023),
+            ("word/document.xml", PAGE, DEFLATED, 2023),
         ]);
         let docx_reordered = archive_bytes(&[
-            ("word/document.xml", PAGE, DEFLATED, Some(9), 2023),
-            ("[Content_Types].xml", b"<Types/>", DEFLATED, Some(9), 2023),
+            ("word/document.xml", PAGE, DEFLATED, 2023),
+            ("[Content_Types].xml", b"<Types/>", DEFLATED, 2023),
         ]);
         assert!(write("docx", &docx, &docx_reordered));
     }
@@ -889,20 +899,20 @@ mod tests {
     fn a_stored_archive_digest_compares_the_entries() {
         let docx = keeps_digest(unit(UnitKind::Write, Some("docx")));
         let oracle = archive_bytes(&[
-            ("[Content_Types].xml", b"<Types/>", DEFLATED, Some(9), 2023),
-            ("word/styles.xml", PAGE, DEFLATED, Some(9), 2023),
+            ("[Content_Types].xml", b"<Types/>", DEFLATED, 2023),
+            ("word/styles.xml", PAGE, DEFLATED, 2023),
         ]);
         let stored = outcome(0, &oracle, b"").stored_for(&docx);
         assert_eq!(stored.stdout_bytes(), None);
         let repacked = archive_bytes(&[
-            ("word/styles.xml", PAGE, STORED, None, 2030),
-            ("[Content_Types].xml", b"<Types/>", DEFLATED, Some(1), 2030),
+            ("word/styles.xml", PAGE, STORED, 2030),
+            ("[Content_Types].xml", b"<Types/>", DEFLATED, 2030),
         ]);
         let verdict = compare(&docx, &stored, &outcome(0, &repacked, b""));
         assert!(!verdict.bytes_ok && verdict.content_ok && verdict.pass);
         let changed = archive_bytes(&[
-            ("[Content_Types].xml", b"<Types/>", DEFLATED, Some(9), 2023),
-            ("word/styles.xml", b"<w:styles/>", DEFLATED, Some(9), 2023),
+            ("[Content_Types].xml", b"<Types/>", DEFLATED, 2023),
+            ("word/styles.xml", b"<w:styles/>", DEFLATED, 2023),
         ]);
         assert!(!compare(&docx, &stored, &outcome(0, &changed, b"")).pass);
         assert!(!compare(&docx, &stored, &outcome(0, b"not a zip", b"")).pass);
@@ -912,9 +922,9 @@ mod tests {
         let mimetype_later = outcome(
             0,
             &archive_bytes(&[
-                ("index.html", PAGE, DEFLATED, Some(9), 2023),
-                ("mimetype", b"application/epub+zip", STORED, None, 2023),
-                ("sitemap.json", b"{}", DEFLATED, Some(9), 2023),
+                ("index.html", PAGE, DEFLATED, 2023),
+                ("mimetype", b"application/epub+zip", STORED, 2023),
+                ("sitemap.json", b"{}", DEFLATED, 2023),
             ]),
             b"",
         );

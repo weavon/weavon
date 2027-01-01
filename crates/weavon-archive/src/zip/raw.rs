@@ -72,6 +72,17 @@ impl<'a> RawEntry<'a> {
         self.method
     }
 
+    /// Returns `true` when the central directory header has an entry comment.
+    pub fn has_comment(&self) -> bool {
+        le_u16(self.central.bytes(), 32).unwrap_or(0) != 0
+    }
+
+    /// Returns `true` when the local or central header has an extra field.
+    pub fn has_extra(&self) -> bool {
+        le_u16(self.central.bytes(), 30).unwrap_or(0) != 0
+            || le_u16(self.local_header, 28).unwrap_or(0) != 0
+    }
+
     /// Tells whether `copy` has all the bytes of this entry. Only the offset
     /// of the local header can be different.
     ///

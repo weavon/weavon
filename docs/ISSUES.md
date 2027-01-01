@@ -13,8 +13,8 @@ Weavon does not bundle the GPL data files of Pandoc (`reference.docx`, `referenc
 
 ## Changes in v0.2.0
 
-`weavon-archive` replaced `quick-xml` and the conversion path's use of
-`zip`. The test harness still uses `zip` to compare archive contents.
+`weavon-archive` replaced `quick-xml` and `zip` across conversion and the
+test harness.
 The parser of `--variable-json` and the highlighting theme parser use Weavon's
 JSON codec. Each defaults file, also a file in JSON syntax, goes through the
 YAML parser. Test and binding code still uses `serde_json`.

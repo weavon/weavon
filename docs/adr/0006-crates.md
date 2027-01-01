@@ -21,9 +21,8 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-understand` | From P3 to P1 | Positioned pages (P3) | The document tree (P1) | `weavon-ast`, `weavon-core`, `weavon-pages` |
 | `weavon-align` | P1 and P2 | The document tree (P1) and the typed layers (P2) | The links between the tree and each layer, for example the draw order of `link` | `weavon-ast`, `weavon-core`, `weavon-scene` |
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |
-| `weavon-tex` | P3, as its producer | TeX files and font metrics, which it reads through `Host` | Pages of its own type, with the position of each character, rule and drawing. A conversion to the pages of P3 is not built yet | `weavon-core` |
 
-`weavon-typeset` does not fetch a resource. It asks its caller for each image that a document names through its trait `Graphics`, and the caller gives the size of the image. `weavon-tex` does not fetch a resource. A TeX file names files only. The table of disallowed methods below makes Clippy enforce this rule. The output of `weavon-typeset` is a typed display list for each page today. It has no dependency on `weavon-pages` yet.
+`weavon-typeset` does not fetch a resource. It asks its caller for each image that a document names through its trait `Graphics`, and the caller gives the size of the image. The table of disallowed methods below makes Clippy enforce this rule. The output of `weavon-typeset` is a typed display list for each page today. It has no dependency on `weavon-pages` yet.
 
 ### Layers
 
@@ -83,7 +82,6 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-tagsoup` | 1 |  |
 | `weavon-tagsoup-core` | 1 |  |
 | `weavon-templates` | 1 |  |
-| `weavon-tex` | 1 |  |
 | `weavon-trust` | 1 |  |
 | `weavon-typeset` | 1 |  |
 | `weavon-understand` | 1 |  |
@@ -160,8 +158,6 @@ When the folder of a crate in this table exists, its `clippy.toml` has a `disall
 | `weavon-typeset` | `weavon_core::Host::fetch` | A typesetter that fetches a URL waits on the network in the middle of a page, and it cannot run in the WebAssembly module. |
 | `weavon-typeset` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 | `weavon-typeset` | `weavon_archive::fetch::fetch_resource` | It reads a file or a URL that a document names. The caller of `weavon-typeset` gets each such resource. |
-| `weavon-tex` | `weavon_core::Host::fetch` | The input of a TeX run is files. A fetch of a URL would let a document choose a network address. |
-| `weavon-tex` | `weavon_core::Host::fetch_url` | The same reason as `weavon_core::Host::fetch`. |
 
 ## Reasons
 

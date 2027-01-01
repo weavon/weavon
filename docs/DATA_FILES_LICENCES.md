@@ -309,10 +309,6 @@ families are Carlito, Caladea, Liberation Sans, Liberation Serif, Liberation
 Mono, Gelasio, and Selawik. Each file is pinned by URL and SHA-256. The
 Caladea files are Apache-2.0, and the other files are OFL-1.1.
 
-## LaTeX pack
-
-The [LaTeX pack](../packs/latex/README.md) in `packs/latex` contains the PGF driver and the LaTeX packages that Weavon contributors wrote. The MIT licence applies to these files.
-
 ## Decisions for the maintainers
 
 Each decision below records what Weavon ships today and the decision record

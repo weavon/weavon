@@ -300,6 +300,20 @@ fn decodes_png_color_types_depths_and_filters() {
     assert_eq!(images.len(), 2);
     assert_eq!(data[1], [255, 0]);
 
+    let (images, data) = decoded(&png(2, 1, 8, 0, &[0, 0, 5], &[(b"tRNS", &[0, 0, 0, 1])]));
+    assert_eq!(images.len(), 1);
+    assert_eq!(data[0], [0, 5]);
+    let (images, data) = decoded(&png(
+        2,
+        1,
+        8,
+        2,
+        &[0, 0, 0, 0, 1, 2, 3],
+        &[(b"tRNS", &[0; 8])],
+    ));
+    assert_eq!(images.len(), 1);
+    assert_eq!(data[0], [0, 0, 0, 1, 2, 3]);
+
     // Indexed color at 2 bits with a palette and transparency.
     let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255];
     let (images, data) = decoded(&png(

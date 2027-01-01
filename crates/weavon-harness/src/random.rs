@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Cursor, Read, Write};
 use std::path::Path;
+
+use weavon_archive::zip::{Archive as ZipArchive, ArchiveLimits, ArchiveWriter};
 
 use crate::compare::{MAX_ARCHIVE_BYTES, ZIP_MAGIC};
 use crate::xml;
@@ -165,17 +166,25 @@ fn fixed_notebook(output: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
 
 type Entry = (String, Vec<u8>);
 
+fn archive_limits() -> ArchiveLimits {
+    ArchiveLimits {
+        max_input: u64::MAX,
+        max_entries: usize::MAX,
+        max_total: MAX_ARCHIVE_BYTES,
+        max_entry: MAX_ARCHIVE_BYTES,
+        max_ratio: None,
+    }
+}
+
 /// Returns `None` when `bytes` is not an archive, and an entry that is `None`
 /// when the harness cannot read it.
-fn entries(bytes: &[u8]) -> Option<impl Iterator<Item = Option<Entry>>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-    let mut left = MAX_ARCHIVE_BYTES;
-    Some((0..archive.len()).map(move |index| {
-        let file = archive.by_index(index).ok()?;
-        let name = file.name().ok()?.into_owned();
-        let mut contents = Vec::new();
-        file.take(left + 1).read_to_end(&mut contents).ok()?;
-        left = left.checked_sub(contents.len() as u64)?;
+fn entries(bytes: &[u8]) -> Option<impl Iterator<Item = Option<Entry>> + '_> {
+    let mut archive = ZipArchive::open(bytes, archive_limits()).ok()?;
+    let count = archive.len();
+    Some((0..count).map(move |index| {
+        let raw = archive.raw_entry(index).ok()?;
+        let name = std::str::from_utf8(raw.name()).ok()?.to_owned();
+        let contents = archive.read_index(index).ok()?;
         Some((name, contents))
     }))
 }
@@ -244,9 +253,9 @@ fn fixed_entries(entries: &[Entry], input: &Input<'_>) -> Option<BTreeMap<usize,
 }
 
 fn fixed_book(output: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(output)).ok()?;
-    // The new archive cannot keep these parts, and a change in them is not a random identifier.
-    if archive.has_duplicate_names() || !archive.comment().is_empty() {
+    let archive = ZipArchive::open(output, archive_limits()).ok()?;
+    // The new archive cannot keep this part, and a change in it is not a random identifier.
+    if archive.comment().is_some() {
         return None;
     }
     let entries: Vec<Entry> = entries(output)?.collect::<Option<_>>()?;
@@ -255,29 +264,25 @@ fn fixed_book(output: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
         return None;
     }
     // The central directory can give the entries in another order than the file.
-    let mimetype = archive.by_index_raw(0).ok()?;
-    if mimetype.header_start() != 0 || mimetype.compression() != zip::CompressionMethod::Stored {
+    let mimetype = archive.raw_entry(0).ok()?;
+    if mimetype.local_header_offset() != 0 || mimetype.method() != 0 {
         return None;
     }
-    drop(mimetype);
     let fixed = fixed_entries(&entries, input)?;
 
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (index, (name, _)) in entries.iter().enumerate() {
-        let file = archive.by_index_raw(index).ok()?;
+    let mut writer = ArchiveWriter::new();
+    for index in 0..entries.len() {
+        let raw = archive.raw_entry(index).ok()?;
         let Some(text) = fixed.get(&index) else {
-            writer.raw_copy_file(file).ok()?;
+            writer.copy_raw(&raw).ok()?;
             continue;
         };
-        if !file.comment().is_empty() || file.extra_data().is_some_and(|extra| !extra.is_empty()) {
+        if raw.has_comment() || raw.has_extra() {
             return None;
         }
-        let options = file.options();
-        drop(file);
-        writer.start_file(name.as_str(), options).ok()?;
-        writer.write_all(text.as_bytes()).ok()?;
+        writer.write_like_raw(&raw, text.as_bytes()).ok()?;
     }
-    writer.finish().ok().map(Cursor::into_inner)
+    writer.finish().ok()
 }
 
 fn contains(bytes: &[u8], value: &str) -> bool {
@@ -342,18 +347,14 @@ mod tests {
     }
 
     fn epub(entries: &[(&str, String)]) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        writer.start_file("mimetype", stored).unwrap();
-        writer.write_all(b"application/epub+zip").unwrap();
+        let mut writer = ArchiveWriter::new();
+        writer
+            .write_stored("mimetype", b"application/epub+zip")
+            .unwrap();
         for (name, text) in entries {
-            writer
-                .start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            writer.write_all(text.as_bytes()).unwrap();
+            writer.write_deflated(name, text.as_bytes()).unwrap();
         }
-        writer.finish().unwrap().into_inner()
+        writer.finish().unwrap()
     }
 
     fn book(package: &str, navigation: &str) -> Vec<u8> {
@@ -378,13 +379,14 @@ mod tests {
     }
 
     fn entries(bytes: &[u8]) -> Vec<(String, String)> {
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut archive = ZipArchive::open(bytes, archive_limits()).unwrap();
         (0..archive.len())
             .map(|index| {
-                let mut file = archive.by_index(index).unwrap();
-                let mut text = String::new();
-                file.read_to_string(&mut text).unwrap();
-                (file.name().unwrap().into_owned(), text)
+                let name = std::str::from_utf8(archive.raw_entry(index).unwrap().name())
+                    .unwrap()
+                    .to_owned();
+                let text = String::from_utf8(archive.read_index(index).unwrap()).unwrap();
+                (name, text)
             })
             .collect()
     }

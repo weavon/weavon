@@ -15,7 +15,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 | Path | Content |
 | --- | --- |
-| `crates/` | The <!-- fact:crates -->75<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
+| `crates/` | The <!-- fact:crates -->74<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
 | `crates/CRATE/tools/` | Generators and checks that belong to one crate |
 | `crates/CRATE/fuzz/` | Fuzz targets of one crate. They are not workspace members. |
 | `conformance/` | Differential test cases (`cases/`), stored oracle results (`expected/`), and input files (`fixtures/`). See [`conformance/README.md`](conformance/README.md). |
@@ -29,7 +29,6 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `plugins/vim-weavon/` | The Vim plugin |
 | `plugins/ocr/` | The offline optical character recognition (OCR) program for scanned pages |
 | `plugins/packs/` | The WebAssembly plugin packs, in a Cargo workspace that the root `Cargo.toml` excludes |
-| `packs/latex/` | The PGF driver and the LaTeX packages for the TeX engine `weavon-tex`. See [`packs/latex/README.md`](packs/latex/README.md). |
 | `docker/` | The [sandbox Dockerfiles](docker/sandbox/README.md) for agents and runners |
 | `devcontainer-feature/` | The [Weavon Dev Container Feature](devcontainer-feature/weavon/README.md) |
 | `skills/` | The [Weavon agent skill](skills/weavon/SKILL.md) |

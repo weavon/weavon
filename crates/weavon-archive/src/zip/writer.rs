@@ -10,8 +10,8 @@ use super::raw::RawEntry;
 use super::{
     ArchiveError, ArchiveLimits, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX,
     LOCAL_SIG, SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG,
-    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, excess_ratio, le_u32, put16,
-    put32, put64, write_error,
+    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, excess_ratio, le_u16,
+    le_u32, put16, put32, put64, write_error,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,7 @@ struct Record {
     compressed: u64,
     uncompressed: u64,
     offset: u64,
+    external_attr: u32,
     /// Both sizes go in a ZIP64 extra field.
     zip64_sizes: bool,
 }
@@ -97,7 +98,7 @@ impl Record {
         put16(out, 0); // comment length
         put16(out, 0); // disk number
         put16(out, 0); // internal attributes
-        put32(out, UNIX_FILE_MODE << 16);
+        put32(out, self.external_attr);
         put32(out, u32::try_from(self.offset).unwrap_or(u32::MAX));
         out.extend_from_slice(name);
         if zip64_len != 0 {
@@ -253,6 +254,39 @@ impl ArchiveWriter {
         Ok(())
     }
 
+    /// Writes `bytes` under the name, compression method, DOS modification
+    /// time, and external file attributes of `source`.
+    pub fn write_like_raw(
+        &mut self,
+        source: &RawEntry<'_>,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        let name = std::str::from_utf8(source.name())
+            .map_err(|_| write_error("ZIP entry name is not valid UTF-8"))?;
+        let method = match source.method() {
+            STORED => Method::Stored,
+            DEFLATED => Method::Deflated,
+            other => {
+                return Err(write_error(weavon_ast::join_text!(
+                    "unsupported compression method ",
+                    other
+                )));
+            }
+        };
+        let central = source.central_header();
+        let time = le_u16(central, 12).unwrap_or(DOS_EPOCH.0);
+        let date = le_u16(central, 14).unwrap_or(DOS_EPOCH.1);
+        let external_attr = le_u32(central, 38).unwrap_or(UNIX_FILE_MODE << 16);
+        self.write_entry_raw(
+            name,
+            bytes,
+            method,
+            (time, date),
+            external_attr,
+            &mut || false,
+        )
+    }
+
     fn admit(&self, name: &[u8], size: u64) -> Result<u64, ArchiveError> {
         if !weavon_core::is_relative_entry_name(name) {
             return Err(write_error(weavon_ast::join_text!(
@@ -285,10 +319,22 @@ impl ArchiveWriter {
         unix_seconds: Option<i64>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<(), ArchiveError> {
+        let datetime = unix_seconds.map_or(DOS_EPOCH, unix_seconds_to_dos_datetime);
+        self.write_entry_raw(name, bytes, method, datetime, UNIX_FILE_MODE << 16, stop)
+    }
+
+    fn write_entry_raw(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        method: Method,
+        (time, date): (u16, u16),
+        external_attr: u32,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<(), ArchiveError> {
         let remaining = self.admit(name.as_bytes(), bytes.len() as u64)?;
         let name_len = u16::try_from(name.len())
             .map_err(|_| write_error("ZIP entry name is longer than 65535 bytes"))?;
-        let (time, date) = unix_seconds.map_or(DOS_EPOCH, unix_seconds_to_dos_datetime);
         let uncompressed = bytes.len() as u64;
         let start = self.out.len();
         let mut record = Record {
@@ -300,6 +346,7 @@ impl ArchiveWriter {
             compressed: uncompressed,
             uncompressed,
             offset: start as u64,
+            external_attr,
             zip64_sizes: uncompressed >= SENTINEL32,
         };
 
