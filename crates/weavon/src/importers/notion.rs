@@ -116,7 +116,9 @@ pub fn clean_notion_path(raw: &str) -> String {
     }
     let base = segments.join("/");
     match frag {
-        Some(f) if !f.is_empty() => format!("{base}#{}", slugify(&percent_decode_str(f))),
+        Some(f) if !f.is_empty() => {
+            weavon_data::concat3(&base, "#", &slugify(&percent_decode_str(f)))
+        }
         _ => base,
     }
 }

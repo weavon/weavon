@@ -278,9 +278,16 @@ fn temporary_name(host: &mut dyn Host) -> io::Result<String> {
         .unwrap_or_else(|| "/tmp".to_owned());
     let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
     for attempt in 0u32..100 {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let random = host.random_bytes(4);
-        let mut suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        suffix.push_str(&format!("{attempt:02x}"));
+        let mut suffix = String::with_capacity(random.len() * 2 + 2);
+        for &byte in &random {
+            suffix.push(char::from(HEX[usize::from(byte >> 4)]));
+            suffix.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        let attempt = attempt as u8;
+        suffix.push(char::from(HEX[usize::from(attempt >> 4)]));
+        suffix.push(char::from(HEX[usize::from(attempt & 0x0f)]));
         let path = weavon_ast::join_text!(directory, "/lua_", suffix);
         if host.file_exists(&path) {
             continue;

@@ -102,7 +102,7 @@ impl Dimension {
                     Unit::Pica => "pc",
                     Unit::Em | Unit::Percent => "em",
                 };
-                format!("{}{name}", show_fixed(*value))
+                weavon_data::concat2(&show_fixed(*value), name)
             }
         }
     }

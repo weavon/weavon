@@ -142,12 +142,12 @@ fn page_text(page: &PagePair) -> String {
     let mut parts: Vec<String> = counts
         .iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, what)| format!("{count} {what}"))
+        .map(|(count, what)| say!("{} {}", display: count, what))
         .collect_vec();
     if old.size != new.size {
-        parts.push("a new page size".to_owned());
+        parts.push(cold!("a new page size").to_owned());
     }
-    format!("Page {}: {}", new.number.get(), parts.join(", "))
+    say!("Page {}: {}", display: new.number.get(), parts.join(", "))
 }
 
 #[cold]

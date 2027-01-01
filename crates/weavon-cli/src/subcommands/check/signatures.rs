@@ -1,7 +1,6 @@
 //! `weavon check --signatures`.
 
 use crate::Result;
-use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::shared::{civil_date, sha256_hex};
@@ -236,7 +235,7 @@ fn utc(unix_seconds: i64) -> String {
 fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
     let field = line_text(&report.field);
     let kind = kind_name(report.kind);
-    let _ = writeln!(out, "{field}: {} ({kind})", status(report));
+    out.push_str(&say!("{}: {} ({})\n", field, status(report), kind));
     if let Integrity::Intact {
         signer,
         algorithm,

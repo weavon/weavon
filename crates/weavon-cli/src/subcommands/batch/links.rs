@@ -46,7 +46,7 @@ pub(super) fn rewrite_folder_markdown_links(doc: &mut Pandoc) {
         }
         let (path_part, suffix) = split_url_suffix(url);
         if let Some(stem_len) = is_markdown_extension(path_part) {
-            let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
+            let rewritten = weavon_data::concat3(&path_part[..stem_len], ".html", suffix);
             target.url = rewritten.into_text();
         }
     });
@@ -153,7 +153,7 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
                     target.url = weavon::ast::join_text!("#", ch.anchor).into_text();
                 }
             } else {
-                let rewritten = format!("{}.html{suffix}", &path_part[..stem_len]);
+                let rewritten = weavon_data::concat3(&path_part[..stem_len], ".html", suffix);
                 target.url = rewritten.into_text();
             }
         }

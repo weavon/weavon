@@ -348,9 +348,11 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
         .and_then(|n| n.to_str())
         .unwrap_or("weavon");
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(
-        ".{file_name}.weavon-init-tmp-{}-{seq}",
-        std::process::id()
+    let tmp = parent.join(say!(
+        ".{}.weavon-init-tmp-{}-{}",
+        display: file_name,
+        std::process::id(),
+        seq
     ));
     let mut file = std::fs::OpenOptions::new()
         .write(true)

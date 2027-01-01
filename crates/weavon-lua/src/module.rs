@@ -340,7 +340,7 @@ fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
     {
         return push::one(push::text(
             lua,
-            &format!("ListAttributes: {:p}", data.to_pointer()),
+            &push::pointer_label("ListAttributes", data.to_pointer()),
         )?);
     }
     if type_name == "Version" {

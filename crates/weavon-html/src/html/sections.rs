@@ -709,19 +709,13 @@ fn list_difference<T: Clone + Eq + std::hash::Hash>(items: &[T], remove: &[T]) -
 /// `tools/attributes.py` found these keys with the oracle.
 /// A `role` with a value that a heading permits stays on the heading.
 fn is_section_key(key: &str, value: &str) -> bool {
-    moves_to_section(key) && !(key == "role" && weavon_ast::is_name!(value, in HEADING_ROLES))
+    moves_to_section(key)
+        && !(key == "role"
+            && weavon_ast::is_name!(
+                value,
+                "button" | "heading" | "menuitem" | "none" | "presentation" | "tab" | "treeitem"
+            ))
 }
-
-/// The roles that stay on a heading, from the oracle probe of `tools/sections.py`.
-const HEADING_ROLES: &[&str] = &[
-    "button",
-    "heading",
-    "menuitem",
-    "none",
-    "presentation",
-    "tab",
-    "treeitem",
-];
 
 /// The first heading of a div on the section path, with the attributes that
 /// the writer gives to the heading element.

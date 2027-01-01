@@ -430,7 +430,9 @@ impl Builder {
 pub fn chunks_to_jsonl(chunks: &[DocChunk]) -> String {
     let mut out = String::new();
     for chunk in chunks {
-        out.push_str(&format!("{{\"index\":{},\"heading_path\":[", chunk.index));
+        out.push_str("{\"index\":");
+        weavon_data::push_usize(&mut out, chunk.index);
+        out.push_str(",\"heading_path\":[");
         for (index, heading) in chunk.heading_path.iter().enumerate() {
             if index > 0 {
                 out.push(',');
@@ -439,10 +441,15 @@ pub fn chunks_to_jsonl(chunks: &[DocChunk]) -> String {
         }
         out.push_str("],\"markdown\":");
         push_json_string(&mut out, &chunk.markdown);
-        out.push_str(&format!(
-            ",\"token_estimate\":{},\"char_count\":{},\"block_start\":{},\"block_end\":{},\"metadata\":{{",
-            chunk.token_estimate, chunk.char_count, chunk.block_start, chunk.block_end
-        ));
+        out.push_str(",\"token_estimate\":");
+        weavon_data::push_usize(&mut out, chunk.token_estimate);
+        out.push_str(",\"char_count\":");
+        weavon_data::push_usize(&mut out, chunk.char_count);
+        out.push_str(",\"block_start\":");
+        weavon_data::push_usize(&mut out, chunk.block_start);
+        out.push_str(",\"block_end\":");
+        weavon_data::push_usize(&mut out, chunk.block_end);
+        out.push_str(",\"metadata\":{");
         for (index, (key, value)) in chunk.metadata.iter().enumerate() {
             if index > 0 {
                 out.push(',');

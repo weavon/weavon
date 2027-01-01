@@ -51,7 +51,7 @@ impl Request {
             rustix::fs::flock(&handle, rustix::fs::FlockOperation::LockExclusive).map_err(app)?;
             let m = handle.metadata().map_err(app)?;
             (
-                format!("{}-{}-{}", nix::unistd::Uid::effective(), m.dev(), m.ino()),
+                say!("{}-{}-{}", display: nix::unistd::Uid::effective(), m.dev(), m.ino()),
                 handle,
             )
         };
@@ -62,7 +62,7 @@ impl Request {
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
             .ok_or_else(|| app("Set USERPROFILE or LOCALAPPDATA to use an edit request ID."))?;
-        let key = sha256_hex(format!("{principal}\0{}\0{id}", root.display()).as_bytes());
+        let key = sha256_hex(say!("{}\0{}\0{}", display: principal, root.display(), id).as_bytes());
         Ok(Self {
             path: root.join(weavon_data::concat2(".weavon-request-", &key)),
             intent,

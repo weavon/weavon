@@ -125,7 +125,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         hook_installed = true;
     }
     if !dry {
-        let mut details = vec![format!("attributes: {}", attributes.display())];
+        let mut details = vec![say!("attributes: {}", display: attributes.display())];
         if config_changed {
             details.push(say!(
                 "git config {} ({}={}, {}={})",

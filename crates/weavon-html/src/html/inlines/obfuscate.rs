@@ -4,18 +4,52 @@ use weavon_ast::Attr;
 
 use crate::shared::escape_attribute;
 
-pub(super) const JS_ESCAPES: &[(&str, &str)] = &[
-    ("\\", "\\\\"),
-    ("'", "\\'"),
-    ("</", "<\\/"),
-    ("\n", "\\n"),
-    ("\r", "\\r"),
-];
-
-pub(super) fn replace_each(text: String, pairs: &[(&str, &str)]) -> String {
-    pairs
-        .iter()
-        .fold(text, |text, (from, to)| text.replace(from, to))
+#[inline(never)]
+pub(super) fn escape_js_body(text: &str, harden: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let rest = &text[i..];
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '<' if bytes.get(i + 1) == Some(&b'/') => {
+                out.push_str("<\\/");
+                i += 2;
+                continue;
+            }
+            '<' if harden && bytes.get(i..i + 4).is_some_and(|s| s == b"<!--") => {
+                out.push_str("<\\!--");
+                i += 4;
+                continue;
+            }
+            '<' if harden
+                && bytes
+                    .get(i..i + 7)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b"<script")) =>
+            {
+                out.push_str("<\\script");
+                i += 7;
+                continue;
+            }
+            '-' if harden && bytes.get(i..i + 3).is_some_and(|s| s == b"-->") => {
+                out.push_str("--\\>");
+                i += 3;
+                continue;
+            }
+            '\u{2028}' if harden => out.push_str("\\u2028"),
+            '\u{2029}' if harden => out.push_str("\\u2029"),
+            _ => out.push(c),
+        }
+        i += c.len_utf8();
+    }
+    out
 }
 
 #[inline(never)]
@@ -55,18 +89,19 @@ pub(super) fn format_js_email_attrs(
 
 #[inline(never)]
 fn escape_js_attr_value(value: &str, harden: bool) -> String {
-    let pairs: &[(&str, &str)] = if harden {
-        &[
-            ("\\", "&#92;"),
-            ("\n", "&#10;"),
-            ("\r", "&#13;"),
-            ("\u{2028}", "&#x2028;"),
-            ("\u{2029}", "&#x2029;"),
-        ]
-    } else {
-        &[("\\", "&#92;"), ("\n", "&#10;"), ("\r", "&#13;")]
-    };
-    replace_each(escape_attribute(value, false), pairs)
+    let escaped = escape_attribute(value, false);
+    let mut out = String::with_capacity(escaped.len());
+    for c in escaped.chars() {
+        match c {
+            '\\' => out.push_str("&#92;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\u{2028}' if harden => out.push_str("&#x2028;"),
+            '\u{2029}' if harden => out.push_str("&#x2029;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 #[inline(never)]
@@ -78,20 +113,6 @@ fn is_valid_html_attr_name(name: &str) -> bool {
                 && !matches!(b, b'"' | b'\'' | b'>' | b'<' | b'/' | b'=' | b'\\')
         })
         && !name.contains(['\u{2028}', '\u{2029}'])
-}
-
-#[inline(never)]
-pub(super) fn escape_js_script_string(text: String) -> String {
-    let text = replace_each(
-        text,
-        &[
-            ("<!--", "<\\!--"),
-            ("-->", "--\\>"),
-            ("\u{2028}", "\\u2028"),
-            ("\u{2029}", "\\u2029"),
-        ],
-    );
-    escape_ascii_tag_prefix(&text, b"<script", "<\\script").into_owned()
 }
 
 #[inline(never)]
@@ -191,14 +212,46 @@ fn decode_references(text: &str) -> String {
 }
 
 pub(in crate::html) fn obfuscate(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let code = u32::from(c);
-            if code % 2 == 1 {
-                format!("&#x{code:x};")
-            } else {
-                weavon_ast::join_text!("&#", code, ";")
+    let mut out = String::with_capacity(text.len() * 6);
+    for c in text.chars() {
+        let code = u32::from(c);
+        if code % 2 == 1 {
+            out.push_str("&#x");
+            let mut buf = [0u8; 8];
+            let mut n = code;
+            let mut len = 0;
+            loop {
+                buf[len] = b"0123456789abcdef"[(n & 0xf) as usize];
+                len += 1;
+                n >>= 4;
+                if n == 0 {
+                    break;
+                }
             }
-        })
-        .collect()
+            while len > 0 {
+                len -= 1;
+                out.push(char::from(buf[len]));
+            }
+            out.push(';');
+        } else {
+            out.push_str("&#");
+            let mut buf = [0u8; 10];
+            let mut n = code;
+            let mut len = 0;
+            loop {
+                buf[len] = b'0' + (n % 10) as u8;
+                len += 1;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+            while len > 0 {
+                len -= 1;
+                out.push(char::from(buf[len]));
+            }
+            out.push(';');
+        }
+    }
+    out
 }

@@ -18,15 +18,17 @@ enum DivRule {
     Entry,
 }
 
-/// The classes with a special meaning on a div.
-const DIV_CLASSES: &[(&str, DivRule)] = &[
-    ("cell", DivRule::NoSection),
-    ("column", DivRule::Column),
-    ("columns", DivRule::Columns),
-    ("csl-bib-body", DivRule::BibBody),
-    ("csl-entry", DivRule::Entry),
-    ("fragment", DivRule::NoSection),
-];
+/// Returns the rule of a special div class, if any.
+fn div_class_rule(class: &str) -> Option<DivRule> {
+    Some(match class {
+        "cell" | "fragment" => DivRule::NoSection,
+        "column" => DivRule::Column,
+        "columns" => DivRule::Columns,
+        "csl-bib-body" => DivRule::BibBody,
+        "csl-entry" => DivRule::Entry,
+        _ => return None,
+    })
+}
 
 /// Reads the callout parts of a div other than its content, or `None` for
 /// a div that is not a callout. The box keeps the recursive frame of `div` small.
@@ -51,7 +53,7 @@ fn has_div_rule(attr: &Attr, rule: DivRule) -> bool {
         || attr
             .classes
             .iter()
-            .any(|class| DIV_CLASSES.contains(&(class.as_str(), rule)))
+            .any(|class| div_class_rule(class.as_str()) == Some(rule))
 }
 
 /// Returns `true` for a div that is never the section of its first heading.
@@ -212,7 +214,7 @@ impl Html<'_> {
         let kind = callout.kind.as_str();
         let mut classes = vec![
             weavon_core::shared::text_from("callout"),
-            format!("callout-{kind}").into(),
+            weavon_data::concat2("callout-", kind).into(),
         ];
         classes.extend(callout.extra_classes.iter().cloned());
         let mut pairs = vec![(

@@ -2,10 +2,7 @@ mod obfuscate;
 
 use super::*;
 pub(super) use obfuscate::obfuscate;
-use obfuscate::{
-    JS_ESCAPES, escape_ascii_tag_prefix, escape_js_script_string, format_js_email_attrs,
-    obfuscate_markup, replace_each,
-};
+use obfuscate::{escape_ascii_tag_prefix, escape_js_body, format_js_email_attrs, obfuscate_markup};
 use weavon_html_core::{FastInlineConfig, FillConfig, fast_plain_inlines_loop};
 
 impl Html<'_> {
@@ -353,7 +350,10 @@ impl Html<'_> {
             if c.is_whitespace() || !c.is_ascii() || "<>|\"{}[]^`".contains(c) {
                 let mut buffer = [0u8; 4];
                 for byte in c.encode_utf8(&mut buffer).bytes() {
-                    out.push_str(&format!("%{byte:02X}"));
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    out.push('%');
+                    out.push(char::from(HEX[usize::from(byte >> 4)]));
+                    out.push(char::from(HEX[usize::from(byte & 0x0f)]));
                 }
             } else {
                 out.push(c);
@@ -480,7 +480,7 @@ impl Html<'_> {
         depth: usize,
     ) -> Result<()> {
         let (local, domain) = address.split_once('@').unwrap_or((address, ""));
-        let address_text = format!("{local} at {}", domain.replace('.', " dot "));
+        let address_text = weavon_data::concat3(local, " at ", &domain.replace('.', " dot "));
         let harden = self.strict_html;
         let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
         let (class_suffix, attributes) = format_js_email_attrs(attr, id.as_deref(), harden);
@@ -493,34 +493,35 @@ impl Html<'_> {
             let label = label?;
             let text = label.render(None);
             self.out.recycle(label);
-            let js_body = if harden {
-                escape_js_script_string(replace_each(text.clone(), JS_ESCAPES))
-            } else {
-                replace_each(text.clone(), JS_ESCAPES)
-            };
+            let js_body = escape_js_body(&text, harden);
             let noscript_text = if harden {
                 escape_ascii_tag_prefix(&text, b"</noscript", "&lt;/noscript")
             } else {
                 Cow::Borrowed(text.as_str())
             };
             (
-                weavon_ast::join_text!("'+'", js_body, "'+'"),
-                format!(
-                    "{noscript_text}{}",
-                    obfuscate(&format!(" ({address_text})"))
+                weavon_data::concat3("'+'", &js_body, "'+'"),
+                weavon_data::concat2(
+                    &noscript_text,
+                    &obfuscate(&weavon_data::concat3(" (", &address_text, ")")),
                 ),
             )
         };
-        let definitions = [("h", domain), ("a", "@"), ("n", local)]
-            .map(|(name, part)| format!("{name}='{}';", obfuscate(part)))
-            .concat();
-        let javascript_object = "document";
-        let javascript_method = "write";
-        let script = format!(
-            "\n<!--\n{definitions}e=n+a+h;\n\
-             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{class_suffix}\"{attributes}>{body}<\\/'+'a'+'>');\n\
-             // -->\n</script>",
-        );
+        let mut script = String::from("\n<!--\n");
+        for (name, part) in [("h", domain), ("a", "@"), ("n", local)] {
+            script.push_str(name);
+            script.push_str("='");
+            script.push_str(&obfuscate(part));
+            script.push_str("';");
+        }
+        script.push_str("e=n+a+h;\ndocument");
+        script.push_str(".write('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail");
+        script.push_str(&class_suffix);
+        script.push('"');
+        script.push_str(&attributes);
+        script.push('>');
+        script.push_str(&body);
+        script.push_str("<\\/'+'a'+'>');\n// -->\n</script>");
         let trailing = std::mem::take(&mut self.trailing);
         if !trailing.is_empty() {
             let mut attrs = vec![("type".to_owned(), "text/javascript".to_owned())];
@@ -535,7 +536,9 @@ impl Html<'_> {
             self.close("noscript");
             return Ok(());
         }
-        let script = format!("{script}<noscript>{fallback}</noscript>");
+        script.push_str("<noscript>");
+        script.push_str(&fallback);
+        script.push_str("</noscript>");
         let attribute = "type=\"text/javascript\">";
         let continuation = script.lines().next_back().map_or(0, str::len);
         let wrap = self.options.wrap_text == WrapOption::WrapAuto
@@ -571,7 +574,7 @@ impl Html<'_> {
             let Some(value) = attr.get(key) else { continue };
             match Dimension::parse(value) {
                 Some(Dimension::Pixel(digits)) => sizes.push((key.to_owned(), digits)),
-                Some(length) => styles.push(format!("{key}:{}", length.css())),
+                Some(length) => styles.push(weavon_data::concat3(key, ":", &length.css())),
                 None => {}
             }
         }
@@ -662,9 +665,9 @@ impl Html<'_> {
                     ("style".to_owned(), "vertical-align:middle".to_owned()),
                     (
                         "src".to_owned(),
-                        format!(
-                            "{url}{}",
-                            crate::shared::url_encode(&format!("{style} {tex}"))
+                        weavon_data::concat2(
+                            url,
+                            &crate::shared::url_encode(&weavon_data::concat3(style, " ", tex)),
                         ),
                     ),
                     ("alt".to_owned(), tex.to_owned()),
@@ -724,7 +727,7 @@ impl Html<'_> {
             MathType::DisplayMath => "$$",
         };
         self.open_str("span", &[("class", class)]);
-        self.text(&format!("{delimiter}{tex}{delimiter}"));
+        self.text(&weavon_data::concat3(delimiter, tex, delimiter));
         self.close("span");
     }
 }
@@ -790,6 +793,7 @@ pub(super) fn starts_math_environment(text: &str) -> bool {
         .is_some_and(|(name, _)| weavon_ast::is_name!(name, in MATH_ENVIRONMENTS))
 }
 
+#[cfg(test)]
 pub(super) const IMAGES_WITHOUT_TABLE_LOOKUP: [&str; 6] =
     ["png", "jpg", "jpeg", "gif", "svg", "webp"];
 
@@ -825,7 +829,9 @@ fn image_element(url: &str) -> &'static str {
         .next()
         .and_then(|name| name.rsplit_once('.'))
         .map(|(_, extension)| extension);
-    if extension.is_some_and(|extension| IMAGES_WITHOUT_TABLE_LOOKUP.contains(&extension)) {
+    if extension.is_some_and(|ext| {
+        weavon_ast::is_name!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
+    }) {
         return "img";
     }
     match extension.and_then(weavon_archive::mime::by_extension) {

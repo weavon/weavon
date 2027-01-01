@@ -624,7 +624,13 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
     for (keep_digits, count) in [false, true].into_iter().zip(counts) {
         let text = |line: &Vec<_>| line_text(line, max_bytes, keep_digits);
         let mut texts: Vec<String> = lines.iter().map(text).collect();
-        texts.sort();
+        for i in 1..texts.len() {
+            let mut j = i;
+            while j > 0 && texts[j - 1] > texts[j] {
+                texts.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         texts.dedup();
         for text in texts {
             if !text.is_empty() {

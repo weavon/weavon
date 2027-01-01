@@ -109,7 +109,7 @@ impl<'a> Staging<'a> {
     }
 
     pub(crate) fn caller_file(&mut self, suffix: &str, bytes: &[u8]) -> Result<Text> {
-        let filename = format!("toPdfViaTempFile{}-{suffix}", self.name()?);
+        let filename = weavon_data::concat4("toPdfViaTempFile", self.name()?, "-", suffix);
         let path = join(&self.cwd, &filename);
         self.host
             .create_new_file(&path, bytes)
@@ -137,7 +137,7 @@ pub(crate) fn join(dir: &str, path: &str) -> Text {
     } else {
         "/"
     };
-    format!("{}{sep}{path}", dir.trim_end_matches(['/', '\\'])).into()
+    weavon_data::concat3(dir.trim_end_matches(['/', '\\']), sep, path).into()
 }
 
 pub(crate) fn read_optional(

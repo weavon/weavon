@@ -444,7 +444,7 @@ impl<'t> Walker<'t> {
         if !comment && !VERBATIM.contains(name) {
             return body_start;
         }
-        let close = format!("\\end{{{name}}}");
+        let close = weavon_data::concat3("\\end{", name, "}");
         let (body_end, end) = self
             .text
             .get(body_start..)

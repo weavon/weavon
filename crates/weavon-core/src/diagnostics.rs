@@ -10,7 +10,6 @@
 //! JSON stay equal to Pandoc.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
 use weavon_ast::SortCold as _;
 
 use crate::json::write_json_string as quoted;
@@ -466,9 +465,10 @@ fn render_one_human(out: &mut TerminalText, diagnostic: &Diagnostic, sources: &S
         ("suggestion", &diagnostic.suggestion),
     ] {
         if let Some(text) = text {
-            let _ = write!(out, "{pad} ");
+            out.push(&pad);
+            out.push(" ");
             out.paint(Paint::Blue, "=");
-            let _ = writeln!(out, " {name}: {text}");
+            out.push(&say!(" {}: {}\n", name, text));
         }
     }
 }
@@ -509,13 +509,12 @@ fn render_snippet(
 ) {
     out.push(pad);
     out.paint(Paint::Blue, arrow);
-    let _ = writeln!(
-        out,
-        " {}:{}:{}",
-        display_name(&range.file_name),
+    out.push(&say!(
+        " {}:{}:{}\n",
+        display: display_name(&range.file_name),
         range.start.line,
         range.start.col
-    );
+    ));
     let bar = |out: &mut TerminalText| {
         out.push(pad);
         out.push(" ");
@@ -537,7 +536,9 @@ fn render_snippet(
     out.paint(Paint::Blue, &number);
     out.push(" ");
     out.paint(Paint::Blue, "|");
-    let _ = writeln!(out, " {}", shown.trim_end());
+    out.push(" ");
+    out.push(shown.trim_end());
+    out.push("\n");
 
     // The marker starts at the start column and ends at the end column, or
     // at the end of the line for a span over more than one line.
@@ -583,11 +584,13 @@ fn location(out: &mut String, range: Option<&SourceRange>) {
     if let Some(r) = range {
         out.push_str("{\"file\":");
         quoted(out, &r.file_name);
-        let _ = write!(
-            out,
-            ",\"start_line\":{},\"start_col\":{},\"end_line\":{},\"end_col\":{}}}",
-            r.start.line, r.start.col, r.end.line, r.end.col
-        );
+        out.push_str(&say!(
+            ",\"start_line\":{},\"start_col\":{},\"end_line\":{},\"end_col\":{}}",
+            display: r.start.line,
+            r.start.col,
+            r.end.line,
+            r.end.col
+        ));
     } else {
         out.push_str("null");
     }
@@ -667,7 +670,10 @@ fn file_uri(name: &str) -> String {
             }
             b'\\' => uri.push('/'),
             byte => {
-                let _ = write!(uri, "%{byte:02X}");
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                uri.push('%');
+                uri.push(char::from(HEX[usize::from(byte >> 4)]));
+                uri.push(char::from(HEX[usize::from(byte & 0x0f)]));
             }
         }
     }
@@ -684,11 +690,13 @@ fn sarif_location(out: &mut String, range: &SourceRange, label: Option<&str>) {
     separator(out);
     out.push_str("{\"physicalLocation\":{\"artifactLocation\":{\"uri\":");
     quoted(out, &file_uri(&range.file_name));
-    let _ = write!(
-        out,
-        "}},\"region\":{{\"startLine\":{},\"startColumn\":{},\"endLine\":{},\"endColumn\":{}}}}}",
-        range.start.line, range.start.col, range.end.line, range.end.col
-    );
+    out.push_str(&say!(
+        "},\"region\":{\"startLine\":{},\"startColumn\":{},\"endLine\":{},\"endColumn\":{}}}",
+        display: range.start.line,
+        range.start.col,
+        range.end.line,
+        range.end.col
+    ));
     if let Some(label) = label {
         sarif_message(out, label);
     }
@@ -731,7 +739,7 @@ pub fn render_sarif(diagnostics: &[Diagnostic], sources: &SourceMap, tool_versio
             .unwrap_or_default();
         out.push_str("{\"ruleId\":");
         quoted(&mut out, &diagnostic.code);
-        let _ = write!(out, ",\"ruleIndex\":{index},\"level\":");
+        out.push_str(&say!(",\"ruleIndex\":{},\"level\":", display: index));
         quoted(&mut out, diagnostic.severity.sarif_level());
         sarif_message(&mut out, &diagnostic.message);
         out.push_str(",\"locations\":[");

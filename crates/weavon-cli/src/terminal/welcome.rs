@@ -285,7 +285,11 @@ fn typed(text: Text, at: f32) -> String {
         return typed.to_owned();
     }
     let (name, version) = typed.split_at(typed.find(' ').unwrap_or(typed.len()));
-    format!("{BOLD}{name}{NORMAL}{FAINT}{version}{NORMAL}")
+    let mut out = String::with_capacity(typed.len() + 24);
+    for part in [BOLD, name, NORMAL, FAINT, version, NORMAL] {
+        out.push_str(part);
+    }
+    out
 }
 
 #[cfg(test)]

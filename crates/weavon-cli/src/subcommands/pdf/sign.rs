@@ -147,7 +147,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
 #[inline(never)]
 fn free_field(file: &[u8], options: &CheckOptions<'_>) -> Result<String> {
     let reports = check_signatures(file, options).map_err(failed)?;
-    let names = (1..=reports.len() + 1).map(|number| format!("Signature{number}"));
+    let names = (1..=reports.len() + 1).map(|number| say!("Signature{}", display: number));
     let mut free = names.filter(|name| reports.iter().all(|report| report.field != *name));
     Ok(free.next().unwrap_or_default())
 }

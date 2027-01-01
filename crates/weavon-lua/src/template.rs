@@ -130,7 +130,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             }
             Ok(push::text(
                 cx.lua,
-                &format!("Template: {:p}", value.to_pointer()),
+                &push::pointer_label("Template", value.to_pointer()),
             )?)
         },
         "apply" => {

@@ -24,11 +24,10 @@ pub struct VerificationReport {
 impl VerificationReport {
     /// Formats a human-readable verification summary.
     pub fn format_human(&self) -> String {
-        let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
-        let _ = writeln!(out, "Verification: {status} (format: {})", self.format);
+        let mut out = say!("Verification: {} (format: {})\n", status, self.format);
         for leak in &self.leaks {
-            let _ = writeln!(out, "  - [{}]", leak.category);
+            out.push_str(&say!("  - [{}]\n", leak.category));
         }
         out
     }

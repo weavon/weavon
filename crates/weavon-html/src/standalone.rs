@@ -378,10 +378,14 @@ impl Html<'_> {
             return text;
         }
         vec![Inline::link(
-            Attr::new(format!("toc-{}", entry.id), Vec::new(), Vec::new()),
+            Attr::new(
+                weavon_data::concat2("toc-", &entry.id),
+                Vec::new(),
+                Vec::new(),
+            ),
             text,
             Target {
-                url: format!("#{}", entry.id).into(),
+                url: weavon_data::concat2("#", &entry.id).into(),
                 title: weavon_ast::Text::default(),
             },
         )]

@@ -188,7 +188,7 @@ fn show_meta(meta: &Meta, max_depth: usize) -> String {
             )
         })
         .collect();
-    format!("Meta {{unMeta = fromList [{}]}}", items.join(","))
+    say!("Meta {unMeta = fromList [{}]}", items.join(","))
 }
 
 fn show_pandoc(doc: &Pandoc, max_depth: usize) -> String {

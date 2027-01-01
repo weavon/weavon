@@ -336,7 +336,33 @@ struct SandboxGuard<'a> {
 }
 
 #[cfg(feature = "lua")]
+impl<'a> SandboxGuard<'a> {
+    #[inline(never)]
+    fn enter(sandboxed: bool, context: &'a mut Context) -> Self {
+        if !sandboxed {
+            return Self {
+                context,
+                saved_host: None,
+                applied_deadline: false,
+            };
+        }
+        let applied_deadline = context.deadline().is_none();
+        if applied_deadline {
+            context.set_deadline(Some(std::time::Instant::now() + SANDBOX_LUA_TIMEOUT));
+        }
+        let sandbox_host = LuaSandboxHost::from_inputs(&context.state.input_files);
+        let saved_host = Some(context.replace_host(Box::new(sandbox_host)));
+        Self {
+            context,
+            saved_host,
+            applied_deadline,
+        }
+    }
+}
+
+#[cfg(feature = "lua")]
 impl Drop for SandboxGuard<'_> {
+    #[inline(never)]
     fn drop(&mut self) {
         if let Some(host) = self.saved_host.take() {
             let _ = self.context.replace_host(host);
@@ -348,25 +374,13 @@ impl Drop for SandboxGuard<'_> {
 }
 
 #[cfg(feature = "lua")]
+#[inline]
 fn with_sandbox_deadline<T>(
     sandboxed: bool,
     context: &mut Context,
     body: impl FnOnce(&mut Context) -> T,
 ) -> T {
-    if !sandboxed {
-        return body(context);
-    }
-    let applied_deadline = context.deadline().is_none();
-    if applied_deadline {
-        context.set_deadline(Some(std::time::Instant::now() + SANDBOX_LUA_TIMEOUT));
-    }
-    let sandbox_host = LuaSandboxHost::from_inputs(&context.state.input_files);
-    let saved_host = Some(context.replace_host(Box::new(sandbox_host)));
-    let guard = SandboxGuard {
-        context,
-        saved_host,
-        applied_deadline,
-    };
+    let guard = SandboxGuard::enter(sandboxed, context);
     body(guard.context)
 }
 

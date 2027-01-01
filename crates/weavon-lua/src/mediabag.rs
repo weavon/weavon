@@ -227,7 +227,7 @@ fn pair(lua: &Lua, mime: &str, bytes: &[u8]) -> Peek<Vec<Value>> {
 
 fn data_uri(mime: &str, data: &[u8]) -> String {
     if !mime.starts_with("text/") {
-        return format!("data:{mime};base64,{}", media::base64_encode(data));
+        return weavon_data::concat4("data:", mime, ";base64,", &media::base64_encode(data));
     }
     let charset = if mime.contains(';') {
         ""

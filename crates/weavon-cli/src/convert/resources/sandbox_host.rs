@@ -112,20 +112,20 @@ impl SandboxHost {
     /// this host (`TemplateFiles`).
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
         let mode = settings.native.mode;
-        let input_paths = inputs
-            .iter()
-            .map(|input| input_path(input, mode).into_owned());
-        let mut permitted: HashSet<String> = settings
-            .metadata_files
-            .iter()
-            .chain(&settings.css)
-            .chain(&settings.syntax_definitions)
-            .chain(settings.abbreviations.iter())
-            .chain(settings.epub_metadata.iter())
-            .cloned()
-            .chain(sandbox_named_files(settings))
-            .chain(input_paths)
-            .collect();
+        let mut permitted = HashSet::new();
+        permitted.extend(settings.metadata_files.iter().cloned());
+        permitted.extend(settings.css.iter().cloned());
+        permitted.extend(settings.syntax_definitions.iter().cloned());
+        if let Some(path) = &settings.abbreviations {
+            permitted.insert(path.clone());
+        }
+        if let Some(path) = &settings.epub_metadata {
+            permitted.insert(path.clone());
+        }
+        permitted.extend(sandbox_named_files(settings));
+        for input in inputs {
+            permitted.insert(input_path(input, mode).into_owned());
+        }
         for include in settings
             .include_in_header
             .iter()

@@ -119,7 +119,11 @@ fn list_items(entries: &[TocEntry], options: TocOptions) -> Vec<Vec<Block>> {
             text.extend(entry.title.iter().cloned());
             if !entry.id.is_empty() {
                 text = vec![Inline::link(
-                    Attr::new(format!("toc-{}", entry.id), Vec::new(), Vec::new()),
+                    Attr::new(
+                        weavon_data::concat2("toc-", &entry.id),
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                     text,
                     Target {
                         url: entry.target.clone(),

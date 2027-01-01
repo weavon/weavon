@@ -146,13 +146,14 @@ impl Invocation<'_> {
             .host
             .environment_variable("TEXINPUTS")
             .unwrap_or_default();
-        let separator = if cfg!(windows) { ';' } else { ':' };
+        let separator = if cfg!(windows) { ";" } else { ":" };
         self.environment = vec![
             (
                 text_from("TEXINPUTS"),
-                Some(text_owned(format!(
-                    "{}{separator}{old_inputs}",
-                    staging.root
+                Some(text_owned(weavon_data::concat3(
+                    &staging.root,
+                    separator,
+                    &old_inputs,
                 ))),
             ),
             (text_from("TEXMFOUTPUT"), Some(text_from(directory))),

@@ -63,7 +63,7 @@ fn fields_text(fields: &[FormField]) -> String {
                     .options
                     .iter()
                     .map(|option| match &option.label {
-                        Some(label) => format!("{} ({label})", option.value),
+                        Some(label) => weavon_data::concat4(&option.value, " (", label, ")"),
                         None => option.value.clone(),
                     })
                     .collect_vec();

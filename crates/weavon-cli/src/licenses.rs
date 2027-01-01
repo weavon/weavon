@@ -97,7 +97,10 @@ fn texts_place() -> String {
     });
     match local {
         Some(dir) => dir.display().to_string(),
-        None => format!("https://github.com/weavon/weavon/blob/v{VERSION}/THIRD_PARTY_NOTICES.md"),
+        None => say!(
+            "https://github.com/weavon/weavon/blob/v{}/THIRD_PARTY_NOTICES.md",
+            VERSION
+        ),
     }
 }
 

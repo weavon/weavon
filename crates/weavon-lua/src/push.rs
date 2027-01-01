@@ -37,6 +37,13 @@ pub(crate) fn list_of(lua: &Lua, name: &str, items: Vec<Value>) -> Peek<Value> {
     Ok(Value::Table(table))
 }
 
+/// Formats `<name>: 0x...` for userdata `__tostring` without repeating `format!`.
+#[cold]
+#[inline(never)]
+pub(crate) fn pointer_label(name: &str, ptr: *const std::ffi::c_void) -> String {
+    format!("{name}: {ptr:p}")
+}
+
 /// Sets a string key on `table` using a single `Table::set<&str, Value>` monomorphization.
 #[inline(never)]
 pub(crate) fn set_value(table: &Table, key: &str, value: Value) -> Peek<()> {

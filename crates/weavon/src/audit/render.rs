@@ -2,8 +2,6 @@
 
 use weavon_ast::SortCold as _;
 
-use std::fmt::Write as _;
-
 use weavon_core::SARIF_SCHEMA;
 use weavon_core::{Paint, TerminalText};
 
@@ -38,41 +36,39 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
     let mut out = TerminalText::new(color);
     for event in &report.events {
         if let Some(location) = &event.location {
-            let _ = write!(
-                out,
+            out.push(&say!(
                 "{}:{}:{}: ",
                 display_file(&location.file),
                 location.start_line,
                 location.start_col
-            );
+            ));
         }
         out.paint(severity_paint(event.severity), event.severity.as_str());
-        let _ = writeln!(out, "[{}]: {}", event.code, event.message);
+        out.push(&say!("[{}]: {}\n", event.code, event.message));
     }
     if !report.events.is_empty() {
         out.push("\n");
     }
     out.paint(Paint::Bold, "Loss report");
-    let _ = writeln!(
-        out,
-        " {} -> {}: {} event(s): {} dropped, {} degraded, {} flattened",
+    out.push(&say!(
+        " {} -> {}: {} event(s): {} dropped, {} degraded, {} flattened\n",
         report.source_format,
         report.target_format,
         report.events.len(),
         report.count(LossSeverity::Dropped),
         report.count(LossSeverity::Degraded),
         report.count(LossSeverity::Flattened)
-    );
+    ));
     let categories = report.categories();
     if !categories.is_empty() {
         let categories: Vec<String> = categories
             .iter()
             .map(|(category, count)| weavon_ast::join_text!(category.as_str(), " ", count))
             .collect();
-        let _ = writeln!(out, "Categories: {}", categories.join(", "));
+        out.push(&say!("Categories: {}\n", categories.join(", ")));
     }
     if report.events.is_empty() {
-        let _ = writeln!(out, "No loss events recorded.");
+        out.push(cold!("No loss events recorded.\n"));
     }
     out
 }

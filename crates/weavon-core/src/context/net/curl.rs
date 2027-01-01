@@ -71,8 +71,9 @@ pub(super) fn curl_arguments(
     }
     push_pair(
         "--write-out",
-        text_owned(format!(
-            "%{{stderr}}\n{MARK}%{{http_code}}\t%{{content_type}}\t%{{redirect_url}}\t%{{remote_ip}}\n"
+        text_owned(say!(
+            "%{stderr}\n{}%{http_code}\t%{content_type}\t%{redirect_url}\t%{remote_ip}\n",
+            MARK
         )),
     );
     push_pair("--url", text_from(request.url));

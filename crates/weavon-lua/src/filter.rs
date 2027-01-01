@@ -145,7 +145,10 @@ impl FilterEnvironment {
             user_data_dir: None,
             request_headers: vec![(
                 tf("User-Agent"),
-                weavon_core::shared::text_owned(format!("pandoc/{}", weavon_core::PANDOC_VERSION)),
+                weavon_core::shared::text_owned(weavon_data::concat2(
+                    "pandoc/",
+                    weavon_core::PANDOC_VERSION,
+                )),
             )],
             trace: false,
             verbosity: tf("WARNING"),

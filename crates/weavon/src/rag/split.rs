@@ -392,7 +392,8 @@ fn split_oversized_table_group(
         "\n",
         format_pipe_separator(col_count)
     );
-    let with_header = |cells: &[String]| format!("{header_block}\n{}", format_pipe_row(cells));
+    let with_header =
+        |cells: &[String]| weavon_data::concat3(&header_block, "\n", &format_pipe_row(cells));
     let mut probe = vec![String::new(); col_count];
     probe.at_mut(0).push('a');
     if estimate_tokens(&with_header(&probe)) > max_tokens {

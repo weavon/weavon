@@ -309,7 +309,7 @@ impl PreviewHandle {
 
     /// Returns the page URL.
     pub fn url(&self) -> String {
-        format!("http://{}/", self.local_addr())
+        say!("http://{}/", display: self.local_addr())
     }
 
     /// Returns the number of renders after the first one.
@@ -469,7 +469,7 @@ impl Watch {
     fn show(&mut self, state: &State) {
         match &self.seen_contents {
             Ok(bytes) => state.show(&self.input.to_string_lossy(), bytes),
-            Err(error) => state.show_error(&format!("{}: {error}", self.input.display())),
+            Err(error) => state.show_error(&say!("{}: {}", display: self.input.display(), error)),
         }
         self.shown = stamps(self.seen.input, state);
     }
@@ -603,7 +603,7 @@ impl State {
                 )
             }
             PreviewFormat::Slides => {
-                let host = Box::new(preview_host(root.as_ref()));
+                let host = preview_host(root.as_ref()).boxed();
                 crate::mcp::standalone(
                     &mut options.writer_options,
                     "revealjs",
@@ -928,7 +928,7 @@ fn convert(
     options: &PipelineOptions,
     root: Option<&PinnedRoot>,
 ) -> weavon::Result<Conversion> {
-    let mut cx = context(Box::new(preview_host(root)), root);
+    let mut cx = context(preview_host(root).boxed(), root);
     let mut log = None;
     let result = cx.with_host_layer(
         |lent| {

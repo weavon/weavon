@@ -36,7 +36,7 @@ pub(super) fn path_key(path: &Path) -> String {
 fn windows_key(path: &str) -> String {
     let path = path.replace('/', r"\").to_lowercase();
     if let Some(unc) = path.strip_prefix(r"\\?\unc\") {
-        return format!(r"\\{unc}");
+        return weavon_data::concat2(r"\\", unc);
     }
     if let Some(drive) = path.strip_prefix(r"\\?\")
         && matches!(drive.as_bytes(), [b'a'..=b'z', b':', b'\\', ..])

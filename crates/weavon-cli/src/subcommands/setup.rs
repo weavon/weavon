@@ -196,9 +196,7 @@ fn usage_error(message: &str) -> BoxError {
 }
 
 fn status(program: &Path, path_var: &OsStr) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "weavon {WEAVON_VERSION} at {}", program.display());
-    out.push('\n');
+    let mut out = say!("weavon {} at {}\n\n", display: WEAVON_VERSION, program.display());
     pandoc::status(&mut out, path_var);
     out.push_str("\nFont packs\n");
     row(&mut out, "List packs", "weavon setup --fonts list");

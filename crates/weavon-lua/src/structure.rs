@@ -292,7 +292,7 @@ fn property(call: &Call) -> Peek<Value> {
         let text = if let Some(chunk) = chunk {
             chunk_string(&chunk.doc, chunk.index, chunk.view, call.cx.max_depth).unwrap_or_default()
         } else {
-            format!("ChunkedDoc: {:p}", value.to_pointer())
+            push::pointer_label("ChunkedDoc", value.to_pointer())
         };
         return push::text(lua, &text);
     }
@@ -410,13 +410,17 @@ fn chunk_string(doc: &ChunkedDoc, index: usize, view: View, depth: usize) -> Opt
         || "Nothing".to_owned(),
         |value| weavon_ast::join_text!("Just ", quote(value)),
     );
-    Some(format!(
-        "Chunk {{chunkHeading = {}, chunkId = {}, chunkLevel = {}, chunkNumber = {}, chunkSectionNumber = {section}, chunkPath = {}, chunkUp = {up}, chunkPrev = {prev}, chunkNext = {next}, chunkUnlisted = {}, chunkContents = {}}}",
+    Some(say!(
+        "Chunk {chunkHeading = {}, chunkId = {}, chunkLevel = {}, chunkNumber = {}, chunkSectionNumber = {}, chunkPath = {}, chunkUp = {}, chunkPrev = {}, chunkNext = {}, chunkUnlisted = {}, chunkContents = {}}",
         show_inlines(&entry.title, depth),
         quote(&entry.id),
         entry.level,
         index + 1,
+        section,
         quote(&entry.path),
+        up,
+        prev,
+        next,
         if entry.unlisted { "True" } else { "False" },
         show_blocks(&entry.blocks, depth),
     ))

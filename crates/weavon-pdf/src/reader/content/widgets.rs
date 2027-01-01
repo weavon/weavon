@@ -288,13 +288,12 @@ fn text_content(text: &str, size: f64, [x0, y0, _, y1]: [f64; 4]) -> String {
     };
     let mut content = say!("BT /F {} Tf {} {} Td {} TL", size, x0 + 2.0, top, leading);
     for (index, line) in lines.iter().enumerate() {
-        let hex: String = line
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .map(|byte| format!("{byte:02X}"))
-            .collect();
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         content.push_str(if index == 0 { " <" } else { " T* <" });
-        content.push_str(&hex);
+        for byte in line.encode_utf16().flat_map(u16::to_be_bytes) {
+            content.push(char::from(HEX[usize::from(byte >> 4)]));
+            content.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
         content.push_str("> Tj");
     }
     content.push_str(" ET");

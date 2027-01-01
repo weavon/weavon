@@ -318,8 +318,10 @@ impl Source {
     #[inline(never)]
     pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
         let format = self.about.format;
-        let locator = weavon::locator::Locator::new(path, part.clone())
-            .map_or_else(|_| format!("{path}#{part}"), |loc| loc.to_string());
+        let locator = weavon::locator::Locator::new(path, part.clone()).map_or_else(
+            |_| say!("{}#{}", display: path, part),
+            |loc| loc.to_string(),
+        );
         parts::check_family(path, &format, part)
             .map_err(|error| read_error(&locator, error.into()))?;
         let texts = match (&self.body, part) {

@@ -137,7 +137,7 @@ pub(super) fn spawn_pipe_reader(
 fn pipe_too_large(name: &str, limit: u64) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
+        say!("{} exceeds {} bytes.", display: name, limit),
     )
 }
 
@@ -145,7 +145,7 @@ fn pipe_too_large(name: &str, limit: u64) -> io::Error {
 #[inline(never)]
 fn apply_truncation_note(bytes: &mut Vec<u8>, limit: u64) {
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
-    let note = weavon_ast::join_text!("\n[Standard error truncated after ", limit, " bytes]\n");
+    let note = say!("\n[Standard error truncated after {} bytes]\n", display: limit);
     let note_bytes = note.as_bytes();
     if limit_usize >= note_bytes.len() {
         bytes.truncate(limit_usize - note_bytes.len());

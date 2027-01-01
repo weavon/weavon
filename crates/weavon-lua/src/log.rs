@@ -93,7 +93,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                 "get" => push::one(push::text(lua, &message.0.text())?),
                 "tostring" => push::one(push::text(
                     lua,
-                    &format!("LogMessage: {:p}", value.to_pointer()),
+                    &push::pointer_label("LogMessage", value.to_pointer()),
                 )?),
                 "__tojson" => {
                     let args = [Value::Table(fields(lua, &message.0)?)];

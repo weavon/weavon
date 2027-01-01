@@ -342,7 +342,8 @@ pub(super) fn emit_summary(
     } else if dry_run {
         let mut text = String::new();
         for item in results {
-            let _ = writeln!(text, "{}", item.display_path);
+            text.push_str(&item.display_path);
+            text.push('\n');
         }
         crate::write_output(text.as_bytes())?;
         if !json.enabled() {
@@ -357,9 +358,9 @@ pub(super) fn emit_summary(
     } else if !json.enabled() {
         for item in results {
             if let Some(err) = &item.error {
-                note(&format!(
+                note(&say!(
                     "row {} ({}): {}",
-                    item.index + 1,
+                    display: item.index + 1,
                     item.relative,
                     err.to_string().trim_end()
                 ));

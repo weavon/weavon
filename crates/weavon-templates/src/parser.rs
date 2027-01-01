@@ -25,9 +25,12 @@ const MAX_PARTIAL_LOADS: usize = 10_000;
 
 const MAX_OPEN_NESTS: usize = 1_000;
 
-const RESERVED: [&str; 8] = [
-    "if", "else", "endif", "elseif", "for", "endfor", "sep", "it",
-];
+fn is_reserved(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "if" | "else" | "endif" | "elseif" | "for" | "endfor" | "sep" | "it"
+    )
+}
 
 /// An error that stops the parse at once.
 #[derive(Clone, Copy)]
@@ -130,7 +133,7 @@ fn combine_always(dir: &str, file: &str) -> String {
 pub(crate) fn partial_path(template_path: &str, name: &str) -> String {
     let (dir, file) = split_file_name(template_path);
     if take_extension(name).is_empty() {
-        combine_always(dir, &format!("{name}{}", take_extension(file)))
+        combine_always(dir, &weavon_ast::join_text!(name, take_extension(file)))
     } else if name.starts_with('/') {
         name.to_owned()
     } else {
@@ -152,13 +155,7 @@ pub(crate) fn safe_partial_path(template_path: &str, name: &str) -> Option<Strin
             return None;
         }
     }
-    let (dir, file) = split_file_name(template_path);
-    let joined = if take_extension(name).is_empty() {
-        combine_always(dir, &format!("{name}{}", take_extension(file)))
-    } else {
-        combine_always(dir, name)
-    };
-    Some(joined)
+    Some(partial_path(template_path, name))
 }
 
 /// A parser adds to the reply of the parsers before it, as Parsec's bind does,

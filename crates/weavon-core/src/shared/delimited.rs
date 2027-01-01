@@ -199,8 +199,12 @@ impl<'a> Records<'a> {
             None if !quoted_eof && expected.is_none() => "'\\n'".into(),
             None => "end of input".into(),
         };
-        let mut message =
-            format!("Error at \"csv\" (line {line}, column {column}):\nunexpected {unexpected}");
+        let mut message = say!(
+            "Error at \"csv\" (line {}, column {}):\nunexpected {}",
+            display: line,
+            column,
+            unexpected
+        );
         if let Some(expected) = expected {
             message.push_str("\nexpecting ");
             message.push_str(expected);

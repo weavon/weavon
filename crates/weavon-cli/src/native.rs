@@ -618,8 +618,6 @@ pub(crate) struct CliComplianceReport {
 impl CliComplianceReport {
     #[inline(never)]
     pub(crate) fn format_human(&self) -> String {
-        use std::fmt::Write as _;
-
         if let Some(report) = &self.single_report {
             return report.format_human();
         }
@@ -635,11 +633,13 @@ impl CliComplianceReport {
         ));
         for check in &self.checks {
             let mark = if check.passed { "PASS" } else { "FAIL" };
-            let _ = writeln!(
-                out,
-                "  [{mark}] {} ({}): {}",
-                check.id, check.standard, check.message
-            );
+            out.push_str(&say!(
+                "  [{}] {} ({}): {}\n",
+                mark,
+                check.id,
+                check.standard,
+                check.message
+            ));
         }
         out
     }

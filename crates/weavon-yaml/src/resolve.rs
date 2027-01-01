@@ -43,7 +43,7 @@ pub(crate) fn resolve<'a>(
     style: Style,
     tag: Option<&str>,
 ) -> Result<Value<'a>, String> {
-    let invalid = |name: &str| format!("invalid value for the tag !!{name}");
+    let invalid = |name: &str| weavon_ast::join_text!("invalid value for the tag !!", name);
     match tag {
         Some("!!str") => Ok(Value::String(text)),
         Some("!!null") => is_null(text)
@@ -51,9 +51,11 @@ pub(crate) fn resolve<'a>(
             .ok_or_else(|| invalid("null")),
         Some("!!bool") => bool_value(text).map(Value::Bool).ok_or_else(|| {
             if is_yaml11_bool(text) {
-                format!(
-                    "{}, \"{text}\" is a boolean only in YAML 1.1",
-                    invalid("bool")
+                weavon_ast::join_text!(
+                    invalid("bool"),
+                    ", \"",
+                    text,
+                    "\" is a boolean only in YAML 1.1"
                 )
             } else {
                 invalid("bool")
@@ -171,21 +173,29 @@ impl Decimal {
         // The exponent of the scientific form d.ddd × 10^e.
         let exponent = mantissa_len.saturating_add(exp10).saturating_sub(1);
         if self.float && !(-MAX_EXPONENT..=MAX_EXPONENT).contains(&exponent) {
-            let range = format!(
-                "the exponent of the number is out of the range from -{MAX_EXPONENT} to {MAX_EXPONENT}"
+            let range = weavon_ast::join_text!(
+                "the exponent of the number is out of the range from -",
+                MAX_EXPONENT,
+                " to ",
+                MAX_EXPONENT
             );
             return Err(if hint {
-                format!("{range}, quote the value if it is a string, e.g. '{text}'")
+                weavon_ast::join_text!(
+                    range,
+                    ", quote the value if it is a string, e.g. '",
+                    text,
+                    "'"
+                )
             } else {
                 range
             });
         }
         let sign = if self.negative { "-" } else { "" };
         if exp10 >= 0 && mantissa_len.saturating_add(exp10) <= 19 {
-            let integer = format!(
-                "{sign}{mantissa}{}",
-                "0".repeat(usize::try_from(exp10).unwrap_or(0))
-            );
+            let mut integer = weavon_ast::join_text!(sign, mantissa);
+            for _ in 0..usize::try_from(exp10).unwrap_or(0) {
+                integer.push('0');
+            }
             if let Ok(value) = integer.parse::<i64>() {
                 return Ok(if self.float {
                     Value::Float(integer)
@@ -194,8 +204,8 @@ impl Decimal {
                 });
             }
         }
-        Ok(Value::Float(format!(
-            "{sign}{}",
+        Ok(Value::Float(weavon_ast::join_text!(
+            sign,
             show_scientific(mantissa, exponent.saturating_add(1))
         )))
     }
@@ -263,7 +273,7 @@ fn float_number(text: &str) -> Option<Number> {
     let frac_len = i64::try_from(frac_part.len()).ok()?;
     Some(Number::Decimal(Decimal {
         negative,
-        digits: format!("{int_part}{frac_part}"),
+        digits: weavon_ast::join_text!(int_part, frac_part),
         exp10: exponent.saturating_sub(frac_len),
         float: true,
     }))
@@ -284,19 +294,25 @@ fn show_scientific(digits: &str, exponent: i64) -> String {
         let first = chars.next().unwrap_or('0');
         let rest = chars.as_str();
         let rest = if rest.is_empty() { "0" } else { rest };
-        return format!("{first}.{rest}e{}", exponent - 1);
+        let mut out = weavon_ast::join_text!(first, ".", rest, "e");
+        out.push_str(&(exponent - 1).to_string());
+        return out;
     }
     let point = usize::try_from(exponent).unwrap_or(0);
     if point == 0 {
-        return format!("0.{digits}");
+        return weavon_ast::join_text!("0.", digits);
     }
     match (digits.get(..point), digits.get(point..)) {
         (Some(int_part), Some(frac_part)) if !frac_part.is_empty() => {
-            format!("{int_part}.{frac_part}")
+            weavon_ast::join_text!(int_part, ".", frac_part)
         }
-        _ => format!(
-            "{digits}{}.0",
-            "0".repeat(point.saturating_sub(digits.len()))
-        ),
+        _ => {
+            let mut out = digits.to_owned();
+            for _ in 0..point.saturating_sub(digits.len()) {
+                out.push('0');
+            }
+            out.push_str(".0");
+            out
+        }
     }
 }

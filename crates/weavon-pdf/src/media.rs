@@ -168,7 +168,7 @@ impl Media<'_, '_> {
             _ => {
                 let path = stage_item(self.staging, &mut self.staged, key, item)?;
                 if self.engine == Engine::Typst {
-                    text_owned(format!("./{}/{path}", self.staging.name()?))
+                    text_owned(weavon_data::concat4("./", self.staging.name()?, "/", &path))
                 } else {
                     let source = join(&self.staging.root, &path);
                     if self.converts_svg

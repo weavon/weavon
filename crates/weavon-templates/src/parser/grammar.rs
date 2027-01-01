@@ -4,7 +4,7 @@ use weavon_layout::{literal, space};
 
 use super::{
     Fatal, MAX_BLOCK_WIDTH, MAX_OPEN_NESTS, MAX_PARTIAL_LOADS, MAX_PARTIAL_NESTING, Parser,
-    PartialKey, RESERVED, Reply, State, is_space, partial_path, safe_partial_path, to_breakable,
+    PartialKey, Reply, State, is_reserved, is_space, partial_path, safe_partial_path, to_breakable,
 };
 use crate::categories::is_alphanumeric;
 use crate::parsec::{Failure, PErr, Pos};
@@ -756,7 +756,7 @@ impl Parser<'_> {
             s.letter()?;
             s.many(|s| s.satisfy("", |c| is_alphanumeric(c) || c == '_' || c == '-'))?;
             let part = s.text_since(start);
-            s.guard(!RESERVED.contains(&part.as_str()))
+            s.guard(!is_reserved(part.as_str()))
         })
     }
 

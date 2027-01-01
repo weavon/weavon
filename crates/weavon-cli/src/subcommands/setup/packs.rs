@@ -296,7 +296,7 @@ fn install(
 fn load_settings_note(packs_dir: &Path) {
     let mut note = String::new();
     if packs_dir != pack_loader::packs_dir() {
-        let _ = writeln!(note, "  {PACK_PATH_VARIABLE}={}", quote(packs_dir));
+        note.push_str(&say!("  {}={}\n", PACK_PATH_VARIABLE, quote(packs_dir)));
     }
     if pack_loader::trusted_roots().is_err() {
         note.push_str(&say!("  {}=<root public key>\n", ROOT_KEY_VARIABLE));
@@ -397,7 +397,7 @@ fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
     }
     let mut note = say!("weavon setup: {}.\n", why);
     for error in refused {
-        let _ = writeln!(note, "  {error}");
+        note.push_str(&say!("  {}\n", display: error));
     }
     let _ = crate::stderr::text(&note);
     out

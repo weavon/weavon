@@ -9,10 +9,13 @@ use weavon_core::{
 };
 
 #[inline(never)]
-pub(super) fn preview_host(root: Option<&PinnedRoot>) -> PolicyHost<ConfiguredNativeHost> {
+pub(super) fn preview_host(root: Option<&PinnedRoot>) -> PolicyHost<Box<dyn Host>> {
     let mut policy = CapabilityPolicy::deny_all();
     policy.sandboxed = false;
-    let host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
+    let host = PolicyHost::new(
+        ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed(),
+        policy,
+    );
     match root {
         Some(pinned) => host.allow_pinned_read_root(pinned),
         None => host,
@@ -20,8 +23,8 @@ pub(super) fn preview_host(root: Option<&PinnedRoot>) -> PolicyHost<ConfiguredNa
 }
 
 pub(super) struct PreviewPdfHost {
-    doc: PolicyHost<ConfiguredNativeHost>,
-    fonts: PolicyHost<ConfiguredNativeHost>,
+    doc: PolicyHost<Box<dyn Host>>,
+    fonts: PolicyHost<Box<dyn Host>>,
 }
 
 #[inline(never)]
@@ -29,7 +32,7 @@ pub(super) fn preview_pdf_host(root: Option<&PinnedRoot>) -> PreviewPdfHost {
     PreviewPdfHost {
         doc: preview_host(root),
         fonts: PolicyHost::new(
-            ConfiguredNativeHost::new(NetworkPolicy::Disabled),
+            ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed(),
             system_font_policy(),
         ),
     }
@@ -40,7 +43,10 @@ impl PreviewPdfHost {
     fn with_font_policy(root: Option<&PinnedRoot>, fonts: CapabilityPolicy) -> Self {
         PreviewPdfHost {
             doc: preview_host(root),
-            fonts: PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), fonts),
+            fonts: PolicyHost::new(
+                ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed(),
+                fonts,
+            ),
         }
     }
 
@@ -171,10 +177,11 @@ fn allow_read_file_canonical(policy: CapabilityPolicy, path: &str) -> Capability
 fn system_font_policy() -> CapabilityPolicy {
     let mut policy = CapabilityPolicy::deny_all();
     policy.sandboxed = false;
+    let font_cache_var = cold!("WEAVON_FONT_CACHE");
     policy = policy
-        .allow_env("WEAVON_NO_SYSTEM_FONTS")
-        .allow_env("WEAVON_FONT_CACHE");
-    if let Ok(cache) = std::env::var("WEAVON_FONT_CACHE") {
+        .allow_env(cold!("WEAVON_NO_SYSTEM_FONTS"))
+        .allow_env(font_cache_var);
+    if let Ok(cache) = std::env::var(font_cache_var) {
         let trimmed = cache.trim();
         if !trimmed.is_empty() {
             policy = allow_read_file_canonical(policy, trimmed);
@@ -182,98 +189,111 @@ fn system_font_policy() -> CapabilityPolicy {
     }
     #[cfg(target_os = "macos")]
     {
-        policy = policy
-            .allow_env("HOME")
-            .allow_read_root("/System/Library/Fonts")
-            .allow_read_root("/Library/Fonts")
-            .allow_read_root(
-                "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved",
-            );
-        if let Ok(home) = std::env::var("HOME")
+        let home_var = cold!("HOME");
+        policy = policy.allow_env(home_var);
+        for root in cold!(
+            "/System/Library/Fonts\n/Library/Fonts\n\
+             /System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved"
+        )
+        .lines()
+        {
+            policy = policy.allow_read_root(root);
+        }
+        if let Ok(home) = std::env::var(home_var)
             && !home.is_empty()
         {
             let home = home.trim_end_matches('/');
-            policy = policy.allow_read_root(weavon_ast::join_text!(home, "/Library/Fonts"));
-            let cache = weavon_ast::join_text!(home, "/Library/Caches/weavon/font-index-v3.bin");
+            policy = policy.allow_read_root(weavon_data::concat2(home, cold!("/Library/Fonts")));
+            let cache =
+                weavon_data::concat2(home, cold!("/Library/Caches/weavon/font-index-v3.bin"));
             policy = allow_read_file_canonical(policy, &cache);
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        policy = policy
-            .allow_env("HOME")
-            .allow_env("XDG_DATA_HOME")
-            .allow_env("XDG_CONFIG_HOME")
-            .allow_env("XDG_CACHE_HOME")
-            .allow_env("FONTCONFIG_FILE")
-            .allow_read_root("/usr/share/fonts")
-            .allow_read_root("/usr/local/share/fonts")
-            .allow_read_root("/etc/fonts");
-        if let Ok(file) = std::env::var("FONTCONFIG_FILE")
+        let home_var = cold!("HOME");
+        let xdg_data = cold!("XDG_DATA_HOME");
+        let xdg_cfg = cold!("XDG_CONFIG_HOME");
+        let xdg_cache = cold!("XDG_CACHE_HOME");
+        let fc_var = cold!("FONTCONFIG_FILE");
+        for var in [home_var, xdg_data, xdg_cfg, xdg_cache, fc_var] {
+            policy = policy.allow_env(var);
+        }
+        for root in cold!("/usr/share/fonts\n/usr/local/share/fonts\n/etc/fonts").lines() {
+            policy = policy.allow_read_root(root);
+        }
+        if let Ok(file) = std::env::var(fc_var)
             && !file.is_empty()
         {
             policy = allow_read_file_canonical(policy, &file);
         }
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        if let Ok(xdg) = std::env::var(xdg_data)
             && !xdg.is_empty()
         {
-            policy =
-                policy.allow_read_root(weavon_ast::join_text!(xdg.trim_end_matches('/'), "/fonts"));
-        }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-            && !xdg.is_empty()
-        {
-            policy = policy.allow_read_root(weavon_ast::join_text!(
+            policy = policy.allow_read_root(weavon_data::concat2(
                 xdg.trim_end_matches('/'),
-                "/fontconfig"
+                cold!("/fonts"),
             ));
         }
-        if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        if let Ok(xdg) = std::env::var(xdg_cfg)
             && !xdg.is_empty()
         {
-            let cache =
-                weavon_ast::join_text!(xdg.trim_end_matches('/'), "/weavon/font-index-v3.bin");
+            policy = policy.allow_read_root(weavon_data::concat2(
+                xdg.trim_end_matches('/'),
+                cold!("/fontconfig"),
+            ));
+        }
+        if let Ok(xdg) = std::env::var(xdg_cache)
+            && !xdg.is_empty()
+        {
+            let cache = weavon_data::concat2(
+                xdg.trim_end_matches('/'),
+                cold!("/weavon/font-index-v3.bin"),
+            );
             policy = allow_read_file_canonical(policy, &cache);
         }
-        if let Ok(home) = std::env::var("HOME")
+        if let Ok(home) = std::env::var(home_var)
             && !home.is_empty()
         {
             let home = home.trim_end_matches('/');
-            policy = policy
-                .allow_read_root(weavon_ast::join_text!(home, "/.local/share/fonts"))
-                .allow_read_root(weavon_ast::join_text!(home, "/.fonts"))
-                .allow_read_root(weavon_ast::join_text!(home, "/.config/fontconfig"));
-            let fc = weavon_ast::join_text!(home, "/.fonts.conf");
-            policy = allow_read_file_canonical(policy, &fc);
-            let cache = weavon_ast::join_text!(home, "/.cache/weavon/font-index-v3.bin");
-            policy = allow_read_file_canonical(policy, &cache);
+            for suffix in cold!("/.local/share/fonts\n/.fonts\n/.config/fontconfig").lines() {
+                policy = policy.allow_read_root(weavon_data::concat2(home, suffix));
+            }
+            for suffix in cold!("/.fonts.conf\n/.cache/weavon/font-index-v3.bin").lines() {
+                let path = weavon_data::concat2(home, suffix);
+                policy = allow_read_file_canonical(policy, &path);
+            }
         }
     }
     #[cfg(target_os = "windows")]
     {
-        policy = policy
-            .allow_env("WINDIR")
-            .allow_env("LOCALAPPDATA")
-            .allow_env("USERPROFILE");
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".to_owned());
-        policy = policy.allow_read_root(weavon_ast::join_text!(
+        let windir_var = cold!("WINDIR");
+        let local_var = cold!("LOCALAPPDATA");
+        let profile_var = cold!("USERPROFILE");
+        for var in [windir_var, local_var, profile_var] {
+            policy = policy.allow_env(var);
+        }
+        let windir = std::env::var(windir_var).unwrap_or_else(|_| cold!("C:/Windows").to_owned());
+        policy = policy.allow_read_root(weavon_data::concat2(
             windir.trim_end_matches(['/', '\\']),
-            "/Fonts"
+            cold!("/Fonts"),
         ));
-        if let Ok(local) = std::env::var("LOCALAPPDATA")
+        if let Ok(local) = std::env::var(local_var)
             && !local.is_empty()
         {
             let base = local.trim_end_matches(['/', '\\']);
-            policy =
-                policy.allow_read_root(weavon_ast::join_text!(base, "/Microsoft/Windows/Fonts"));
-            let cache = weavon_ast::join_text!(base, "/weavon/cache/font-index-v3.bin");
+            policy = policy.allow_read_root(weavon_data::concat2(
+                base,
+                cold!("/Microsoft/Windows/Fonts"),
+            ));
+            let cache = weavon_data::concat2(base, cold!("/weavon/cache/font-index-v3.bin"));
             policy = allow_read_file_canonical(policy, &cache);
-        } else if let Ok(profile) = std::env::var("USERPROFILE")
+        } else if let Ok(profile) = std::env::var(profile_var)
             && !profile.is_empty()
         {
-            policy = policy.allow_read_root(weavon_ast::join_text!(
+            policy = policy.allow_read_root(weavon_data::concat2(
                 profile.trim_end_matches(['/', '\\']),
-                "/AppData/Local/Microsoft/Windows/Fonts"
+                cold!("/AppData/Local/Microsoft/Windows/Fonts"),
             ));
         }
     }

@@ -456,29 +456,33 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
         .map_err(|error| utf8_decoding_error(path, error.as_bytes(), error.utf8_error()))
 }
 
-fn sandbox_named_files(settings: &Settings) -> impl Iterator<Item = String> + '_ {
-    let citation = |name: &String| {
-        let mode = settings.native.mode;
-        if mode.is_native() {
+fn sandbox_named_files(settings: &Settings) -> Vec<String> {
+    let mode = settings.native.mode;
+    let mut out = Vec::new();
+    let push_citation = |out: &mut Vec<String>, name: &String| {
+        out.push(if mode.is_native() {
             citation_path(name, mode)
         } else {
             name.clone()
-        }
+        });
     };
-    settings
-        .reference_doc
-        .iter()
-        .chain(&settings.epub_cover_image)
-        .cloned()
-        .chain(
-            settings
-                .csl
-                .iter()
-                .chain(&settings.citation_abbreviations)
-                .map(citation),
-        )
-        .chain(settings.epub_fonts.iter().cloned())
-        .chain(settings.bibliography.iter().map(citation))
+    if let Some(path) = &settings.reference_doc {
+        out.push(path.clone());
+    }
+    if let Some(path) = &settings.epub_cover_image {
+        out.push(path.clone());
+    }
+    if let Some(path) = &settings.csl {
+        push_citation(&mut out, path);
+    }
+    if let Some(path) = &settings.citation_abbreviations {
+        push_citation(&mut out, path);
+    }
+    out.extend(settings.epub_fonts.iter().cloned());
+    for path in &settings.bibliography {
+        push_citation(&mut out, path);
+    }
+    out
 }
 
 pub(super) fn citation_path(name: &str, mode: CompatMode) -> String {
