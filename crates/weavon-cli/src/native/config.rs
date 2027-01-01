@@ -236,6 +236,7 @@ impl ConfigTo {
 ///
 /// A project file that cannot be read gives [`weavon::Error::Option`]. So does
 /// `--profile` with no project file.
+#[inline(never)]
 pub fn load(
     native: &NativeSettings,
     sandbox: bool,
@@ -312,6 +313,7 @@ pub(crate) enum ProjectConfig {
     Loaded(Option<Box<Loaded>>),
 }
 
+#[inline(never)]
 pub(crate) fn select(
     project: ProjectConfig,
     native: &NativeSettings,
@@ -355,6 +357,7 @@ pub(crate) fn select(
     })
 }
 
+#[inline(never)]
 fn read(
     path: &str,
     profile: Option<&str>,
@@ -403,6 +406,7 @@ pub(crate) fn warn(text: &str) {
 /// Applies the values of a project file to the settings. A style sheet
 /// path of `css` goes into the output as a path from the working folder
 /// `cwd`.
+#[inline(never)]
 pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&str>) {
     let config = &extended.base;
     let set = |target: &mut Option<String>, value: &Option<String>| {
@@ -529,7 +533,168 @@ fn parse_wrap(value: &str) -> Option<WrapOption> {
 
 /// Returns the text of `--print-config`: the project settings with the
 /// values of the command line and the origin of each value.
+#[inline(never)]
 pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
+    format_extended_config(&resolve_for_print(config, parsed, settings))
+}
+
+#[cold]
+#[inline(never)]
+fn write_str_array(w: &mut weavon::ast::json::JsonWriter, key: &str, items: &[String]) {
+    w.field(key, |w| {
+        w.array(|w| {
+            for item in items {
+                w.item_str(item);
+            }
+        });
+    });
+}
+
+/// Returns the JSON report for `inspect config --json` / `--print-config --json`.
+#[cold]
+#[inline(never)]
+pub fn print_json(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
+    let extended = resolve_for_print(config, parsed, settings);
+    let cfg = &extended.base;
+    let origin = |key: &str| {
+        cfg.origins
+            .get(key)
+            .or_else(|| {
+                (key == "lua-filters")
+                    .then(|| cfg.origins.get("filters"))
+                    .flatten()
+            })
+            .map_or_else(|| ConfigOrigin::BuiltIn.to_string(), ToString::to_string)
+    };
+    let mut static_keys: Vec<&'static str> = Vec::new();
+    let mut dynamic_keys: Vec<String> = Vec::new();
+    let mut w = weavon::ast::json::JsonWriter::new();
+    w.object(|w| {
+        w.field_str("schema", "weavon.inspect.config")
+            .field_str("schema_version", "1.0")
+            .field_opt_str("config_path", cfg.config_path.as_deref());
+        write_str_array(w, "profiles", &cfg.available_profiles);
+        w.field("settings", |w| {
+            w.object(|w| {
+                for (key, value) in [
+                    ("from", cfg.from.as_deref()),
+                    ("to", cfg.to.as_deref()),
+                    ("output-file", cfg.output_file.as_deref()),
+                    ("output-dir", cfg.output_dir.as_deref()),
+                    ("title", cfg.title.as_deref()),
+                    ("pdf-engine", cfg.pdf_engine.as_deref()),
+                    ("pdf-preset", extended.pdf_preset.as_deref()),
+                    ("pdf-standard", extended.pdf_standard.as_deref()),
+                    (
+                        "pdf-fallback",
+                        extended.pdf_fallback.map(PdfFallback::as_str),
+                    ),
+                    ("wrap", cfg.wrap.as_deref()),
+                    ("base-url", cfg.base_url.as_deref()),
+                    ("diagnostics", cfg.diagnostics.as_deref()),
+                    ("filter-api", cfg.filter_api.as_deref()),
+                    ("compat", cfg.compat.as_deref()),
+                    ("csl", cfg.csl.as_deref()),
+                    ("reference-doc", cfg.reference_doc.as_deref()),
+                    ("epub-cover-image", extended.epub_cover_image.as_deref()),
+                ] {
+                    if let Some(value) = value {
+                        w.field_str(key, value);
+                        static_keys.push(key);
+                    }
+                }
+                for (key, value) in [
+                    ("standalone", cfg.standalone),
+                    ("search", cfg.search),
+                    ("toc", cfg.toc),
+                    ("number-sections", cfg.number_sections),
+                    ("docx-live-fields", extended.docx_live_fields),
+                    ("clean", cfg.clean),
+                    ("main-content", cfg.main_content),
+                    ("keep-going", cfg.keep_going),
+                    ("emit-llms-txt", cfg.emit_llms_txt),
+                    ("optimize-assets", cfg.optimize_assets),
+                ] {
+                    if let Some(value) = value {
+                        w.field_bool(key, value);
+                        static_keys.push(key);
+                    }
+                }
+                for (key, value) in [
+                    ("columns", cfg.columns),
+                    ("jobs", cfg.jobs),
+                    (
+                        "max-image-width",
+                        cfg.max_image_width.map(|width| width as usize),
+                    ),
+                ] {
+                    if let Some(value) = value {
+                        w.field_usize(key, value);
+                        static_keys.push(key);
+                    }
+                }
+                for (key, items) in [
+                    ("author", &cfg.author),
+                    ("chapters", &cfg.chapters),
+                    ("input-files", &extended.input_files),
+                    ("epub-fonts", &extended.epub_fonts),
+                    ("bibliography", &cfg.bibliography),
+                    ("include-in-header", &cfg.include_in_header),
+                    ("syntax-definitions", &cfg.syntax_definitions),
+                    ("filters", &cfg.filters),
+                    ("lua-filters", &cfg.lua_filters),
+                ] {
+                    if !items.is_empty() {
+                        write_str_array(w, key, items);
+                        static_keys.push(key);
+                    }
+                }
+                if !cfg.targets.is_empty() {
+                    w.field("targets", |w| {
+                        w.array(|w| {
+                            for target in &cfg.targets {
+                                w.item_str(&target.format);
+                            }
+                        });
+                    });
+                    static_keys.push("targets");
+                }
+                for (key, map) in [("metadata", &cfg.metadata), ("variables", &cfg.variables)] {
+                    if !map.is_empty() {
+                        w.field(key, |w| {
+                            w.object(|w| {
+                                for (name, value) in map {
+                                    w.field_str(name, value);
+                                    dynamic_keys.push(weavon_data::concat3(key, ".", name));
+                                }
+                            });
+                        });
+                    }
+                }
+            });
+        })
+        .field("origins", |w| {
+            w.object(|w| {
+                for key in &static_keys {
+                    w.field_str(key, &origin(key));
+                }
+                for key in &dynamic_keys {
+                    w.field_str(key, &origin(key));
+                }
+            });
+        });
+    });
+    let mut out = w.into_string();
+    out.push('\n');
+    out
+}
+
+#[inline(never)]
+fn resolve_for_print(
+    config: Option<ExtendedConfig>,
+    parsed: &Parsed,
+    settings: &Settings,
+) -> ExtendedConfig {
     let mut extended = config.unwrap_or_default();
     let config = &mut extended.base;
     let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect_vec();
@@ -681,11 +846,12 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
         },
     );
     shorten_config_paths(config);
-    format_extended_config(&extended)
+    extended
 }
 
 /// Shortens config file paths in `config` relative to the current working
 /// directory when they reside inside it, keeping `--print-config` readable.
+#[inline(never)]
 fn shorten_config_paths(config: &mut ResolvedConfig) {
     let cwd = std::env::current_dir().ok();
     let canonical_cwd = cwd.as_deref().and_then(|d| std::fs::canonicalize(d).ok());

@@ -707,7 +707,9 @@ fn report_text(
     let mut text = if json {
         let mut out = JsonWriter::new();
         out.object(|w| {
-            w.field_str("job_id", job);
+            w.field_str("schema", "weavon.redact")
+                .field_str("schema_version", "1.0")
+                .field_str("job_id", job);
             w.field("counts", |w| {
                 w.object(|w| {
                     for (key, count) in &report.counts {
@@ -790,7 +792,10 @@ fn report_text(
             if matches!(*key, "TERM" | "PATTERN" | "SECRET") {
                 continue;
             }
-            let _ = writeln!(text, "{key} {count}");
+            text.push_str(key);
+            text.push(' ');
+            weavon_data::push_usize(&mut text, *count);
+            text.push('\n');
         }
         for (name, count) in [
             ("Metadata keys", report.metadata_keys.len()),
@@ -799,12 +804,17 @@ fn report_text(
             (cold!("Omitted malformed images"), report.skipped_images),
             ("Unchecked images", unchecked_images),
         ] {
-            let _ = writeln!(text, "{name} {count}");
+            text.push_str(name);
+            text.push(' ');
+            weavon_data::push_usize(&mut text, count);
+            text.push('\n');
         }
-        let _ = write!(text, "Comments {}", report.comments);
+        text.push_str("Comments ");
+        weavon_data::push_usize(&mut text, report.comments);
         if let Some(parts) = omitted {
             for OmittedKind { name, count, .. } in &parts.kinds {
-                let _ = write!(text, "\nOmitted {name}s {count}");
+                weavon_data::push_slices(&mut text, &["\nOmitted ", name, "s "]);
+                weavon_data::push_usize(&mut text, *count);
             }
         }
         if let Some(ver) = verification {

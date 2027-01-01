@@ -330,7 +330,12 @@ error_codes! {
 }
 
 mod record;
-pub use record::{ErrorRecord, conflict, exists, no_match, stale_address, unresolved};
+#[doc(hidden)]
+pub use record::prefix_message;
+pub use record::{
+    ErrorRecord, ambiguous, conflict, exists, no_match, no_match_with, stale_address,
+    stale_address_with, unresolved,
+};
 
 struct HexByte2(u8);
 
@@ -818,6 +823,174 @@ mod tests {
             assert!(PANDOC_EXIT_CODES.contains(&(error.code(), code)));
             assert!(error.native_code().starts_with("E_"));
             assert!(error.native_code().len() > 2);
+        }
+    }
+
+    #[test]
+    fn fake_prefix_marker_in_io_error_is_not_decoded() {
+        let raw = "\0prefix\0note: \0<stdout>: untouched";
+        let error = Error::Io(raw.into());
+        assert_eq!(error.native_code(), "E_IO");
+        assert_eq!(error.to_string(), raw);
+        assert_eq!(error.record(&error.message(), None).code, "E_IO");
+    }
+
+    #[test]
+    fn prefix_message_updates_structured_and_plain_app_option_without_corrupting_other_variants() {
+        let prefix = "Operation 2: ";
+        let structured_and_plain = vec![
+            no_match_with("doc#b2", "absent"),
+            ambiguous("doc#b2", "multiple"),
+            stale_address_with("doc#b2", "stale"),
+            Error::address("doc#b3", Some("doc#b2")),
+            Error::tool_missing("7z"),
+            Error::file(
+                "doc.docx",
+                FileFailure::Input,
+                &std::io::ErrorKind::NotFound.into(),
+                "Cannot read doc.docx.".into(),
+            ),
+            Error::App("bad template".into()),
+            Error::App("blocked in sandbox".into()),
+            Error::App("exceeded 10-byte limit".into()),
+            Error::Option("unknown flag".into()),
+            Error::Some(
+                "couldn't unpack docx container: Did not find end of central directory signature"
+                    .into(),
+            ),
+            Error::Parse("PDF: the file is encrypted".into()),
+            Error::Parse("PDF: the password does not open the encrypted file".into()),
+            Error::Parse("The DOCX file is encrypted with a password.".into()),
+            Error::Parse("DOCX XML nesting exceeded limit of 128 levels".into()),
+            Error::Parse("The DOCX file is cut off.".into()),
+            Error::Fatal(
+                "Cannot decode byte '\\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
+                    .into(),
+            ),
+        ];
+
+        for error in structured_and_plain {
+            let had_details = error.details().is_some();
+            let before_msg = error.to_string();
+            let before = error.record(&before_msg, None);
+            let prefixed = prefix_message(error.clone(), prefix);
+            let after_msg = prefixed.to_string();
+            let after = prefixed.record(&after_msg, None);
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&prefixed),
+                "variant changed for {before_msg}"
+            );
+            assert_eq!(before.code, after.code, "code changed for {before_msg}");
+            assert_eq!(
+                error.exit_code(),
+                prefixed.exit_code(),
+                "exit code changed for {before_msg}"
+            );
+            assert_eq!(
+                before.address, after.address,
+                "address changed for {before_msg}"
+            );
+            assert_eq!(before.fix, after.fix, "fix changed for {before_msg}");
+            assert_eq!(after_msg, format!("{prefix}{before_msg}"));
+            let debug = format!("{prefixed:?}");
+            assert!(!debug.contains("\\0prefix\\0"), "{debug}");
+            if !had_details {
+                assert!(!debug.contains("\\0"), "{debug}");
+                match &prefixed {
+                    Error::App(text)
+                    | Error::Option(text)
+                    | Error::Some(text)
+                    | Error::Parse(text)
+                    | Error::Fatal(text) => {
+                        assert!(!text.contains('\0'), "{text:?}");
+                    }
+                    other => panic!("unexpected variant {other:?}"),
+                }
+            }
+        }
+
+        let sanitized = prefix_message(Error::Some("bad docx".into()), "Operation\0 2: ");
+        assert_eq!(sanitized, Error::Some("Operation 2: bad docx".into()));
+        assert_eq!(sanitized.to_string(), "Operation 2: bad docx");
+        assert_eq!(sanitized.native_code(), "E_SOME");
+        assert_eq!(sanitized.exit_code(), 63);
+        assert!(!format!("{sanitized:?}").contains("\\0"));
+
+        let untouched = vec![
+            Error::UnknownReader("pdf".into()),
+            Error::UnknownWriter("xyz".into()),
+            Error::Io("<stdout>: err".into()),
+            Error::Template("bad".into()),
+            Error::PdfProgramNotFound("x".into()),
+            Error::Filter {
+                filter: "bad.lua".into(),
+                message: "Could not find executable bad.lua".into(),
+            },
+            Error::FailOnWarning,
+            Error::NoScriptingEngine,
+            Error::Cancelled,
+            Error::Timeout,
+        ];
+
+        for error in untouched {
+            let before_debug = format!("{error:?}");
+            let before_msg = error.to_string();
+            let before_code = error.native_code();
+            let before_exit = error.exit_code();
+            let prefixed = prefix_message(error.clone(), prefix);
+            assert_eq!(prefixed, error);
+            assert_eq!(format!("{prefixed:?}"), before_debug);
+            assert_eq!(prefixed.to_string(), before_msg);
+            assert_eq!(prefixed.native_code(), before_code);
+            assert_eq!(prefixed.exit_code(), before_exit);
+            assert!(!before_debug.contains("\\0"));
+        }
+
+        let reader = prefix_message(Error::UnknownReader("pdf".into()), prefix);
+        assert!(matches!(reader, Error::UnknownReader(ref name) if name == "pdf"));
+        if let Error::UnknownReader(name) = reader {
+            assert!(std::ffi::CString::new(name.as_str()).is_ok());
+        }
+    }
+
+    #[test]
+    fn pdf_password_phrases_inside_parse_messages_stay_parse_errors() {
+        for name in [
+            "ordinary.docx",
+            "PDF: the file is encrypted.docx",
+            "PDF: the password does not open.docx",
+        ] {
+            let msg = format!("Could not parse reference-doc \"{name}\": not enough bytes");
+            let error = Error::Parse(msg.clone().into());
+            let record = error.record(&msg, None);
+            assert_eq!(error.exit_code(), 64, "{name}");
+            assert_eq!(record.code, "E_PARSE", "{name}");
+            assert_eq!(record.fix, Some("--from FORMAT"), "{name}");
+        }
+
+        for msg in [
+            "Operation : PDF: the file is encrypted",
+            "Operation x: PDF: the password does not open the encrypted file",
+        ] {
+            let error = Error::Parse(msg.into());
+            let record = error.record(msg, None);
+            assert_eq!(error.exit_code(), 64, "{msg}");
+            assert_eq!(record.code, "E_PARSE", "{msg}");
+            assert_eq!(record.fix, Some("--from FORMAT"), "{msg}");
+        }
+
+        for msg in [
+            "PDF: the file is encrypted",
+            "PDF: the password does not open the encrypted file",
+            "Operation 2: PDF: the file is encrypted",
+            "Operation 1: PDF: the password does not open the encrypted file",
+        ] {
+            let error = Error::Parse(msg.into());
+            let record = error.record(msg, None);
+            assert_eq!(error.exit_code(), 64, "{msg}");
+            assert_eq!(record.code, "E_PASSWORD", "{msg}");
+            assert_eq!(record.fix, Some("--password-env NAME"), "{msg}");
         }
     }
 }

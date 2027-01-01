@@ -9,6 +9,12 @@ Change only the rows that your change is about. Do not sort or rewrap the other 
 
 `spec/baseline.json` records <!-- fact:conformance_passing -->67,395<!-- /fact --> passing units of the <!-- fact:conformance_total -->67,395<!-- /fact --> non-skipped units in `conformance/expected/` (<!-- fact:conformance_pct -->100.00%<!-- /fact -->). Compat mode gives the stop text of the oracle for the units of `I-JSON-01`.
 
+The harness counts three parity levels separately.
+
+- **Exact bytes.** <!-- fact:conformance_byte_identical -->67,262<!-- /fact --> of <!-- fact:conformance_total -->67,395<!-- /fact --> stored units produce identical output bytes.
+- **Order-independent data.** Reader and JSON writer units compare parsed JSON trees, keeping metadata key order intact.
+- **Archive contents.** ZIP outputs (DOCX, ODT, EPUB, PPTX, and chunked HTML) compare entry names and uncompressed entry contents, and keep an uncompressed leading `mimetype` entry when the oracle writes one.
+
 Weavon does not bundle the GPL data files of Pandoc (`reference.docx`, `reference.odt`, `reference.pptx` and `epub.css`, see `I-DATA-01`, `I-DATA-02`, `I-DOCX-W01`, `I-EPUB-02` and `I-ODT-01`). A case whose output uses these defaults names the files in `oracle_data`. The harness gets each file from the oracle at run time and gives it to Weavon with `--data-dir`, so these units pass. Their stored results keep only a digest of the output, because the output holds parts of the data files. Without the oracle, `weavon-harness run` skips these units, names the cause and fails.
 
 ## Changes in v0.2.0

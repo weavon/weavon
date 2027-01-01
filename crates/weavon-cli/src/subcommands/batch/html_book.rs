@@ -122,19 +122,26 @@ fn sidebar_list(
 ) -> String {
     let mut html = String::from("<ul>\n");
     for (level, id, text) in entries {
-        let _ = write!(
-            html,
-            "  <li class=\"lvl-{level}\"><a href=\"#{}\">",
-            escape_html(id, Quotes::Double)
+        html.push_str("  <li class=\"lvl-");
+        weavon_data::push_i64(&mut html, *level);
+        weavon_data::push_slices(
+            &mut html,
+            &["\"><a href=\"#", &escape_html(id, Quotes::Double), "\">"],
         );
         if let Some(number) = numbers.get(id.as_str()) {
-            let _ = write!(
-                html,
-                "<span class=\"toc-section-number\">{}</span> ",
-                escape_html(number, Quotes::Double)
+            weavon_data::push_slices(
+                &mut html,
+                &[
+                    "<span class=\"toc-section-number\">",
+                    &escape_html(number, Quotes::Double),
+                    "</span> ",
+                ],
             );
         }
-        let _ = writeln!(html, "{}</a></li>", escape_html(text, Quotes::Double));
+        weavon_data::push_slices(
+            &mut html,
+            &[&escape_html(text, Quotes::Double), "</a></li>\n"],
+        );
     }
     html.push_str("</ul>");
     html

@@ -657,6 +657,7 @@ fn info_writes_the_facts_as_json() {
     assert_eq!(
         facts,
         serde_json::json!({
+            "schema": "weavon.pdf.info",
             "schema_version": 1,
             "pdf_version": "1.7",
             "pages": 1,

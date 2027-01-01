@@ -3,7 +3,6 @@
 
 use crate::Result;
 use crate::lists::CollectVec as _;
-use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
@@ -117,7 +116,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     ) && !weavon::parts::is_ods_format(&loaded.format);
     let mut first = 1;
     if let Some(part) = part {
-        use weavon::document_tools::{AddressedDocument, ExtractError, Selected};
+        use weavon::document_tools::{AddressedDocument, Selected, SelectionError};
         let doc = AddressedDocument::read(
             &bytes,
             Some(path),
@@ -129,24 +128,27 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let locator = Locator::new(path, part.clone())
             .map_err(|_| weavon::Error::address(raw, None))?
             .to_string();
-        let failed = |e| match e {
-            ExtractError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
+        let failed = |e: SelectionError| match e {
+            SelectionError::Ambiguous(reason) => weavon::error::ambiguous(&locator, &reason),
+            SelectionError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
                 weavon::Error::address(&locator, doc.last_address(&context).as_deref())
             }
-            ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
-            ExtractError::Write(error) => error,
+            SelectionError::Address(reason) => weavon::error::unresolved(&locator, &reason),
+            SelectionError::Write(error) => error,
+            _ => weavon::error::unresolved(&locator, "The address did not match one part."),
         };
-        match doc.selection(&part, &context).map_err(failed)? {
+        match doc.selection_checked(&part, &context).map_err(failed)? {
             Selected::Blocks(range) => {
                 first = range.start + 1;
                 loaded.doc.blocks = loaded.doc.blocks.drain(range).collect();
             }
             _ => {
                 let text = if json {
-                    doc.inspect_part(context.source_map(), Some(&locator), &context)
+                    doc.inspect_part_checked(context.source_map(), Some(&locator), &context)
                         .map_err(failed)?
                 } else {
-                    doc.editable_text(Some(&part), &context).map_err(failed)?
+                    doc.editable_text_checked(Some(&part), &context)
+                        .map_err(failed)?
                 };
                 crate::write_output(text.as_bytes())?;
                 return Ok(0);
@@ -223,24 +225,41 @@ fn confidence(level: SniffConfidence) -> &'static str {
 fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> String {
     let mut out = String::new();
     if sections.summary {
-        let _ = writeln!(out, "format: {}", sniffed_text(loaded));
-        let _ = writeln!(out, "mode: {}", CompatMode::Native.as_str());
-        let _ = writeln!(out, "config: {}", config.unwrap_or("none"));
+        weavon_data::push_slices(
+            &mut out,
+            &[
+                "format: ",
+                &sniffed_text(loaded),
+                "\nmode: ",
+                CompatMode::Native.as_str(),
+                "\nconfig: ",
+                config.unwrap_or("none"),
+                "\n",
+            ],
+        );
     }
     if sections.extensions {
-        let _ = writeln!(out, "extensions: {}", extension_names(loaded).join(" "));
+        weavon_data::push_slices(
+            &mut out,
+            &["extensions: ", &extension_names(loaded).join(" "), "\n"],
+        );
     }
     if sections.meta {
-        let _ = writeln!(out, "metadata: {}", meta_keys(&loaded.doc).join(", "));
+        weavon_data::push_slices(
+            &mut out,
+            &["metadata: ", &meta_keys(&loaded.doc).join(", "), "\n"],
+        );
     }
     if sections.summary {
         let counts = counts(&loaded.doc);
         out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n", display: counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
         out.push_str("outline:\n");
         for (level, title) in headings(&loaded.doc) {
-            let indent = "  ".repeat(usize::try_from(level).unwrap_or(1).max(1));
-            let marks = "#".repeat(usize::try_from(level).unwrap_or(1).max(1));
-            let _ = writeln!(out, "{indent}{marks} {title}");
+            let n = usize::try_from(level).unwrap_or(1).max(1);
+            weavon_data::push_slices(
+                &mut out,
+                &[&"  ".repeat(n), &"#".repeat(n), " ", &title, "\n"],
+            );
         }
     }
     if sections.ast {
@@ -261,6 +280,8 @@ fn report_json(
 ) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
+        w.field_str("schema", "weavon.inspect")
+            .field_str("schema_version", "1.0");
         if sections.ast {
             w.field("ast", |w| {
                 w.array(|w| {
@@ -403,7 +424,7 @@ fn children(block: &Block) -> Vec<&Block> {
 #[inline(never)]
 fn block_tree(blocks: &[&Block], depth: usize, out: &mut String) {
     for block in blocks {
-        let _ = writeln!(out, "{}{}", "  ".repeat(depth), block_kind(block));
+        weavon_data::push_slices(out, &[&"  ".repeat(depth), block_kind(block), "\n"]);
         block_tree(&children(block), depth + 1, out);
     }
 }

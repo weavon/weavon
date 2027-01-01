@@ -2,7 +2,6 @@
 
 use crate::Result;
 use crate::lists::CollectVec as _;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use weavon::ast::SortCold as _;
@@ -228,16 +227,25 @@ fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
+#[inline(never)]
 fn report_text(report: &Report) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "weavon {WEAVON_VERSION}");
-    out.push_str(cold!(
-        "mode: native (--compat=pandoc selects compat mode)\n"
-    ));
+    weavon_data::push_slices(
+        &mut out,
+        &[
+            "weavon ",
+            WEAVON_VERSION,
+            "\n",
+            cold!("mode: native (--compat=pandoc selects compat mode)\n"),
+        ],
+    );
     out.push_str(&say!("lua: {} (Lua 5.4 with LPeg)\n", yes_no(report.lua)));
-    let _ = writeln!(out, "server: {}", yes_no(report.server));
+    weavon_data::push_slices(&mut out, &["server: ", yes_no(report.server), "\n"]);
     if !COMMAND_FEATURES.is_empty() {
-        let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
+        weavon_data::push_slices(
+            &mut out,
+            &["features: ", &COMMAND_FEATURES.join(", "), "\n"],
+        );
     }
     out.push_str(&say!("highlight syntaxes: {}\n", display: report.syntaxes));
     out.push_str(&say!(
@@ -250,18 +258,28 @@ fn report_text(report: &Report) -> String {
         }
     ));
     out.push_str(&say!("csl locales in user data: {}\n", display: report.csl_locales));
-    let _ = writeln!(
-        out,
-        "config: {}",
-        report.config.as_deref().unwrap_or("none")
+    weavon_data::push_slices(
+        &mut out,
+        &["config: ", report.config.as_deref().unwrap_or("none"), "\n"],
     );
     out.push_str(&say!("pandoc on path: {}\n", report.pandoc.line()));
-    out.push_str("pdf engines:\n");
-    let _ = writeln!(out, "  {}: {EMBEDDED_STATUS}", weavon_pdf::EMBEDDED_ENGINE);
+    weavon_data::push_slices(
+        &mut out,
+        &[
+            "pdf engines:\n  ",
+            weavon_pdf::EMBEDDED_ENGINE,
+            ": ",
+            EMBEDDED_STATUS,
+            "\n",
+        ],
+    );
     for (engine, found) in &report.engines {
         match found {
             Some(path) => {
-                let _ = writeln!(out, "  {engine}: {}", path.display());
+                weavon_data::push_slices(
+                    &mut out,
+                    &["  ", engine, ": ", &path.to_string_lossy(), "\n"],
+                );
             }
             None => {
                 out.push_str(&say!("  {}: not found\n", engine));
@@ -270,7 +288,7 @@ fn report_text(report: &Report) -> String {
     }
     #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
     for orphan in super::publish::orphans() {
-        let _ = writeln!(out, "Orphan undo copy {orphan}");
+        weavon_data::push_slices(&mut out, &["Orphan undo copy ", &orphan, "\n"]);
     }
     weavon::terminal_text(&out).into_owned()
 }
@@ -293,6 +311,8 @@ fn report_json(report: &Report) -> String {
     let pandoc_path = report.pandoc.path().map(|path| path.display().to_string());
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
+        w.field_str("schema", "weavon.doctor")
+            .field_str("schema_version", "1.0");
         #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
         w.field("orphan_undo", |w| {
             w.array(|w| {

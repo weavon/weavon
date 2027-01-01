@@ -7,11 +7,11 @@ group	5	-	-	connecting	-	-	-	-	-	-	-	-	-	-	-	-	-
 group	6	-	-	installing	-	-	-	-	-	-	-	-	-	-	-	-	-
 action	101	-	reading	convert	convert	-	0	[FILES...]	-	read	document	weavon.convert	convert	Convert files or stdin (explicit alias for default action)	-	-	-
 action	102	-	reading	inspect	inspect	-	0	[INPUT]	-	read	document	weavon.inspect	inspect	Show the format, extensions and tree of a document	-	-	-
-action	103	inspect	reading	inspect meta	inspect --meta	-	1	FILE	-	read	document	weavon.inspect.meta	inspect	Show the metadata keys of a document	-	-	-
-action	104	inspect	reading	inspect tree	inspect --ast	-	1	FILE	-	read	document	weavon.inspect.tree	inspect	Show the block tree of a document	-	-	-
-action	105	inspect	reading	inspect extensions	inspect --extensions	-	1	FILE	-	read	document	weavon.inspect.extensions	inspect	Show the extensions of a document	-	-	-
-action	106	inspect	reading	inspect forms	pdf forms	pdf-edit	1	FILE	-	read	document	weavon.inspect.forms	inspect	List the form fields of a PDF file	-	-	-
-action	107	inspect	reading	inspect citations	inspect --citations	index	1	DIR	-	read	document	weavon.inspect.citations	inspect	Show the citation graph of a folder	-	-	-
+action	103	inspect	reading	inspect meta	inspect --meta	-	1	FILE	-	read	document	weavon.inspect	inspect	Show the metadata keys of a document	-	-	-
+action	104	inspect	reading	inspect tree	inspect --ast	-	1	FILE	-	read	document	weavon.inspect	inspect	Show the block tree of a document	-	-	-
+action	105	inspect	reading	inspect extensions	inspect --extensions	-	1	FILE	-	read	document	weavon.inspect	inspect	Show the extensions of a document	-	-	-
+action	106	inspect	reading	inspect forms	pdf forms	pdf-edit	1	FILE	-	read	document	weavon.pdf.forms	inspect	List the form fields of a PDF file	-	-	-
+action	107	inspect	reading	inspect citations	inspect --citations	index	1	DIR	-	read	document	weavon.citations	inspect	Show the citation graph of a folder	-	-	-
 action	108	inspect	reading	inspect style	-	reserved	1	FILE	-	read	document	weavon.inspect.style	inspect	Inspect style	-	-	-
 action	109	inspect	reading	inspect layout	-	reserved	1	FILE	-	read	document	weavon.inspect.layout	inspect	Inspect layout	-	-	-
 action	110	inspect	reading	inspect config	convert --print-config	-	1	FILE	-	read	document	weavon.inspect.config	inspect	Show resolved weavon.yaml settings	-	-	-
@@ -21,26 +21,26 @@ action	113	-	reading	grep	grep	index	1	QUERY [DIR]	--literal	read	document	weavo
 action	114	-	reading	extract	extract	-	1	INPUT	-	read	document	weavon.extract	read	Extract documents or URLs to Markdown, JSON or chunks	-	-	-
 action	115	extract	reading	extract chunks	chunk	-	1	FILE	-	read	document	weavon.extract.chunks	read	Split a document into JSON Lines chunks for retrieval	-	-	-
 action	116	extract	reading	extract tables	extract --format=tables	-	1	FILE	-	read	document	weavon.extract.tables	read	Save the tables as CSV	-	-	-
-action	117	extract	reading	extract fields	extract --schema	index	1	FILE SCHEMA	-	read	document	weavon.extract.fields	inspect	Extract JSON Schema fields from a document	-	-	-
-action	118	extract	reading	extract pages	pdf extract	pdf-edit	2	FILE LIST	-	read	document	weavon.extract.pages	read	Extract selected pages from a PDF file	-	-	-
+action	117	extract	reading	extract fields	extract --schema	index	1	FILE SCHEMA	-	read	document	weavon.fields	inspect	Extract JSON Schema fields from a document	-	-	-
+action	118	extract	reading	extract pages	pdf extract	pdf-edit	2	FILE LIST	-	read	document	weavon.pdf.extract	read	Extract selected pages from a PDF file	-	-	-
 action	119	extract	reading	extract chart	-	reserved	1	FILE	-	read	document	weavon.extract.chart	read	Extract chart	-	-	-
 action	120	extract	reading	extract numbers	-	reserved	1	FILE	-	read	document	weavon.extract.numbers	read	Extract numbers	-	-	-
 action	121	extract	reading	extract math	-	reserved	1	FILE	-	read	document	weavon.extract.math	read	Extract math	-	-	-
 action	122	-	reading	index	index	index	0	[DIR]	-	write	local	weavon.index	E_LOCAL_ONLY	Build or update the search index of a folder	-	-	-
-action	123	edit	changing	edit text	edit replace-text	office-edit	1	FILE OLD NEW	-	write	document	weavon.edit.text	edit	Replace text in a copy	-	-	-
-action	124	edit	changing	edit cell	edit set-cell	office-edit	1	FILE SHEET/CELL VALUE	-	write	document	weavon.edit.cell	edit	Set a spreadsheet cell	-	-	-
-action	125	edit paragraph	changing	edit paragraph add	edit insert-paragraph	office-edit	1	FILE --text TEXT --at PART	-	write	document	weavon.edit.paragraph.add	edit	Insert a paragraph into a DOCX file	-	-	-
-action	126	edit row	changing	edit row add	edit insert-row	office-edit	1	FILE --sheet SHEET --row N	-	write	document	weavon.edit.row.add	edit	Insert a row into a sheet or DOCX table	-	-	-
-action	127	edit row	changing	edit row delete	edit delete-row	office-edit	1	FILE --sheet SHEET --row N	-	write	document	weavon.edit.row.delete	edit	Delete a row from a spreadsheet	-	-	-
-action	128	edit slide	changing	edit slide add	edit insert-slide	office-edit	1	FILE --slide N --title TEXT	-	write	document	weavon.edit.slide.add	edit	Insert a slide into a PPTX file	-	-	-
-action	129	edit comment	changing	edit comment add	edit comment	office-edit	1	FILE --text TEXT --author NAME	-	write	document	weavon.edit.comment.add	edit	Add a comment to a DOCX file	-	-	-
-action	130	edit chart	changing	edit chart add	edit chart	office-edit	1	FILE --at RANGE --type TYPE	-	write	document	weavon.edit.chart.add	edit	Insert a chart into a slide or sheet	-	-	-
+action	123	edit	changing	edit text	edit replace-text	office-edit	1	FILE OLD NEW	-	write	document	weavon.edit	edit	Replace text in a copy	-	-	-
+action	124	edit	changing	edit cell	edit set-cell	office-edit	1	FILE SHEET/CELL VALUE	-	write	document	weavon.edit	edit	Set a spreadsheet cell	-	-	-
+action	125	edit paragraph	changing	edit paragraph add	edit insert-paragraph	office-edit	1	FILE --text TEXT --at PART	-	write	document	weavon.edit	edit	Insert a paragraph into a DOCX file	-	-	-
+action	126	edit row	changing	edit row add	edit insert-row	office-edit	1	FILE --sheet SHEET --row N	-	write	document	weavon.edit	edit	Insert a row into a sheet or DOCX table	-	-	-
+action	127	edit row	changing	edit row delete	edit delete-row	office-edit	1	FILE --sheet SHEET --row N	-	write	document	weavon.edit	edit	Delete a row from a spreadsheet	-	-	-
+action	128	edit slide	changing	edit slide add	edit insert-slide	office-edit	1	FILE --slide N --title TEXT	-	write	document	weavon.edit	edit	Insert a slide into a PPTX file	-	-	-
+action	129	edit comment	changing	edit comment add	edit comment	office-edit	1	FILE --text TEXT --author NAME	-	write	document	weavon.edit	edit	Add a comment to a DOCX file	-	-	-
+action	130	edit chart	changing	edit chart add	edit chart	office-edit	1	FILE --at RANGE --type TYPE	-	write	document	weavon.edit	edit	Insert a chart into a slide or sheet	-	-	-
 action	131	edit	changing	edit format	fmt	-	0	[INPUT...]	-	write	document	weavon.edit.format	edit	Format Markdown	-	-	-
-action	132	edit	changing	edit apply	edit	office-edit	1	FILE --ops SPEC	-	write	document	weavon.edit.apply	edit	Apply a JSON list of Office edits	-	-	-
+action	132	edit	changing	edit apply	edit	office-edit	1	FILE --ops SPEC	-	write	document	weavon.edit	edit	Apply a JSON list of Office edits	-	-	-
 action	133	edit	changing	edit checkout	-	reserved	1	FILE	-	write	document	weavon.edit.checkout	edit	Edit checkout	-	-	-
 action	134	edit	changing	edit commit	-	reserved	1	FILE	-	write	document	weavon.edit.commit	edit	Edit commit	-	-	-
-action	135	edit	changing	edit undo	edit undo	office-edit	1	FILE	-	write	local	weavon.edit.undo	E_LOCAL_ONLY	Restore an Office file from an undo copy	-	-	-
-action	136	-	changing	fill	fill	pdf-edit|office-edit	2	FILE DATA	--output --expect-sha256 --in-place --set --data --flatten	write	document	weavon.fill	edit	Fill a PDF form or Word template	-	-	-
+action	135	edit	changing	edit undo	edit undo	office-edit	1	FILE	-	write	local	weavon.edit	E_LOCAL_ONLY	Restore an Office file from an undo copy	-	-	-
+action	136	-	changing	fill	fill	pdf-edit|office-edit	2	FILE DATA	--output --expect-sha256 --in-place --set --data --flatten	write	document	weavon.fill	edit	Fill a PDF form or Word template	"Usage: weavon fill FILE DATA [OPTIONS]\n       weavon fill FILE --set NAME=VALUE [--set NAME=VALUE]... [OPTIONS]\n\nFill a PDF form or Word template. With --json, PDF forms emit schema\nweavon.fill and DOCX documents emit schema weavon.edit.\n"	-	"docx=weavon.edit pdf=weavon.fill"
 action	137	-	changing	redact	redact	-	1	INPUT	-	write	document	weavon.redact	edit	Redact PII, secrets and metadata deterministically	-	-	-
 action	138	-	changing	disarm	-	reserved	1	FILE	-	write	document	weavon.disarm	edit	Disarm	-	-	-
 action	139	pdf	changing	pdf info	pdf info	-	1	FILE	--expect-sha256	read	document	weavon.pdf.info	inspect	Show pages, size, hash and metadata of a PDF	-	-	-
@@ -56,7 +56,7 @@ action	148	pdf	changing	pdf stamp	pdf stamp	pdf-edit	1	FILE --text TEXT	--output
 action	149	pdf	changing	pdf optimize	pdf optimize	pdf-edit	1	FILE	--output --expect-sha256 --in-place	write	document	weavon.pdf.optimize	edit	Shrink a PDF file by removing unused objects	-	-	-
 action	150	pdf	changing	pdf sign	pdf sign	pdf-edit	1	FILE --key KEY	--output --expect-sha256 --in-place --key --cert --field --reason --allow-p256	write	local	weavon.pdf.sign	E_LOCAL_ONLY	Sign a PDF file with PAdES	-	-	-
 action	151	pdf	changing	pdf print	-	reserved	1	FILE	-	write	local	weavon.pdf.print	E_LOCAL_ONLY	Pdf print	-	-	-
-action	152	pdf	changing	pdf redact	pdf redact	pdf-edit	1	FILE	--output --expect-sha256 --term --rect	write	document	weavon.pdf.redact	edit	Remove terms or boxes from a PDF file	-	-	-
+action	152	pdf	changing	pdf redact	pdf redact	pdf-edit	1	FILE	--output --expect-sha256 --term --rect	write	document	weavon.redact	edit	Remove terms or boxes from a PDF file	-	-	-
 action	153	review	changing	review send	-	reserved	1	FILE	-	write	document	weavon.review.send	edit	Review send	-	-	-
 action	154	review	changing	review pull	-	reserved	1	FILE	-	write	document	weavon.review.pull	edit	Review pull	-	-	-
 action	155	review	changing	review list	-	reserved	1	FILE	-	read	document	weavon.review.list	inspect	Review list	-	-	-
@@ -64,20 +64,20 @@ action	156	review	changing	review remove	-	reserved	1	FILE	-	write	document	weav
 action	157	-	changing	merge	merge	-	1	TEMPLATE	-	write	document	weavon.merge	edit	Generate documents in parallel from a template and dataset	-	-	-
 action	158	-	changing	current	-	reserved	1	FILE	-	read	document	weavon.current	inspect	Current	-	-	-
 action	159	-	checking	check	check	-	0	[FILE]	-	read	document	weavon.check	check	Check lint rules, conversion loss, fonts and PDF compliance	-	-	-
-action	160	check	checking	check lint	check --checks=lint	-	1	FILE	-	read	document	weavon.check.lint	check	Check document lint rules	-	-	-
-action	161	check	checking	check audit	check --checks=audit	-	1	FILE	-	read	document	weavon.check.audit	check	Check what a conversion drops or degrades	-	-	-
-action	162	check	checking	check fonts	check --checks=fonts	-	1	FILE	-	read	document	weavon.check.fonts	check	Check PDF font coverage and missing glyphs	-	-	-
-action	163	check	checking	check injection	check --checks=injection	-	1	FILE	-	read	document	weavon.check.injection	check	Scan a document for hidden prompt injections	-	-	-
+action	160	check	checking	check lint	check --checks=lint	-	1	FILE	-	read	document	weavon.check	check	Check document lint rules	-	-	-
+action	161	check	checking	check audit	check --checks=audit	-	1	FILE	-	read	document	weavon.check	check	Check what a conversion drops or degrades	-	-	-
+action	162	check	checking	check fonts	check --checks=fonts	-	1	FILE	-	read	document	weavon.check	check	Check PDF font coverage and missing glyphs	-	-	-
+action	163	check	checking	check injection	check --checks=injection	-	1	FILE	-	read	document	weavon.check	check	Scan a document for hidden prompt injections	-	-	-
 action	164	check	checking	check preflight	check --preflight	-	1	FILE	-	read	document	weavon.check.preflight	check	Check page layout, fonts and images	-	-	-
-action	165	check	checking	check citations	check --citations	-	1	FILE	-	read	document	weavon.check.citations	check	Check citation keys, quotes and cross-references	-	-	-
+action	165	check	checking	check citations	check --citations	-	1	FILE	-	read	document	weavon.check	check	Check citation keys, quotes and cross-references	-	-	-
 action	166	check	checking	check access	check --checks=access	-	1	FILE	-	read	document	weavon.check.access	check	Check PDF accessibility	-	-	-
-action	167	check	checking	check print	check --pdfx	pdf-edit	1	FILE	-	read	document	weavon.check.print	check	Check PDF/X print compliance	-	-	-
+action	167	check	checking	check print	check --pdfx	pdf-edit	1	FILE	-	read	document	weavon.check	check	Check PDF/X print compliance	-	-	-
 action	168	check	checking	check archive	check --checks=archive	-	1	FILE	-	read	document	weavon.check.archive	check	Check PDF archiving requirements	-	-	-
-action	169	check	checking	check invoice	check --facturx	pdf-edit	1	FILE	-	read	document	weavon.check.invoice	check	Check a Factur-X or ZUGFeRD PDF invoice	-	-	-
+action	169	check	checking	check invoice	check --facturx	pdf-edit	1	FILE	-	read	document	weavon.check	check	Check a Factur-X or ZUGFeRD PDF invoice	-	-	-
 action	170	check	checking	check truth	-	reserved	1	FILE	-	read	document	weavon.check.truth	check	Check truth	-	-	-
 action	171	check	checking	check claims	-	reserved	1	FILE	-	read	document	weavon.check.claims	check	Check claims	-	-	-
-action	172	check	checking	check pdf	check --checks=pdf	-	1	FILE	-	read	document	weavon.check.pdf	check	Check PDF/A and PDF/UA compliance	-	-	-
-action	173	verify	checking	verify signature	check --signatures	pdf-edit	1	FILE	-	read	document	weavon.verify.signature	check	Verify the signatures of a PDF file	-	-	-
+action	172	check	checking	check pdf	check --checks=pdf	-	1	FILE	-	read	document	weavon.check	check	Check PDF/A and PDF/UA compliance	-	-	-
+action	173	verify	checking	verify signature	check --signatures	pdf-edit	1	FILE	-	read	document	weavon.check	check	Verify the signatures of a PDF file	-	-	-
 action	174	verify	checking	verify redaction	pdf verify-redaction	pdf-edit	1	FILE --term TEXT	--term --rect	read	document	weavon.verify.redaction	check	Verify that redacted terms left a PDF file	-	-	-
 action	175	verify	checking	verify evidence	verify evidence	-	1	BUNDLE	--verify-key --expected-binary-sha256 --format	read	document	weavon.verify.evidence	check	Verify the contents of an evidence bundle	-	-	-
 action	176	verify	checking	verify proof	-	reserved	1	FILE	-	read	document	weavon.verify.proof	check	Verify proof	-	-	-
@@ -85,10 +85,10 @@ action	177	fix	checking	fix access	-	reserved	1	FILE	-	write	document	weavon.fix
 action	178	fix	checking	fix print	-	reserved	1	FILE	-	write	document	weavon.fix.print	edit	Fix print	-	-	-
 action	179	fix	checking	fix citations	-	reserved	1	FILE	-	write	document	weavon.fix.citations	edit	Fix citations	-	-	-
 action	180	-	checking	diff	diff	-	2	OLD NEW	-	read	document	weavon.diff	diff	Show a semantic diff of two documents	-	-	-
-action	181	diff	checking	diff matrix	diff --matrix	-	2	FILE FILE...	-	read	document	weavon.diff.matrix	diff	Compare clauses or PDF pages across documents	-	-	-
+action	181	diff	checking	diff matrix	diff --matrix	-	2	FILE FILE...	-	read	document	weavon-clause-matrix/1	diff	Compare clauses or PDF pages across documents	-	-	-
 action	182	diff	checking	diff pages	-	reserved	1	FILE	-	read	document	weavon.diff.pages	diff	Diff pages	-	-	-
 action	183	-	checking	report	-	reserved	1	FILE	-	write	local	weavon.report	E_LOCAL_ONLY	Report	-	-	-
-action	184	-	building	build	build	-	0	[INPUTS...]	-	write	local	weavon.build	E_LOCAL_ONLY	Convert many files or multi-target books in parallel	-	-	-
+action	184	-	building	build	build	-	0	[INPUTS...]	-	write	local	weavon.batch	E_LOCAL_ONLY	Convert many files or multi-target books in parallel	-	-	-
 action	185	-	building	fit	-	reserved	1	FILE	-	write	document	weavon.fit	edit	Fit	-	-	-
 action	186	-	building	link	-	reserved	1	FILE	-	write	document	weavon.link	edit	Link	-	-	-
 action	187	link	building	link list	-	reserved	1	FILE	-	read	document	weavon.link.list	inspect	Link list	-	-	-
@@ -120,13 +120,13 @@ action	212	-	installing	doctor	doctor	-	0	-	-	read	local	weavon.doctor	E_LOCAL_O
 action	213	doctor	installing	doctor pack	-	reserved	0	-	-	read	local	weavon.doctor.pack	E_LOCAL_ONLY	Doctor pack	-	-	-
 action	214	doctor	installing	doctor selftest	selftest	-	0	-	--sandbox	read	local	weavon.doctor.selftest	E_LOCAL_ONLY	Check the system functions used by Weavon	-	-	-
 action	215	-	installing	help	help	-	0	[TOPIC]	-	read	document	weavon.help	help	Read help for a group or command	-	-	-
-action	216	help	installing	help all	help all	-	0	-	-	read	document	weavon.help.all	help	Show all commands and options	-	-	-
-action	217	help	installing	help agent	help agent	-	0	-	-	read	local	weavon.help.agent	E_LOCAL_ONLY	Print the offline agent guide	-	-	-
-action	218	help	installing	help codes	help exit-codes	-	0	-	-	read	local	weavon.help.codes	E_LOCAL_ONLY	List exit codes	-	-	-
-action	219	help	installing	help exits	help exit-codes	-	0	-	-	read	local	weavon.help.exits	E_LOCAL_ONLY	List exit codes	-	-	-
+action	216	help	installing	help all	help all	-	0	-	-	read	document	weavon.help	help	Show all commands and options	-	-	-
+action	217	help	installing	help agent	help agent	-	0	-	-	read	local	weavon.help	E_LOCAL_ONLY	Print the offline agent guide	-	-	-
+action	218	help	installing	help codes	help exit-codes	-	0	-	-	read	local	weavon.help	E_LOCAL_ONLY	List exit codes	-	-	-
+action	219	help	installing	help exits	help exit-codes	-	0	-	-	read	local	weavon.help	E_LOCAL_ONLY	List exit codes	-	-	-
 action	220	help	installing	help licenses	licenses	-	0	-	-	read	local	weavon.help.licenses	E_LOCAL_ONLY	List licences	-	-	-
 action	221	help	installing	help destinations	-	reserved	0	-	-	read	document	weavon.help.destinations	help	Help destinations	-	-	-
-action	222	help	installing	help old	help old	-	0	-	-	read	document	weavon.help.old	help	List earlier command names	-	-	-
+action	222	help	installing	help old	help old	-	0	-	-	read	document	weavon.help	help	List earlier command names	-	-	-
 alias	401	-	-	find	grep	-	-	-	-	legacy	silent	-	-	-	-	-	"grep"
 alias	402	-	-	init	setup init	-	-	-	-	legacy	silent	-	-	-	-	-	"init"
 alias	403	-	-	completions	setup completions	-	-	-	-	legacy	silent	-	-	-	-	-	"completions"

@@ -30,7 +30,7 @@ use weavon::shared::sha256_hex;
 
 pub(super) fn default_output(path: &Path) -> std::path::PathBuf {
     let extension = path.extension().unwrap_or_default().to_string_lossy();
-    path.with_extension(format!("edited.{extension}"))
+    path.with_extension(weavon_data::concat2("edited.", &extension))
 }
 
 #[inline(never)]
@@ -67,7 +67,7 @@ fn questions(asks: &[Ask], json: bool) -> Result<i32> {
     if json {
         crate::write_output(w.into_string().as_bytes())?;
     } else {
-        super::document::note(&format!(
+        super::document::note(&say!(
             "Choose one anchor per question with --choose ID=CAND. {}",
             w.into_string()
         ));
@@ -152,12 +152,21 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let bound = analysis(target);
     let layout = analysis_id(&bound.bind(revision(&job.file, &[])));
     let intent = sha256_hex(
-        format!(
-            "{}\0{name}\0{replacing}\0{}\0{canonical}\0{layout}\0{}",
-            job.file,
-            job.expected.unwrap_or_default().to_ascii_lowercase(),
-            job.analysis.unwrap_or_default()
-        )
+        weavon_data::concat_slices(&[
+            &job.file,
+            "\0",
+            &name,
+            "\0",
+            if replacing { "true" } else { "false" },
+            "\0",
+            &job.expected.unwrap_or_default().to_ascii_lowercase(),
+            "\0",
+            &canonical,
+            "\0",
+            &layout,
+            "\0",
+            job.analysis.unwrap_or_default(),
+        ])
         .as_bytes(),
     );
     let request = job
@@ -172,7 +181,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
             });
             request::Request::new(
                 id,
-                sha256_hex(format!("{intent}{}", key.into_string()).as_bytes()),
+                sha256_hex(weavon_data::concat2(&intent, &key.into_string()).as_bytes()),
             )
         })
         .transpose()?;
@@ -204,7 +213,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
         .expected
         .is_some_and(|hash| !before.eq_ignore_ascii_case(hash))
     {
-        return Err(app(cold!("The SHA-256 digest does not match the file.")));
+        return Err(error::stale_address_with(
+            &job.file,
+            cold!("The SHA-256 digest does not match the file."),
+        )
+        .into());
     }
     if job.analysis.is_some_and(|id| id != analysis_id(&original)) {
         return Err(error::stale_address().into());
@@ -230,7 +243,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let changed = WORDING.publish(path, &source, edited.bytes.into(), &job.dest, &|saved| {
         package::check(&source, &saved).map_err(app)?;
         if read(path, source.len())? != source {
-            return Err(app(cold!("The input file changed during the edit.")));
+            return Err(error::stale_address_with(
+                &job.file,
+                cold!("The input file changed during the edit."),
+            )
+            .into());
         }
         if analysis(target).bind(revision(&job.file, &source)).analysis != original.analysis {
             return Err(error::stale_address().into());

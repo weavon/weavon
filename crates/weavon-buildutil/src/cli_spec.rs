@@ -35,6 +35,38 @@ struct Row<'a> {
     payload: String,
 }
 
+fn valid_schema(schema: &str) -> bool {
+    schema.starts_with("weavon.") || schema == "weavon-clause-matrix/1"
+}
+
+fn validate_schemas(default_schema: &str, mapping: &str) -> io::Result<()> {
+    if mapping.is_empty() {
+        return Ok(());
+    }
+    let mut prev = "";
+    let mut has_default = false;
+    for entry in mapping.split(' ') {
+        let Some((format, schema)) = entry.split_once('=') else {
+            return Err(invalid("invalid json_schemas entry"));
+        };
+        if format.is_empty()
+            || !format
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            || format <= prev
+            || !valid_schema(schema)
+        {
+            return Err(invalid("invalid json_schemas mapping"));
+        }
+        prev = format;
+        has_default |= schema == default_schema;
+    }
+    if !has_default {
+        return Err(invalid("json_schema missing from json_schemas"));
+    }
+    Ok(())
+}
+
 fn decode(text: &str) -> io::Result<String> {
     if text.is_empty() {
         return Ok(String::new());
@@ -116,7 +148,7 @@ impl<'a> Row<'a> {
                     )
                     || (mcp == "E_LOCAL_ONLY") != (policy == "local")
                     || !matches!(policy, "local" | "document")
-                    || !schema.starts_with("weavon.")
+                    || !valid_schema(schema)
                 {
                     return Err(invalid("invalid path, handler or operation"));
                 }
@@ -138,6 +170,10 @@ impl<'a> Row<'a> {
         };
         if required.iter().any(|s| s.is_empty()) {
             return Err(invalid("missing required field"));
+        }
+        let payload = decode(payload)?;
+        if kind == "action" {
+            validate_schemas(schema, &payload)?;
         }
         Ok(Self {
             kind,
@@ -161,7 +197,7 @@ impl<'a> Row<'a> {
             summary,
             usage: decode(usage)?,
             example,
-            payload: decode(payload)?,
+            payload,
         })
     }
 
@@ -352,8 +388,8 @@ mod tests {
             ),
             ("\tfind\tgrep\t", "\tfind\tfind\t"),
             ("\tfind\tgrep\t", "\tfind\tghost\t"),
-            ("weavon.inspect.meta\tinspect", "-\tinspect"),
-            ("weavon.inspect.meta\tinspect", "weavon.inspect.meta\t-"),
+            ("weavon.inspect.config\tinspect", "-\tinspect"),
+            ("weavon.inspect.config\tinspect", "weavon.inspect.config\t-"),
             ("\tinspect meta\tinspect --meta", "\tinspect meta\tinvalid"),
             (
                 "\tinspect meta\tinspect --meta\t-\t1",
@@ -366,6 +402,14 @@ mod tests {
             (
                 "redirect\t552\t-\t-\tunplot\thelp all",
                 "redirect\t552\t-\t-\tunplot\textract chart FILE",
+            ),
+            (
+                "\"docx=weavon.edit pdf=weavon.fill\"",
+                "\"pdf=weavon.fill docx=weavon.edit\"",
+            ),
+            (
+                "\"docx=weavon.edit pdf=weavon.fill\"",
+                "\"docx=weavon.edit\"",
             ),
             (
                 "redirect\t553\t-\t-\tagain\thelp all",

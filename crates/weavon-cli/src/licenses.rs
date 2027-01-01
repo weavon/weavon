@@ -150,6 +150,8 @@ fn json_text(report: &Report<'_>) -> String {
     };
     let mut writer = JsonWriter::pretty(2);
     writer.object(|writer| {
+        writer.field_str("schema", "weavon.help.licenses");
+        writer.field_str("schema_version", "1.0");
         writer.field_str("name", "weavon");
         writer.field_str("version", VERSION);
         writer.field_str("license", WEAVON_LICENSE);

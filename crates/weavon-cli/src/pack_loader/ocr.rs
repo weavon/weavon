@@ -79,9 +79,10 @@ pub(crate) fn check_pack(pack: &VerifiedPack) -> Result<(), PackError> {
         let first = file.path.split('/').next().unwrap_or_default();
         first.eq_ignore_ascii_case(MANIFEST)
     }) {
-        return Err(PackError::InvalidManifest(format!(
-            "The pack has the file {}, and Weavon writes {MANIFEST} in the unpacked folder.",
-            file.path
+        return Err(PackError::InvalidManifest(say!(
+            "The pack has the file {}, and Weavon writes {} in the unpacked folder.",
+            file.path,
+            MANIFEST
         )));
     }
     match [CONFIG, PROGRAM]
@@ -130,7 +131,7 @@ fn command(folder: &Path) -> Vec<Text> {
 }
 
 fn unpacked_prefix(name: &PackName) -> String {
-    format!("{name}.files-")
+    weavon_data::concat2(name.as_str(), ".files-")
 }
 
 pub(crate) fn unpacked_dir(packs_dir: &Path, pack: &VerifiedPack) -> PathBuf {
@@ -149,7 +150,7 @@ pub(crate) fn check_unpacked(
     manifest: &PackManifest,
 ) -> Result<Option<[u8; 32]>, PackError> {
     let refuse = |path: &Path, problem: &str| {
-        let text = format!("{} {problem}", path.display());
+        let text = weavon_data::concat3(&path.to_string_lossy(), " ", problem);
         PackError::Io(io::Error::new(io::ErrorKind::InvalidData, text))
     };
     if !fs::symlink_metadata(folder)?.is_dir() {
@@ -250,7 +251,7 @@ pub(crate) fn unpack(
     }
     let is_new = fs::symlink_metadata(&folder).is_err();
     let mut staged = folder.clone().into_os_string();
-    staged.push(format!(".{}.tmp", std::process::id()));
+    staged.push(weavon::ast::join_text!(".", std::process::id(), ".tmp"));
     let staged = PathBuf::from(staged);
     remove_tree(&staged)?;
     let written = write_files(&staged, pack, source)

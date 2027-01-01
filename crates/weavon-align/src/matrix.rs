@@ -370,7 +370,8 @@ impl ClauseMatrix {
     pub fn to_json(&self, indent: Option<usize>) -> String {
         let mut writer = indent.map_or_else(JsonWriter::new, JsonWriter::pretty);
         writer.object(|w| {
-            w.field_str("schema", "weavon-clause-matrix/1");
+            w.field_str("schema", "weavon-clause-matrix/1")
+                .field_str("schema_version", "1.0");
             w.field_bool("complete", self.complete);
             w.field("documents", |w| {
                 w.array(|w| {

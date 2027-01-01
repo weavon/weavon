@@ -3,11 +3,12 @@ use std::path::Path;
 
 #[cfg(feature = "office-edit")]
 use weavon::FormatId;
+use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
 use weavon::locator::parse_locator;
 use weavon_index::{
-    BlockKind, BudgetedRead, IndexConfig, IndexError, Interrupt, OmissionKind, Query, QueryMode,
-    SearchHit, UpdateStats, address, read_within,
+    BlockKind, BudgetedRead, CorpusIndex, IndexConfig, IndexError, Interrupt, OmissionKind, Query,
+    QueryMode, SearchHit, UpdateStats, address, read_within,
 };
 
 use super::super::args::{Arg, Args};
@@ -94,7 +95,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
         stats = store.rebuild(&mut folder, &config, &none);
     }
     let stats = stats.map_err(index_error)?;
-    folder.failed.sort_unstable();
+    folder.failed.sort_cold();
     note_failed("index", dir, &folder.failed);
     let report = if json {
         index_json(dir, &stats, &folder.failed)
@@ -140,30 +141,57 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
 }
 
 #[inline(never)]
+pub(super) fn collect_failures(
+    index: &CorpusIndex,
+    mut failed: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    for doc in index.documents() {
+        if doc.format().is_empty() && !failed.iter().any(|(path, _)| path == doc.path()) {
+            failed.push((
+                doc.path().to_owned(),
+                cold!("The document could not be read in full.").to_owned(),
+            ));
+        }
+    }
+    failed.sort_cold();
+    failed
+}
+
+#[inline(never)]
+pub(super) fn write_failed_array(w: &mut JsonWriter, dir: &str, failed: &[(String, String)]) {
+    w.field("failed", |w| {
+        w.array(|w| {
+            for (path, cause) in failed {
+                w.item(|w| {
+                    w.object(|w| {
+                        w.field_str("path", &in_folder(dir, path))
+                            .field_str("error", cause);
+                    });
+                });
+            }
+        });
+    });
+}
+
+#[inline(never)]
 fn index_json(dir: &str, stats: &UpdateStats, failed: &[(String, String)]) -> String {
     json_line(|w| {
+        let complete = failed.is_empty();
         w.field_str("schema", "weavon.index")
             .field_str("schema_version", "1.0")
-            .field_bool("complete", failed.is_empty())
+            .field_bool("complete", complete)
+            .field_str("status", if complete { "complete" } else { "incomplete" })
             .field_str("folder", dir)
             .field_str("index", &in_folder(dir, ".weavon/index"))
             .field_u64("documents", u64::from(documents(stats)))
             .field_u64("added", u64::from(stats.added))
             .field_u64("changed", u64::from(stats.updated))
             .field_u64("removed", u64::from(stats.removed))
-            .field_u64("unchanged", u64::from(stats.unchanged))
-            .field("failed", |w| {
-                w.array(|w| {
-                    for (path, cause) in failed {
-                        w.item(|w| {
-                            w.object(|w| {
-                                w.field_str("path", &in_folder(dir, path))
-                                    .field_str("error", cause);
-                            });
-                        });
-                    }
-                });
-            });
+            .field_u64("unchanged", u64::from(stats.unchanged));
+        if !complete {
+            crate::report::partial(w);
+        }
+        write_failed_array(w, dir, failed);
     })
 }
 
@@ -256,7 +284,7 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
     {
         return Err(io_err!("The search input does not exist."));
     }
-    let mut incomplete = false;
+    let mut failed = Vec::new();
     let index = if options.stored {
         super::corpus::open_index(root, &config)
             .map_err(index_error)?
@@ -269,11 +297,12 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
             })?
     } else {
         let (index, folder) = current_index(root, &config)?;
-        incomplete = !folder.failed.is_empty();
         note_failed("grep", dir, &folder.failed);
+        failed = folder.failed;
         index
     };
-    incomplete |= index.documents().any(|d| d.format().is_empty());
+    let failed = collect_failures(&index, failed);
+    let incomplete = !failed.is_empty();
     let dir = if root.is_file() {
         root.parent()
             .and_then(Path::to_str)
@@ -334,7 +363,7 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
         index.search(&query, &none).map_err(index_error)?
     };
     let report = if options.json {
-        grep_json(dir, options.query, &hits)
+        grep_json(dir, options.query, &hits, &failed)
     } else {
         grep_text(dir, &hits)
     };
@@ -380,10 +409,18 @@ fn score(hit: &SearchHit<'_>) -> f64 {
 }
 
 #[inline(never)]
-fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
+fn grep_json(
+    dir: &str,
+    query: &str,
+    hits: &[SearchHit<'_>],
+    failed: &[(String, String)],
+) -> String {
+    let complete = failed.is_empty();
     json_line(|w| {
         w.field_str("schema", "weavon.grep")
             .field_str("schema_version", "1.0")
+            .field_bool("complete", complete)
+            .field_str("status", if complete { "complete" } else { "incomplete" })
             .field_str("query", query)
             .field("hits", |w| {
                 w.array(|w| {
@@ -404,6 +441,10 @@ fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
                     }
                 });
             });
+        if !complete {
+            crate::report::partial(w);
+        }
+        write_failed_array(w, dir, failed);
     })
 }
 
@@ -490,12 +531,18 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         let complete = completeness.is_complete();
         let editable = if complete {
             Some(
-                doc.editable_text(part.as_ref(), &cx)
+                doc.editable_text_checked(part.as_ref(), &cx)
                     .map_err(|error| match error {
-                        weavon::document_tools::ExtractError::Address(reason) => {
+                        weavon::document_tools::SelectionError::Ambiguous(reason) => {
+                            weavon::error::ambiguous(input, &reason)
+                        }
+                        weavon::document_tools::SelectionError::Address(reason) => {
                             weavon::error::unresolved(input, &reason)
                         }
-                        weavon::document_tools::ExtractError::Write(error) => error,
+                        weavon::document_tools::SelectionError::Write(error) => error,
+                        _ => {
+                            weavon::error::unresolved(input, "The address did not match one part.")
+                        }
                     })?,
             )
         } else {
@@ -570,19 +617,21 @@ fn read_json(
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);
         }
-        coverage.write_json_fields(w, completeness.is_complete(), completeness.as_str());
-        w.field("omitted", |w| {
-            w.array(|w| {
-                for omission in &read.omissions {
-                    w.item(|w| {
-                        w.object(|w| {
-                            w.field_str("kind", omission_name(omission.kind))
-                                .field_usize("count", omission.count)
-                                .field_str("address", &omission.retry);
+        let complete = completeness.is_complete();
+        coverage.write_json_fields(w, complete, completeness.as_str());
+        w.field_str("status", if complete { "complete" } else { "incomplete" })
+            .field("omitted", |w| {
+                w.array(|w| {
+                    for omission in &read.omissions {
+                        w.item(|w| {
+                            w.object(|w| {
+                                w.field_str("kind", omission_name(omission.kind))
+                                    .field_usize("count", omission.count)
+                                    .field_str("address", &omission.retry);
+                            });
                         });
-                    });
-                }
+                    }
+                });
             });
-        });
     })
 }

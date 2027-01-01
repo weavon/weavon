@@ -755,7 +755,9 @@ fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context
         w.field_str("schema", "weavon.extract")
             .field_str("schema_version", "1.0")
             .field_str("format", format);
-        coverage.write_json_fields(w, !coverage.has_missing(), completeness);
+        let complete = !coverage.has_missing();
+        coverage.write_json_fields(w, complete, completeness);
+        w.field_str("status", if complete { "complete" } else { "incomplete" });
         w.field_raw("metadata", &value_to_json(&doc.meta));
         w.field_str("markdown", markdown);
         w.field("headings", |w| {

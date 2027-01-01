@@ -283,7 +283,17 @@ pub(super) fn emit_summary(
     if json == crate::JsonMode::Output {
         let mut out = JsonWriter::pretty(2);
         out.object(|w| {
-            w.field_usize("rendered", rendered)
+            w.field_str("schema", "weavon.merge")
+                .field_str("schema_version", "1.0")
+                .field_str(
+                    "status",
+                    if failed == 0 {
+                        "complete"
+                    } else {
+                        "incomplete"
+                    },
+                )
+                .field_usize("rendered", rendered)
                 .field_usize("failed", failed)
                 .field_usize("total", total)
                 .field_bool("dry_run", dry_run)

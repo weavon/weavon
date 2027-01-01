@@ -12,12 +12,13 @@ use super::super::document::{
     refuse_output_over_input, write_regular_output,
 };
 use super::corpus::{Source, current_index, index_error};
-use super::find::{existing_folder, in_folder, note_failed};
+use super::find::{collect_failures, existing_folder, in_folder, note_failed, write_failed_array};
 
 const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
 const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
 const NEEDS: &str = "The vault needs";
 
+#[inline(never)]
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("build", arguments);
     let (mut dir, mut output, mut options) = (None, None, VaultOptions::default());
@@ -138,6 +139,7 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("inspect", arguments);
     let (mut dir, mut output, mut dot) = (None, None, false);
@@ -163,10 +165,15 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
         }
     }
     let dir = existing_folder("inspect", dir)?;
-    let (index, failed) = current_index(Path::new(dir), &IndexConfig::default())?;
-    note_failed("inspect", dir, &failed.failed);
+    let (index, folder) = current_index(Path::new(dir), &IndexConfig::default())?;
+    note_failed("inspect", dir, &folder.failed);
+    let failed = collect_failures(&index, folder.failed);
     let graph = CitationGraph::build(&index, &Interrupt::none()).map_err(index_error)?;
-    let mut text = if dot { graph.to_dot() } else { graph.to_json() };
+    let mut text = if dot {
+        graph.to_dot()
+    } else {
+        citations_json(dir, &graph, &failed)
+    };
     if !text.ends_with('\n') {
         text.push('\n');
     }
@@ -174,6 +181,26 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
+fn citations_json(dir: &str, graph: &CitationGraph, failed: &[(String, String)]) -> String {
+    let complete = failed.is_empty();
+    let mut out = weavon::ast::json::JsonWriter::new();
+    out.object(|w| {
+        w.field_str("schema", "weavon.citations")
+            .field_str("schema_version", "1.0")
+            .field_bool("complete", complete)
+            .field_str("status", if complete { "complete" } else { "incomplete" });
+        graph.write_body_fields(w);
+        if !complete {
+            crate::report::partial(w);
+        }
+        write_failed_array(w, dir, failed);
+    });
+    out.into_string()
+}
+
+#[inline(never)]
 pub(super) fn schema(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("extract", arguments);
     let (mut input, mut schema, mut output) = (None, None, None);

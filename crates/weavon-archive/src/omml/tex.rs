@@ -22,6 +22,7 @@ enum Tok {
     Group(Vec<Tok>),
 }
 
+#[inline(never)]
 pub(super) fn write(items: &[Exp]) -> String {
     let mut out = String::new();
     render(&list(items), &mut out);
@@ -131,6 +132,7 @@ fn attribute(text: &str, out: &mut Vec<Tok>) {
     }
 }
 
+#[inline(never)]
 fn push(item: &Exp, out: &mut Vec<Tok>) {
     match item {
         Exp::Char(ch) => push_char(*ch, out),
@@ -165,6 +167,7 @@ fn push(item: &Exp, out: &mut Vec<Tok>) {
             }
         }
         Exp::PreScripts { sub, sup } => {
+            out.push(Tok::Group(Vec::new()));
             script("_", sub, out);
             script("^", sup, out);
         }
@@ -172,8 +175,12 @@ fn push(item: &Exp, out: &mut Vec<Tok>) {
         Exp::Group(items) => out.push(group(items)),
         Exp::Nary { chr, sub, sup } => {
             attribute(chr, out);
-            script("_", sub, out);
-            script("^", sup, out);
+            if !sub.is_empty() {
+                script("_", sub, out);
+            }
+            if !sup.is_empty() {
+                script("^", sup, out);
+            }
         }
         Exp::Delim {
             open,
@@ -182,10 +189,19 @@ fn push(item: &Exp, out: &mut Vec<Tok>) {
             parts,
         } => delimiter(open, close, sep, parts, out),
         Exp::Over { mark, body } => over(mark, body, out),
-        Exp::Under { mark, body } => {
-            command("\\overset", &[body], out);
-            out.push(attribute_group(mark));
-        }
+        Exp::Under { mark, body } => match mark.as_str() {
+            "⏟" => command("\\underbrace", &[body], out),
+            "⎵" => command("\\underbracket", &[body], out),
+            "⏞" | "︸" | "︷" | "⏜" | "⏝" | "⎴" => {
+                out.push(cs("\\underset"));
+                out.push(attribute_group(mark));
+                out.push(group(body));
+            }
+            _ => {
+                command("\\overset", &[body], out);
+                out.push(attribute_group(mark));
+            }
+        },
         Exp::Bar { top, body } => {
             command(
                 if *top { "\\overline" } else { "\\underline" },
@@ -219,9 +235,11 @@ fn is_operator(item: &Exp) -> bool {
 
 /// The base of a script: one item as it is, unless it has scripts or a
 /// mark above or below itself.
+#[inline(never)]
 fn script_base(base: &[Exp], out: &mut Vec<Tok>) {
     match base {
         [Exp::Char(ch)] => match char_tex(*ch) {
+            Some(entry) if entry.run.is_empty() => out.push(Tok::Group(Vec::new())),
             Some(entry) if entry.spacing == Spacing::Spaced => out.push(run_token(&entry)),
             _ => push_char(*ch, out),
         },
@@ -241,14 +259,19 @@ fn script_base(base: &[Exp], out: &mut Vec<Tok>) {
     }
 }
 
+#[inline(never)]
 fn text_tokens(text: &str) -> Vec<Tok> {
     let mut out = Vec::new();
     let mut plain = String::new();
     for ch in text.chars() {
         let escaped = match ch {
-            '\\' => Some(cs("\\textbackslash")),
-            '~' => Some(cs("\\textasciitilde")),
-            '^' => Some(cs("\\textasciicircum")),
+            '\\' => Some(lit("\\textbackslash{}")),
+            '~' => Some(lit("\\textasciitilde{}")),
+            '^' => Some(lit("\\textasciicircum{}")),
+            '\u{2009}' | '\u{202F}' => Some(lit("\\,")),
+            '\u{00A0}' => Some(lit("~")),
+            '\u{2003}' => Some(lit("\\quad{}")),
+            '\u{2002}' | '\u{2007}' => Some(lit("\\enspace{}")),
             '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
                 plain.push('\\');
                 plain.push(ch);
@@ -273,6 +296,7 @@ fn text_tokens(text: &str) -> Vec<Tok> {
 }
 
 /// The TeX of a character that `\left`, `\middle` and `\right` take.
+#[inline(never)]
 fn fence(text: &str) -> Option<&'static str> {
     Some(weavon_ast::match_name! { text,
         "(" => "(",
@@ -283,6 +307,14 @@ fn fence(text: &str) -> Option<&'static str> {
         "}" => "\\}",
         "|" => "|",
         "‖" => "\\|",
+        "/" => "/",
+        "\\" => "\\backslash",
+        "↑" => "\\uparrow",
+        "↓" => "\\downarrow",
+        "↕" => "\\updownarrow",
+        "⇑" => "\\Uparrow",
+        "⇓" => "\\Downarrow",
+        "⇕" => "\\Updownarrow",
         "⟨" | "\u{2329}" | "\u{3008}" => "\\langle",
         "⟩" | "\u{232A}" | "\u{3009}" => "\\rangle",
         "⌊" => "\\lfloor",
@@ -305,26 +337,30 @@ fn is_small(item: &Exp) -> bool {
     }
 }
 
+#[inline(never)]
 fn delimiter(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut Vec<Tok>) {
-    // An empty character is a space.
-    let space = |text: &str| if text.is_empty() { " " } else { text }.to_owned();
-    let (open, close, sep) = (space(open), space(close), space(sep));
-    let pair = (open.as_str(), close.as_str());
+    if open.is_empty() && close.is_empty() && parts.len() <= 1 {
+        for item in parts.iter().flatten() {
+            push(item, out);
+        }
+        return;
+    }
+    let pair = (open, close);
     if let [part] = parts
         && let [only] = part.as_slice()
         && special(only, pair, out)
     {
         return;
     }
-    let small = parts.len() <= 1
-        && weavon_ast::is_name!(open.as_str(), "(" | "[" | "|")
-        && weavon_ast::is_name!(close.as_str(), ")" | "]" | "|")
+    let small = (parts.len() <= 1 || sep.is_empty())
+        && weavon_ast::is_name!(open, "(" | "[" | "|")
+        && weavon_ast::is_name!(close, ")" | "]" | "|")
         && parts.iter().flatten().all(is_small);
     if small {
         out.push(if open == "[" {
             cs("\\lbrack")
         } else {
-            Tok::Lit(Cow::Owned(open))
+            Tok::Lit(Cow::Owned(open.to_owned()))
         });
         for item in parts.iter().flatten() {
             push(item, out);
@@ -332,15 +368,16 @@ fn delimiter(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut V
         out.push(if close == "]" {
             cs("\\rbrack")
         } else {
-            Tok::Lit(Cow::Owned(close))
+            Tok::Lit(Cow::Owned(close.to_owned()))
         });
     } else {
-        left_right(&open, &close, &sep, parts, out);
+        left_right(open, close, sep, parts, out);
     }
 }
 
 /// Writes the forms of a matrix and of a fraction with no bar that a
 /// delimiter changes. Returns `false` for each other item.
+#[inline(never)]
 fn special(item: &Exp, pair: (&str, &str), out: &mut Vec<Tok>) -> bool {
     match (item, pair) {
         (Exp::Matrix(rows), ("(", ")")) => environment("pmatrix", rows, out),
@@ -374,10 +411,11 @@ fn special(item: &Exp, pair: (&str, &str), out: &mut Vec<Tok>) -> bool {
     true
 }
 
+#[inline(never)]
 fn left_right(open: &str, close: &str, sep: &str, parts: &[Vec<Exp>], out: &mut Vec<Tok>) {
     fenced(open, close, out, &mut |out| {
         for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
+            if index > 0 && !sep.is_empty() {
                 match fence(sep) {
                     Some(tex) => {
                         out.push(Tok::Space);
@@ -399,30 +437,41 @@ fn sized(command: &str, tex: &str) -> Tok {
 }
 
 /// Writes `\left`, the body and `\right`.
+#[inline(never)]
 fn fenced(open: &str, close: &str, out: &mut Vec<Tok>, body: &mut dyn FnMut(&mut Vec<Tok>)) {
-    match fence(open) {
-        Some(tex) => {
-            out.push(sized("\\left", tex));
-            out.push(Tok::Space);
-        }
-        None => {
-            out.push(lit("\\left."));
-            out.push(Tok::Space);
-            attribute(open, out);
+    if open.is_empty() {
+        out.push(lit("\\left."));
+        out.push(Tok::Space);
+    } else {
+        match fence(open) {
+            Some(tex) => {
+                out.push(sized("\\left", tex));
+                out.push(Tok::Space);
+            }
+            None => {
+                out.push(lit("\\left."));
+                out.push(Tok::Space);
+                attribute(open, out);
+            }
         }
     }
     body(out);
     out.push(Tok::Space);
-    match fence(close) {
-        Some(tex) => out.push(sized("\\right", tex)),
-        None => {
-            out.push(lit("\\right."));
-            attribute(close, out);
+    if close.is_empty() {
+        out.push(lit("\\right."));
+    } else {
+        match fence(close) {
+            Some(tex) => out.push(sized("\\right", tex)),
+            None => {
+                out.push(lit("\\right."));
+                attribute(close, out);
+            }
         }
     }
 }
 
 /// The accent command for a character above one item and above more items.
+#[inline(never)]
 fn accent(mark: &str) -> Option<(&'static str, &'static str)> {
     Some(weavon_ast::match_name! { mark,
         "^" => ("\\hat", "\\hat"),
@@ -462,6 +511,7 @@ fn is_space(ch: char) -> bool {
         || (ch.is_whitespace() && char_tex(ch).is_some_and(|entry| entry.run.starts_with('\\')))
 }
 
+#[inline(never)]
 fn over(mark: &str, body: &[Exp], out: &mut Vec<Tok>) {
     if mark == "\u{33F}" {
         out.push(cs("\\overline"));
@@ -496,6 +546,7 @@ fn matrix(name: &str, rows: &[Vec<&[Exp]>], out: &mut Vec<Tok>) {
 
 /// Writes an environment. The cells are not groups: a space at the end of a
 /// cell stays, and ` & ` separates two cells.
+#[inline(never)]
 fn block(begin: &str, rows: &[Vec<&[Exp]>], end: &str, out: &mut Vec<Tok>) {
     out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!(begin, "\n"))));
     for (index, row) in rows.iter().enumerate() {
@@ -517,28 +568,74 @@ fn block(begin: &str, rows: &[Vec<&[Exp]>], end: &str, out: &mut Vec<Tok>) {
     out.push(Tok::Lit(Cow::Owned(end.to_owned())));
 }
 
+#[inline(never)]
+fn eq_array_cells(row: &[Exp]) -> Vec<Vec<Tok>> {
+    let mut cells: Vec<Vec<Tok>> = vec![Vec::new()];
+    for item in row {
+        match item {
+            Exp::Char('&') => cells.push(Vec::new()),
+            Exp::Styled(style, inner) if inner.contains(&Exp::Char('&')) => {
+                for (index, segment) in inner.split(|child| *child == Exp::Char('&')).enumerate() {
+                    if index > 0 {
+                        cells.push(Vec::new());
+                    }
+                    if !segment.is_empty()
+                        && let Some(cell) = cells.last_mut()
+                    {
+                        command(style.command(), &[segment], cell);
+                    }
+                }
+            }
+            other => {
+                if let Some(cell) = cells.last_mut() {
+                    push(other, cell);
+                }
+            }
+        }
+    }
+    cells
+}
+
+#[inline(never)]
 fn eq_array(rows: &[Vec<Exp>], out: &mut Vec<Tok>) {
-    let rows: Vec<Vec<&[Exp]>> = rows
-        .iter()
-        .map(|row| row.split(|item| *item == Exp::Char('&')).gather())
-        .gather();
+    let rows: Vec<Vec<Vec<Tok>>> = rows.iter().map(|row| eq_array_cells(row)).gather();
     let columns = rows.iter().map(Vec::len).max();
     let (begin, end) = match columns {
         None => ("\\begin{matrix}".to_owned(), "\\end{matrix}"),
         Some(1) => ("\\begin{array}{r}".to_owned(), "\\end{array}"),
         Some(count) if count % 2 == 0 => ("\\begin{aligned}".to_owned(), "\\end{aligned}"),
         Some(count) => {
-            let spec: String = (0..count)
-                .map(|column| if column % 2 == 0 { 'r' } else { 'l' })
-                .collect();
-            (format!("\\begin{{array}}{{{spec}}}"), "\\end{array}")
+            let mut begin = String::with_capacity(15 + count);
+            begin.push_str("\\begin{array}{");
+            for column in 0..count {
+                begin.push(if column % 2 == 0 { 'r' } else { 'l' });
+            }
+            begin.push('}');
+            (begin, "\\end{array}")
         }
     };
-    block(&begin, &rows, end, out);
+    let has_rows = !rows.is_empty();
+    out.push(Tok::Lit(Cow::Owned(weavon_ast::join_text!(begin, "\n"))));
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            out.push(lit(" \\\\\n"));
+        }
+        for (column, cell) in row.into_iter().enumerate() {
+            if column > 0 {
+                out.extend([Tok::Space, lit("&"), Tok::Space]);
+            }
+            out.extend(cell);
+        }
+    }
+    if has_rows {
+        out.push(lit("\n"));
+    }
+    out.push(Tok::Lit(Cow::Owned(end.to_owned())));
 }
 
 /// Renders the tokens of a group without its braces. A group that holds
 /// only one group renders as that group.
+#[inline(never)]
 fn render(tokens: &[Tok], out: &mut String) {
     let start = tokens
         .iter()

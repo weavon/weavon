@@ -27,7 +27,12 @@ fn a_check_with_the_audit_gives_one_json_document() {
     let part = |text: &str| serde_json::from_str::<Value>(text).expect("a JSON document");
     assert_eq!(
         both,
-        serde_json::json!({"findings": part(&lint), "audit": part(&audit)})
+        serde_json::json!({
+            "schema": "weavon.check",
+            "schema_version": "1.0",
+            "findings": part(&lint),
+            "audit": part(&audit),
+        })
     );
     assert_eq!(both["findings"][0]["code"], "W001");
     assert_eq!(both["audit"]["summary"]["dropped"], 2);

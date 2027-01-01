@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use weavon::parts::SceneContext as _;
 
-use weavon::ast::Pandoc;
+use weavon::ast::{Pandoc, SortCold as _};
 use weavon::locator::Part;
 use weavon::parts::sheets::{self, MAX_PART_BYTES, Sheet};
-use weavon::parts::{self, PartError, PartText, Pieces, block_parts, is_ods_file};
+use weavon::parts::{self, PartErrorKind, PartText, Pieces, block_parts, is_ods_file};
 use weavon::shared::stringify_meta;
 use weavon::{FormatId, formats};
 use weavon_index::{
@@ -107,7 +107,7 @@ impl Corpus for Folder {
                 }
             }
         }
-        self.failed.sort_unstable();
+        self.failed.sort_cold();
         Ok(entries)
     }
 
@@ -181,6 +181,7 @@ fn stamp(meta: &std::fs::Metadata) -> FileStamp {
     }
 }
 
+#[inline(never)]
 pub(super) fn open_index(
     root: &Path,
     config: &IndexConfig,
@@ -207,6 +208,7 @@ pub(super) fn open_index(
     store.load(config, &none)
 }
 
+#[inline(never)]
 pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(CorpusIndex, Folder)> {
     let none = Interrupt::none();
     let mut folder = Folder::new(root);
@@ -223,7 +225,7 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
             builder.build(&none).map_err(index_error)?
         }
     };
-    folder.failed.sort_unstable();
+    folder.failed.sort_cold();
     Ok((index, folder))
 }
 
@@ -242,6 +244,7 @@ enum Body {
 }
 
 impl Source {
+    #[inline(never)]
     pub(super) fn read(name: &str, bytes: &[u8]) -> Result<Self> {
         let mut context = native_context();
         context.set_deadline(Instant::now().checked_add(DOCUMENT_TIME));
@@ -292,6 +295,7 @@ impl Source {
         })
     }
 
+    #[inline(never)]
     pub(super) fn for_index(self) -> Result<DocumentText> {
         let max_texts = IndexLimits::default().max_blocks as usize;
         let texts = match &self.body {
@@ -301,34 +305,49 @@ impl Source {
         text_of(self.about, texts).map(with_fallback_title)
     }
 
+    #[inline(never)]
     pub(super) fn for_reader(self) -> Result<DocumentText> {
         let texts = match &self.body {
             Body::Pieces(pieces) => pieces.texts(),
-            Body::Sheets { sheets, max_empty } => {
-                sheets::table_texts(sheets, *max_empty).map_err(read_error)?
-            }
+            Body::Sheets { sheets, max_empty } => sheets::table_texts(sheets, *max_empty)
+                .map_err(|error| read_error("", error.into()))?,
         };
         text_of(self.about, texts).map(with_fallback_title)
     }
 
+    #[inline(never)]
     pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
         let format = self.about.format;
-        parts::check_family(path, &format, part).map_err(read_error)?;
+        let locator = weavon::locator::Locator::new(path, part.clone())
+            .map_or_else(|_| format!("{path}#{part}"), |loc| loc.to_string());
+        parts::check_family(path, &format, part)
+            .map_err(|error| read_error(&locator, error.into()))?;
         let texts = match (&self.body, part) {
             (Body::Sheets { sheets, max_empty }, Part::Range { range }) => {
-                vec![sheets::select(path, sheets, range, *max_empty).map_err(read_error)?]
+                vec![
+                    sheets::select(path, sheets, range, *max_empty)
+                        .map_err(|error| read_error(&locator, error.into()))?,
+                ]
             }
-            (Body::Pieces(pieces), part) => pieces.select(path, part).map_err(read_error)?.texts,
+            (Body::Pieces(pieces), part) => {
+                pieces
+                    .select_checked(path, part)
+                    .map_err(|error| read_error(&locator, error))?
+                    .texts
+            }
             (Body::Sheets { .. }, _) => Vec::new(),
         };
         text_of(about(&format), texts)
     }
 }
 
-fn read_error(error: PartError) -> BoxError {
+#[inline(never)]
+fn read_error(address: &str, error: PartErrorKind) -> BoxError {
     match error {
-        PartError::Address(text) => weavon::error::unresolved("", &text).into(),
-        PartError::TooLarge(text) => app_err!("weavon read: {}", text),
+        PartErrorKind::Ambiguous(text) => weavon::error::ambiguous(address, &text).into(),
+        PartErrorKind::Address(text) => weavon::error::unresolved(address, &text).into(),
+        PartErrorKind::TooLarge(text) => app_err!("weavon read: {}", text),
+        _ => weavon::error::unresolved(address, "The address did not match one part.").into(),
     }
 }
 

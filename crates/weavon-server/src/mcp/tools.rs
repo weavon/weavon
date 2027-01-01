@@ -1189,7 +1189,7 @@ mod tests {
                 _ => "weavon --help",
             };
             let address = args.get("address").or_else(|| args.get("path"));
-            let diagnostic = json!({"schema_version": 1, "address": address, "fix": fix, "code": code, "severity": "error", "message": message, "location": null, "secondary": [], "help": null, "suggestion": null});
+            let diagnostic = json!({"schema": "weavon.error", "schema_version": 1, "address": address, "fix": fix, "code": code, "severity": "error", "message": message, "location": null, "secondary": [], "help": null, "suggestion": null});
             let mut expected = json!({"schema": "weavon.diagnostics", "schema_version": "1.0", "diagnostics": [diagnostic]});
             if *untrusted {
                 expected["untrusted"] = Value::Bool(true);

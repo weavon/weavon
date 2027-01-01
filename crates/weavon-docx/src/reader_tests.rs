@@ -12,6 +12,7 @@ use weavon_core::{BinaryWriter, Context, Extension, ReaderOptions, TrackChanges,
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NAMESPACES: &str = concat!(
     r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
     r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
     r#"xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" "#,
     r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,

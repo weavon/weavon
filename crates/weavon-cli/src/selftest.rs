@@ -24,7 +24,8 @@ pub(crate) fn run(json: JsonMode) -> Result<i32> {
     if json == JsonMode::Output {
         let mut w = JsonWriter::new();
         w.object(|w| {
-            w.field_usize("schema_version", 1)
+            w.field_str("schema", "weavon.doctor.selftest")
+                .field_usize("schema_version", 1)
                 .field_usize("deferred_functions", functions.len());
             w.field("missing", |w| {
                 w.array(|w| {

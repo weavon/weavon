@@ -262,7 +262,7 @@ fn chart_kind(name: &str) -> Found<ChartKind> {
 fn locator_part(text: &str) -> Found<Part> {
     parse_locator("-", Some(text))
         .and_then(|(_, part)| part.ok_or(weavon::locator::LocatorError::EmptyPart))
-        .map_err(|error| format!("{text}: {error}"))
+        .map_err(|error| weavon::ast::join_text!(text, ": ", error))
 }
 
 struct Fields<'t>(JsonValue<'t>);
@@ -507,7 +507,7 @@ fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, Templa
         let at = if at.is_empty() {
             key.to_owned()
         } else {
-            format!("{at}.{key}")
+            weavon_data::concat3(at, ".", key)
         };
         map.insert(key.to_owned(), template_value(value, &at)?);
     }
@@ -520,7 +520,8 @@ fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
         JsonKind::Bool(flag) => TemplateValue::Bool(flag),
         JsonKind::Number(text) | JsonKind::String(text) => TemplateValue::Text(text.to_owned()),
         JsonKind::Array => {
-            let item = |(index, item)| template_map(item, &format!("{at}[{index}]"));
+            let item =
+                |(index, item)| template_map(item, &weavon::ast::join_text!(at, "[", index, "]"));
             TemplateValue::List(value.items().enumerate().map(item).try_collect_vec()?)
         }
         JsonKind::Object => TemplateValue::Map(template_map(value, at)?),

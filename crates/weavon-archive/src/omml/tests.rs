@@ -61,7 +61,7 @@ fn runs_match_pandoc() {
     assert_eq!(tex(&r("\u{200B}b")), " b");
     assert_eq!(tex(&r(" - ")), "\\  - \\ ");
     assert_eq!(tex(&r("a\u{2009}é")), "a\\, é");
-    assert_eq!(tex(&styled("p", "x")), "x");
+    assert_eq!(tex(&styled("p", "x")), "\\mathrm{x}");
     assert_eq!(tex(&styled("i", "x")), "\\mathit{x}");
     assert_eq!(
         tex(&(styled("b", "a") + &styled("b", "+") + &styled("b", "b"))),
@@ -79,7 +79,19 @@ fn runs_match_pandoc() {
     );
     assert_eq!(
         tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>~x</m:t></m:r>"),
-        "\\text{\\textasciitilde x}"
+        "\\text{\\textasciitilde{}x}"
+    );
+    assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{2009}b</m:t></m:r>"),
+        "\\text{a\\,b}"
+    );
+    assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{2007}b</m:t></m:r>"),
+        "\\text{a\\enspace{}b}"
+    );
+    assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{202F}b</m:t></m:r>"),
+        "\\text{a\\,b}"
     );
     assert_eq!(
         tex("<m:r><m:rPr><m:nor m:val=\"0\"/></m:rPr><m:t>x</m:t></m:r>"),
@@ -122,7 +134,7 @@ fn structures_match_pandoc() {
             "<m:begChr m:val=\"{\"/><m:endChr m:val=\"\"/>",
             &[&r("x")]
         )),
-        "\\left\\{ x \\right.\\ "
+        "\\left\\{ x \\right."
     );
     assert_eq!(
         tex(&delim("", &[&r("x"), &r("")])),
@@ -137,7 +149,7 @@ fn structures_match_pandoc() {
             "<m:begChr m:val=\"↑\"/><m:endChr m:val=\"↓\"/>",
             &[&r("x")]
         )),
-        "\\left. \\uparrow x \\right.\\downarrow"
+        "\\left\\uparrow x \\right\\downarrow"
     );
     let matrix = "<m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr></m:m>";
     assert_eq!(
@@ -167,7 +179,7 @@ fn structures_match_pandoc() {
             r(""),
             r("XY")
         )),
-        "_{1}^{}{XY}"
+        "{}_{1}^{}{XY}"
     );
     assert_eq!(
         tex(&format!(
@@ -177,14 +189,17 @@ fn structures_match_pandoc() {
         )),
         "\\sqrt[{n + 1}]{ab}"
     );
-    assert_eq!(tex(&format!("<m:rad><m:e>{}</m:e></m:rad>", r("x"))), "");
+    assert_eq!(
+        tex(&format!("<m:rad><m:e>{}</m:e></m:rad>", r("x"))),
+        "\\sqrt{x}"
+    );
     assert_eq!(
         tex(&format!(
             "<m:nary><m:naryPr><m:chr m:val=\"∑\"/><m:supHide m:val=\"1\"/></m:naryPr><m:sub>{}</m:sub><m:sup/><m:e>{}</m:e></m:nary>",
             r("i"),
             r("x+y")
         )),
-        "\\sum_{i}^{}{x + y}"
+        "\\sum_{i}{x + y}"
     );
     assert_eq!(
         tex(&format!(
@@ -192,7 +207,7 @@ fn structures_match_pandoc() {
             styled("p", "foo"),
             r("x")
         )),
-        "{foo}x"
+        "{\\mathrm{f}\\mathrm{o}\\mathrm{o}}x"
     );
     assert_eq!(
         tex(&format!(
@@ -220,7 +235,7 @@ fn structures_match_pandoc() {
     );
     assert_eq!(
         tex(&format!("<m:groupChr><m:e>{}</m:e></m:groupChr>", r("a+b"))),
-        "\\overset{a + b}{︸}"
+        "\\underbrace{a + b}"
     );
     assert_eq!(
         tex(&format!(

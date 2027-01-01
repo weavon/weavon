@@ -331,6 +331,7 @@ pub fn native_options() -> &'static [NativeDef] {
 /// An unknown value or a `--compat` with no value gives [`weavon::Error::Option`].
 /// Resolves the conversion mode and reports whether `--compat` or
 /// `WEAVON_COMPAT` was explicitly provided.
+#[inline(never)]
 pub fn resolve_mode_with_origin(
     args: &[String],
     env_value: Option<&str>,
@@ -390,6 +391,7 @@ fn parse_mode(value: &str, origin: &str) -> Result<CompatMode> {
 /// Returns the form of the last `--diagnostics` option of a conversion
 /// command line when it is `json` or `sarif`. A subcommand, which has its
 /// own output, gives `None`.
+#[inline(never)]
 pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
     if args
         .first()
@@ -419,6 +421,7 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
 /// # Errors
 ///
 /// A value of the wrong form gives [`weavon::Error::Option`].
+#[inline(never)]
 pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Result<()> {
     let value = action.value.clone().unwrap_or_default();
     weavon::ast::match_name! { action.name,
@@ -613,6 +616,7 @@ pub(crate) struct CliComplianceReport {
 }
 
 impl CliComplianceReport {
+    #[inline(never)]
     pub(crate) fn format_human(&self) -> String {
         use std::fmt::Write as _;
 
@@ -640,6 +644,7 @@ impl CliComplianceReport {
         out
     }
 
+    #[inline(never)]
     pub(crate) fn format_json(&self) -> String {
         if let Some(report) = &self.single_report {
             return report.format_json();
@@ -679,6 +684,7 @@ impl PdfCheckTarget {
     }
 
     /// Runs the selected compliance checks against `pdf_bytes` and returns one merged report.
+    #[inline(never)]
     pub(crate) fn check(self, pdf_bytes: &[u8]) -> CliComplianceReport {
         match self {
             Self::Single(std) => {
@@ -718,6 +724,7 @@ impl PdfCheckTarget {
 
 /// Validates `--pdf-check` (`a-2u`/`pdfa-2u`, `a-2b`/`pdfa-2b`, `ua-1`/`pdfua-1`,
 /// `all`, or comma-separated combinations).
+#[inline(never)]
 pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -764,6 +771,7 @@ pub(crate) fn parse_pdf_check(value: &str) -> Result<PdfCheckTarget> {
 
 /// Validates `--pdf-standard` (`none` or comma-separated supported PDF standard
 /// tokens: `a-2b`/`pdfa-2b`, `a-2u`/`pdfa-2u`, `ua-1`/`pdfua-1`).
+#[inline(never)]
 pub(crate) fn parse_pdf_standard(value: &str) -> Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {

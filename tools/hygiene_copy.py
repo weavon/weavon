@@ -97,8 +97,13 @@ def command_options(root: Path) -> dict[str, set[str]]:
         kind, words, feature, flags = row[0], row[4], row[6], row[9]
         if kind == "legacy" or (kind == "action" and feature != "reserved" and " " not in words):
             slot = commands.setdefault(words, set())
+            if kind == "action":
+                slot.update(("--help", "--json", "--error-format", "--compat"))
             if flags != "-":
-                slot.update(flags.split())
+                flag_set = flags.split()
+                slot.update(flag_set)
+                if kind == "action" and "--output" in flag_set:
+                    slot.add("-o")
     for help_text in (root / HELP).read_text(encoding="utf-8").split("\f"):
         usage = re.search(r"^Usage:\s+weavon ([a-z-]+)\b", help_text, re.M)
         if usage and usage[1] in commands:
