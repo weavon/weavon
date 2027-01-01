@@ -856,116 +856,21 @@ impl Svg {
 
 /// Builds the body of a marker definition with the colors of `theme`.
 fn marker_body(marker: Marker, theme: Theme) -> String {
-    let mut out = String::new();
-    let ink = theme.ink;
-    let background = theme.background;
-    match marker {
-        Marker::Arrow => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\"><path d=\"M0 0 L10 5 L0 10 z\" fill=\"",
-                ink,
-                "\"/>",
-            ],
-        ),
-        Marker::Open => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\"><path d=\"M0 0 L10 5 L0 10\" fill=\"none\" stroke=\"",
-                ink,
-                "\"/>",
-            ],
-        ),
-        Marker::Cross => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0 0 L10 10 M10 0 L0 10\" stroke=\"",
-                ink,
-                "\" stroke-width=\"2\"/>",
-            ],
-        ),
-        Marker::Circle => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"",
-                background,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.5\"/>",
-            ],
-        ),
-        Marker::HollowTriangle => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 12 12\" refX=\"11\" refY=\"6\" markerWidth=\"10\" markerHeight=\"10\" orient=\"auto-start-reverse\"><path d=\"M1 1 L11 6 L1 11 z\" fill=\"",
-                background,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.3\"/>",
-            ],
-        ),
-        Marker::FilledDiamond => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 14 10\" refX=\"13\" refY=\"5\" markerWidth=\"12\" markerHeight=\"9\" orient=\"auto-start-reverse\"><path d=\"M1 5 L7 1 L13 5 L7 9 z\" fill=\"",
-                ink,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1\"/>",
-            ],
-        ),
-        Marker::HollowDiamond => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 14 10\" refX=\"13\" refY=\"5\" markerWidth=\"12\" markerHeight=\"9\" orient=\"auto-start-reverse\"><path d=\"M1 5 L7 1 L13 5 L7 9 z\" fill=\"",
-                background,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.2\"/>",
-            ],
-        ),
-        Marker::ErOnlyOne => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 18 14\" refX=\"18\" refY=\"7\" markerWidth=\"14\" markerHeight=\"11\" orient=\"auto-start-reverse\"><path d=\"M10 2 L10 12 M14 2 L14 12\" fill=\"none\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/>",
-            ],
-        ),
-        Marker::ErZeroOrOne => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 18 14\" refX=\"18\" refY=\"7\" markerWidth=\"14\" markerHeight=\"11\" orient=\"auto-start-reverse\"><circle cx=\"6\" cy=\"7\" r=\"3.2\" fill=\"",
-                background,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/><path d=\"M13 2 L13 12\" fill=\"none\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/>",
-            ],
-        ),
-        Marker::ErOneOrMany => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 18 14\" refX=\"18\" refY=\"7\" markerWidth=\"14\" markerHeight=\"11\" orient=\"auto-start-reverse\"><path d=\"M6 2 L6 12 M8 7 L18 2 M8 7 L18 7 M8 7 L18 12\" fill=\"none\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/>",
-            ],
-        ),
-        Marker::ErZeroOrMany => push_parts(
-            &mut out,
-            &[
-                "viewBox=\"0 0 18 14\" refX=\"18\" refY=\"7\" markerWidth=\"14\" markerHeight=\"11\" orient=\"auto-start-reverse\"><circle cx=\"4.5\" cy=\"7\" r=\"3.2\" fill=\"",
-                background,
-                "\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/><path d=\"M8.5 7 L18 2 M8.5 7 L18 7 M8.5 7 L18 12\" fill=\"none\" stroke=\"",
-                ink,
-                "\" stroke-width=\"1.4\"/>",
-            ],
-        ),
-    }
-    out
+    let (ink, bg) = (theme.ink, theme.background);
+    let (row, vals): (usize, &[&str]) = match marker {
+        Marker::Arrow => (0, &[ink]),
+        Marker::Open => (1, &[ink]),
+        Marker::Cross => (2, &[ink]),
+        Marker::Circle => (3, &[bg, ink]),
+        Marker::HollowTriangle => (4, &[bg, ink]),
+        Marker::FilledDiamond => (5, &[ink, ink]),
+        Marker::HollowDiamond => (6, &[bg, ink]),
+        Marker::ErOnlyOne => (7, &[ink]),
+        Marker::ErZeroOrOne => (8, &[bg, ink, ink]),
+        Marker::ErOneOrMany => (9, &[ink]),
+        Marker::ErZeroOrMany => (10, &[bg, ink, ink]),
+    };
+    crate::util::cold_msg(weavon_data::cold::DIAGRAM_SVG_MARKERS, row, vals)
 }
 
 fn push_point_list(out: &mut String, points: &[(f64, f64)]) {

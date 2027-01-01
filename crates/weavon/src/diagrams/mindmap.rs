@@ -41,7 +41,7 @@ struct Topic {
 pub(super) fn render_mindmap(chart: &Chart<'_>, text: &str) -> crate::StrResult<String> {
     let mut topics = parse(chart, text)?;
     if topics.is_empty() {
-        return Err("the mindmap has no topic".into());
+        return Err(crate::util::msg(179).into());
     }
     // A parent comes before its children in the list.
     for index in (0..topics.len()).rev() {
@@ -75,7 +75,7 @@ fn parse(chart: &Chart<'_>, text: &str) -> crate::StrResult<Vec<Topic>> {
     let mut raw = text.lines().enumerate();
     for &(number, line) in &chart.source.body {
         chart.budget.step()?;
-        let fail = |message: &'static str| crate::StrErr::from(message).at_line(number);
+        let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(number);
         let line = strip_comment(line).trim();
         // An icon and a class do not change the drawing.
         if line.is_empty() || line.starts_with(":::") || line.starts_with("::icon") {
@@ -91,18 +91,18 @@ fn parse(chart: &Chart<'_>, text: &str) -> crate::StrResult<Vec<Topic>> {
             open.pop();
         }
         if topics.len() >= chart.limits.max_nodes {
-            return Err(fail("the mindmap has too many topics (the node limit)"));
+            return Err(fail(180));
         }
         let parent = open.last().map(|&(_, topic)| topic);
         if parent.is_none() && !topics.is_empty() {
-            return Err(fail("the mindmap has more than one root"));
+            return Err(fail(181));
         }
         let (label, shape) = topic_text(line);
         check_label(label).map_err(|error| error.at_line(number))?;
         let index = topics.len();
         let depth = open.len();
         if depth > MAX_DEPTH {
-            return Err(fail("the mindmap is nested too deeply"));
+            return Err(fail(182));
         }
         let parent = parent.unwrap_or(0);
         let branch = if depth <= 1 {

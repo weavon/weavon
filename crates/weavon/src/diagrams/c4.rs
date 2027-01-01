@@ -70,7 +70,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
         let fail = |error: crate::StrErr| error.at_line(line);
         if text == "}" {
             if open.pop().is_none() {
-                return Err(fail("'}' without '{'".into()));
+                return Err(fail(crate::util::msg(199).into()));
             }
             continue;
         }
@@ -78,7 +78,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
             open.push(
                 last_group
                     .take()
-                    .ok_or_else(|| fail("'{' without a boundary".into()))?,
+                    .ok_or_else(|| fail(crate::util::msg(200).into()))?,
             );
             continue;
         }
@@ -108,9 +108,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
             let id = arguments.text("alias", 0)?;
             let index = graph.node(&id).map_err(fail)?;
             if index < elements.len() {
-                return Err(fail(
-                    weavon_ast::join_text!("the name '", id, "' is used twice").into(),
-                ));
+                return Err(fail(crate::util::fmt_msg1(201, &id).into()));
             }
             elements.push(element);
             graph.place_in_groups(&open, index);
@@ -120,16 +118,14 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
                 element.style = element_style(&arguments);
             }
         } else if !name.starts_with("Update") {
-            return Err(fail(
-                weavon_ast::join_text!("the C4 statement '", name, "' is not supported").into(),
-            ));
+            return Err(fail(crate::util::fmt_msg1(202, name).into()));
         }
     }
     if !open.is_empty() {
-        return Err("a boundary has no closing '}'".into());
+        return Err(crate::util::msg(203).into());
     }
     if elements.is_empty() {
-        return Err("the C4 diagram has no element".into());
+        return Err(crate::util::msg(204).into());
     }
     let sizes: Vec<(f64, f64)> = elements.iter().map(measure).collect();
     let svg = render_with(
@@ -151,12 +147,10 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
 fn call(line: usize, text: &str) -> crate::StrResult<(&str, Arguments<'_>, bool)> {
     let block = text.ends_with('{');
     let text = text.trim_end_matches('{').trim_end();
-    let (name, rest) = text
-        .split_once('(')
-        .ok_or("a C4 statement needs a name and arguments in '(' and ')'")?;
+    let (name, rest) = text.split_once('(').ok_or_else(|| crate::util::msg(205))?;
     let list = rest
         .strip_suffix(')')
-        .ok_or("the arguments of a C4 statement have no closing ')'")?;
+        .ok_or_else(|| crate::util::msg(206))?;
     let mut arguments = Arguments {
         line,
         plain: Vec::new(),
@@ -224,7 +218,7 @@ fn relate(
             .find(&id)
             .map(Endpoint::Node)
             .or_else(|| graph.group_named(&id).map(Endpoint::Group))
-            .ok_or_else(|| weavon_ast::join_text!("there is no element '", id, "'").into())
+            .ok_or_else(|| crate::util::fmt_msg1(207, &id).into())
     };
     let first = relation.skip;
     let (from, to) = (end("from", first)?, end("to", first + 1)?);

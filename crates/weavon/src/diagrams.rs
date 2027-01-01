@@ -114,14 +114,13 @@ impl DiagramOutput {
     /// [`DiagramOutput::MediaBagSvg`]. The other outputs get
     /// [`DiagramOutput::DataUriImage`].
     pub fn for_writer(writer: &str) -> Option<DiagramOutput> {
-        const HTML_LIKE: &str = "html html4 html5 chunkedhtml revealjs s5 slidy slideous dzslides markdown markdown_strict markdown_phpextra markdown_mmd markdown_github gfm commonmark commonmark_x docusaurus-mdx mkdocs-md hugo-md starlight-md myst-md json native";
         // Binary and archive writers embed the media bag directly. A text
         // writer keeps a data URI, because without `--extract-media` no code
         // writes the media files next to its output.
         const MEDIA_FILES: &str = "docx odt pptx epub epub2 epub3 pdf";
         if writer == FormatId::LlmMarkdown {
             None
-        } else if HTML_LIKE.split(' ').any(|w| w == writer) {
+        } else if crate::cold_lookup_list(8).split(' ').any(|w| w == writer) {
             Some(DiagramOutput::InlineSvg)
         } else if MEDIA_FILES.split(' ').any(|w| w == writer) {
             Some(DiagramOutput::MediaBagSvg)
@@ -555,9 +554,6 @@ fn safe_cache_dir(dir: &str) -> bool {
 const SVG_ELEMENTS: &str =
     "svg defs marker path rect circle ellipse polygon line text tspan title desc";
 
-/// The attributes of a drawing.
-const SVG_ATTRIBUTES: &str = "xmlns viewBox width height role aria-label aria-labelledby aria-describedby font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform";
-
 /// Returns `true` when `text` has the form of a drawing of the renderers:
 /// only their elements and attributes, no comment, no blank line (which
 /// ends a Markdown HTML block) and marker identifiers that start with
@@ -606,7 +602,12 @@ fn is_safe_tag(tag: &str, id_prefix: &str) -> bool {
             return false;
         };
         let id_ok = attribute != "id" || value.starts_with(id_prefix);
-        if !SVG_ATTRIBUTES.split(' ').any(|a| a == attribute) || !id_ok || value.contains('<') {
+        if !crate::cold_lookup_list(9)
+            .split(' ')
+            .any(|a| a == attribute)
+            || !id_ok
+            || value.contains('<')
+        {
             return false;
         }
         attributes = after;

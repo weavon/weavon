@@ -311,7 +311,7 @@ fn quote_pair(open: char) -> Option<(char, char)> {
 }
 
 pub(super) fn credential_key(key: &str) -> bool {
-    "api_key apikey password passwd secret secret_key secret_access_key access_token auth_token client_secret aws_secret_access_key aws_secret_key"
+    crate::cold_lookup_list(21)
         .split(' ')
         .any(|name| key.eq_ignore_ascii_case(name))
 }

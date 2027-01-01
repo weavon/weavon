@@ -558,12 +558,12 @@ pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str) {
 }
 
 fn other(sink: &mut Sink<'_>, package: &mut Package<'_>) {
-    const TEXT: Words = Words("xml html xhtml htm txt md json csv");
+    let text = Words(crate::cold_lookup_list(22));
     for name in package.names {
         let lower = name.to_ascii_lowercase();
         if !lower
             .rsplit_once('.')
-            .is_some_and(|(_, extension)| TEXT.contains(extension))
+            .is_some_and(|(_, extension)| text.contains(extension))
         {
             continue;
         }

@@ -220,15 +220,15 @@ impl Parser<'_> {
                 if self.scopes.len() > 1 {
                     return Ok(());
                 }
-                return self.fail("a ']' has no '['");
+                return self.fail(crate::util::msg(102));
             }
             self.statement()?;
             if !matches!(self.peek(), Tok::End | Tok::Symbol("]")) {
-                return self.fail("this attribute is not known or not possible here");
+                return self.fail(crate::util::msg(103));
             }
         }
         if self.scopes.len() > 1 {
-            return self.fail("a '[' has no ']'");
+            return self.fail(crate::util::msg(104));
         }
         Ok(())
     }
@@ -236,7 +236,7 @@ impl Parser<'_> {
     fn statement(&mut self) -> Parsed<()> {
         if let Tok::Label(name) = self.peek().clone() {
             self.next();
-            self.expect_symbol(":", "a label must have a colon after it")?;
+            self.expect_symbol(":", crate::util::msg(105))?;
             return self.labelled(name);
         }
         if let Tok::Word(word) = self.peek().clone() {
@@ -297,18 +297,16 @@ impl Parser<'_> {
         let value = self.number()?;
         let old = self.variables.get(&name).copied();
         let Some(old) = old.or((operator == "=").then_some(0.0)) else {
-            return self.fail(&weavon_ast::join_text!(
-                "the name '",
-                name,
-                "' has no value"
-            ));
+            return self.fail(&crate::util::fmt_msg1(106, &name));
         };
         let value = match operator {
             "=" => value,
             "+=" => old + value,
             "-=" => old - value,
             "*=" => old * value,
-            _ if value == 0.0 => return self.fail("a division by zero is not possible"),
+            _ if value == 0.0 => {
+                return self.fail(crate::util::msg(69));
+            }
             _ => old / value,
         };
         let value = self.finite(value)?;
@@ -333,9 +331,9 @@ impl Parser<'_> {
 
     fn assertion(&mut self) -> Parsed<()> {
         self.next();
-        self.expect_symbol("(", "'assert' must have its values in parentheses")?;
+        self.expect_symbol("(", crate::util::msg(107))?;
         let first = self.value()?;
-        self.expect_symbol("==", "'assert' must have a '=='")?;
+        self.expect_symbol("==", crate::util::msg(108))?;
         let second = self.value()?;
         let near = |a: f64, b: f64| (a - b).abs() <= EQUAL;
         let equal = match (first, second) {
@@ -344,33 +342,23 @@ impl Parser<'_> {
             _ => false,
         };
         if !equal {
-            return self.fail("the two values of the 'assert' are not equal");
+            return self.fail(crate::util::msg(109));
         }
-        self.expect_symbol(")", "a closing parenthesis is missing")
+        self.expect_symbol(")", crate::util::msg(71))
     }
 
     fn count(&mut self, class: Class) -> Parsed<()> {
-        let (count, limit, name) = if class.is_line() {
+        let (count, limit, row) = if class.is_line() {
             self.counts.1 += 1;
-            (
-                self.counts.1,
-                self.limits.max_edges,
-                "lines (the edge limit)",
-            )
+            (self.counts.1, self.limits.max_edges, 110)
         } else {
             self.counts.0 += 1;
-            (
-                self.counts.0,
-                self.limits.max_nodes,
-                "objects (the node limit)",
-            )
+            (self.counts.0, self.limits.max_nodes, 111)
         };
         if count > limit {
-            return self.fail(&weavon_ast::join_text!(
-                "the drawing has more than ",
-                limit,
-                " ",
-                name
+            return self.fail(&crate::util::fmt_msg(
+                row,
+                &[&weavon_data::usize_str(limit)],
             ));
         }
         Ok(())
@@ -379,10 +367,9 @@ impl Parser<'_> {
     fn count_points(&mut self, count: usize) -> Parsed<()> {
         self.points += count;
         if self.points > MAX_POINTS {
-            return self.fail(&weavon_ast::join_text!(
-                "the lines have more than ",
-                MAX_POINTS,
-                " points (the point limit)"
+            return self.fail(&crate::util::fmt_msg1(
+                112,
+                &weavon_data::usize_str(MAX_POINTS),
             ));
         }
         Ok(())
@@ -405,16 +392,12 @@ impl Parser<'_> {
             }
             Tok::Word(word) => {
                 let Some(class) = Class::parse(&word) else {
-                    return self.fail(&weavon_ast::join_text!(
-                        "the object '",
-                        word,
-                        "' is not known"
-                    ));
+                    return self.fail(&crate::util::fmt_msg1(113, &word));
                 };
                 self.next();
                 self.new_object(class)
             }
-            _ => return self.fail("an object is expected"),
+            _ => return self.fail(crate::util::msg(84)),
         };
         self.count(object.class)?;
         object.name = name;
@@ -427,7 +410,7 @@ impl Parser<'_> {
         while !matches!(self.peek(), Tok::End | Tok::Symbol("]")) {
             self.budget.step()?;
             if !self.attribute(index, &mut path, &mut place)? {
-                return self.fail("this attribute is not known or not possible here");
+                return self.fail(crate::util::msg(103));
             }
         }
         self.current = None;
@@ -443,16 +426,15 @@ impl Parser<'_> {
     /// Reads the statements of a block and gives the box around them.
     fn block(&mut self) -> Parsed<Object> {
         if self.scopes.len() > MAX_BLOCK_DEPTH {
-            return self.fail(&weavon_ast::join_text!(
-                "more than ",
-                MAX_BLOCK_DEPTH,
-                " blocks are inside each other (the nesting limit)"
+            return self.fail(&crate::util::fmt_msg1(
+                114,
+                &weavon_data::usize_str(MAX_BLOCK_DEPTH),
             ));
         }
         let enter = self.direction;
         self.scopes.push(Vec::new());
         self.statements()?;
-        self.expect_symbol("]", "a '[' has no ']'")?;
+        self.expect_symbol("]", crate::util::msg(104))?;
         let children = self.scopes.pop().unwrap_or_default();
         let mut block = Object::new(Class::Block, enter);
         block.exit = self.direction;

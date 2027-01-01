@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use weavon::parts::SceneContext as _;
 
-use weavon::ast::Pandoc;
+use weavon::ast::{Pandoc, SortCold as _};
 use weavon::locator::Part;
 use weavon::parts::sheets::{self, MAX_PART_BYTES, Sheet};
 use weavon::parts::{self, PartError, PartText, Pieces, block_parts, is_ods_file};
@@ -107,7 +107,7 @@ impl Corpus for Folder {
                 }
             }
         }
-        self.failed.sort_unstable();
+        self.failed.sort_cold();
         Ok(entries)
     }
 
@@ -223,7 +223,7 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
             builder.build(&none).map_err(index_error)?
         }
     };
-    folder.failed.sort_unstable();
+    folder.failed.sort_cold();
     Ok((index, folder))
 }
 

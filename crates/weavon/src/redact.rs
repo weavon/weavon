@@ -180,7 +180,7 @@ pub fn redact_with_unmatched(
         ));
     }
     let mut counts = BTreeMap::new();
-    for (name, count) in CATEGORY_NAMES.split(' ').zip(scrub.counts) {
+    for (name, count) in crate::cold_lookup_list(19).split(' ').zip(scrub.counts) {
         if count != 0 {
             counts.insert(name, count);
         }
@@ -259,11 +259,10 @@ enum Category {
 }
 
 const CATEGORY_COUNT: usize = 9;
-const CATEGORY_NAMES: &str = "EMAIL PHONE SSN IBAN CARD IP SECRET TERM PATTERN";
 
 impl Category {
     fn name(self) -> &'static str {
-        CATEGORY_NAMES
+        crate::cold_lookup_list(19)
             .split(' ')
             .nth(self as usize)
             .unwrap_or("SECRET")
@@ -481,7 +480,7 @@ fn table_rows(table: &mut weavon_ast::Table) -> impl Iterator<Item = &mut weavon
 }
 
 fn collaboration(attr: &Attr) -> bool {
-    "comment-start comment-end comment insertion deletion paragraph-insertion paragraph-deletion"
+    crate::cold_lookup_list(20)
         .split(' ')
         .any(|class| attr.has_class(class))
 }

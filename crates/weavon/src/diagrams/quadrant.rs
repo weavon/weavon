@@ -50,10 +50,7 @@ pub(super) fn render_quadrant(chart: &Chart<'_>) -> crate::StrResult<String> {
         } else if let Some((slot, rest)) = quadrant_name(text) {
             names[slot] = plain_text(rest, line)?;
         } else if points.len() >= chart.limits.max_nodes {
-            return Err(crate::StrErr::from(
-                "the quadrant chart has too many points (the node limit)",
-            )
-            .at_line(line));
+            return Err(crate::StrErr::from(crate::util::msg(183)).at_line(line));
         } else {
             points.push(point(text, line)?);
         }
@@ -176,22 +173,16 @@ fn quadrant_name(text: &str) -> Option<(usize, &str)> {
 
 /// Reads `label:::class: [x, y] radius: 12, color: #ff3300`.
 fn point(text: &str, line: usize) -> crate::StrResult<Point> {
-    let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
-    let (head, rest) = text
-        .rsplit_once('[')
-        .ok_or_else(|| fail("a point needs a label and its place, for example 'A: [0.3, 0.6]'"))?;
-    let (place, style) = rest
-        .split_once(']')
-        .ok_or_else(|| fail("the place of a point has no closing ']'"))?;
+    let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
+    let (head, rest) = text.rsplit_once('[').ok_or_else(|| fail(184))?;
+    let (place, style) = rest.split_once(']').ok_or_else(|| fail(185))?;
     let place = place
         .split_once(',')
         .and_then(|(x, y)| Some((number(x)?, number(y)?)))
         .filter(|&(x, y)| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y))
-        .ok_or_else(|| fail("the place of a point is not two numbers from 0 to 1"))?;
+        .ok_or_else(|| fail(186))?;
     let head = head.trim_end();
-    let head = head
-        .strip_suffix(':')
-        .ok_or_else(|| fail("a point has no ':' after its label"))?;
+    let head = head.strip_suffix(':').ok_or_else(|| fail(187))?;
     let (label, class) = match head.split_once(":::") {
         Some((label, class)) => (label, Some(class.trim().to_owned())),
         None => (head, None),

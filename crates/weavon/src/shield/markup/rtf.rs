@@ -27,12 +27,8 @@ enum Word {
     Object,
 }
 
-const WORD_NAMES: Words = Words(
-    "u uc par sect page line row cell tab emdash endash bullet lquote rquote ldblquote rdblquote v webhidden deleted plain fs cf cb highlight chcbpat colortbl red green blue annotation fldinst shpinst shptxt object objdata",
-);
-
 impl Word {
-    const ALL: [Word; WORD_NAMES.count()] = {
+    const ALL: &[Word] = &{
         use Word::*;
         [
             Unicode,
@@ -74,17 +70,11 @@ impl Word {
     };
 
     fn named(name: &str) -> Option<Word> {
-        Word::ALL.get(WORD_NAMES.position(name)?).copied()
+        Word::ALL
+            .get(Words(crate::cold_lookup_list(10)).position(name)?)
+            .copied()
     }
 }
-
-const SKIP: Words = Words(
-    "pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl pgdsctbl filetbl revtbl nonshppict shppict fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb panose",
-);
-
-const INFO: Words = Words(
-    "info title subject author operator keywords comment doccomm company category manager hlinkbase userprops fonttbl stylesheet sp atnid atnauthor bkmkstart bkmkend generator falt",
-);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Destination {
@@ -336,8 +326,12 @@ impl Reader<'_, '_, '_, '_> {
                     self.sink.note(&self.base.sub(at, end), Message::RtfObject);
                 }
             }
-            _ if SKIP.contains(name) => self.state.destination = Destination::Skip,
-            _ if INFO.contains(name) && self.state.destination != Destination::Skip => {
+            _ if Words(crate::cold_lookup_list(11)).contains(name) => {
+                self.state.destination = Destination::Skip;
+            }
+            _ if Words(crate::cold_lookup_list(12)).contains(name)
+                && self.state.destination != Destination::Skip =>
+            {
                 self.state.destination = Destination::Info;
             }
             _ if optional && self.state.destination != Destination::Skip => {

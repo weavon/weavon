@@ -10,7 +10,6 @@ const MAX_SCHEMA_VALUES: usize = 1 << 16;
 const MAX_FIELDS: usize = 4096;
 const MAX_DEPTH: usize = 16;
 const MAX_DESCRIPTION_WORDS: usize = 6;
-const SYNONYMS: &str = "amt=amount nbr=number no=number num=number pct=percent qty=quantity";
 
 pub(super) struct Node {
     pub(super) name: String,
@@ -459,7 +458,7 @@ pub(super) fn label_words(text: &str) -> Vec<String> {
 }
 
 pub(super) fn canonical_word(word: &str) -> String {
-    SYNONYMS
+    crate::cold_msg(45)
         .split(' ')
         .filter_map(|pair| pair.split_once('='))
         .find_map(|(short, full)| (short == word).then_some(full))

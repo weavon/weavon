@@ -117,7 +117,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
             if let Some(out) = leaks
                 && pos < bytes.len()
             {
-                out.push("JPEG trailing data".to_owned());
+                out.push(crate::util::msg(230).to_owned());
             }
             if !strict || !scanned {
                 return None;
@@ -171,25 +171,24 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
             headers |= header;
         } else if let Some(out) = leaks.as_deref_mut() {
             if marker < 0xe0 {
-                out.push("JPEG invalid segment".to_owned());
+                out.push(crate::util::msg(231).to_owned());
             } else if marker == 0xe1 {
-                let kind = if payload.starts_with(b"Exif\0") {
-                    "JPEG APP1 EXIF segment"
+                let row = if payload.starts_with(b"Exif\0") {
+                    232
                 } else if payload.starts_with(b"http://ns.adobe.com/xap/") {
-                    "JPEG APP1 XMP segment"
+                    233
                 } else {
-                    "JPEG APP1 metadata segment"
+                    234
                 };
-                out.push(kind.to_owned());
+                out.push(crate::util::msg(row).to_owned());
             } else if marker == 0xfe {
-                out.push("JPEG COM comment segment".to_owned());
+                out.push(crate::util::msg(235).to_owned());
             } else if marker >= 0xf0 {
-                out.push("JPEG extension segment".to_owned());
+                out.push(crate::util::msg(236).to_owned());
             } else {
-                out.push(weavon_ast::join_text!(
-                    "JPEG APP",
-                    marker - 0xe0,
-                    " metadata segment"
+                out.push(crate::util::fmt_msg1(
+                    237,
+                    &weavon_data::usize_str(usize::from(marker - 0xe0)),
                 ));
             }
         } else {
@@ -328,11 +327,11 @@ fn scan_png(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
         if let Some(out) = leaks.as_deref_mut() {
             if !keep {
                 let name = std::str::from_utf8(&kind).unwrap_or("meta");
-                out.push(weavon_ast::join_text!("PNG ", name, " metadata chunk"));
+                out.push(crate::util::fmt_msg1(238, name));
             }
             if &kind == b"IEND" {
                 if !rest.is_empty() {
-                    out.push("PNG trailing data".to_owned());
+                    out.push(crate::util::msg(239).to_owned());
                 }
                 return None;
             }
@@ -378,11 +377,11 @@ fn gif_extension_leak(label: u8, body: &[u8]) -> Option<&'static str> {
         {
             None
         }
-        (0xfe, _) => Some("GIF comment extension"),
-        (0xff, _) => Some("GIF application extension"),
-        (0xf9, _) => Some("GIF graphic control extension"),
-        (0x01, _) => Some("GIF plain text extension"),
-        _ => Some("GIF unknown extension"),
+        (0xfe, _) => Some(crate::util::msg(240)),
+        (0xff, _) => Some(crate::util::msg(241)),
+        (0xf9, _) => Some(crate::util::msg(242)),
+        (0x01, _) => Some(crate::util::msg(243)),
+        _ => Some(crate::util::msg(244)),
     }
 }
 
@@ -413,7 +412,7 @@ fn scan_gif(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
                     return Some(clean);
                 };
                 if pos + 1 < bytes.len() {
-                    out.push("GIF trailing data".to_owned());
+                    out.push(crate::util::msg(245).to_owned());
                 }
                 return None;
             }

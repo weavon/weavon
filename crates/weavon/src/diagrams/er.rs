@@ -91,7 +91,7 @@ impl ErDiagram {
     fn entity(&mut self, id: &str, alias: Option<&str>) -> crate::StrResult<usize> {
         let key = unquote(id.trim());
         if key.is_empty() {
-            return Err("an entity has no name".into());
+            return Err(crate::util::msg(143).into());
         }
         if let Some(&idx) = self.ids.get(&key) {
             if let Some(display) = alias {
@@ -105,12 +105,9 @@ impl ErDiagram {
             return Ok(idx);
         }
         if self.entities.len() >= self.limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_nodes,
-                " entities (the node limit)"
-            )
-            .into());
+            return Err(
+                crate::util::fmt_msg1(144, &weavon_data::usize_str(self.limits.max_nodes)).into(),
+            );
         }
         let label = alias
             .map(|a| unquote(a.trim()))
@@ -169,12 +166,15 @@ pub(crate) fn render_er(
         let first_word = line.split_whitespace().next().unwrap_or_default();
         weavon_ast::match_name! { first_word,
             "direction" => {
-                let dir_token = line
-                    .split_whitespace()
-                    .nth(1)
-                    .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
-                diagram.direction = Direction::parse(dir_token)
-                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", dir_token, "'").into()))?;
+                let dir_token = line.split_whitespace().nth(1).ok_or_else(|| {
+                    fail(crate::util::msg(145).into())
+                })?;
+                diagram.direction = Direction::parse(dir_token).ok_or_else(|| {
+                    fail(
+                        crate::util::fmt_msg1(146, dir_token)
+                            .into(),
+                    )
+                })?;
                 continue;
             },
             "title" => {
@@ -193,12 +193,9 @@ pub(crate) fn render_er(
         // cardinality tokens `o{` and `|{` contain `{`).
         if let Some(rel) = parse_relation(&mut diagram, line).map_err(fail)? {
             if diagram.relations.len() >= limits.max_edges {
-                return Err(weavon_ast::join_text!(
-                    "the diagram has more than ",
-                    limits.max_edges,
-                    " relationships (the edge limit)"
-                )
-                .into());
+                return Err(
+                    crate::util::fmt_msg1(147, &weavon_data::usize_str(limits.max_edges)).into(),
+                );
             }
             diagram.relations.push(rel);
             continue;
@@ -233,17 +230,15 @@ pub(crate) fn render_er(
             diagram.entity(id, alias).map_err(fail)?;
         } else {
             let shown = super::prefix(line, 28);
-            return Err(fail(
-                weavon_ast::join_text!("cannot read ER statement '", shown, "'").into(),
-            ));
+            return Err(fail(crate::util::fmt_msg1(148, shown).into()));
         }
     }
 
     if open_entity.is_some() {
-        return Err("an entity block has no closing '}'".into());
+        return Err(crate::util::msg(149).into());
     }
     if diagram.entities.is_empty() {
-        return Err("the ER diagram has no entities".into());
+        return Err(crate::util::msg(150).into());
     }
 
     for entity in &diagram.entities {
@@ -300,9 +295,9 @@ fn is_valid_entity_name(name: &str) -> bool {
 
 fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
     if entity.attrs.len() >= MAX_ATTRS_PER_ENTITY {
-        return Err(format!(
-            "entity '{}' has more than {MAX_ATTRS_PER_ENTITY} attributes (the attribute limit)",
-            entity.label
+        return Err(crate::util::fmt_msg(
+            151,
+            &[&entity.label, &weavon_data::usize_str(MAX_ATTRS_PER_ENTITY)],
         )
         .into());
     }
@@ -366,7 +361,7 @@ fn parse_relation(diagram: &mut ErDiagram, line: &str) -> crate::StrResult<Optio
     let left_raw = expr.get(..left_end).unwrap_or("").trim();
     let right_raw = expr.get(connector_end..).unwrap_or("").trim();
     if left_raw.is_empty() || right_raw.is_empty() {
-        return Err("relationship is missing an entity name".into());
+        return Err(crate::util::msg(152).into());
     }
     let (l_id, l_alias) = split_entity_alias(left_raw);
     let (r_id, r_alias) = split_entity_alias(right_raw);

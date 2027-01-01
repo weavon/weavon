@@ -25,10 +25,10 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
     let mut events = 0;
     for &(line, text) in &statements.lines {
         chart.budget.step()?;
-        let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
+        let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
         if let Some(name) = after_word(text, "section") {
             if sections.len() >= chart.limits.max_nodes {
-                return Err(fail("the timeline has too many sections (the node limit)"));
+                return Err(fail(174));
             }
             sections.push(plain_text(name, line)?);
             continue;
@@ -37,7 +37,7 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
         let name = parts.next().unwrap_or_default();
         if !name.is_empty() {
             if periods.len() >= chart.limits.max_nodes {
-                return Err(fail("the timeline has too many periods (the node limit)"));
+                return Err(fail(175));
             }
             periods.push(Period {
                 name: plain_text(name, line)?,
@@ -45,19 +45,17 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
                 section: sections.len().checked_sub(1),
             });
         }
-        let period = periods
-            .last_mut()
-            .ok_or_else(|| fail("an event has no time period before it"))?;
+        let period = periods.last_mut().ok_or_else(|| fail(176))?;
         for event in parts.filter(|event| !event.is_empty()) {
             events += 1;
             if events > chart.limits.max_edges {
-                return Err(fail("the timeline has too many events (the edge limit)"));
+                return Err(fail(177));
             }
             period.events.push(plain_text(event, line)?);
         }
     }
     if periods.is_empty() {
-        return Err("the timeline has no time period".into());
+        return Err(crate::util::msg(178).into());
     }
     draw(chart, &statements, &sections, &periods)
 }

@@ -1,9 +1,6 @@
 use super::*;
 use weavon_archive::gather::one;
 
-/// PDF/A-2 does not permit LZW (ISO 19005-2, 6.1.7.2).
-const STREAM_FILTERS: &str = "ASCIIHexDecode ASCII85Decode FlateDecode RunLengthDecode \
-    CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode";
 const MAX_OBJECTS: u32 = 1 << 20;
 const MAX_FILTERS_IN_FILE: usize = 1 << 22;
 
@@ -118,7 +115,7 @@ impl Walk<'_, '_> {
             };
             match &*name {
                 "Crypt" => index == 0 && self.is_identity_crypt(dict),
-                name => is_one_of(name, STREAM_FILTERS),
+                name => is_one_of(name, super::super::cold_list(7)),
             }
         })
     }

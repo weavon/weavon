@@ -91,7 +91,7 @@ impl ClassDiagram {
     fn class_idx(&mut self, raw_id: &str, display: Option<&str>) -> crate::StrResult<usize> {
         let key = normalize_class_id(raw_id);
         if key.is_empty() {
-            return Err("a class has no name".into());
+            return Err(crate::util::msg(188).into());
         }
         if let Some(&idx) = self.ids.get(&key) {
             if let Some(label) = display {
@@ -134,9 +134,9 @@ impl ClassDiagram {
         }
         let total = cls.fields.len() + cls.methods.len();
         if total >= MAX_MEMBERS_PER_CLASS {
-            return Err(format!(
-                "class '{}' has more than {MAX_MEMBERS_PER_CLASS} members (the member limit)",
-                cls.label
+            return Err(crate::util::fmt_msg(
+                189,
+                &[&cls.label, &weavon_data::usize_str(MAX_MEMBERS_PER_CLASS)],
             )
             .into());
         }
@@ -160,8 +160,10 @@ impl ClassDiagram {
 
     fn add_note(&mut self, line: &str) -> crate::StrResult<()> {
         let rest = line.strip_prefix("note").unwrap_or("");
-        let (target, text) = rest.split_once('"').ok_or("a note has no quoted text")?;
-        let text = text.strip_suffix('"').ok_or("a note has no closing '\"'")?;
+        let (target, text) = rest.split_once('"').ok_or_else(|| crate::util::msg(190))?;
+        let text = text
+            .strip_suffix('"')
+            .ok_or_else(|| crate::util::msg(191))?;
         let target = target.trim();
         let class = if target.is_empty() {
             None
@@ -169,7 +171,7 @@ impl ClassDiagram {
             let name = target
                 .strip_prefix("for")
                 .filter(|name| name.starts_with(char::is_whitespace))
-                .ok_or("a note needs 'note \"text\"' or 'note for CLASS \"text\"'")?;
+                .ok_or_else(|| crate::util::msg(192))?;
             Some(self.class_idx(name.trim(), None)?)
         };
         self.check_node_limit()?;
@@ -182,12 +184,9 @@ impl ClassDiagram {
 
     fn check_node_limit(&self) -> crate::StrResult<()> {
         if self.classes.len() + self.notes.len() >= self.limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_nodes,
-                " classes and notes (the node limit)"
-            )
-            .into());
+            return Err(
+                crate::util::fmt_msg1(193, &weavon_data::usize_str(self.limits.max_nodes)).into(),
+            );
         }
         Ok(())
     }
@@ -243,9 +242,9 @@ pub(crate) fn render_class(
                 let token = line
                     .split_whitespace()
                     .nth(1)
-                    .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
+                    .ok_or_else(|| fail(crate::util::msg(145).into()))?;
                 diagram.direction = Direction::parse(token)
-                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", token, "'").into()))?;
+                    .ok_or_else(|| fail(crate::util::fmt_msg1(146, token).into()))?;
                 continue;
             },
             "style" => {
@@ -264,14 +263,11 @@ pub(crate) fn render_class(
             },
             "namespace" => {
                 if open_namespace.is_some() {
-                    return Err(fail("a namespace block has no closing '}'".into()));
+                    return Err(fail(crate::util::msg(194).into()));
                 }
                 if diagram.groups.len() >= MAX_GROUPS {
                     return Err(fail(
-                        format!(
-                            "the diagram has more than {MAX_GROUPS} namespaces (the group limit)"
-                        )
-                        .into(),
+                        crate::util::fmt_msg1(195, &weavon_data::usize_str(MAX_GROUPS)).into(),
                     ));
                 }
                 let rest = line.strip_prefix("namespace").unwrap_or("").trim();
@@ -331,12 +327,9 @@ pub(crate) fn render_class(
         // Relationship: `Animal <|-- Dog : extends`
         if let Some(edge) = parse_relationship(&mut diagram, line, open_namespace).map_err(fail)? {
             if diagram.edges.len() >= limits.max_edges {
-                return Err(weavon_ast::join_text!(
-                    "the diagram has more than ",
-                    limits.max_edges,
-                    " relationships (the edge limit)"
-                )
-                .into());
+                return Err(
+                    crate::util::fmt_msg1(147, &weavon_data::usize_str(limits.max_edges)).into(),
+                );
             }
             diagram.edges.push(edge);
             continue;
@@ -354,19 +347,17 @@ pub(crate) fn render_class(
         }
 
         let shown = super::prefix(line, 28);
-        return Err(fail(
-            weavon_ast::join_text!("cannot read class statement '", shown, "'").into(),
-        ));
+        return Err(fail(crate::util::fmt_msg1(196, shown).into()));
     }
 
     if open_class.is_some() {
-        return Err("a class block has no closing '}'".into());
+        return Err(crate::util::msg(197).into());
     }
     if open_namespace.is_some() {
-        return Err("a namespace block has no closing '}'".into());
+        return Err(crate::util::msg(194).into());
     }
     if diagram.classes.is_empty() {
-        return Err("the class diagram has no classes".into());
+        return Err(crate::util::msg(198).into());
     }
 
     for cls in &diagram.classes {
@@ -574,7 +565,7 @@ fn parse_relationship(
     let (lhs_name, lhs_card) = strip_trailing_cardinality(lhs_raw);
     let (rhs_card, rhs_name) = strip_leading_cardinality(rhs_raw);
     if lhs_name.is_empty() || rhs_name.is_empty() {
-        return Err("relationship is missing a class name".into());
+        return Err(crate::util::msg(229).into());
     }
     let from = diagram.class_idx(lhs_name, None)?;
     let to = diagram.class_idx(rhs_name, None)?;

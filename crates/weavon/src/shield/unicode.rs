@@ -846,17 +846,9 @@ fn note_reordering(
 ) -> Option<usize> {
     let (open, latin) = closed?;
     match open.kind {
-        Bidi::Override if latin => note(
-            open.index,
-            "reverses the display order of Latin text with a bidirectional override",
-            ShieldSeverity::High,
-        ),
+        Bidi::Override if latin => note(open.index, crate::util::msg(49), ShieldSeverity::High),
         Bidi::Embedding { rtl: true } | Bidi::Isolate { rtl: true } if latin && !line_has_rtl => {
-            note(
-                open.index,
-                "puts Latin text in a right-to-left control on a line with no right-to-left letter",
-                ShieldSeverity::Medium,
-            );
+            note(open.index, crate::util::msg(50), ShieldSeverity::Medium);
         }
         _ => return None,
     }

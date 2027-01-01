@@ -9,8 +9,6 @@ const MAX_DOI_BYTES: usize = 256;
 const DOI_PREFIX_DIGITS: RangeInclusive<usize> = 4..=9;
 const MAX_MARKER_NUMBERS: u32 = 64;
 const MAX_ENTRY_NUMBER: u32 = 999;
-const REFERENCE_HEADINGS: &str =
-    "references bibliography workscited literaturecited referencelist sources citations";
 
 pub(super) struct Word {
     pub(super) span: Range<usize>,
@@ -44,7 +42,7 @@ pub(super) fn is_reference_heading(text: &str) -> bool {
             key.push_str(&word.folded);
         }
     }
-    REFERENCE_HEADINGS.split(' ').any(|h| h == key)
+    crate::cold_msg(44).split(' ').any(|h| h == key)
 }
 
 pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {

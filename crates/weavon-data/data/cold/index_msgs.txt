@@ -1,0 +1,65 @@
+the pattern is longer than 1024 characters
+the pattern has an unmatched `)`
+the pattern nests more than 32 groups
+the pattern has a lookaround or a named group
+the pattern has an unclosed `(`
+the pattern has a quantifier with nothing to repeat
+the pattern ends early
+the pattern has a quantifier that is not valid
+the pattern repeats an assertion
+the pattern has a repeat count that is not valid or above 256
+the pattern has an unclosed `[`
+the pattern has a negated class inside a class
+the pattern has a class range that is not valid
+the pattern has a class range out of order
+the pattern has a backreference
+the pattern has an escape that is not valid
+the pattern has a hexadecimal escape that is not valid
+the pattern escapes a surrogate
+the pattern is too large
+a path is not valid or not in order
+a time is out of range
+the block count is too large
+the token counts do not add up to the total
+the block count does not match the documents
+the text is not UTF-8
+a block kind is unknown
+a locator is not valid
+a source span ends before it starts
+a source span flag is not 0 or 1
+a block text is out of range
+the text section has bytes that no block uses
+a term is empty or not in order
+a document count or a postings length is out of range
+the section has bytes that no term uses
+the documents of a term are not in order
+a document number is out of range
+a field mask is not valid
+a term count is zero
+the number of postings does not match the total
+an entity kind is unknown
+an entity points outside its block
+the entities are not in order
+US$ usd HK$ hkd C$ cad A$ aud S$ sgd $ usd € eur £ gbp ¥ jpy ₹ inr
+aud brl cad chf cny dkk eur gbp hkd inr jpy krw mxn nok nzd sek sgd usd zar
+references bibliography workscited literaturecited referencelist sources citations
+amt=amount nbr=number no=number num=number pct=percent qty=quantity
+The index file could not be read or written ($).
+The file is not a Weavon index.
+The index has format version $, and this build reads version $.
+The index sets the unknown flags 0x$.
+The index checksum does not match, so the file is damaged.
+The $ section of the index is damaged ($).
+The index uses the CJK segmenter $, not $. Rebuild the index to change it.
+The value $ is more than the limit $ of $.
+The index operation was cancelled.
+The index operation passed its deadline.
+$ is not a valid document path.
+$ is not a valid block locator.
+Line $ of the CJK word list is not valid ($).
+The corpus could not read $ ($).
+The corpus lists $ two times.
+The source span $..$ of a block ends before it starts.
+The index uses a token limit of $ bytes, not $. Rebuild the index to change it.
+The schema at $ is not valid ($).
+The ranking parameter $ is out of range ($).

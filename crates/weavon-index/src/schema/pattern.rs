@@ -63,7 +63,7 @@ enum Node {
 impl Pattern {
     pub(super) fn parse(source: &str) -> Result<Self, &'static str> {
         if source.chars().count() > MAX_PATTERN_CHARS {
-            return Err("the pattern is longer than 1024 characters");
+            return Err(crate::cold_msg(0));
         }
         let chars: Vec<char> = source.chars().collect();
         let mut parser = Parser {
@@ -73,7 +73,7 @@ impl Pattern {
         };
         let node = parser.alternation()?;
         if parser.at != chars.len() {
-            return Err("the pattern has an unmatched `)`");
+            return Err(crate::cold_msg(1));
         }
         Ok(Pattern {
             program: compile(std::slice::from_ref(&node))?,
@@ -148,7 +148,7 @@ impl Parser<'_> {
     fn alternation(&mut self) -> Result<Node, &'static str> {
         self.depth += 1;
         if self.depth > MAX_NESTING {
-            return Err("the pattern nests more than 32 groups");
+            return Err(crate::cold_msg(2));
         }
         let mut branches = vec![self.sequence()?];
         while self.peek() == Some('|') {
@@ -181,12 +181,12 @@ impl Parser<'_> {
                 if self.peek() == Some('?') {
                     self.at += 1;
                     if self.next() != Some(':') {
-                        return Err("the pattern has a lookaround or a named group");
+                        return Err(crate::cold_msg(3));
                     }
                 }
                 let inner = self.alternation()?;
                 if self.next() != Some(')') {
-                    return Err("the pattern has an unclosed `(`");
+                    return Err(crate::cold_msg(4));
                 }
                 Ok(inner)
             }
@@ -195,11 +195,9 @@ impl Parser<'_> {
             Some('.') => Ok(Node::Any),
             Some('^') => Ok(Node::Start),
             Some('$') => Ok(Node::End),
-            Some('*' | '+' | '?' | '{') => {
-                Err("the pattern has a quantifier with nothing to repeat")
-            }
+            Some('*' | '+' | '?' | '{') => Err(crate::cold_msg(5)),
             Some(c) => Ok(Node::Char(c)),
-            None => Err("the pattern ends early"),
+            None => Err(crate::cold_msg(6)),
         }
     }
 
@@ -222,7 +220,7 @@ impl Parser<'_> {
                     Some(min)
                 };
                 if self.peek() != Some('}') || max.is_some_and(|max| max < min) {
-                    return Err("the pattern has a quantifier that is not valid");
+                    return Err(crate::cold_msg(7));
                 }
                 (min, max)
             }
@@ -233,7 +231,7 @@ impl Parser<'_> {
             self.at += 1;
         }
         if matches!(atom, Node::Start | Node::End | Node::Boundary(_)) {
-            return Err("the pattern repeats an assertion");
+            return Err(crate::cold_msg(8));
         }
         Ok(Node::Repeat {
             node: Box::new(atom),
@@ -250,7 +248,7 @@ impl Parser<'_> {
             self.at += 1;
         }
         if self.at == start || value > MAX_REPEAT {
-            return Err("the pattern has a repeat count that is not valid or above 256");
+            return Err(crate::cold_msg(9));
         }
         Ok(value)
     }
@@ -262,7 +260,7 @@ impl Parser<'_> {
         let mut first = true;
         loop {
             let low = match self.next() {
-                None => return Err("the pattern has an unclosed `[`"),
+                None => return Err(crate::cold_msg(10)),
                 Some(']') if !first => break,
                 Some('\\') => match self.escape(true)? {
                     Node::Char(c) => c,
@@ -271,7 +269,7 @@ impl Parser<'_> {
                         first = false;
                         continue;
                     }
-                    _ => return Err("the pattern has a negated class inside a class"),
+                    _ => return Err(crate::cold_msg(11)),
                 },
                 Some(c) => c,
             };
@@ -281,16 +279,16 @@ impl Parser<'_> {
                 match self.next() {
                     Some('\\') => match self.escape(true)? {
                         Node::Char(c) => c,
-                        _ => return Err("the pattern has a class range that is not valid"),
+                        _ => return Err(crate::cold_msg(12)),
                     },
                     Some(c) => c,
-                    None => return Err("the pattern has an unclosed `[`"),
+                    None => return Err(crate::cold_msg(10)),
                 }
             } else {
                 low
             };
             if high < low {
-                return Err("the pattern has a class range out of order");
+                return Err(crate::cold_msg(13));
             }
             ranges.push((low, high));
         }
@@ -337,10 +335,10 @@ impl Parser<'_> {
             Some('x') => Node::Char(self.hex(2)?),
             Some('u') => Node::Char(self.hex(4)?),
             Some(c) if c.is_ascii_digit() => {
-                return Err("the pattern has a backreference");
+                return Err(crate::cold_msg(14));
             }
             Some(c) if !c.is_alphanumeric() => Node::Char(c),
-            _ => return Err("the pattern has an escape that is not valid"),
+            _ => return Err(crate::cold_msg(15)),
         })
     }
 
@@ -350,10 +348,10 @@ impl Parser<'_> {
             let digit = self
                 .next()
                 .and_then(|c| c.to_digit(16))
-                .ok_or("the pattern has a hexadecimal escape that is not valid")?;
+                .ok_or_else(|| crate::cold_msg(16))?;
             value = value * 16 + digit;
         }
-        char::from_u32(value).ok_or("the pattern escapes a surrogate")
+        char::from_u32(value).ok_or_else(|| crate::cold_msg(17))
     }
 }
 
@@ -368,7 +366,7 @@ fn compile(nodes: &[Node]) -> Result<Vec<Inst>, &'static str> {
 
 fn push(program: &mut Vec<Inst>, inst: Inst) -> Result<usize, &'static str> {
     if program.len() >= MAX_PROGRAM {
-        return Err("the pattern is too large");
+        return Err(crate::cold_msg(18));
     }
     program.push(inst);
     Ok(program.len() - 1)

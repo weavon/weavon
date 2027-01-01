@@ -65,12 +65,8 @@ enum Element {
     Paragraph,
 }
 
-const ELEMENT_NAMES: Words = Words(
-    "automatic-styles styles font-face-decls forms scripts event-listeners annotation tracked-changes title desc hidden-text hidden-paragraph s tab line-break p h",
-);
-
 impl Element {
-    const ALL: [Element; ELEMENT_NAMES.count()] = {
+    const ALL: &[Element] = &{
         use Element::*;
         [
             Skip, Skip, Skip, Form, Script, Script, Comment, Comment, Title, Title, HiddenText,
@@ -79,7 +75,9 @@ impl Element {
     };
 
     fn named(name: &str) -> Option<Element> {
-        Element::ALL.get(ELEMENT_NAMES.position(name)?).copied()
+        Element::ALL
+            .get(Words(crate::cold_lookup_list(18)).position(name)?)
+            .copied()
     }
 }
 

@@ -9,8 +9,6 @@ use crate::shield::{Sink, Site};
 
 use super::{Search, Words, check_url, mask, visible_paragraphs};
 
-const VERBATIM: Words = Words("verbatim verbatim* Verbatim lstlisting minted alltt");
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Command {
     Verb,
@@ -34,12 +32,8 @@ enum Command {
     Define,
 }
 
-const COMMAND_NAMES: Words = Words(
-    "verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor newcommand renewcommand providecommand def",
-);
-
 impl Command {
-    const ALL: [Command; COMMAND_NAMES.count()] = {
+    const ALL: &[Command] = &{
         use Command::*;
         [
             Verb,
@@ -73,7 +67,9 @@ impl Command {
     };
 
     fn named(name: &str) -> Option<Command> {
-        Command::ALL.get(COMMAND_NAMES.position(name)?).copied()
+        Command::ALL
+            .get(Words(crate::cold_lookup_list(13)).position(name)?)
+            .copied()
     }
 }
 
@@ -441,7 +437,7 @@ impl<'t> Walker<'t> {
             return after;
         };
         let comment = name == "comment";
-        if !comment && !VERBATIM.contains(name) {
+        if !comment && !Words(crate::cold_lookup_list(14)).contains(name) {
             return body_start;
         }
         let close = format!("\\end{{{name}}}");
@@ -692,11 +688,14 @@ fn is_tiny_dim(dim: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMAND_NAMES, Command};
+    use super::Command;
 
     #[test]
     fn each_command_name_has_its_meaning() {
-        assert_eq!(COMMAND_NAMES.0.split(' ').count(), Command::ALL.len());
+        assert_eq!(
+            crate::cold_lookup_list(13).split(' ').count(),
+            Command::ALL.len()
+        );
         for (name, want) in [
             ("verb", Command::Verb),
             ("href", Command::Link),

@@ -495,17 +495,21 @@ fn describe_ast_mismatch(
         expected.blocks.get(block_index),
         actual.blocks.get(block_index),
     ) {
-        (Some(before), Some(after)) => format!(
-            "at {}: {} vs {}",
-            loc,
+        (Some(before), Some(after)) => weavon_data::concat_slices(&[
+            "at ",
+            &loc,
+            ": ",
             block_kind_name(before),
-            block_kind_name(after)
-        ),
-        _ => format!(
-            "at {}: block count changed from {} to {}",
-            loc,
-            expected.blocks.len(),
-            actual.blocks.len()
+            " vs ",
+            block_kind_name(after),
+        ]),
+        _ => crate::util::fmt_msg(
+            252,
+            &[
+                &loc,
+                &weavon_data::usize_str(expected.blocks.len()),
+                &weavon_data::usize_str(actual.blocks.len()),
+            ],
         ),
     }
 }
@@ -561,7 +565,9 @@ fn fence_raw_blocks(
                     ticks = ticks.max(run + 1);
                 }
                 let fence = "`".repeat(ticks);
-                let fenced = format!("{fence}{{={format}}}\n{text}\n{fence}");
+                let fenced = weavon_data::concat_slices(&[
+                    &fence, "{=", &format, "}\n", &text, "\n", &fence,
+                ]);
                 *block = Block::raw_block(Format::new("markdown"), fenced.into_text());
             }
             Err(error) => *failure = Some(error),

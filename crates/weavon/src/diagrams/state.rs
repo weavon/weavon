@@ -124,12 +124,9 @@ impl StateDiagram {
 
     fn alloc_node(&mut self, scope_idx: usize, kind: NodeKind) -> crate::StrResult<usize> {
         if self.total_nodes >= self.limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_nodes,
-                " states (the node limit)"
-            )
-            .into());
+            return Err(
+                crate::util::fmt_msg1(221, &weavon_data::usize_str(self.limits.max_nodes)).into(),
+            );
         }
         self.total_nodes += 1;
         let Some(scope) = self.scopes.get_mut(scope_idx) else {
@@ -148,7 +145,7 @@ impl StateDiagram {
     ) -> crate::StrResult<usize> {
         let key = id.trim();
         if key.is_empty() {
-            return Err("a state has no name".into());
+            return Err(crate::util::msg(222).into());
         }
         if let Some(scope) = self.scopes.get_mut(scope_idx)
             && let Some(&idx) = scope.ids.get(key)
@@ -194,7 +191,7 @@ impl StateDiagram {
     ) -> crate::StrResult<usize> {
         let key = id.trim();
         if key.is_empty() {
-            return Err("a state has no name".into());
+            return Err(crate::util::msg(222).into());
         }
         if let Some(scope) = self.scopes.get_mut(scope_idx)
             && let Some(&idx) = scope.ids.get(key)
@@ -242,16 +239,11 @@ impl StateDiagram {
         label: Option<&str>,
     ) -> crate::StrResult<usize> {
         if self.scopes.len() > MAX_GROUPS {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                MAX_GROUPS,
-                " composite states (the group limit)"
-            )
-            .into());
+            return Err(crate::util::fmt_msg1(223, &weavon_data::usize_str(MAX_GROUPS)).into());
         }
         let key = id.trim();
         if key.is_empty() {
-            return Err("a composite state has no name".into());
+            return Err(crate::util::msg(224).into());
         }
         if let Some(&existing) = self.scopes.get(parent_scope).and_then(|s| s.ids.get(key)) {
             if let Some(NodeKind::Composite { scope, label: cur }) = self
@@ -323,12 +315,9 @@ impl StateDiagram {
 
     fn charge_edge_limit(&mut self) -> crate::StrResult<()> {
         if self.edge_limit_used >= self.limits.max_edges {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_edges,
-                " transitions and notes (the edge limit)"
-            )
-            .into());
+            return Err(
+                crate::util::fmt_msg1(225, &weavon_data::usize_str(self.limits.max_edges)).into(),
+            );
         }
         self.edge_limit_used += 1;
         Ok(())
@@ -360,12 +349,7 @@ impl StateDiagram {
             return Ok(());
         }
         if self.total_dividers >= MAX_GROUPS {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                MAX_GROUPS,
-                " concurrent region dividers (the group limit)"
-            )
-            .into());
+            return Err(crate::util::fmt_msg1(226, &weavon_data::usize_str(MAX_GROUPS)).into());
         }
         self.total_dividers += 1;
         scope.region_starts.push(at);
@@ -550,10 +534,9 @@ fn parse_state_body(
                 let token = line
                     .split_whitespace()
                     .nth(1)
-                    .ok_or_else(|| fail("missing direction after 'direction'".into()))?;
-                let dir = Direction::parse(token).ok_or_else(|| {
-                    fail(weavon_ast::join_text!("unknown direction '", token, "'").into())
-                })?;
+                    .ok_or_else(|| fail(crate::util::msg(145).into()))?;
+                let dir = Direction::parse(token)
+                    .ok_or_else(|| fail(crate::util::fmt_msg1(146, token).into()))?;
                 if let Some(scope) = diagram.scopes.get_mut(current_scope) {
                     scope.direction = dir;
                 }
@@ -578,12 +561,8 @@ fn parse_state_body(
                 if let Some(before_brace) = rest.strip_suffix('{') {
                     if stack.len() >= MAX_GROUP_DEPTH {
                         return Err(fail(
-                            weavon_ast::join_text!(
-                                "composite states are nested more than ",
-                                MAX_GROUP_DEPTH,
-                                " deep (the group limit)"
-                            )
-                            .into(),
+                            crate::util::fmt_msg1(153, &weavon_data::usize_str(MAX_GROUP_DEPTH))
+                                .into(),
                         ));
                     }
                     let (id, label) = parse_state_header(before_brace.trim());
@@ -638,12 +617,9 @@ fn parse_state_body(
                         Some(NodeKind::Simple { descriptions, .. }) => {
                             if descriptions.len() >= MAX_DESCS_PER_STATE {
                                 return Err(fail(
-                                    weavon_ast::join_text!(
-                                        "state '",
-                                        id,
-                                        "' has more than ",
-                                        MAX_DESCS_PER_STATE,
-                                        " descriptions"
+                                    crate::util::fmt_msg(
+                                        154,
+                                        &[id, &weavon_data::usize_str(MAX_DESCS_PER_STATE)],
                                     )
                                     .into(),
                                 ));
@@ -672,19 +648,17 @@ fn parse_state_body(
         }
 
         let shown = super::prefix(line, 28);
-        return Err(fail(
-            weavon_ast::join_text!("cannot read state statement '", shown, "'").into(),
-        ));
+        return Err(fail(crate::util::fmt_msg1(155, shown).into()));
     }
 
     if note_block.is_some() {
-        return Err("a note block has no closing 'end note'".into());
+        return Err(crate::util::msg(156).into());
     }
     if stack.len() > 1 {
-        return Err("a composite state has no closing '}'".into());
+        return Err(crate::util::msg(157).into());
     }
     if diagram.total_nodes == 0 {
-        return Err("the state diagram has no states".into());
+        return Err(crate::util::msg(158).into());
     }
     Ok(diagram)
 }

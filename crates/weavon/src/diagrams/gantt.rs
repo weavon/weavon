@@ -118,9 +118,7 @@ pub(crate) fn render_gantt(
             "section" => {
                 if sections.len() >= MAX_GROUPS {
                     return Err(fail(
-                        format!(
-                            "the Gantt chart has more than {MAX_GROUPS} sections (the group limit)"
-                        )
+                        crate::util::fmt_msg1(127, &weavon_data::usize_str(MAX_GROUPS))
                         .into(),
                     ));
                 }
@@ -134,8 +132,11 @@ pub(crate) fn render_gantt(
                 continue;
             },
             "weekday" => {
-                week_start = weekday_number(rest)
-                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown weekday '", rest, "'").into()))?;
+                week_start = weekday_number(rest).ok_or_else(|| {
+                    fail(
+                        crate::util::fmt_msg1(128, rest).into(),
+                    )
+                })?;
                 continue;
             },
             "excludes" => {
@@ -153,21 +154,16 @@ pub(crate) fn render_gantt(
         // Task line: `Task Name : meta...`
         let Some((name, meta)) = line.split_once(':') else {
             let shown = super::prefix(line, 28);
-            return Err(fail(
-                weavon_ast::join_text!("cannot read Gantt statement '", shown, "'").into(),
-            ));
+            return Err(fail(crate::util::fmt_msg1(129, shown).into()));
         };
         if tasks.len() >= limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the Gantt chart has more than ",
-                limits.max_nodes,
-                " tasks (the node limit)"
-            )
-            .into());
+            return Err(
+                crate::util::fmt_msg1(130, &weavon_data::usize_str(limits.max_nodes)).into(),
+            );
         }
         let label = name.trim();
         if label.is_empty() {
-            return Err(fail("a Gantt task has no name".into()));
+            return Err(fail(crate::util::msg(131).into()));
         }
         check_label(label).map_err(fail)?;
 
@@ -194,7 +190,7 @@ pub(crate) fn render_gantt(
     }
 
     if tasks.is_empty() {
-        return Err("the Gantt chart has no tasks".into());
+        return Err(crate::util::msg(132).into());
     }
 
     draw_gantt(
@@ -214,14 +210,7 @@ pub(crate) fn render_gantt(
 }
 
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
-    let unsupported = || {
-        weavon_ast::join_text!(
-            "the dateFormat '",
-            fmt,
-            "' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
-        )
-        .into()
-    };
+    let unsupported = || crate::util::fmt_msg1(133, fmt).into();
     let fmt = fmt.trim();
     let date = match fmt.split_once([' ', 'T']) {
         Some((date, "HH:mm" | "HH:mm:ss")) => date,
@@ -297,7 +286,7 @@ fn parse_task(
                     .binary_search_by(|(k, _)| k.as_str().cmp(dep))
                     .ok()
                     .map(|i| task_ends[i].1)
-                    .ok_or_else(|| weavon_ast::join_text!("unknown task dependency '", dep, "'"))?;
+                    .ok_or_else(|| crate::util::fmt_msg1(134, dep))?;
                 max_end = Some(max_end.map_or(dep_end, |cur| cur.max(dep_end)));
             }
             if let Some(val) = max_end {
@@ -312,7 +301,7 @@ fn parse_task(
             }
         } else if let Some(dur) = parse_duration(tok)? {
             if duration.replace(dur).is_some() {
-                return Err("a Gantt task has more than one duration".into());
+                return Err(crate::util::msg(135).into());
             }
         } else if id.is_none() {
             id = Some(tok.to_owned());
@@ -324,12 +313,7 @@ fn parse_task(
         start_day
     } else if let Some(e) = end {
         if e < start_day {
-            return Err(weavon_ast::join_text!(
-                "the Gantt task '",
-                label,
-                "' ends before it starts"
-            )
-            .into());
+            return Err(crate::util::fmt_msg1(136, label).into());
         }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
@@ -344,7 +328,7 @@ fn parse_task(
         || !(end_day - start_day).is_finite()
         || (end_day - start_day) > MAX_TIMELINE_SPAN_DAYS
     {
-        return Err("Gantt task dates exceed the supported timeline range".into());
+        return Err(crate::util::msg(137).into());
     }
 
     Ok((
@@ -392,18 +376,11 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
         return Ok(None);
     };
     if !val.is_finite() || val < 0.0 {
-        return Err(
-            weavon_ast::join_text!("Gantt task duration '", tok, "' is out of range").into(),
-        );
+        return Err(crate::util::fmt_msg1(138, tok).into());
     }
     let days = val * multiplier;
     if !days.is_finite() || days > MAX_DURATION_DAYS {
-        return Err(weavon_ast::join_text!(
-            "Gantt task duration '",
-            tok,
-            "' exceeds the supported limit"
-        )
-        .into());
+        return Err(crate::util::fmt_msg1(139, tok).into());
     }
     Ok(Some(days))
 }
@@ -447,16 +424,16 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
     let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not HH:mm").into());
+            return Err(crate::util::fmt_msg1(140, t).into());
         };
         let (Ok(h), Ok(m)) = (
             hh.parse::<f64>(),
             mm.split(':').next().unwrap_or("0").parse::<f64>(),
         ) else {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not a number").into());
+            return Err(crate::util::fmt_msg1(141, t).into());
         };
         if !(0.0..=24.0).contains(&h) || !(0.0..=59.0).contains(&m) {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not a valid time").into());
+            return Err(crate::util::fmt_msg1(142, t).into());
         }
         days += (h + m / 60.0) / 24.0;
     }

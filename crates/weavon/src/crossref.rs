@@ -330,9 +330,7 @@ pub fn resolve_crossrefs_with_cache(
                 "W_CROSSREF_UNRESOLVED",
                 weavon_ast::join_text!("the cross-reference @", id, " has no target"),
             )
-            .with_help(format!(
-                "add the label {{#{id}}} to a figure, table, equation, listing or heading"
-            )),
+            .with_help(crate::util::fmt_msg1(251, &id)),
         );
     }
     Ok(stats)
@@ -792,10 +790,9 @@ impl Resolver<'_> {
                 } else {
                     "@"
                 };
-                text.push(Inline::Str(weavon_core::shared::text_owned(format!(
-                    "{mark}{}",
-                    citation.id
-                ))));
+                text.push(Inline::Str(weavon_core::shared::text_owned(
+                    weavon_data::concat2(mark, &citation.id),
+                )));
                 text.extend(citation.suffix.iter().cloned());
             }
             if !in_text {
@@ -831,7 +828,7 @@ impl Resolver<'_> {
             } else {
                 &self.words.prefixes[kind.index()]
             };
-            format!("{word}\u{a0}{}", label.number)
+            weavon_data::concat3(word, "\u{a0}", &label.number)
         };
         let mut out = citation.prefix.clone();
         if !out.is_empty() {

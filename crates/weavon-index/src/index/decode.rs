@@ -90,7 +90,7 @@ fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimi
         let path = DocPath::new(docs.str()?)
             .ok()
             .filter(|path| tables.docs.last().is_none_or(|last| last.path < *path))
-            .ok_or_else(|| docs.corrupt("a path is not valid or not in order"))?;
+            .ok_or_else(|| docs.corrupt(crate::cold_msg(19)))?;
         let mut row = docs.record::<52>()?;
         let content_hash = row.array::<32>()?;
         let stamp = FileStamp {
@@ -105,7 +105,7 @@ fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimi
         let doc_tokens = row.u32()?;
         let block_count = row.u32()?;
         if stamp.mtime_nanos >= 1_000_000_000 {
-            return Err(docs.corrupt("a time is out of range"));
+            return Err(docs.corrupt(crate::cold_msg(20)));
         }
         check_limit(
             "max_text_bytes",
@@ -119,7 +119,7 @@ fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimi
         )?;
         let block_end = block_start
             .checked_add(block_count)
-            .ok_or_else(|| docs.corrupt("the block count is too large"))?;
+            .ok_or_else(|| docs.corrupt(crate::cold_msg(21)))?;
         tokens += u64::from(doc_tokens);
         tables.docs.push(DocRow {
             path,
@@ -135,7 +135,7 @@ fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimi
     }
     docs.finish()?;
     if tokens != tables.total_tokens {
-        return Err(docs.corrupt("the token counts do not add up to the total"));
+        return Err(docs.corrupt(crate::cold_msg(22)));
     }
     Ok(())
 }
@@ -152,11 +152,11 @@ fn decode_blocks(
     let count = blocks.count(MIN_BLOCK)?;
     let expected = tables.docs.last().map_or(0, |doc| doc.blocks.end);
     if count as u64 != u64::from(expected) {
-        return Err(blocks.corrupt("the block count does not match the documents"));
+        return Err(blocks.corrupt(crate::cold_msg(23)));
     }
     let text = std::str::from_utf8(text).map_err(|_| IndexError::Corrupt {
         section: Section::Text.name(),
-        reason: "the text is not UTF-8",
+        reason: crate::cold_msg(24),
     })?;
     tables.blocks.reserve_exact(count);
     let mut offset = 0usize;
@@ -164,10 +164,10 @@ fn decode_blocks(
         let mut text_bytes = u64::from(doc.title.len) + u64::from(doc.ids.len);
         for _ in doc.blocks.clone() {
             let kind = BlockKind::from_code(blocks.u8()?)
-                .ok_or_else(|| blocks.corrupt("a block kind is unknown"))?;
+                .ok_or_else(|| blocks.corrupt(crate::cold_msg(25)))?;
             let locator = blocks.str()?;
             if !is_locator(locator) {
-                return Err(blocks.corrupt("a locator is not valid"));
+                return Err(blocks.corrupt(crate::cold_msg(26)));
             }
             let source_span = match blocks.u8()? {
                 0 => None,
@@ -175,16 +175,16 @@ fn decode_blocks(
                     let mut span = blocks.record::<16>()?;
                     let (start, end) = (span.u64()?, span.u64()?);
                     if start > end {
-                        return Err(blocks.corrupt("a source span ends before it starts"));
+                        return Err(blocks.corrupt(crate::cold_msg(27)));
                     }
                     Some(start..end)
                 }
-                _ => return Err(blocks.corrupt("a source span flag is not 0 or 1")),
+                _ => return Err(blocks.corrupt(crate::cold_msg(28))),
             };
             let len = usize::try_from(blocks.varint()?).unwrap_or(usize::MAX);
             let end = offset.checked_add(len).filter(|&end| end <= text.len());
             let Some(end) = end.filter(|&end| text.is_char_boundary(end)) else {
-                return Err(blocks.corrupt("a block text is out of range"));
+                return Err(blocks.corrupt(crate::cold_msg(29)));
             };
             text_bytes += len as u64;
             check_limit("max_text_bytes", text_bytes, limits.max_text_bytes)?;
@@ -202,7 +202,7 @@ fn decode_blocks(
     }
     blocks.finish()?;
     if offset != text.len() {
-        return Err(blocks.corrupt("the text section has bytes that no block uses"));
+        return Err(blocks.corrupt(crate::cold_msg(30)));
     }
     tables.text = text.to_owned();
     Ok(())
@@ -228,7 +228,7 @@ fn decode_terms(
         }
         let term = terms.str()?;
         if term.is_empty() || previous.is_some_and(|previous| previous >= term) {
-            return Err(terms.corrupt("a term is empty or not in order"));
+            return Err(terms.corrupt(crate::cold_msg(31)));
         }
         previous = Some(term);
         let df = terms.varint()?;
@@ -237,7 +237,7 @@ fn decode_terms(
             .checked_add(len)
             .filter(|&end| end <= tables.postings.len());
         let Some(end) = end.filter(|_| df >= 1 && df <= doc_count) else {
-            return Err(terms.corrupt("a document count or a postings length is out of range"));
+            return Err(terms.corrupt(crate::cold_msg(32)));
         };
         postings += df;
         check_limit("max_postings", postings, limits.max_postings)?;
@@ -252,7 +252,7 @@ fn decode_terms(
     if offset != tables.postings.len() {
         return Err(IndexError::Corrupt {
             section: Section::Postings.name(),
-            reason: "the section has bytes that no term uses",
+            reason: crate::cold_msg(33),
         }
         .into());
     }
@@ -273,19 +273,19 @@ fn check_postings(tables: &Tables, posting_count: u64, interrupt: &Interrupt) ->
         for at in 0..term.df {
             let delta = list.varint()?;
             if delta == 0 && at > 0 {
-                return Err(list.corrupt("the documents of a term are not in order"));
+                return Err(list.corrupt(crate::cold_msg(34)));
             }
             doc = doc.saturating_add(delta);
             if doc >= doc_count {
-                return Err(list.corrupt("a document number is out of range"));
+                return Err(list.corrupt(crate::cold_msg(35)));
             }
             let mask = list.u8()?;
             if mask == 0 || mask > 0b111 {
-                return Err(list.corrupt("a field mask is not valid"));
+                return Err(list.corrupt(crate::cold_msg(36)));
             }
             for _ in 0..mask.count_ones() {
                 if list.varint_u32()? == 0 {
-                    return Err(list.corrupt("a term count is zero"));
+                    return Err(list.corrupt(crate::cold_msg(37)));
                 }
             }
         }
@@ -295,7 +295,7 @@ fn check_postings(tables: &Tables, posting_count: u64, interrupt: &Interrupt) ->
     if total != posting_count {
         return Err(IndexError::Corrupt {
             section: Section::Postings.name(),
-            reason: "the number of postings does not match the total",
+            reason: crate::cold_msg(38),
         }
         .into());
     }
@@ -312,7 +312,7 @@ fn decode_entities(
     tables.entities.reserve_exact(count);
     for _ in 0..count {
         let kind = EntityKind::from_code(entities.u8()?)
-            .ok_or_else(|| entities.corrupt("an entity kind is unknown"))?;
+            .ok_or_else(|| entities.corrupt(crate::cold_msg(39)))?;
         let key = entities.str()?;
         let raw = entities.str()?;
         let mut place = [0; 4];
@@ -334,7 +334,7 @@ fn decode_entities(
         let valid = text
             .is_some_and(|text| start <= end && text.get(start as usize..end as usize).is_some());
         if !valid {
-            return Err(entities.corrupt("an entity points outside its block"));
+            return Err(entities.corrupt(crate::cold_msg(40)));
         }
         let row = EntityRow {
             kind,
@@ -347,7 +347,7 @@ fn decode_entities(
         if let Some(previous) = tables.entities.last()
             && tables.entity_order(previous) > tables.entity_order(&row)
         {
-            return Err(entities.corrupt("the entities are not in order"));
+            return Err(entities.corrupt(crate::cold_msg(41)));
         }
         tables.entities.push(row);
     }

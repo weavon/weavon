@@ -1,0 +1,253 @@
+check the CSV/TSV syntax or reduce the table size
+invalid Excel range `$`
+use A1 notation such as `A1:D20` or `B2`
+specify a valid sheet name or 1-based sheet index
+check that the file is a valid .xlsx workbook within table limits
+empty entry in `columns` attribute `$`
+list comma-separated column names or 1-based column numbers
+unknown column `$` in `columns`
+use a column header name or a 1-based column index
+table ($x$) exceeds max_table_cells limit of $
+use `limit`, `columns`, or `range` to include a smaller slice
+`header` must be `true` or `false`, not `$`
+`limit` must be a non-negative integer, not `$`
+use a whole number such as `limit=20`
+check that the JSON file is well-formed and within size limits
+expected a JSON array for table data, found $
+point `pointer` to a JSON array of objects or array of arrays
+JSON array elements must be objects or arrays, found $
+use an array of objects or an array of arrays
+ensure all elements in the JSON array are objects
+ensure all elements in the JSON array are arrays
+invalid JSON Pointer `$`: must be empty or start with `/`
+use RFC 6901 syntax such as `/rows` or `/data/0`
+invalid escape in JSON Pointer `$`
+use `~1` for `/` and `~0` for `~`
+key `$` not found
+check the object keys in the JSON file
+index $ out of bounds
+check the array length in the JSON file
+invalid array index `$`
+use a non-negative integer without leading zeros
+JSON Pointer `$` cannot traverse into $
+check the JSON Pointer path
+an include directive has no file
+add a file path, for example `!include chapter.md`
+remove one include directive of the chain
+`shift-headings` is not a number: $
+use a whole number, for example `shift-headings=1`
+cannot read the included file $: $
+check the path; a relative path starts at the folder of the including file
+check the `lines`, `start` and `end` attributes
+the included file $ is outside the include root $
+use a relative path inside the root folder, or give --include-root DIR or --allow-include-outside
+the include depth limit of $ is reached at $
+use fewer nested includes, or set a higher depth limit
+the include budget of $ expansions is used up at $
+include each file fewer times
+the include budget of $ bytes is used up at $
+include less text
+reverses the display order of Latin text with a bidirectional override
+puts Latin text in a right-to-left control on a line with no right-to-left letter
+the chart has too many values (the edge limit)
+a statement is not an axis, a 'bar' or a 'line'
+the chart has no 'bar' and no 'line'
+the list of an axis has no closing ']'
+the range of an axis is not two different numbers
+a series needs a list of numbers in '[' and ']'
+a value of a series is not a number
+a pie slice needs a label, ':' and a number
+the value of a pie slice is not a positive number
+the pie chart has too many slices (the node limit)
+the pie chart has no slice with a value
+a number is expected and not a position
+a position is expected
+'A<B,C>' must have a comma
+'A<B,C>' must have a '>'
+an offset must have two numbers
+a number and a position have no sum
+a position is not a factor
+a division by zero is not possible
+a number is too large
+a closing parenthesis is missing
+a number or a position is expected
+the two parts of a position must have the same kind
+a function must have its values in parentheses
+'dist' must have two positions
+a negative number has no square root
+'max' and 'min' must have two numbers
+the object does not have this vertex
+an edge or a property is expected after the dot
+this edge or property is not known
+'this' has a meaning only in an object
+an object class is expected
+there is no such object before this place
+an object is expected
+a comment has no end
+the character '$' is not expected
+a text has no closing quote
+a hexadecimal number is not correct
+a number is not correct
+the macros call each other more than $ times (the macro limit)
+the source has more than $ words and signs (the token limit)
+'define' must have a name that starts with a small letter
+'define' must have a body in braces
+a macro body has no closing brace
+a macro call has no closing parenthesis
+there is no object of the same class before this place
+a line has no 'fit'
+the attribute '$' is not known or not possible here
+'with' must have an edge after it
+a block has the size of its objects
+an object has more than $ texts (the text limit)
+a ']' has no '['
+this attribute is not known or not possible here
+a '[' has no ']'
+a label must have a colon after it
+the name '$' has no value
+'assert' must have its values in parentheses
+'assert' must have a '=='
+the two values of the 'assert' are not equal
+the drawing has more than $ lines (the edge limit)
+the drawing has more than $ objects (the node limit)
+the lines have more than $ points (the point limit)
+the object '$' is not known
+more than $ blocks are inside each other (the nesting limit)
+unknown gitGraph direction '$'
+the branch '$' exists
+the diagram has too many branches (the node limit)
+the branch '$' cannot be merged here
+there is no commit '$'
+the gitGraph command '$' is not supported
+the gitGraph has no commit
+there is no branch '$'
+the diagram has too many commits (the edge limit)
+a setting has no ':' after its name
+a setting has no closing quote
+a setting is not 'id', 'tag', 'type' or 'order'
+the Gantt chart has more than $ sections (the group limit)
+unknown weekday '$'
+cannot read Gantt statement '$'
+the Gantt chart has more than $ tasks (the node limit)
+a Gantt task has no name
+the Gantt chart has no tasks
+the dateFormat '$' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss
+unknown task dependency '$'
+a Gantt task has more than one duration
+the Gantt task '$' ends before it starts
+Gantt task dates exceed the supported timeline range
+Gantt task duration '$' is out of range
+Gantt task duration '$' exceeds the supported limit
+the time '$' is not HH:mm
+the time '$' is not a number
+the time '$' is not a valid time
+an entity has no name
+the diagram has more than $ entities (the node limit)
+missing direction after 'direction'
+unknown direction '$'
+the diagram has more than $ relationships (the edge limit)
+cannot read ER statement '$'
+an entity block has no closing '}'
+the ER diagram has no entities
+entity '$' has more than $ attributes (the attribute limit)
+relationship is missing an entity name
+composite states are nested more than $ deep (the group limit)
+state '$' has more than $ descriptions
+cannot read state statement '$'
+a note block has no closing 'end note'
+a composite state has no closing '}'
+the state diagram has no states
+the frames are nested more than $ deep (the group limit)
+'end' without a frame
+'$' outside a frame
+the diagram has more than $ frames (the group limit)
+the diagram has more than $ events (the edge limit)
+a frame has no 'end'
+the sequence diagram has no participants
+a note has no ':'
+unknown note place '$'
+cannot read the statement '$'
+the sankey diagram has no flow
+a flow needs a source, a target and a value
+the value of a flow is not a positive number
+the diagram has too many nodes (the node limit)
+the diagram has too many flows (the edge limit)
+the timeline has too many sections (the node limit)
+the timeline has too many periods (the node limit)
+an event has no time period before it
+the timeline has too many events (the edge limit)
+the timeline has no time period
+the mindmap has no topic
+the mindmap has too many topics (the node limit)
+the mindmap has more than one root
+the mindmap is nested too deeply
+the quadrant chart has too many points (the node limit)
+a point needs a label and its place, for example 'A: [0.3, 0.6]'
+the place of a point has no closing ']'
+the place of a point is not two numbers from 0 to 1
+a point has no ':' after its label
+a class has no name
+class '$' has more than $ members (the member limit)
+a note has no quoted text
+a note has no closing '"'
+a note needs 'note "text"' or 'note for CLASS "text"'
+the diagram has more than $ classes and notes (the node limit)
+a namespace block has no closing '}'
+the diagram has more than $ namespaces (the group limit)
+cannot read class statement '$'
+a class block has no closing '}'
+the class diagram has no classes
+'}' without '{'
+'{' without a boundary
+the name '$' is used twice
+the C4 statement '$' is not supported
+a boundary has no closing '}'
+the C4 diagram has no element
+a C4 statement needs a name and arguments in '(' and ')'
+the arguments of a C4 statement have no closing ')'
+there is no element '$'
+a quoted string has no end
+unexpected character '$'
+a DOT graph starts with 'graph' or 'digraph'
+expected a name
+a '{' has no closing '}'
+the subgraphs are nested too deeply
+unknown flowchart direction '$'
+'end' without 'subgraph'
+a 'subgraph' has no 'end'
+expected a node at '$'
+a node label has no closing '$'
+an edge label has no closing '|'
+unexpected text '$'
+the diagram has more than $ states (the node limit)
+a state has no name
+the diagram has more than $ composite states (the group limit)
+a composite state has no name
+the diagram has more than $ transitions and notes (the edge limit)
+the diagram has more than $ concurrent region dividers (the group limit)
+a participant has no name
+the diagram has more than $ participants (the node limit)
+relationship is missing a class name
+JPEG trailing data
+JPEG invalid segment
+JPEG APP1 EXIF segment
+JPEG APP1 XMP segment
+JPEG APP1 metadata segment
+JPEG COM comment segment
+JPEG extension segment
+JPEG APP$ metadata segment
+PNG $ metadata chunk
+PNG trailing data
+GIF comment extension
+GIF application extension
+GIF graphic control extension
+GIF plain text extension
+GIF unknown extension
+GIF trailing data
+refusing to cache unsafe diagram SVG
+invalid persistent cache namespace or key
+cache payload exceeds maximum allowed size
+encoded cache entry exceeds maximum allowed size
+cache entry has no parent
+add the label {#$} to a figure, table, equation, listing or heading
+at $: block count changed from $ to $

@@ -97,7 +97,7 @@ impl Parser<'_> {
                 } else {
                     let class = self.objects[index].class;
                     let Some(source) = self.find_nth(1, true, Some(class), None) else {
-                        return self.fail("there is no object of the same class before this place");
+                        return self.fail(crate::util::msg(96));
                     };
                     source
                 };
@@ -133,17 +133,13 @@ impl Parser<'_> {
             "ccw" => self.objects[index].clockwise = false,
             "fit" => {
                 if is_line {
-                    return self.fail("a line has no 'fit'");
+                    return self.fail(crate::util::msg(97));
                 }
                 let metrics = self.metrics();
                 self.objects[index].fit(&metrics, true, true);
             },
             _ => {
-                return self.fail(&weavon_ast::join_text!(
-                    "the attribute '",
-                    word,
-                    "' is not known or not possible here"
-                ));
+                return self.fail(&crate::util::fmt_msg1(98, &word));
             }
         }
         Ok(true)
@@ -170,7 +166,7 @@ impl Parser<'_> {
                 Tok::Word(word) => Edge::parse(word),
                 _ => None,
             }) else {
-                return self.fail("'with' must have an edge after it");
+                return self.fail(crate::util::msg(99));
             };
             self.next();
             edge = found;
@@ -201,7 +197,7 @@ impl Parser<'_> {
         };
         self.next();
         if class == Class::Block {
-            return self.fail("a block has the size of its objects");
+            return self.fail(crate::util::msg(100));
         }
         let value = self.length(base)?.max(0.0);
         let object = &mut self.objects[index];
@@ -237,10 +233,9 @@ impl Parser<'_> {
     /// Adds a text and reads the attributes after it.
     fn text(&mut self, index: usize, text: String) -> Parsed<()> {
         if self.objects[index].labels.len() >= MAX_TEXTS {
-            return self.fail(&weavon_ast::join_text!(
-                "an object has more than ",
-                MAX_TEXTS,
-                " texts (the text limit)"
+            return self.fail(&crate::util::fmt_msg1(
+                101,
+                &weavon_data::usize_str(MAX_TEXTS),
             ));
         }
         let mut label = Label::new(text);

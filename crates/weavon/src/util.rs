@@ -29,6 +29,24 @@ pub(crate) fn cold_msg(table: usize, row: usize, values: &[&str]) -> String {
     out
 }
 
+#[cold]
+#[inline(never)]
+pub(crate) fn msg(row: usize) -> &'static str {
+    cold_row(weavon_data::cold::WEAVON_MSGS, row)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn fmt_msg1(row: usize, value: &str) -> String {
+    cold_msg(weavon_data::cold::WEAVON_MSGS, row, &[value])
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn fmt_msg(row: usize, values: &[&str]) -> String {
+    cold_msg(weavon_data::cold::WEAVON_MSGS, row, values)
+}
+
 /// Returns the plain text of inlines. A space, a soft break and a line
 /// break give one space. Notes give no text.
 pub(crate) fn stringify(inlines: &[Inline]) -> String {

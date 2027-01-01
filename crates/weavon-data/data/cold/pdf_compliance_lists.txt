@@ -4,3 +4,5 @@ Normal Compatible Multiply Screen Overlay Darken Lighten ColorDodge ColorBurn Ha
 RelativeColorimetric AbsoluteColorimetric Perceptual Saturation
 ASCIIHexDecode AHx ASCII85Decode A85 FlateDecode Fl RunLengthDecode RL CCITTFaxDecode CCF DCTDecode DCT
 Cyan Magenta Yellow Black
+Launch Sound Movie ResetForm ImportData JavaScript SetOCGState Rendition Trans GoTo3DView
+ASCIIHexDecode ASCII85Decode FlateDecode RunLengthDecode CCITTFaxDecode JBIG2Decode DCTDecode JPXDecode

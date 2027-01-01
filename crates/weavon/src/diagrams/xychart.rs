@@ -60,21 +60,15 @@ pub(super) fn render_xychart(chart: &Chart<'_>) -> crate::StrResult<String> {
             let one = read_series(bar, rest, line)?;
             values += one.values.len();
             if series.len() >= chart.limits.max_nodes || values > chart.limits.max_edges {
-                return Err(
-                    crate::StrErr::from("the chart has too many values (the edge limit)")
-                        .at_line(line),
-                );
+                return Err(crate::StrErr::from(crate::util::msg(51)).at_line(line));
             }
             series.push(one);
         } else {
-            return Err(
-                crate::StrErr::from("a statement is not an axis, a 'bar' or a 'line'")
-                    .at_line(line),
-            );
+            return Err(crate::StrErr::from(crate::util::msg(52)).at_line(line));
         }
     }
     if series.is_empty() {
-        return Err("the chart has no 'bar' and no 'line'".into());
+        return Err(crate::util::msg(53).into());
     }
     let horizontal = statements.head.starts_with("horizontal")
         || chart.source.config.text("xyChart.chartOrientation") == Some("horizontal");
@@ -83,12 +77,9 @@ pub(super) fn render_xychart(chart: &Chart<'_>) -> crate::StrResult<String> {
 
 /// Reads `"title" [a, b]`, `title low --> high` or `title`.
 fn axis(text: &str, line: usize) -> crate::StrResult<AxisSpec> {
-    let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
+    let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
     if let Some((title, list)) = text.split_once('[') {
-        let list = list
-            .trim_end()
-            .strip_suffix(']')
-            .ok_or_else(|| fail("the list of an axis has no closing ']'"))?;
+        let list = list.trim_end().strip_suffix(']').ok_or_else(|| fail(54))?;
         let names = split_list(list, ',')
             .into_iter()
             .map(|name| plain_text(name, line))
@@ -113,20 +104,20 @@ fn axis(text: &str, line: usize) -> crate::StrResult<AxisSpec> {
             title: plain_text(title, line)?,
             scale: Scale::Range(low, high),
         }),
-        _ => Err(fail("the range of an axis is not two different numbers")),
+        _ => Err(fail(55)),
     }
 }
 
 /// Reads `"name" [1, 2.5, 3]`.
 fn read_series(bar: bool, text: &str, line: usize) -> crate::StrResult<Series> {
-    let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
+    let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
     let (name, list) = text
         .split_once('[')
         .and_then(|(name, list)| Some((name, list.trim_end().strip_suffix(']')?)))
-        .ok_or_else(|| fail("a series needs a list of numbers in '[' and ']'"))?;
+        .ok_or_else(|| fail(56))?;
     let values = split_list(list, ',')
         .into_iter()
-        .map(|value| number(value).ok_or_else(|| fail("a value of a series is not a number")))
+        .map(|value| number(value).ok_or_else(|| fail(57)))
         .collect::<Result<_, _>>()?;
     Ok(Series {
         name: plain_text(name, line)?,

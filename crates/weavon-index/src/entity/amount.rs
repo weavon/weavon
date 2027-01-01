@@ -5,9 +5,6 @@ use weavon_ast::slicing::SliceExt as _;
 use super::{EntityKind, Found, Scan, digits_end, is_space, spaces_end};
 use crate::error::Result;
 
-const SIGNS: &str =
-    "US$ usd HK$ hkd C$ cad A$ aud S$ sgd $ usd \u{20AC} eur \u{A3} gbp \u{A5} jpy \u{20B9} inr";
-const CODES: &str = "aud brl cad chf cny dkk eur gbp hkd inr jpy krw mxn nok nzd sek sgd usd zar";
 const SCALES: &str = "thousand million billion trillion";
 
 pub(crate) fn scales() -> impl Iterator<Item = (&'static str, u32)> {
@@ -18,13 +15,15 @@ pub(crate) fn scales() -> impl Iterator<Item = (&'static str, u32)> {
 }
 
 pub(crate) fn signs() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let mut parts = SIGNS.split(' ');
+    let mut parts = crate::cold_msg(42).split(' ');
     std::iter::from_fn(move || Some((parts.next()?, parts.next()?)))
 }
 
 pub(crate) fn is_code(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_uppercase())
-        && CODES.split(' ').any(|code| code.eq_ignore_ascii_case(text))
+        && crate::cold_msg(43)
+            .split(' ')
+            .any(|code| code.eq_ignore_ascii_case(text))
 }
 
 struct Number {
@@ -127,7 +126,7 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
             push(start..end, code, &number, scale)?;
         }
     }
-    for code in CODES.split(' ') {
+    for code in crate::cold_msg(43).split(' ') {
         for start in scan.words(code) {
             let end = start + code.len();
             let written = scan.text.at(start..end);

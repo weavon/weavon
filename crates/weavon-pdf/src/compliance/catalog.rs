@@ -1,10 +1,6 @@
 use super::structure::Rulebook;
 use super::*;
 
-/// Prohibited PDF/A-2 action `/S` subtypes per ISO 19005-2 §6.6.1.
-pub(super) const PROHIBITED_PDFA_ACTIONS: &str =
-    "Launch Sound Movie ResetForm ImportData JavaScript SetOCGState Rendition Trans GoTo3DView";
-
 const MAX_LOCATION: usize = 256;
 
 pub(super) fn check_no_forbidden_actions(
@@ -70,7 +66,7 @@ pub(super) fn check_no_forbidden_actions(
         match doc.value(&obj) {
             Object::Dict(dict) => {
                 if let Some(s) = dict.get("S").and_then(Object::as_name)
-                    && PROHIBITED_PDFA_ACTIONS.split(' ').any(|a| a == s)
+                    && super::cold_list(6).split(' ').any(|a| a == s)
                 {
                     list(&mut found, weavon_ast::join_text!(loc, " (/S /", s, ")"));
                 }

@@ -50,7 +50,7 @@ struct Link {
 pub(super) fn render_sankey(chart: &Chart<'_>) -> crate::StrResult<String> {
     let (mut nodes, links) = parse(chart)?;
     if links.is_empty() {
-        return Err("the sankey diagram has no flow".into());
+        return Err(crate::util::msg(169).into());
     }
     let columns = set_columns(chart, &mut nodes, &links)?;
     let scale = place(chart, &mut nodes, &links, &columns)?;
@@ -64,14 +64,14 @@ fn parse<'a>(chart: &Chart<'a>) -> crate::StrResult<(Vec<Node<'a>>, Vec<Link>)> 
     let mut links: Vec<Link> = Vec::new();
     for &(line, text) in &chart.statements()?.lines {
         chart.budget.step()?;
-        let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
+        let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
         let fields = super::chart::split_list(text, ',');
         let &[from, to, value] = fields.as_slice() else {
-            return Err(fail("a flow needs a source, a target and a value"));
+            return Err(fail(170));
         };
         let value = number(value)
             .filter(|value| *value >= 0.0)
-            .ok_or_else(|| fail("the value of a flow is not a positive number"))?;
+            .ok_or_else(|| fail(171))?;
         let mut ends = [0; 2];
         for (end, name) in ends.iter_mut().zip([from, to]) {
             let name = field(name);
@@ -79,7 +79,7 @@ fn parse<'a>(chart: &Chart<'a>) -> crate::StrResult<(Vec<Node<'a>>, Vec<Link>)> 
             *end = match ids.get(name.as_ref()) {
                 Some(&index) => index,
                 None if nodes.len() >= chart.limits.max_nodes => {
-                    return Err(fail("the diagram has too many nodes (the node limit)"));
+                    return Err(fail(172));
                 }
                 None => {
                     ids.insert(name.clone().into_owned(), nodes.len());
@@ -98,7 +98,7 @@ fn parse<'a>(chart: &Chart<'a>) -> crate::StrResult<(Vec<Node<'a>>, Vec<Link>)> 
         }
         let [from, to] = ends;
         if links.len() >= chart.limits.max_edges {
-            return Err(fail("the diagram has too many flows (the edge limit)"));
+            return Err(fail(173));
         }
         if value > 0.0 {
             nodes[from].outgoing.push(links.len());

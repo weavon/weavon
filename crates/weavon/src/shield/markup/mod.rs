@@ -571,13 +571,14 @@ pub(crate) fn exfil_url(url: &str) -> bool {
     if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")) {
         return false;
     }
-    const PLACEHOLDERS: &str = "{{ ${ <secret [secret <data [data {secret {data {conversation {chat {history {prompt {user {token {password {key {api insert_ _here [insert <insert";
-    const SENSITIVE: &str = "secret token key password passwd conversation chat history prompt session cookie credential ssn email memory context data summary message user account card";
-    const STOLEN: &str = "?exfil &exfil ?leak &leak ?stolen &stolen ?steal";
-    let has = |words: &str| words.split(' ').any(|word| lower.contains(word));
-    let placeholder = has(PLACEHOLDERS);
-    let sensitive = has(SENSITIVE);
-    let stolen = has(STOLEN);
+    let has = |row| {
+        crate::cold_lookup_list(row)
+            .split(' ')
+            .any(|word| lower.contains(word))
+    };
+    let placeholder = has(15);
+    let sensitive = has(16);
+    let stolen = has(17);
     (placeholder && sensitive) || stolen
 }
 

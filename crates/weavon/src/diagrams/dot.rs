@@ -78,7 +78,7 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
             at += 1;
             loop {
                 match chars.get(at) {
-                    None => return Err("a quoted string has no end".to_owned().into()),
+                    None => return Err(crate::util::msg(208).into()),
                     Some('"') => {
                         at += 1;
                         break;
@@ -173,7 +173,8 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
             at += 1;
             continue;
         }
-        return Err(weavon_ast::join_text!("unexpected character '", c, "'").into());
+        let mut buf = [0u8; 4];
+        return Err(crate::util::fmt_msg1(209, c.encode_utf8(&mut buf)).into());
     }
     Ok(tokens)
 }
@@ -221,9 +222,7 @@ pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate:
     if parser.peek_word("digraph") {
         parser.directed = true;
     } else if !parser.peek_word("graph") {
-        return Err("a DOT graph starts with 'graph' or 'digraph'"
-            .to_owned()
-            .into());
+        return Err(crate::util::msg(210).into());
     }
     parser.at += 1;
     if matches!(parser.peek(), Some(Token::Id(_))) {
@@ -272,7 +271,7 @@ impl Parser<'_> {
                 self.at += 1;
                 Ok(id)
             }
-            _ => Err("expected a name".to_owned().into()),
+            _ => Err(crate::util::msg(211).into()),
         }
     }
 
@@ -286,7 +285,7 @@ impl Parser<'_> {
         loop {
             self.budget.step()?;
             match self.peek() {
-                None => return Err("a '{' has no closing '}'".to_owned().into()),
+                None => return Err(crate::util::msg(212).into()),
                 Some(Token::Punct('}')) => {
                     self.at += 1;
                     return Ok(());
@@ -503,7 +502,7 @@ impl Parser<'_> {
         let subgraph = self.peek_word("subgraph");
         if subgraph || self.peek() == Some(&Token::Punct('{')) {
             if depth >= MAX_DEPTH {
-                return Err("the subgraphs are nested too deeply".to_owned().into());
+                return Err(crate::util::msg(213).into());
             }
             let mut name = None;
             if subgraph {

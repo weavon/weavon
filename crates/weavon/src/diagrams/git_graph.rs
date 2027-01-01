@@ -57,8 +57,7 @@ pub(super) fn render_git_graph(chart: &Chart<'_>) -> crate::StrResult<String> {
     let direction = if word.is_empty() {
         Direction::LeftRight
     } else {
-        Direction::parse(word)
-            .ok_or_else(|| weavon_ast::join_text!("unknown gitGraph direction '", word, "'"))?
+        Direction::parse(word).ok_or_else(|| crate::util::fmt_msg1(115, word))?
     };
     let history = parse(chart, &statements)?;
     draw(chart, &statements, &history, direction)
@@ -96,10 +95,13 @@ fn parse(chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<His
                 "branch" => {
                     let (name, rest) = branch_name(rest);
                     if history.branch(name).is_some() {
-                        return Err(weavon_ast::join_text!("the branch '", name, "' exists").into());
+                        return Err(crate::util::fmt_msg1(116, name)
+                        .into());
                     }
                     if history.branches.len() >= chart.limits.max_nodes {
-                        return Err("the diagram has too many branches (the node limit)".into());
+                        return Err(
+                            crate::util::msg(117).into()
+                        );
                     }
                     let branch = Branch {
                         name: plain_text(name, line)?,
@@ -119,9 +121,8 @@ fn parse(chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<His
                     let other = history.known_branch(name)?;
                     let head = history.branches[other].head;
                     if other == current || head.is_none() {
-                        return Err(weavon_ast::join_text!(
-                            "the branch '", name, "' cannot be merged here"
-                        ).into());
+                        return Err(crate::util::fmt_msg1(118, name)
+                        .into());
                     }
                     let mut settings = settings(rest, line)?;
                     let kind = settings.kind.take().unwrap_or(Kind::Merge);
@@ -134,21 +135,23 @@ fn parse(chart: &Chart<'_>, statements: &Statements<'_>) -> crate::StrResult<His
                         .commits
                         .iter()
                         .position(|commit| commit.named && commit.id == id)
-                        .ok_or_else(|| weavon_ast::join_text!("there is no commit '", &id, "'"))?;
+                        .ok_or_else(|| {
+                            crate::util::fmt_msg1(119, &id)
+                        })?;
                     if settings.tags.is_empty() {
                         settings.tags.push(weavon_ast::join_text!("cherry-pick:", &id));
                     }
                     history.commit(chart, settings, Kind::CherryPick, current, Some(source))
                 },
-                _ => Err(weavon_ast::join_text!(
-                    "the gitGraph command '", command, "' is not supported"
-                ).into()),
+                _ => Err(
+                    crate::util::fmt_msg1(120, command).into(),
+                ),
             }
         })();
         result.map_err(|error: crate::StrErr| error.at_line(line))?;
     }
     if history.commits.is_empty() {
-        return Err("the gitGraph has no commit".into());
+        return Err(crate::util::msg(121).into());
     }
     Ok(history)
 }
@@ -161,7 +164,7 @@ impl History {
 
     fn known_branch(&self, name: &str) -> crate::StrResult<usize> {
         self.branch(name)
-            .ok_or_else(|| weavon_ast::join_text!("there is no branch '", name, "'").into())
+            .ok_or_else(|| crate::util::fmt_msg1(122, name).into())
     }
 
     fn commit(
@@ -173,7 +176,7 @@ impl History {
         second: Option<usize>,
     ) -> crate::StrResult<()> {
         if self.commits.len() >= chart.limits.max_edges {
-            return Err("the diagram has too many commits (the edge limit)".into());
+            return Err(crate::util::msg(123).into());
         }
         let index = self.commits.len();
         self.commits.push(Commit {
@@ -229,14 +232,13 @@ fn settings(mut rest: &str, line: usize) -> crate::StrResult<Settings> {
         let (name, after) = if rest.starts_with('"') {
             ("id", rest)
         } else {
-            rest.split_once(':')
-                .ok_or("a setting has no ':' after its name")?
+            rest.split_once(':').ok_or_else(|| crate::util::msg(124))?
         };
         let after = after.trim_start();
         let (value, next) = match after.strip_prefix('"') {
             Some(quoted) => quoted
                 .split_once('"')
-                .ok_or("a setting has no closing quote")?,
+                .ok_or_else(|| crate::util::msg(125))?,
             None => after.split_once(char::is_whitespace).unwrap_or((after, "")),
         };
         rest = next;
@@ -254,7 +256,7 @@ fn settings(mut rest: &str, line: usize) -> crate::StrResult<Settings> {
             },
             "order" => out.order = super::chart::number(value),
             "parent" => {},
-            _ => return Err("a setting is not 'id', 'tag', 'type' or 'order'".into()),
+            _ => return Err(crate::util::msg(126).into()),
         }
     }
 }

@@ -64,15 +64,6 @@ pub(super) fn apply_writer_css(
     }
 }
 
-const BOOK_COLUMNS_CSS: &str = "\
-.columns{display:flex;gap:1.5rem;align-items:flex-start}\n\
-.column{flex:1 1 0;min-width:0}\n\
-@media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n";
-
-/// Scrolls highlighted code inside the `<pre>`, which holds the background.
-const BOOK_CODE_SCROLL_CSS: &str =
-    "div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n";
-
 #[inline(never)]
 pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
@@ -179,20 +170,20 @@ fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
 
 /// Returns the built-in book styles followed by the user styles, so the user styles win.
 fn book_template_css(highlighting_css: &str, custom_css: &str) -> String {
-    let mut combined = String::with_capacity(
-        BOOK_COLUMNS_CSS.len()
-            + highlighting_css.len()
-            + BOOK_CODE_SCROLL_CSS.len()
-            + custom_css.len()
-            + 1,
+    let columns_css = cold!(
+        ".columns{display:flex;gap:1.5rem;align-items:flex-start}\n.column{flex:1 1 0;min-width:0}\n@media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n"
     );
-    combined.push_str(BOOK_COLUMNS_CSS);
+    let scroll_css = cold!("div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n");
+    let mut combined = String::with_capacity(
+        columns_css.len() + highlighting_css.len() + scroll_css.len() + custom_css.len() + 1,
+    );
+    combined.push_str(columns_css);
     if !highlighting_css.is_empty() {
         combined.push_str(highlighting_css);
         if !combined.ends_with('\n') {
             combined.push('\n');
         }
-        combined.push_str(BOOK_CODE_SCROLL_CSS);
+        combined.push_str(scroll_css);
     }
     combined.push_str(custom_css);
     combined

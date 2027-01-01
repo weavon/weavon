@@ -6,7 +6,7 @@ use crate::shared::str_range;
 use super::reading::{any_reading, plain_text};
 use super::secrets::assignment_parts;
 use super::terms::Terms;
-use super::{CATEGORY_COUNT, CATEGORY_NAMES, Category, RedactOptions, RedactionLeak, Scrubber};
+use super::{CATEGORY_COUNT, Category, RedactOptions, RedactionLeak, Scrubber};
 
 const INCOMPLETE: &str =
     "Redaction verification pattern work budget was exceeded; audit is incomplete.";
@@ -194,5 +194,5 @@ fn is_placeholder(text: &str) -> bool {
         || text
             .strip_prefix("[REDACTED:")
             .and_then(|rest| rest.strip_suffix(']'))
-            .is_some_and(|name| CATEGORY_NAMES.split(' ').any(|c| c == name))
+            .is_some_and(|name| crate::cold_lookup_list(19).split(' ').any(|c| c == name))
 }

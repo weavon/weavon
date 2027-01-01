@@ -433,7 +433,7 @@ impl PersistentCache {
         if !crate::diagrams::is_safe_svg(svg, expected_ids) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "refusing to cache unsafe diagram SVG",
+                crate::util::msg(246),
             ));
         }
         let payload = encode_diagram_payload(expected_ids, svg);
@@ -584,20 +584,20 @@ impl PersistentCache {
         let Some(path) = self.entry_path(namespace, key) else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "invalid persistent cache namespace or key",
+                crate::util::msg(247),
             ));
         };
         if payload.len() as u64 > MAX_DECOMPRESSED_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "cache payload exceeds maximum allowed size",
+                crate::util::msg(248),
             ));
         }
         let encoded = encode_envelope(namespace, key, payload)?;
         if encoded.len() as u64 > MAX_CACHE_ENTRY_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "encoded cache entry exceeds maximum allowed size",
+                crate::util::msg(249),
             ));
         }
         write_atomic_regular(&self.root, &path, &encoded)
@@ -716,7 +716,7 @@ fn is_existing_regular_dir(path: &Path) -> bool {
 fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "cache entry has no parent"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, crate::util::msg(250)))?;
     for (dir, role) in [(root, "root"), (parent, "directory")] {
         let invalid = || {
             io::Error::new(

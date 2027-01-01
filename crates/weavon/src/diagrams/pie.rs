@@ -33,19 +33,17 @@ pub(super) fn render_pie(chart: &Chart<'_>) -> crate::StrResult<String> {
     let mut slices: Vec<Slice> = Vec::new();
     for &(line, text) in &statements.lines {
         chart.budget.step()?;
-        let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
+        let fail = |row: usize| crate::StrErr::from(crate::util::msg(row)).at_line(line);
         if text == "showData" {
             show_data = true;
             continue;
         }
-        let (label, value) = text
-            .rsplit_once(':')
-            .ok_or_else(|| fail("a pie slice needs a label, ':' and a number"))?;
+        let (label, value) = text.rsplit_once(':').ok_or_else(|| fail(58))?;
         let value = number(value)
             .filter(|value| *value >= 0.0)
-            .ok_or_else(|| fail("the value of a pie slice is not a positive number"))?;
+            .ok_or_else(|| fail(59))?;
         if slices.len() >= chart.limits.max_nodes {
-            return Err(fail("the pie chart has too many slices (the node limit)"));
+            return Err(fail(60));
         }
         slices.push(Slice {
             label: plain_text(label, line)?,
@@ -63,7 +61,7 @@ fn draw(
 ) -> crate::StrResult<String> {
     let total: f64 = slices.iter().map(|slice| slice.value).sum();
     if total <= 0.0 {
-        return Err("the pie chart has no slice with a value".into());
+        return Err(crate::util::msg(61).into());
     }
     let theme = &chart.theme;
     let mut svg = chart.svg();

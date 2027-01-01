@@ -28,8 +28,7 @@ pub(crate) fn parse_flowchart(
     let mut words = head.split_whitespace();
     words.next();
     if let Some(word) = words.next() {
-        graph.direction = Direction::parse(word)
-            .ok_or_else(|| weavon_ast::join_text!("unknown flowchart direction '", word, "'"))?;
+        graph.direction = Direction::parse(word).ok_or_else(|| crate::util::fmt_msg1(214, word))?;
     }
     // The groups are made before the statements run, so an edge can name a
     // group that is declared later. Mermaid resolves it the same way, and a
@@ -46,7 +45,7 @@ pub(crate) fn parse_flowchart(
         let first = statement.split_whitespace().next().unwrap_or_default();
         if first == "end" && statement == "end" {
             if open_groups.pop().is_none() {
-                return Err(ParseError::syntax(line_number, "'end' without 'subgraph'"));
+                return Err(ParseError::syntax(line_number, crate::util::msg(215)));
             }
             return Ok(());
         }
@@ -81,7 +80,7 @@ pub(crate) fn parse_flowchart(
         }
     }
     if !open_groups.is_empty() {
-        return Err(ParseError::plain("a 'subgraph' has no 'end'"));
+        return Err(ParseError::plain(crate::util::msg(216)));
     }
     Ok(graph)
 }
@@ -248,7 +247,7 @@ fn parse_endpoint(
     }
     if end == 0 {
         let shown = super::prefix(rest, 12);
-        return Err(weavon_ast::join_text!("expected a node at '", shown, "'").into());
+        return Err(crate::util::fmt_msg1(217, shown).into());
     }
     let id = rest.get(..end).unwrap_or("");
     cursor.at += end;
@@ -311,7 +310,7 @@ fn read_label(cursor: &mut Cursor, close: &str) -> crate::StrResult<String> {
             cursor.at += before.len() + close.len();
             Ok(unescape_entities(&label))
         }
-        None => Err(weavon_ast::join_text!("a node label has no closing '", close, "'").into()),
+        None => Err(crate::util::fmt_msg1(218, close).into()),
     }
 }
 
@@ -442,7 +441,7 @@ fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
         let rest = cursor.rest();
         let (before, _) = rest
             .split_once('|')
-            .ok_or_else(|| "an edge label has no closing '|'".to_owned())?;
+            .ok_or_else(|| crate::util::msg(219).to_owned())?;
         let text = before.trim();
         let text = text
             .strip_prefix('"')
@@ -479,7 +478,7 @@ fn parse_chain(
         }
         let Some(link) = parse_link(&mut cursor)? else {
             let shown = super::prefix(cursor.rest(), 16);
-            return Err(weavon_ast::join_text!("unexpected text '", shown, "'").into());
+            return Err(crate::util::fmt_msg1(220, shown).into());
         };
         let next = parse_list(graph, &mut cursor, groups, budget)?;
         for &from in &previous {

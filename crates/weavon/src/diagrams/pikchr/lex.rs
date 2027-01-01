@@ -129,7 +129,7 @@ fn scan(source: &str, budget: &Budget) -> Parsed<Vec<Token>> {
             }
             '/' if rest.starts_with("/*") => {
                 let Some(size) = rest[2..].find("*/") else {
-                    return Err(ParseError::syntax(line, "a comment has no end"));
+                    return Err(ParseError::syntax(line, crate::util::msg(85)));
                 };
                 line += rest[..size + 2].matches('\n').count();
                 skip_to(&mut chars, at + size + 4);
@@ -151,9 +151,10 @@ fn scan(source: &str, budget: &Budget) -> Parsed<Vec<Token>> {
             _ => {
                 let Some((text, symbol)) = SYMBOLS.iter().find(|(text, _)| rest.starts_with(text))
                 else {
+                    let mut buf = [0u8; 4];
                     return Err(ParseError::syntax(
                         line,
-                        weavon_ast::join_text!("the character '", c, "' is not expected"),
+                        crate::util::fmt_msg1(86, c.encode_utf8(&mut buf)),
                     ));
                 };
                 skip_to(&mut chars, at + text.len());
@@ -212,7 +213,7 @@ fn string(source: &str, chars: &mut Chars<'_>, line: usize) -> Parsed<Tok> {
             _ => text.push(c),
         }
     }
-    Err(ParseError::syntax(line, "a text has no closing quote"))
+    Err(ParseError::syntax(line, crate::util::msg(87)))
 }
 
 /// Decodes an HTML entity after its `&`. The result has the size in bytes,
@@ -242,7 +243,7 @@ fn number(text: &str, line: usize) -> Parsed<(Tok, usize)> {
             .find(|c: char| !c.is_ascii_hexdigit())
             .unwrap_or(hex.len());
         let value = u32::from_str_radix(&hex[..size], 16)
-            .map_err(|_| ParseError::syntax(line, "a hexadecimal number is not correct"))?;
+            .map_err(|_| ParseError::syntax(line, crate::util::msg(88)))?;
         return Ok((Tok::Number(f64::from(value)), size + 2));
     }
     let whole = digits(text);
@@ -264,7 +265,7 @@ fn number(text: &str, line: usize) -> Parsed<(Tok, usize)> {
     }
     let value: f64 = text[..size]
         .parse()
-        .map_err(|_| ParseError::syntax(line, "a number is not correct"))?;
+        .map_err(|_| ParseError::syntax(line, crate::util::msg(89)))?;
     // The number of units in one inch.
     let unit = match text.get(size..size + 2).unwrap_or_default() {
         "in" => Some(1.0),
@@ -350,11 +351,7 @@ impl Expander<'_> {
         if depth >= MAX_MACRO_DEPTH {
             return Err(ParseError::syntax(
                 line,
-                weavon_ast::join_text!(
-                    "the macros call each other more than ",
-                    MAX_MACRO_DEPTH,
-                    " times (the macro limit)"
-                ),
+                crate::util::fmt_msg1(90, &weavon_data::usize_str(MAX_MACRO_DEPTH)),
             ));
         }
         self.expand(body, args, depth + 1)
@@ -366,11 +363,7 @@ impl Expander<'_> {
         if self.work > MAX_TOKENS {
             return Err(ParseError::syntax(
                 line,
-                weavon_ast::join_text!(
-                    "the source has more than ",
-                    MAX_TOKENS,
-                    " words and signs (the token limit)"
-                ),
+                crate::util::fmt_msg1(91, &weavon_data::usize_str(MAX_TOKENS)),
             ));
         }
         Ok(())
@@ -378,12 +371,12 @@ impl Expander<'_> {
 
     /// Reads `NAME { BODY }` and returns the place after it.
     fn define(&mut self, tokens: &[Token], at: usize, line: usize) -> Parsed<usize> {
-        let error = |text: &str| Err(ParseError::syntax(line, text));
+        let error = |row: usize| Err(ParseError::syntax(line, crate::util::msg(row)));
         let Some(Tok::Word(name)) = tokens.get(at).map(|token| &token.tok) else {
-            return error("'define' must have a name that starts with a small letter");
+            return error(92);
         };
         if tokens.get(at + 1).map(|token| &token.tok) != Some(&Tok::Symbol("{")) {
-            return error("'define' must have a body in braces");
+            return error(93);
         }
         let start = at + 2;
         let mut level = 1;
@@ -400,7 +393,7 @@ impl Expander<'_> {
                 return Ok(index + 1);
             }
         }
-        error("a macro body has no closing brace")
+        error(94)
     }
 
     /// Reads the arguments of a call up to its closing parenthesis. An
@@ -435,10 +428,7 @@ impl Expander<'_> {
                 value.extend_from_slice(part);
             }
         }
-        Err(ParseError::syntax(
-            line,
-            "a macro call has no closing parenthesis",
-        ))
+        Err(ParseError::syntax(line, crate::util::msg(95)))
     }
 }
 

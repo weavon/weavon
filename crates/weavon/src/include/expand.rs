@@ -152,8 +152,8 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_DIRECTIVE",
-                "an include directive has no file".to_owned(),
-                "add a file path, for example `!include chapter.md`",
+                crate::util::msg(33).to_owned(),
+                crate::util::msg(34),
             ));
         }
         let path = join_path(dir, &directive.file);
@@ -168,7 +168,7 @@ impl State<'_> {
                 context,
                 "E_INCLUDE_CYCLE",
                 weavon_ast::join_text!("include cycle: ", chain),
-                "remove one include directive of the chain",
+                crate::util::msg(35),
             ));
         }
         self.check_depth(1, &path, context)?;
@@ -201,8 +201,8 @@ impl State<'_> {
                 bad_directive(
                     context,
                     &path,
-                    &weavon_ast::join_text!("`shift-headings` is not a number: ", shift),
-                    "use a whole number, for example `shift-headings=1`",
+                    &crate::util::fmt_msg1(36, shift),
+                    crate::util::msg(37),
                 )
             })?;
             shift_headings(&mut blocks, shift);
@@ -232,8 +232,8 @@ impl State<'_> {
                 return Err(fail(
                     context,
                     "E_INCLUDE_READ",
-                    weavon_ast::join_text!("cannot read the included file ", path, ": ", error),
-                    "check the path; a relative path starts at the folder of the including file",
+                    crate::util::fmt_msg(38, &[&path, &error.to_string()]),
+                    crate::util::msg(39),
                 ));
             }
         };
@@ -280,14 +280,8 @@ impl State<'_> {
         let json_table =
             json && (directive.get(Key::Format).is_some() || directive.has_table_attrs());
         if table.is_none() || (directive.selects_text() && !json_table) {
-            (text, skipped) = select_text(&text, directive).map_err(|message| {
-                bad_directive(
-                    context,
-                    path,
-                    &message,
-                    "check the `lines`, `start` and `end` attributes",
-                )
-            })?;
+            (text, skipped) = select_text(&text, directive)
+                .map_err(|message| bad_directive(context, path, &message, crate::util::msg(40)))?;
         }
         self.spend(0, text.len(), path, context)?;
         if json {
@@ -408,11 +402,8 @@ impl State<'_> {
         Err(fail(
             context,
             "E_INCLUDE_OUTSIDE_ROOT",
-            format!(
-                "the included file {file} is outside the include root {}",
-                self.root
-            ),
-            "use a relative path inside the root folder, or give --include-root DIR or --allow-include-outside",
+            crate::util::fmt_msg(41, &[file, &self.root]),
+            crate::util::msg(42),
         ))
     }
 
@@ -424,11 +415,8 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_DEPTH",
-                format!(
-                    "the include depth limit of {} is reached at {path}",
-                    self.options.max_depth
-                ),
-                "use fewer nested includes, or set a higher depth limit",
+                crate::util::fmt_msg(43, &[&weavon_data::usize_str(self.options.max_depth), path]),
+                crate::util::msg(44),
             ));
         }
         Ok(())
@@ -449,22 +437,19 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_BUDGET",
-                format!(
-                    "the include budget of {} expansions is used up at {path}",
-                    self.options.max_expansions
+                crate::util::fmt_msg(
+                    45,
+                    &[&weavon_data::usize_str(self.options.max_expansions), path],
                 ),
-                "include each file fewer times",
+                crate::util::msg(46),
             ));
         }
         if self.total_bytes > self.max_total_bytes {
             return Err(fail(
                 context,
                 "E_INCLUDE_BUDGET",
-                format!(
-                    "the include budget of {} bytes is used up at {path}",
-                    self.max_total_bytes
-                ),
-                "include less text",
+                crate::util::fmt_msg(47, &[&weavon_data::usize_str(self.max_total_bytes), path]),
+                crate::util::msg(48),
             ));
         }
         Ok(())

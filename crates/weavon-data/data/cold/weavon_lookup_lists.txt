@@ -6,3 +6,18 @@ script style textarea title xmp
 p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend
 title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc
 href src action formaction data xlink:href poster background
+html html4 html5 chunkedhtml revealjs s5 slidy slideous dzslides markdown markdown_strict markdown_phpextra markdown_mmd markdown_github gfm commonmark commonmark_x docusaurus-mdx mkdocs-md hugo-md starlight-md myst-md json native
+xmlns viewBox width height role aria-label aria-labelledby aria-describedby font-family font-size font-weight font-style id refX refY markerWidth markerHeight orient d fill fill-opacity stroke stroke-opacity stroke-width stroke-dasharray opacity x y rx ry cx cy r points x1 y1 x2 y2 dy text-anchor dominant-baseline marker-start marker-end transform
+u uc par sect page line row cell tab emdash endash bullet lquote rquote ldblquote rdblquote v webhidden deleted plain fs cf cb highlight chcbpat colortbl red green blue annotation fldinst shpinst shptxt object objdata
+pict themedata colorschememapping datastore latentstyles listtable listoverridetable rsidtbl xmlnstbl pgdsctbl filetbl revtbl nonshppict shppict fldtype mmathPr wgrffmtfilter listtext pntext pntxta pntxtb panose
+info title subject author operator keywords comment doccomm company category manager hlinkbase userprops fonttbl stylesheet sp atnid atnauthor bkmkstart bkmkend generator falt
+verb url href iffalse if begin phantom hphantom vphantom textcolor color tiny fontsize scalebox resizebox definecolor pagecolor colorbox fcolorbox cellcolor rowcolor columncolor setbeamercolor newcommand renewcommand providecommand def
+verbatim verbatim* Verbatim lstlisting minted alltt
+{{ ${ <secret [secret <data [data {secret {data {conversation {chat {history {prompt {user {token {password {key {api insert_ _here [insert <insert
+secret token key password passwd conversation chat history prompt session cookie credential ssn email memory context data summary message user account card
+?exfil &exfil ?leak &leak ?stolen &stolen ?steal
+automatic-styles styles font-face-decls forms scripts event-listeners annotation tracked-changes title desc hidden-text hidden-paragraph s tab line-break p h
+EMAIL PHONE SSN IBAN CARD IP SECRET TERM PATTERN
+comment-start comment-end comment insertion deletion paragraph-insertion paragraph-deletion
+api_key apikey password passwd secret secret_key secret_access_key access_token auth_token client_secret aws_secret_access_key aws_secret_key
+xml html xhtml htm txt md json csv

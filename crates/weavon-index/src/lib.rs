@@ -58,6 +58,27 @@ mod segment;
 mod store;
 mod vault;
 
+#[cold]
+#[inline(never)]
+pub(crate) fn cold_msg(row: usize) -> &'static str {
+    weavon_data::cold::get(weavon_data::cold::INDEX_MSGS)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn fmt_msg(row: usize, values: &[&str]) -> String {
+    let mut parts = cold_msg(row).split('$');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for (part, value) in parts.zip(values) {
+        out.push_str(value);
+        out.push_str(part);
+    }
+    out
+}
+
 pub use budget::{
     BudgetedRead, ByteCounter, Omission, OmissionKind, ReadCompleteness, TokenCounter, read_within,
 };
