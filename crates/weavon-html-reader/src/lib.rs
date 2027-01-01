@@ -41,6 +41,9 @@ use crate::parse::{Parser, Stop};
 pub use crate::readability::{
     MainContentOptions, extract_main_html, read_html_main_content, read_html_main_content_with,
 };
+use weavon_html_reader_cold::style_order::{
+    NoteStyleData, capture_note_order, finalize_html_styles, push_surviving_note,
+};
 
 /// Returns the reader when the format name is `html`.
 pub fn reader(format: &str) -> Option<Reader> {
@@ -300,10 +303,31 @@ fn read_document(
         &mut logs,
     );
     let mut missing_notes = Vec::new();
+    let raw_html = extensions.contains(weavon_core::Extension::RawHtml);
     // Without a note reference, the walks of `resolve_notes` change nothing.
-    if parser.note_refs > 0 {
-        resolve_notes_fast(&mut blocks, notes, &mut parser, &mut missing_notes);
-    }
+    let surviving_notes = if parser.note_refs > 0 {
+        resolve_notes_fast(
+            &mut blocks,
+            notes,
+            &mut parser,
+            &mut missing_notes,
+            raw_html,
+        )
+    } else {
+        Vec::new()
+    };
+    let (head_styles, head_style_truncated) = if parser.native {
+        finalize_html_styles(
+            &blocks,
+            std::mem::take(&mut parser.head_styles),
+            surviving_notes,
+            std::mem::take(&mut parser.reordered_figures),
+            std::mem::take(&mut parser.reordered_tables),
+            raw_html,
+        )
+    } else {
+        (Vec::new(), false)
+    };
     logs.sort_cold_by_key(|(index, _)| *index);
     let messages =
         logs.into_iter()
@@ -321,7 +345,6 @@ fn read_document(
         blocks
     };
     parser.resolve_iframes(&mut blocks);
-    let (head_styles, head_style_truncated) = parser.head_styles.finish();
     Ok((
         Pandoc {
             meta: document_meta(parser.meta),
@@ -360,8 +383,7 @@ use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 struct NoteEntry {
     content: Vec<Block>,
     single_use: bool,
-    inserted: bool,
-    style_range: std::ops::Range<usize>,
+    style: Option<Box<NoteStyleData>>,
 }
 
 struct NoteTable<'a> {
@@ -369,7 +391,7 @@ struct NoteTable<'a> {
     entries: Vec<NoteEntry>,
     remaining: usize,
     missing: &'a mut Vec<Text>,
-    head_styles: &'a mut weavon_core::shared::css_media::HtmlStyleCollector,
+    capture_raw_order: bool,
 }
 
 #[inline(never)]
@@ -378,19 +400,20 @@ fn resolve_notes_fast(
     notes: Vec<parse::Note>,
     parser: &mut Parser<'_>,
     missing: &mut Vec<Text>,
-) {
+    raw_html: bool,
+) -> Vec<NoteStyleData> {
     let mut table = NoteTable {
         by_id: std::collections::HashMap::with_capacity(notes.len()),
         entries: Vec::with_capacity(notes.len()),
         remaining: parser.note_refs,
         missing,
-        head_styles: &mut parser.head_styles,
+        capture_raw_order: parser.native && raw_html,
     };
     for parse::Note {
         id,
         mut content,
         has_refs,
-        style_range,
+        style,
     } in notes
     {
         if has_refs {
@@ -411,8 +434,7 @@ fn resolve_notes_fast(
         let entry = NoteEntry {
             content,
             single_use,
-            inserted: false,
-            style_range,
+            style,
         };
         // The last note with an identifier wins.
         if let Some(&slot) = table.by_id.get(&id) {
@@ -431,6 +453,14 @@ fn resolve_notes_fast(
             replace_note_refs_in_blocks(std::slice::from_mut(block), &mut table);
         }
     }
+    if !parser.native {
+        return Vec::new();
+    }
+    let mut surviving = Vec::new();
+    for entry in table.entries {
+        push_surviving_note(&mut surviving, entry.style);
+    }
+    surviving
 }
 
 #[inline(never)]
@@ -526,18 +556,19 @@ fn replace_note_refs_in_inlines(inlines: &mut [Inline], table: &mut NoteTable<'_
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
                 table.remaining -= 1;
                 let content = match table.by_id.get(&b.1).copied() {
-                    Some(slot) if table.entries[slot].single_use => {
-                        std::mem::take(&mut table.entries[slot].content)
-                    }
                     Some(slot) => {
                         let entry = &mut table.entries[slot];
-                        if entry.inserted && !entry.style_range.is_empty() {
-                            table
-                                .head_styles
-                                .suppress_raw_anchors_in(entry.style_range.clone());
+                        if let Some(style) = entry.style.as_deref_mut() {
+                            if style.ref_count == 0 && table.capture_raw_order {
+                                capture_note_order(style, &entry.content);
+                            }
+                            style.ref_count = style.ref_count.saturating_add(1);
                         }
-                        entry.inserted = true;
-                        entry.content.clone()
+                        if entry.single_use {
+                            std::mem::take(&mut entry.content)
+                        } else {
+                            entry.content.clone()
+                        }
                     }
                     None => {
                         table.missing.push(b.1.clone());

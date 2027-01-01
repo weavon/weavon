@@ -86,7 +86,7 @@ pub(crate) struct Note {
     pub(crate) id: Text,
     pub(crate) content: Vec<Block>,
     pub(crate) has_refs: bool,
-    pub(crate) style_range: std::ops::Range<usize>,
+    pub(crate) style: Option<Box<weavon_html_reader_cold::style_order::NoteStyleData>>,
 }
 
 pub(crate) struct NoteRefUses {
@@ -214,6 +214,14 @@ fn is_definition_part_mark(mark: Mark) -> bool {
 
 const WIDE_SPAN_LEN: usize = u32::MAX as usize;
 
+#[derive(Clone, Copy)]
+pub(crate) struct OrderMark {
+    figure_count: usize,
+    reordered_figures: usize,
+    table_count: usize,
+    reordered_tables: usize,
+}
+
 /// The state that a failed rule restores.
 #[derive(Clone, Copy)]
 struct Snapshot {
@@ -226,6 +234,8 @@ struct Snapshot {
     headings: usize,
     meta: usize,
     head_styles: weavon_core::shared::css_media::HtmlStyleSnapshot,
+    style_seen_in_top_block: bool,
+    order_mark: OrderMark,
     in_endnotes: bool,
     in_note_list: bool,
 }
@@ -292,6 +302,12 @@ pub(crate) struct Parser<'a> {
     pub(crate) meta: Vec<MetaField>,
     pub(crate) head_styles: weavon_core::shared::css_media::HtmlStyleCollector,
     pub(crate) top_block_len: usize,
+    pub(crate) style_seen_in_top_block: bool,
+    pub(crate) outer_head_style_slot: Option<usize>,
+    pub(crate) figure_count: usize,
+    pub(crate) reordered_figures: Vec<(usize, Text)>,
+    pub(crate) table_count: usize,
+    pub(crate) reordered_tables: Vec<usize>,
     pub(crate) template_ranges: Option<Vec<(usize, usize)>>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
@@ -379,6 +395,12 @@ impl<'a> Parser<'a> {
             meta: Vec::new(),
             head_styles: weavon_core::shared::css_media::HtmlStyleCollector::default(),
             top_block_len: 0,
+            style_seen_in_top_block: false,
+            outer_head_style_slot: None,
+            figure_count: 0,
+            reordered_figures: Vec::new(),
+            table_count: 0,
+            reordered_tables: Vec::new(),
             template_ranges: None,
             base: None,
             read_iframe: None,
@@ -432,8 +454,24 @@ impl<'a> Parser<'a> {
         self.recycle_inlines(content);
     }
 
-    fn has(&self, extension: Extension) -> bool {
+    pub(crate) fn has(&self, extension: Extension) -> bool {
         self.extensions.contains(extension)
+    }
+
+    pub(crate) fn order_mark(&self) -> OrderMark {
+        OrderMark {
+            figure_count: self.figure_count,
+            reordered_figures: self.reordered_figures.len(),
+            table_count: self.table_count,
+            reordered_tables: self.reordered_tables.len(),
+        }
+    }
+
+    pub(crate) fn restore_order_mark(&mut self, mark: OrderMark) {
+        self.figure_count = mark.figure_count;
+        self.reordered_figures.truncate(mark.reordered_figures);
+        self.table_count = mark.table_count;
+        self.reordered_tables.truncate(mark.reordered_tables);
     }
 
     #[inline]
@@ -668,6 +706,8 @@ impl<'a> Parser<'a> {
             headings: self.headings.len(),
             meta: self.meta.len(),
             head_styles: self.head_styles.snapshot(),
+            style_seen_in_top_block: self.style_seen_in_top_block,
+            order_mark: self.order_mark(),
             in_endnotes: self.in_endnotes,
             in_note_list: self.in_note_list,
         }
@@ -685,6 +725,8 @@ impl<'a> Parser<'a> {
         self.headings.truncate(snapshot.headings);
         self.meta.truncate(snapshot.meta);
         self.head_styles.restore(snapshot.head_styles);
+        self.style_seen_in_top_block = snapshot.style_seen_in_top_block;
+        self.restore_order_mark(snapshot.order_mark);
         self.in_endnotes = snapshot.in_endnotes;
         self.in_note_list = snapshot.in_note_list;
     }

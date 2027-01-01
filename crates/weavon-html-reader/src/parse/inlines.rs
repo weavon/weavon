@@ -184,8 +184,8 @@ impl<'a> Parser<'a> {
                     self.capture_style_tokens(attr_range, style_pos + 1, close);
                 }
                 if let Some(raw) = self.skip_raw(close + 1) {
-                    if self.native {
-                        self.record_raw_style_anchor(style_pos, &raw);
+                    if self.native && !self.is_in_template(style_pos) {
+                        self.style_seen_in_top_block = true;
                     }
                     out.push(Inline::raw_inline(Format::new("html"), raw));
                 }

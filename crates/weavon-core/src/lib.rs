@@ -100,7 +100,10 @@ pub use options::{
     TrackChanges, WrapOption, WriterOptions,
 };
 #[doc(hidden)]
-pub use shared::css_media::HtmlRawStyleAnchor;
+pub use shared::css_media::{
+    HtmlStyleFingerprint, HtmlStyleOrder, fingerprint_block, fingerprint_blocks,
+    has_style_or_template,
+};
 pub use sniff::{
     SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
     sniff_zip_entries,

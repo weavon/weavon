@@ -14,5 +14,7 @@ pub mod iframe;
 pub mod post;
 pub mod readability;
 pub mod special;
+#[doc(hidden)]
+pub mod style_order;
 pub mod table;
 pub mod uri;

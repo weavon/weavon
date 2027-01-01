@@ -33,19 +33,50 @@ impl<'a> Parser<'a> {
         };
         let attr = to_attr(&self.clean_attrs(attr_range));
         let figure = self.element();
+        let track_order = self.native && self.has(Extension::RawHtml);
+        let ord = if track_order {
+            let ord = self.figure_count;
+            self.figure_count += 1;
+            ord
+        } else {
+            0
+        };
+        let mut runs: Vec<i32> = Vec::new();
+        let mut saw_body = false;
+        let mut reordered = false;
         let (content, caption) = self.nested(|parser| {
             parser.pos += 1;
             let mut content = Vec::new();
             let mut caption = Vec::new();
             while !parser.ends(figure) {
                 if parser.at_open(Tag::Figcaption) {
+                    let before = caption.len();
                     caption.append(&mut parser.blocks_in()?);
+                    let added = caption.len() - before;
+                    if track_order && added > 0 {
+                        if saw_body {
+                            reordered = true;
+                        }
+                        push_figure_run(&mut runs, true, added);
+                    }
                 } else {
+                    let before = content.len();
                     parser.block(&mut content)?;
+                    let added = content.len() - before;
+                    if track_order && added > 0 {
+                        saw_body = true;
+                        push_figure_run(&mut runs, false, added);
+                    }
                 }
             }
             Ok((content, caption))
         })?;
+        if reordered {
+            self.reordered_figures.push((
+                ord,
+                weavon_core::shared::css_media::encode_figure_runs(&runs),
+            ));
+        }
         let caption = Caption {
             short: None,
             long: caption,
@@ -497,6 +528,25 @@ fn list_attributes(clean: &[(&str, &str)]) -> ListAttributes {
             .or_else(from_style)
             .unwrap_or(ListNumberStyle::DefaultStyle),
         delim: ListNumberDelim::DefaultDelim,
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn push_figure_run(runs: &mut Vec<i32>, caption: bool, mut added: usize) {
+    let cap = i32::MAX as usize;
+    while added > 0 {
+        let chunk = added.min(cap) as i32;
+        let signed = if caption { -chunk } else { chunk };
+        if let Some(last) = runs.last_mut()
+            && (*last < 0) == caption
+            && let Some(sum) = last.checked_add(signed)
+        {
+            *last = sum;
+        } else {
+            runs.push(signed);
+        }
+        added -= chunk as usize;
     }
 }
 

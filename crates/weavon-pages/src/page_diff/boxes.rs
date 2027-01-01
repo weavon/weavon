@@ -147,7 +147,7 @@ fn text_box(runs: &[(u32, &GlyphRun)]) -> Option<PageBox> {
         .iter()
         .map(|word| Hash::new().bytes(word.as_bytes()).finish())
         .collect();
-    hashes.sort_unstable();
+    crate::sort::sort_u64(&mut hashes);
     hashes.truncate(LINE_WORDS);
     Some(PageBox {
         kind: BoxKind::Text,

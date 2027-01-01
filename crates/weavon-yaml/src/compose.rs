@@ -4,6 +4,7 @@
 //! order. The duplicate keys of a mapping are checked after its entries.
 
 use std::collections::HashMap;
+use weavon_ast::SortCold as _;
 
 use crate::error::{Fault, LineIndex, Located, Result, YamlError, is_printable};
 use crate::parser::{NodeId, Raw, RawDocument, RawKind, full_tag_size, node_name};
@@ -368,7 +369,7 @@ impl<'b> Composer<'_, 'b> {
                     let pair = format!("p{},{}", self.identity(key), self.identity(value));
                     parts.push(self.intern(pair));
                 }
-                parts.sort_unstable();
+                parts.sort_cold();
                 ('{', "")
             }
         };

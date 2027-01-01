@@ -225,7 +225,7 @@ pub struct HtmlStyleEntry {
     pub media: Option<Text>,
     pub css: Text,
     pub bytes: usize,
-    pub raw_anchor: crate::shared::css_media::HtmlRawStyleAnchor,
+    pub order: crate::shared::css_media::HtmlStyleOrder,
 }
 
 /// The settings that all steps of one conversion share.

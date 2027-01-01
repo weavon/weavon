@@ -10,6 +10,7 @@ impl<'a> Parser<'a> {
             let before_len = out.len();
             let before_refs = self.note_refs;
             self.top_block_len = before_len;
+            self.style_seen_in_top_block = false;
             self.block(&mut out)?;
             if self.note_refs != before_refs {
                 self.note_ref_blocks.extend(before_len..out.len());
@@ -180,8 +181,8 @@ impl<'a> Parser<'a> {
                     self.capture_style_tokens(attr_range, style_pos + 1, end);
                 }
                 if let Some(raw) = self.skip_raw_escaped(end, tag == Tag::Textarea) {
-                    if is_native_style {
-                        self.record_raw_style_anchor(style_pos, &raw);
+                    if is_native_style && !self.is_in_template(style_pos) {
+                        self.style_seen_in_top_block = true;
                     }
                     out.push(Block::raw_block(Format::new("html"), raw));
                 }
@@ -435,6 +436,54 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
+    fn parse_note_body(&mut self, id: Text) -> Parse<()> {
+        let note_pos = self.pos;
+        let refs_before = self.note_refs;
+        let top_slot = self
+            .outer_head_style_slot
+            .unwrap_or_else(|| self.head_styles.len());
+        let saved_slot = self.outer_head_style_slot.replace(top_slot);
+        let saved_styles = std::mem::take(&mut self.head_styles);
+        let saved_fig_count = std::mem::replace(&mut self.figure_count, 0);
+        let saved_figs = std::mem::take(&mut self.reordered_figures);
+        let saved_tbl_count = std::mem::replace(&mut self.table_count, 0);
+        let saved_tbls = std::mem::take(&mut self.reordered_tables);
+        let saved_style_seen = self.style_seen_in_top_block;
+        let result = self.blocks_in();
+        let note_styles = std::mem::replace(&mut self.head_styles, saved_styles);
+        self.outer_head_style_slot = saved_slot;
+        self.figure_count = saved_fig_count;
+        let reordered_figures = std::mem::replace(&mut self.reordered_figures, saved_figs);
+        self.table_count = saved_tbl_count;
+        let reordered_tables = std::mem::replace(&mut self.reordered_tables, saved_tbls);
+        self.style_seen_in_top_block = saved_style_seen;
+        let content = result?;
+        if !id.is_empty() {
+            let has_refs = self.note_refs > refs_before;
+            let style = self.native.then(|| {
+                weavon_html_reader_cold::style_order::new_note_style(
+                    note_pos,
+                    self.top_block_len
+                        .saturating_add(usize::from(self.style_seen_in_top_block)),
+                    self.is_in_template(note_pos),
+                    top_slot,
+                    note_styles,
+                    reordered_figures,
+                    reordered_tables,
+                )
+            });
+            self.notes.push(Note {
+                id,
+                content,
+                has_refs,
+                style,
+            });
+        }
+        Ok(())
+    }
+
     /// A block or either element whose `epub:type` is exactly `footnote` or
     /// `rearnote`: its blocks are the note with its identifier, also without
     /// `native_divs`.
@@ -443,24 +492,16 @@ impl<'a> Parser<'a> {
             return Err(Stop::Fail);
         };
         let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
-        let refs_before = self.note_refs;
-        let styles_before = self.head_styles.len();
-        let content = self.blocks_in()?;
-        let styles_after = self.head_styles.len();
-        let has_refs = self.note_refs > refs_before;
-        self.notes.push(Note {
-            id,
-            content,
-            has_refs,
-            style_range: styles_before..styles_after,
-        });
-        Ok(())
+        self.parse_note_body(id)
     }
 
     /// A block or either element whose `epub:type` is exactly `toc`: Pandoc
     /// drops it with its content.
     fn epub_contents(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
-        self.blocks_in()?;
+        let saved = self.order_mark();
+        let result = self.blocks_in();
+        self.restore_order_mark(saved);
+        result?;
         Ok(())
     }
 
@@ -514,19 +555,7 @@ impl<'a> Parser<'a> {
                         }
                         parser.in_note_list = true;
                         let id = parser.item_id(attr_range);
-                        let refs_before = parser.note_refs;
-                        let styles_before = parser.head_styles.len();
-                        let content = parser.blocks_in()?;
-                        let styles_after = parser.head_styles.len();
-                        if !id.is_empty() {
-                            let has_refs = parser.note_refs > refs_before;
-                            parser.notes.push(Note {
-                                id,
-                                content,
-                                has_refs,
-                                style_range: styles_before..styles_after,
-                            });
-                        }
+                        parser.parse_note_body(id)?;
                         continue;
                     }
                     Some(Node::Close(_)) => return Err(Stop::Fail),
@@ -538,10 +567,18 @@ impl<'a> Parser<'a> {
                         parser.pos += 1;
                     }
                     Some(Node::Open(..)) if after_item => {
-                        dropped = parser.blocks_in()?;
+                        let saved = parser.order_mark();
+                        let res = parser.blocks_in();
+                        parser.restore_order_mark(saved);
+                        dropped = res?;
                     }
                     Some(Node::Text(_)) => parser.plain_or_raw(&mut dropped)?,
-                    _ => parser.block(&mut dropped)?,
+                    _ => {
+                        let saved = parser.order_mark();
+                        let res = parser.block(&mut dropped);
+                        parser.restore_order_mark(saved);
+                        res?;
+                    }
                 }
                 dropped.clear();
             }
@@ -703,7 +740,7 @@ impl<'a> Parser<'a> {
     }
 
     #[inline(never)]
-    fn is_in_template(&mut self, style_pos: usize) -> bool {
+    pub(super) fn is_in_template(&mut self, style_pos: usize) -> bool {
         if self.template_ranges.is_none() {
             let mut ranges = Vec::new();
             let mut depth = 0usize;
@@ -760,13 +797,6 @@ impl<'a> Parser<'a> {
         }
         drop(clean);
         self.head_styles = head_styles;
-    }
-
-    #[inline(never)]
-    pub(super) fn record_raw_style_anchor(&mut self, style_pos: usize, raw: &str) {
-        let inert = self.is_in_template(style_pos);
-        self.head_styles
-            .push_raw_anchor(self.top_block_len, raw, inert);
     }
 }
 
