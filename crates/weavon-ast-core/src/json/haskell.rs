@@ -9,11 +9,11 @@
 use std::fmt::Write as _;
 
 /// The names that `show` uses for the ASCII control characters.
-const ASCII_NAMES: [&str; 32] = [
+const ASCII_NAMES: crate::keyword::Column = crate::word_column!([
     "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO", "SI",
     "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC", "FS", "GS",
     "RS", "US",
-];
+]);
 
 /// Appends one character as `showLitChar` does. `next` is the character
 /// after it in a string literal, for the `\&` separator.
@@ -24,7 +24,7 @@ fn push_lit_char(out: &mut String, c: char, next: Option<char>) {
         ' '..='~' => out.push(c),
         '\u{0}'..='\u{1f}' => {
             out.push('\\');
-            out.push_str(ASCII_NAMES[usize::from(c as u8)]);
+            out.push_str(ASCII_NAMES.get(usize::from(c as u8)));
             if c == '\u{e}' && next == Some('H') {
                 out.push_str("\\&");
             }

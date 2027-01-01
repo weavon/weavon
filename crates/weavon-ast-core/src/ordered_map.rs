@@ -204,8 +204,28 @@ impl<V, K: AsRef<str>> OrderedMap<V, K> {
     /// Sorts the entries by key, in the order of a `BTreeMap`.
     pub fn sort_keys(&mut self) {
         self.positions = None;
-        self.entries
-            .sort_by(|(a, _), (b, _)| a.as_ref().cmp(b.as_ref()));
+        let len = self.entries.len();
+        let sift = |entries: &mut [(K, V)], mut root: usize, end: usize| loop {
+            let mut child = root * 2 + 1;
+            if child >= end {
+                break;
+            }
+            if child + 1 < end && entries[child].0.as_ref() < entries[child + 1].0.as_ref() {
+                child += 1;
+            }
+            if entries[root].0.as_ref() >= entries[child].0.as_ref() {
+                break;
+            }
+            entries.swap(root, child);
+            root = child;
+        };
+        for start in (0..len / 2).rev() {
+            sift(&mut self.entries, start, len);
+        }
+        for end in (1..len).rev() {
+            self.entries.swap(0, end);
+            sift(&mut self.entries, 0, end);
+        }
         self.index();
     }
 

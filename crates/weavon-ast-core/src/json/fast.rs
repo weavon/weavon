@@ -199,10 +199,16 @@ impl<'a> Decoder<'a> {
         out: &mut Vec<T>,
         item: fn(&mut Self, &mut T) -> Option<()>,
     ) -> Option<()> {
-        self.items(&mut |decoder| {
-            out.push(T::default());
-            item(decoder, out.last_mut()?)
-        })
+        if self.start()? {
+            loop {
+                out.push(T::default());
+                item(self, out.last_mut()?)?;
+                if !self.more(b']')? {
+                    break;
+                }
+            }
+        }
+        Some(())
     }
 
     fn text(&mut self, out: &mut Text) -> Option<()> {

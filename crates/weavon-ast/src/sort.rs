@@ -28,16 +28,24 @@ pub trait SortCold<T> {
         T: Ord;
 }
 
+/// Stable sort method taking a stateless comparison function pointer.
+#[doc(hidden)]
+pub trait SortColdFn<T> {
+    /// Sorts the slice stably with a stateless comparison function pointer.
+    fn sort_cold_fn(&mut self, compare: fn(&T, &T) -> Ordering);
+}
+
+impl<T> SortColdFn<T> for [T] {
+    #[inline]
+    fn sort_cold_fn(&mut self, compare: fn(&T, &T) -> Ordering) {
+        sort_by_fn(self, std::hint::black_box(compare));
+    }
+}
+
 impl<T> SortCold<T> for [T] {
     #[inline]
-    fn sort_cold_by<F: FnMut(&T, &T) -> Ordering>(&mut self, compare: F) {
-        sort_indices(
-            self.len(),
-            &mut Slice {
-                values: self,
-                compare,
-            },
-        );
+    fn sort_cold_by<F: FnMut(&T, &T) -> Ordering>(&mut self, mut compare: F) {
+        sort_slice(self, &mut compare);
     }
 
     #[inline]
@@ -50,28 +58,185 @@ impl<T> SortCold<T> for [T] {
     where
         T: Ord,
     {
-        self.sort_cold_by(T::cmp);
+        sort_by_fn(self, std::hint::black_box(T::cmp));
     }
 }
 
-trait Items {
-    fn compare(&mut self, a: usize, b: usize) -> Ordering;
-    fn swap(&mut self, a: usize, b: usize);
+/// Sorts `values` stably with a stateless comparison function pointer without
+/// emitting per-closure or per-type trait-object vtables.
+#[inline(never)]
+pub fn sort_by_fn<T>(values: &mut [T], compare: fn(&T, &T) -> Ordering) {
+    let mut state = MergeSort::new(values.len());
+    let mut less = false;
+    while let Some((a, b)) = state.step(less) {
+        let (x, y) = pair(values, a, b);
+        less = compare(x, y) == Ordering::Less;
+    }
+    while let Some((a, b)) = state.next_swap() {
+        values.swap(a, b);
+    }
 }
 
-struct Slice<'a, T, F> {
-    values: &'a mut [T],
-    compare: F,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    CheckSorted,
+    Merge,
+    Done,
 }
 
-impl<T, F: FnMut(&T, &T) -> Ordering> Items for Slice<'_, T, F> {
-    fn compare(&mut self, a: usize, b: usize) -> Ordering {
-        let (a, b) = pair(self.values, a, b);
-        (self.compare)(a, b)
+struct MergeSort {
+    order: Vec<usize>,
+    left: Vec<usize>,
+    width: usize,
+    base: usize,
+    mid: usize,
+    end: usize,
+    left_i: usize,
+    right_i: usize,
+    dest: usize,
+    phase: Phase,
+    swap_start: usize,
+    swap_pos: usize,
+}
+
+impl MergeSort {
+    #[inline(never)]
+    fn new(len: usize) -> Self {
+        let (order, phase) = if len < 2 {
+            (Vec::new(), Phase::Done)
+        } else {
+            ((0..len).collect(), Phase::Idle)
+        };
+        Self {
+            order,
+            left: Vec::new(),
+            width: 1,
+            base: 0,
+            mid: 0,
+            end: 0,
+            left_i: 0,
+            right_i: 0,
+            dest: 0,
+            phase,
+            swap_start: 0,
+            swap_pos: 0,
+        }
     }
 
-    fn swap(&mut self, a: usize, b: usize) {
-        self.values.swap(a, b);
+    #[inline(never)]
+    fn step(&mut self, less: bool) -> Option<(usize, usize)> {
+        match self.phase {
+            Phase::Idle => {}
+            Phase::CheckSorted => {
+                if less {
+                    self.left.clear();
+                    self.left
+                        .extend_from_slice(self.order.at(self.base..self.mid));
+                    self.left_i = 0;
+                    self.right_i = self.mid;
+                    self.dest = self.base;
+                    self.phase = Phase::Merge;
+                    return Some((
+                        self.order.copy_at(self.right_i),
+                        self.left.copy_at(self.left_i),
+                    ));
+                }
+                self.base = self.base.saturating_add(self.width.saturating_mul(2));
+                self.phase = Phase::Idle;
+            }
+            Phase::Merge => {
+                if less {
+                    let next = self.order.copy_at(self.right_i);
+                    *self.order.at_mut(self.dest) = next;
+                    self.right_i += 1;
+                } else {
+                    let next = self.left.copy_at(self.left_i);
+                    *self.order.at_mut(self.dest) = next;
+                    self.left_i += 1;
+                }
+                self.dest += 1;
+                if self.left_i < self.left.len() && self.right_i < self.end {
+                    return Some((
+                        self.order.copy_at(self.right_i),
+                        self.left.copy_at(self.left_i),
+                    ));
+                }
+                let rem = self.left.len() - self.left_i;
+                if rem > 0 {
+                    self.order
+                        .at_mut(self.dest..self.dest + rem)
+                        .copy_from_slice(self.left.at(self.left_i..));
+                }
+                self.base = self.base.saturating_add(self.width.saturating_mul(2));
+                self.phase = Phase::Idle;
+            }
+            Phase::Done => return None,
+        }
+        let n = self.order.len();
+        if self.base.saturating_add(self.width) >= n {
+            self.width = self.width.saturating_mul(2);
+            if self.width >= n {
+                self.phase = Phase::Done;
+                return None;
+            }
+            self.base = 0;
+        }
+        self.mid = self.base + self.width;
+        self.end = self.mid.saturating_add(self.width).min(n);
+        self.phase = Phase::CheckSorted;
+        Some((
+            self.order.copy_at(self.mid),
+            self.order.copy_at(self.mid - 1),
+        ))
+    }
+
+    #[inline(never)]
+    fn next_swap(&mut self) -> Option<(usize, usize)> {
+        while self.swap_start < self.order.len() {
+            let pos = self.swap_pos;
+            let source = self.order.copy_at(pos);
+            *self.order.at_mut(pos) = pos;
+            if source == self.swap_start {
+                self.swap_start += 1;
+                self.swap_pos = self.swap_start;
+                continue;
+            }
+            self.swap_pos = source;
+            return Some((pos, source));
+        }
+        None
+    }
+}
+
+impl Drop for MergeSort {
+    #[inline(never)]
+    fn drop(&mut self) {
+        self.order = Vec::new();
+        self.left = Vec::new();
+    }
+}
+
+trait Cmp<T> {
+    fn cmp(&mut self, a: &T, b: &T) -> Ordering;
+}
+
+impl<T, F: FnMut(&T, &T) -> Ordering> Cmp<T> for F {
+    fn cmp(&mut self, a: &T, b: &T) -> Ordering {
+        self(a, b)
+    }
+}
+
+#[inline(never)]
+fn sort_slice<T>(values: &mut [T], compare: &mut dyn Cmp<T>) {
+    let mut state = MergeSort::new(values.len());
+    let mut less = false;
+    while let Some((a, b)) = state.step(less) {
+        let (x, y) = pair(values, a, b);
+        less = compare.cmp(x, y) == Ordering::Less;
+    }
+    while let Some((a, b)) = state.next_swap() {
+        values.swap(a, b);
     }
 }
 
@@ -81,61 +246,13 @@ fn pair<T>(values: &[T], a: usize, b: usize) -> (&T, &T) {
     (values.at(a), values.at(b))
 }
 
-#[inline(never)]
-fn sort_indices(len: usize, items: &mut dyn Items) {
-    if len < 2 {
-        return;
-    }
-    let mut order: Vec<usize> = (0..len).collect();
-    merge_sort(&mut order, &mut Vec::new(), items);
-    for start in 0..len {
-        let mut position = start;
-        loop {
-            let source = order.copy_at(position);
-            *order.at_mut(position) = position;
-            if source == start {
-                break;
-            }
-            items.swap(position, source);
-            position = source;
-        }
-    }
-}
-
-fn merge_sort(order: &mut [usize], left: &mut Vec<usize>, items: &mut dyn Items) {
-    if order.len() < 2 {
-        return;
-    }
-    let mid = order.len() / 2;
-    let (a, b) = order.split_at_mut(mid);
-    merge_sort(a, left, items);
-    merge_sort(b, left, items);
-    if items.compare(a.copy_at(mid - 1), b.copy_at(0)) != Ordering::Greater {
-        return;
-    }
-    left.clear();
-    left.extend_from_slice(a);
-    let mut right = mid;
-    let mut dest = 0;
-    for &index in left.iter() {
-        while let Some(&next) = order.get(right)
-            && items.compare(next, index) == Ordering::Less
-        {
-            *order.at_mut(dest) = next;
-            dest += 1;
-            right += 1;
-        }
-        *order.at_mut(dest) = index;
-        dest += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::SortCold;
 
     #[test]
     fn matches_the_standard_stable_sort() {
+        use super::SortColdFn as _;
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         for len in 0..200 {
             let mut items: Vec<(u8, usize)> = (0..len)
@@ -147,9 +264,12 @@ mod tests {
                 })
                 .collect();
             let mut expected = items.clone();
+            let mut by_fn = items.clone();
             expected.sort_by_key(|item| item.0);
             items.sort_cold_by_key(|item| item.0);
+            by_fn.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             assert_eq!(items, expected);
+            assert_eq!(by_fn, expected);
         }
     }
 

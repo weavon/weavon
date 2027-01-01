@@ -76,31 +76,67 @@ visitor!(BlockMut: VisitorMut);
 visitor!(InlineRef: Visitor);
 visitor!(BlockRef: Visitor);
 
-struct InlineMut<'a>(&'a mut dyn FnMut(&mut Inline));
+trait CallInlineMut {
+    fn call(&mut self, inline: &mut Inline);
+}
+impl<F: FnMut(&mut Inline)> CallInlineMut for F {
+    fn call(&mut self, inline: &mut Inline) {
+        self(inline);
+    }
+}
+
+trait CallBlockMut {
+    fn call(&mut self, block: &mut Block);
+}
+impl<F: FnMut(&mut Block)> CallBlockMut for F {
+    fn call(&mut self, block: &mut Block) {
+        self(block);
+    }
+}
+
+trait CallInlineRef {
+    fn call(&mut self, inline: &Inline);
+}
+impl<F: FnMut(&Inline)> CallInlineRef for F {
+    fn call(&mut self, inline: &Inline) {
+        self(inline);
+    }
+}
+
+trait CallBlockRef {
+    fn call(&mut self, block: &Block);
+}
+impl<F: FnMut(&Block)> CallBlockRef for F {
+    fn call(&mut self, block: &Block) {
+        self(block);
+    }
+}
+
+struct InlineMut<'a>(&'a mut dyn CallInlineMut);
 impl VisitorMut for InlineMut<'_> {
     fn inline(&mut self, inline: &mut Inline) {
-        (self.0)(inline);
+        self.0.call(inline);
     }
 }
 
-struct BlockMut<'a>(&'a mut dyn FnMut(&mut Block));
+struct BlockMut<'a>(&'a mut dyn CallBlockMut);
 impl VisitorMut for BlockMut<'_> {
     fn block(&mut self, block: &mut Block) {
-        (self.0)(block);
+        self.0.call(block);
     }
 }
 
-struct InlineRef<'a>(&'a mut dyn FnMut(&Inline));
+struct InlineRef<'a>(&'a mut dyn CallInlineRef);
 impl Visitor for InlineRef<'_> {
     fn inline(&mut self, inline: &Inline) {
-        (self.0)(inline);
+        self.0.call(inline);
     }
 }
 
-struct BlockRef<'a>(&'a mut dyn FnMut(&Block));
+struct BlockRef<'a>(&'a mut dyn CallBlockRef);
 impl Visitor for BlockRef<'_> {
     fn block(&mut self, block: &Block) {
-        (self.0)(block);
+        self.0.call(block);
     }
 }
 

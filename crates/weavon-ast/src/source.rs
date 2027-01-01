@@ -51,7 +51,6 @@ use crate::slicing::SliceExt as _;
 mod follow;
 mod recorder;
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -535,7 +534,7 @@ impl fmt::Display for NodePath {
 
 /// The kind of a node: the variant of a block or an inline, or a part of a
 /// block that is not a block itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
     missing_docs,
     reason = "each variant has the name of the matching Pandoc block or inline"
@@ -662,6 +661,17 @@ impl NodeKind {
     pub fn matches(self, node: NodeKind) -> bool {
         use NodeKind::{Figure, Para, Plain};
         self == node || matches!((self, node), (Para | Plain, Para | Plain | Figure))
+    }
+}
+
+impl fmt::Debug for NodeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = "Plain Para LineBlock CodeBlock RawBlock BlockQuote OrderedList \
+            BulletList DefinitionList Header HorizontalRule Table Figure Div Str \
+            Emph Underline Strong Strikeout Superscript Subscript SmallCaps Quoted \
+            Cite Code Space SoftBreak LineBreak Math RawInline Link Image Note \
+            Span Item DefItem Term Cell Caption Line";
+        f.write_str(names.split(' ').nth(*self as usize).unwrap_or_default())
     }
 }
 
@@ -872,7 +882,7 @@ pub struct SpanEntry {
 /// change the document or its JSON form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpanTable {
-    entries: BTreeMap<NodePath, SpanEntry>,
+    entries: Vec<(NodePath, SpanEntry)>,
 }
 
 impl SpanTable {
@@ -892,18 +902,36 @@ impl SpanTable {
     }
 
     /// Records the span of a node and replaces an earlier span of the node.
+    /// It is fast for a path after all others. An earlier path moves each later
+    /// entry, so a reader records the nodes in document order.
     pub fn insert(&mut self, path: NodePath, kind: NodeKind, span: SourceSpan) {
-        self.entries.insert(path, SpanEntry { kind, span });
+        let entry = SpanEntry { kind, span };
+        if self.entries.last().is_none_or(|(last, _)| last < &path) {
+            self.entries.push((path, entry));
+            return;
+        }
+        match self.entries.binary_search_by(|(key, _)| key.cmp(&path)) {
+            Ok(at) => {
+                if let Some(slot) = self.entries.get_mut(at) {
+                    slot.1 = entry;
+                }
+            }
+            Err(at) => self.entries.insert(at, (path, entry)),
+        }
     }
 
     /// Returns the span of a node.
     pub fn get(&self, path: &NodePath) -> Option<SourceSpan> {
-        self.entries.get(path).map(|entry| entry.span)
+        self.entry(path).map(|entry| entry.span)
     }
 
     /// Returns the entry of a node.
     pub fn entry(&self, path: &NodePath) -> Option<SpanEntry> {
-        self.entries.get(path).copied()
+        let at = self
+            .entries
+            .binary_search_by(|(key, _)| key.cmp(path))
+            .ok()?;
+        self.entries.get(at).map(|(_, entry)| *entry)
     }
 
     /// Removes each entry.
@@ -947,23 +975,13 @@ impl SpanTable {
     /// step that changes the tree, call [`SpanTable::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
         let mut resolver = OrderedResolver::new(blocks);
-        let valid: Vec<bool> = (self.entries.iter())
-            .map(|(path, entry)| {
-                resolver
-                    .resolve(path)
-                    .is_some_and(|node| entry.kind.matches(node.kind()))
-            })
-            .collect();
-        let removed = valid.iter().filter(|valid| !**valid).count();
-        if removed > 0 {
-            // A second map needs less code than the removal of single entries.
-            for ((path, entry), valid) in std::mem::take(&mut self.entries).into_iter().zip(valid) {
-                if valid {
-                    self.entries.insert(path, entry);
-                }
-            }
-        }
-        removed
+        let before = self.entries.len();
+        self.entries.retain(|(path, entry)| {
+            resolver
+                .resolve(path)
+                .is_some_and(|node| entry.kind.matches(node.kind()))
+        });
+        before - self.entries.len()
     }
 
     /// Returns the entries whose span is outside `text` or splits a UTF-8

@@ -1,10 +1,26 @@
 //! Shared formatting for strings with one or two display values.
 
-use std::fmt::Display;
+use std::fmt::{Arguments, Display};
+
+#[inline(never)]
+fn one_args(prefix: &str, value: Arguments<'_>, suffix: &str) -> String {
+    format!("{prefix}{value}{suffix}")
+}
+
+#[inline(never)]
+fn two_args(
+    prefix: &str,
+    a: Arguments<'_>,
+    middle: &str,
+    b: Arguments<'_>,
+    suffix: &str,
+) -> String {
+    format!("{prefix}{a}{middle}{b}{suffix}")
+}
 
 #[inline]
 pub fn one<T: Display + ?Sized>(prefix: &str, value: &T, suffix: &str) -> String {
-    format!("{prefix}{value}{suffix}")
+    one_args(prefix, format_args!("{value}"), suffix)
 }
 
 #[inline]
@@ -15,7 +31,13 @@ pub fn two<T: Display + ?Sized, U: Display + ?Sized>(
     b: &U,
     suffix: &str,
 ) -> String {
-    format!("{prefix}{a}{middle}{b}{suffix}")
+    two_args(
+        prefix,
+        format_args!("{a}"),
+        middle,
+        format_args!("{b}"),
+        suffix,
+    )
 }
 
 #[doc(hidden)]
@@ -36,19 +58,29 @@ fn parts(text: &str) -> (&str, &str) {
     text.split_once('\0').unwrap_or((text, ""))
 }
 
-#[doc(hidden)]
 #[inline(never)]
-pub fn join_one<T: Display + ?Sized>(text: &str, value: &T) -> String {
+fn join_one_args(text: &str, value: Arguments<'_>) -> String {
     let (prefix, suffix) = parts(text);
-    one(prefix, value, suffix)
+    one_args(prefix, value, suffix)
+}
+
+#[inline(never)]
+fn join_two_args(text: &str, a: Arguments<'_>, b: Arguments<'_>) -> String {
+    let (prefix, rest) = parts(text);
+    let (middle, suffix) = parts(rest);
+    two_args(prefix, a, middle, b, suffix)
 }
 
 #[doc(hidden)]
-#[inline(never)]
+#[inline]
+pub fn join_one<T: Display + ?Sized>(text: &str, value: &T) -> String {
+    join_one_args(text, format_args!("{value}"))
+}
+
+#[doc(hidden)]
+#[inline]
 pub fn join_two<T: Display + ?Sized, U: Display + ?Sized>(text: &str, a: &T, b: &U) -> String {
-    let (prefix, rest) = parts(text);
-    let (middle, suffix) = parts(rest);
-    two(prefix, a, middle, b, suffix)
+    join_two_args(text, format_args!("{a}"), format_args!("{b}"))
 }
 
 #[doc(hidden)]
@@ -69,52 +101,53 @@ pub const fn pack<const N: usize>(text: &str) -> [u8; N] {
     data
 }
 
-struct Part<'a>(&'a [u8]);
+/// Unpacks `text` with the next value in place of each NUL. A NUL after the
+/// last value is a character of the text.
+fn join_packed(text: &[u8], values: &[Arguments<'_>]) -> String {
+    use crate::pairs::PAIRS;
+    use std::fmt::Write as _;
 
-impl Display for Part<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::pairs::PAIRS;
-        use std::fmt::Write as _;
-
-        for &code in self.0 {
-            if code < 128 {
-                f.write_char(char::from(code))?;
-            } else {
-                let start = usize::from(code - 128) * 2;
-                f.write_char(char::from(PAIRS[start]))?;
-                f.write_char(char::from(PAIRS[start + 1]))?;
-            }
+    let mut values = values.iter();
+    let mut out = String::with_capacity(2 * text.len());
+    for &code in text {
+        if code >= 128 {
+            let start = usize::from(code - 128) * 2;
+            out.extend(PAIRS[start..start + 2].iter().copied().map(char::from));
+        } else if code == 0
+            && let Some(value) = values.next()
+        {
+            let _ = out.write_fmt(*value);
+        } else {
+            out.push(char::from(code));
         }
-        Ok(())
     }
+    out
 }
 
 #[inline(never)]
-fn packed_parts(text: &[u8]) -> (Part<'_>, Part<'_>) {
-    let mut parts = text.splitn(2, |&byte| byte == 0);
-    (
-        Part(parts.next().unwrap_or_default()),
-        Part(parts.next().unwrap_or_default()),
-    )
+fn join_packed_one_args(text: &[u8], value: Arguments<'_>) -> String {
+    join_packed(text, &[value])
+}
+
+#[inline(never)]
+fn join_packed_two_args(text: &[u8], a: Arguments<'_>, b: Arguments<'_>) -> String {
+    join_packed(text, &[a, b])
 }
 
 #[doc(hidden)]
-#[inline(never)]
+#[inline]
 pub fn join_packed_one<T: Display + ?Sized>(text: &[u8], value: &T) -> String {
-    let (prefix, suffix) = packed_parts(text);
-    format!("{prefix}{value}{suffix}")
+    join_packed_one_args(text, format_args!("{value}"))
 }
 
 #[doc(hidden)]
-#[inline(never)]
+#[inline]
 pub fn join_packed_two<T: Display + ?Sized, U: Display + ?Sized>(
     text: &[u8],
     a: &T,
     b: &U,
 ) -> String {
-    let (prefix, rest) = packed_parts(text);
-    let (middle, suffix) = packed_parts(rest.0);
-    format!("{prefix}{a}{middle}{b}{suffix}")
+    join_packed_two_args(text, format_args!("{a}"), format_args!("{b}"))
 }
 
 #[doc(hidden)]

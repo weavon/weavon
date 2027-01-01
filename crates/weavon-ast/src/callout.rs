@@ -98,24 +98,42 @@ impl CalloutKind {
 
     /// Returns the canonical lowercase name.
     pub fn as_str(&self) -> &str {
-        match self {
-            CalloutKind::Note => "note",
-            CalloutKind::Tip => "tip",
-            CalloutKind::Important => "important",
-            CalloutKind::Warning => "warning",
-            CalloutKind::Caution => "caution",
-            CalloutKind::Info => "info",
-            CalloutKind::Abstract => "abstract",
-            CalloutKind::Todo => "todo",
-            CalloutKind::Success => "success",
-            CalloutKind::Question => "question",
-            CalloutKind::Failure => "failure",
-            CalloutKind::Danger => "danger",
-            CalloutKind::Bug => "bug",
-            CalloutKind::Example => "example",
-            CalloutKind::Quote => "quote",
-            CalloutKind::Custom(name) => name,
-        }
+        const NAMES: crate::keyword::Column = crate::word_column!([
+            "note",
+            "tip",
+            "important",
+            "warning",
+            "caution",
+            "info",
+            "abstract",
+            "todo",
+            "success",
+            "question",
+            "failure",
+            "danger",
+            "bug",
+            "example",
+            "quote",
+        ]);
+        let index = match self {
+            CalloutKind::Note => 0,
+            CalloutKind::Tip => 1,
+            CalloutKind::Important => 2,
+            CalloutKind::Warning => 3,
+            CalloutKind::Caution => 4,
+            CalloutKind::Info => 5,
+            CalloutKind::Abstract => 6,
+            CalloutKind::Todo => 7,
+            CalloutKind::Success => 8,
+            CalloutKind::Question => 9,
+            CalloutKind::Failure => 10,
+            CalloutKind::Danger => 11,
+            CalloutKind::Bug => 12,
+            CalloutKind::Example => 13,
+            CalloutKind::Quote => 14,
+            CalloutKind::Custom(name) => return name,
+        };
+        NAMES.get(index)
     }
 }
 

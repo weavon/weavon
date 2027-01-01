@@ -13,6 +13,7 @@ const VERSIONS: &[u8] = br#"{"pandoc-api-version":[1,"#;
 const START: &[u8; 29] = br#"{"pandoc-api-version":[1,24],"#;
 const _: () = assert!(matches!(PANDOC_API_VERSION, [1, 24]));
 
+#[derive(Clone, Copy)]
 enum Part {
     Nothing,
     String,
@@ -26,120 +27,162 @@ enum Part {
     Cell,
     MetaValue,
     MetaMap,
-    List(&'static Part),
-    Array(&'static [Part]),
-    Object(&'static [(&'static str, Part)]),
-    Node(&'static [(&'static str, Part)]),
+    Pair,
+    Link,
+    Code,
+    Span,
+    Math,
+    Quoted,
+    Cite,
+    QuoteType,
+    MathType,
+    Citation,
+    Header,
+    Div,
+    OrderedList,
+    DefItem,
+    Figure,
+    Table,
+    ListAttributes,
+    ListStyle,
+    ListDelim,
+    Caption,
+    ColSpec,
+    ColWidth,
+    Alignment,
+    Row,
+    Rows,
+    TableBody,
+    StringList,
+    PairList,
+    BlockList,
+    InlineList,
+    Citations,
+    ColSpecs,
+    TableBodies,
+    DefList,
+    RowList,
+    CellList,
+    MetaList,
 }
 
-use Part::{Array, Attr, Blocks, Inlines, Int, List, Node, Nothing, Object};
+#[derive(Clone, Copy)]
+enum NodeSet {
+    OtherInlines,
+    OtherBlocks,
+    MetaValue,
+    QuoteType,
+    MathType,
+    CitationMode,
+    ListStyle,
+    ListDelim,
+    ColWidth,
+    Alignment,
+}
 
-const PAIR: Part = Array(&[Part::String, Part::String]);
-const LINK: Part = Array(&[Attr, Inlines, PAIR]);
-const CODE: Part = Array(&[Attr, Part::String]);
-
-const OTHER_INLINES: &[(&str, Part)] = &[
-    ("Emph", Inlines),
-    ("Strong", Inlines),
-    ("Code", CODE),
-    ("Link", LINK),
-    ("Note", Blocks),
-    ("Span", Array(&[Attr, Inlines])),
-    ("Math", Array(&[MATH_TYPE, Part::String])),
-    ("Quoted", Array(&[QUOTE_TYPE, Inlines])),
-    ("Cite", Array(&[List(&CITATION), Inlines])),
-    ("Image", LINK),
-    ("RawInline", PAIR),
-    ("LineBreak", Nothing),
-    ("Underline", Inlines),
-    ("Strikeout", Inlines),
-    ("Superscript", Inlines),
-    ("Subscript", Inlines),
-    ("SmallCaps", Inlines),
-];
-const QUOTE_TYPE: Part = Node(&[("SingleQuote", Nothing), ("DoubleQuote", Nothing)]);
-const MATH_TYPE: Part = Node(&[("DisplayMath", Nothing), ("InlineMath", Nothing)]);
-const CITATION: Part = Object(&[
-    (r#"{"citationId":"#, Part::String),
-    (r#","citationPrefix":"#, Inlines),
-    (r#","citationSuffix":"#, Inlines),
-    (r#","citationMode":"#, CITATION_MODE),
-    (r#","citationNoteNum":"#, Int),
-    (r#","citationHash":"#, Int),
-]);
-const CITATION_MODE: Part = Node(&[
-    ("AuthorInText", Nothing),
-    ("SuppressAuthor", Nothing),
-    ("NormalCitation", Nothing),
-]);
-
-const OTHER_BLOCKS: &[(&str, Part)] = &[
-    ("Header", Array(&[Int, Attr, Inlines])),
-    ("BulletList", List(&Blocks)),
-    ("CodeBlock", CODE),
-    ("Div", Array(&[Attr, Blocks])),
-    ("OrderedList", Array(&[LIST_ATTRIBUTES, List(&Blocks)])),
-    ("BlockQuote", Blocks),
-    ("DefinitionList", List(&Array(&[Inlines, List(&Blocks)]))),
-    ("Figure", Array(&[Attr, CAPTION, Blocks])),
-    ("RawBlock", PAIR),
-    ("HorizontalRule", Nothing),
-    ("LineBlock", List(&Inlines)),
-    (
-        "Table",
-        Array(&[
-            Attr,
-            CAPTION,
-            List(&COL_SPEC),
-            ROWS,
-            List(&TABLE_BODY),
-            ROWS,
-        ]),
-    ),
-];
-const LIST_ATTRIBUTES: Part = Array(&[
-    Int,
-    Node(&[
-        ("DefaultStyle", Nothing),
-        ("Example", Nothing),
-        ("Decimal", Nothing),
-        ("LowerRoman", Nothing),
-        ("UpperRoman", Nothing),
-        ("LowerAlpha", Nothing),
-        ("UpperAlpha", Nothing),
-    ]),
-    Node(&[
-        ("DefaultDelim", Nothing),
-        ("Period", Nothing),
-        ("OneParen", Nothing),
-        ("TwoParens", Nothing),
-    ]),
-]);
-const CAPTION: Part = Array(&[Part::ShortCaption, Blocks]);
-const COL_SPEC: Part = Array(&[
-    ALIGNMENT,
-    Node(&[("ColWidth", Part::Width), ("ColWidthDefault", Nothing)]),
-]);
-const ALIGNMENT: Part = Node(&[
-    ("AlignDefault", Nothing),
-    ("AlignLeft", Nothing),
-    ("AlignRight", Nothing),
-    ("AlignCenter", Nothing),
-]);
-const ROW: Part = Array(&[Attr, List(&Part::Cell)]);
-const ROWS: Part = Array(&[Attr, List(&ROW)]);
-const TABLE_BODY: Part = Array(&[Attr, Int, List(&ROW), List(&ROW)]);
-const CELL: Part = Array(&[Attr, ALIGNMENT, Int, Int, Blocks]);
 const PLAIN_CELL: &[u8; 37] = br#"[["",[],[]],{"t":"AlignDefault"},1,1,"#;
 
-const META_VALUE: &[(&str, Part)] = &[
-    ("MetaInlines", Inlines),
-    ("MetaString", Part::String),
-    ("MetaList", List(&Part::MetaValue)),
-    ("MetaMap", Part::MetaMap),
-    ("MetaBlocks", Blocks),
-    ("MetaBool", Part::Bool),
-];
+fn lookup_node(set: NodeSet, name: &str) -> Option<Part> {
+    Some(match set {
+        NodeSet::OtherInlines => match name {
+            "Emph" | "Strong" | "Underline" | "Strikeout" | "Superscript" | "Subscript"
+            | "SmallCaps" => Part::Inlines,
+            "Code" => Part::Code,
+            "Link" | "Image" => Part::Link,
+            "Note" => Part::Blocks,
+            "Span" => Part::Span,
+            "Math" => Part::Math,
+            "Quoted" => Part::Quoted,
+            "Cite" => Part::Cite,
+            "RawInline" => Part::Pair,
+            "LineBreak" => Part::Nothing,
+            _ => return None,
+        },
+        NodeSet::OtherBlocks => match name {
+            "Header" => Part::Header,
+            "BulletList" => Part::BlockList,
+            "CodeBlock" => Part::Code,
+            "Div" => Part::Div,
+            "OrderedList" => Part::OrderedList,
+            "BlockQuote" => Part::Blocks,
+            "DefinitionList" => Part::DefList,
+            "Figure" => Part::Figure,
+            "RawBlock" => Part::Pair,
+            "HorizontalRule" => Part::Nothing,
+            "LineBlock" => Part::InlineList,
+            "Table" => Part::Table,
+            _ => return None,
+        },
+        NodeSet::MetaValue => crate::match_name! { name,
+            "MetaInlines" => Part::Inlines,
+            "MetaString" => Part::String,
+            "MetaList" => Part::MetaList,
+            "MetaMap" => Part::MetaMap,
+            "MetaBlocks" => Part::Blocks,
+            "MetaBool" => Part::Bool,
+            _ => return None,
+        },
+        NodeSet::QuoteType => {
+            if matches!(name, "SingleQuote" | "DoubleQuote") {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+        NodeSet::MathType => {
+            if matches!(name, "DisplayMath" | "InlineMath") {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+        NodeSet::CitationMode => {
+            if matches!(name, "AuthorInText" | "SuppressAuthor" | "NormalCitation") {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+        NodeSet::ListStyle => {
+            if crate::is_name!(
+                name,
+                "DefaultStyle"
+                    | "Example"
+                    | "Decimal"
+                    | "LowerRoman"
+                    | "UpperRoman"
+                    | "LowerAlpha"
+                    | "UpperAlpha"
+            ) {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+        NodeSet::ListDelim => {
+            if matches!(name, "DefaultDelim" | "Period" | "OneParen" | "TwoParens") {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+        NodeSet::ColWidth => match name {
+            "ColWidth" => Part::Width,
+            "ColWidthDefault" => Part::Nothing,
+            _ => return None,
+        },
+        NodeSet::Alignment => {
+            if matches!(
+                name,
+                "AlignDefault" | "AlignLeft" | "AlignRight" | "AlignCenter"
+            ) {
+                Part::Nothing
+            } else {
+                return None;
+            }
+        }
+    })
+}
 
 /// Returns `true` when `bytes` is a complete, canonical Pandoc AST JSON
 /// document within the limit `max_depth`. The decoder and then the encoder give
@@ -218,7 +261,7 @@ impl<'a> Validator<'a> {
         found.then_some(pos + text.len())
     }
 
-    fn part(&mut self, pos: usize, room: usize, part: &'static Part) -> Option<usize> {
+    fn part(&mut self, pos: usize, room: usize, part: Part) -> Option<usize> {
         match part {
             Part::Nothing => Some(pos),
             Part::String => self.string(pos),
@@ -230,17 +273,67 @@ impl<'a> Validator<'a> {
             Part::Inlines => self.inlines(pos, room),
             Part::Blocks => self.blocks(pos, room),
             Part::Cell => self.cell(pos, room),
-            Part::MetaValue => self.node(pos, room, META_VALUE),
+            Part::MetaValue => self.node(pos, room, NodeSet::MetaValue),
             Part::MetaMap => self.meta_map(pos, room),
-            Part::List(item) => self.list(pos, room, item),
-            Part::Array(parts) => self.array(pos, room, parts),
-            Part::Object(fields) => self.object(pos, room, fields),
-            Part::Node(names) => self.node(pos, room, names),
+            Part::Pair => self.array(pos, room, &[Part::String, Part::String]),
+            Part::Link => self.array(pos, room, &[Part::Attr, Part::Inlines, Part::Pair]),
+            Part::Code => self.array(pos, room, &[Part::Attr, Part::String]),
+            Part::Span => self.array(pos, room, &[Part::Attr, Part::Inlines]),
+            Part::Math => self.array(pos, room, &[Part::MathType, Part::String]),
+            Part::Quoted => self.array(pos, room, &[Part::QuoteType, Part::Inlines]),
+            Part::Cite => self.array(pos, room, &[Part::Citations, Part::Inlines]),
+            Part::QuoteType => self.node(pos, room, NodeSet::QuoteType),
+            Part::MathType => self.node(pos, room, NodeSet::MathType),
+            Part::Citation => self.citation(pos, room),
+            Part::Header => self.array(pos, room, &[Part::Int, Part::Attr, Part::Inlines]),
+            Part::Div => self.array(pos, room, &[Part::Attr, Part::Blocks]),
+            Part::OrderedList => self.array(pos, room, &[Part::ListAttributes, Part::BlockList]),
+            Part::DefItem => self.array(pos, room, &[Part::Inlines, Part::BlockList]),
+            Part::Figure => self.array(pos, room, &[Part::Attr, Part::Caption, Part::Blocks]),
+            Part::Table => self.array(
+                pos,
+                room,
+                &[
+                    Part::Attr,
+                    Part::Caption,
+                    Part::ColSpecs,
+                    Part::Rows,
+                    Part::TableBodies,
+                    Part::Rows,
+                ],
+            ),
+            Part::ListAttributes => {
+                self.array(pos, room, &[Part::Int, Part::ListStyle, Part::ListDelim])
+            }
+            Part::ListStyle => self.node(pos, room, NodeSet::ListStyle),
+            Part::ListDelim => self.node(pos, room, NodeSet::ListDelim),
+            Part::Caption => self.array(pos, room, &[Part::ShortCaption, Part::Blocks]),
+            Part::ColSpec => self.array(pos, room, &[Part::Alignment, Part::ColWidth]),
+            Part::ColWidth => self.node(pos, room, NodeSet::ColWidth),
+            Part::Alignment => self.node(pos, room, NodeSet::Alignment),
+            Part::Row => self.array(pos, room, &[Part::Attr, Part::CellList]),
+            Part::Rows => self.array(pos, room, &[Part::Attr, Part::RowList]),
+            Part::TableBody => self.array(
+                pos,
+                room,
+                &[Part::Attr, Part::Int, Part::RowList, Part::RowList],
+            ),
+            Part::StringList => self.list(pos, room, Part::String),
+            Part::PairList => self.list(pos, room, Part::Pair),
+            Part::BlockList => self.list(pos, room, Part::Blocks),
+            Part::InlineList => self.list(pos, room, Part::Inlines),
+            Part::Citations => self.list(pos, room, Part::Citation),
+            Part::ColSpecs => self.list(pos, room, Part::ColSpec),
+            Part::TableBodies => self.list(pos, room, Part::TableBody),
+            Part::DefList => self.list(pos, room, Part::DefItem),
+            Part::RowList => self.list(pos, room, Part::Row),
+            Part::CellList => self.list(pos, room, Part::Cell),
+            Part::MetaList => self.list(pos, room, Part::MetaValue),
         }
     }
 
     #[inline(never)]
-    fn list(&mut self, mut pos: usize, room: usize, item: &'static Part) -> Option<usize> {
+    fn list(&mut self, mut pos: usize, room: usize, item: Part) -> Option<usize> {
         let room = room.checked_sub(1)?;
         pos = self.eat(pos, b'[')?;
         if let Some(end) = self.eat(pos, b']') {
@@ -257,10 +350,10 @@ impl<'a> Validator<'a> {
     }
 
     #[inline(never)]
-    fn array(&mut self, mut pos: usize, room: usize, parts: &'static [Part]) -> Option<usize> {
+    fn array(&mut self, mut pos: usize, room: usize, parts: &[Part]) -> Option<usize> {
         let room = room.checked_sub(1)?;
         let mut before = b'[';
-        for part in parts {
+        for &part in parts {
             pos = self.eat(pos, before)?;
             pos = self.part(pos, room, part)?;
             before = b',';
@@ -269,17 +362,20 @@ impl<'a> Validator<'a> {
     }
 
     #[inline(never)]
-    fn object(
-        &mut self,
-        mut pos: usize,
-        room: usize,
-        fields: &'static [(&'static str, Part)],
-    ) -> Option<usize> {
+    fn citation(&mut self, mut pos: usize, room: usize) -> Option<usize> {
         let room = room.checked_sub(1)?;
-        for (text, part) in fields {
-            pos = self.eat_all(pos, text.as_bytes())?;
-            pos = self.part(pos, room, part)?;
-        }
+        pos = self.eat_all(pos, br#"{"citationId":"#)?;
+        pos = self.string(pos)?;
+        pos = self.eat_all(pos, br#","citationPrefix":"#)?;
+        pos = self.inlines(pos, room)?;
+        pos = self.eat_all(pos, br#","citationSuffix":"#)?;
+        pos = self.inlines(pos, room)?;
+        pos = self.eat_all(pos, br#","citationMode":"#)?;
+        pos = self.node(pos, room, NodeSet::CitationMode)?;
+        pos = self.eat_all(pos, br#","citationNoteNum":"#)?;
+        pos = self.int(pos)?;
+        pos = self.eat_all(pos, br#","citationHash":"#)?;
+        pos = self.int(pos)?;
         self.eat(pos, b'}')
     }
 
@@ -289,30 +385,33 @@ impl<'a> Validator<'a> {
             let end = self.blocks(pos + PLAIN_CELL.len(), room - 1)?;
             self.eat(end, b']')
         } else {
-            self.part(pos, room, &CELL)
+            self.array(
+                pos,
+                room,
+                &[
+                    Part::Attr,
+                    Part::Alignment,
+                    Part::Int,
+                    Part::Int,
+                    Part::Blocks,
+                ],
+            )
         }
     }
 
     #[inline(never)]
-    fn node(
-        &mut self,
-        pos: usize,
-        room: usize,
-        names: &'static [(&'static str, Part)],
-    ) -> Option<usize> {
+    fn node(&mut self, pos: usize, room: usize, set: NodeSet) -> Option<usize> {
         let room = room.checked_sub(1)?;
         let tail = self.bytes.get(pos..)?;
         if !starts_with_6(tail, br#"{"t":""#) {
             return None;
         }
         let tail = &tail[6..];
-        let (name, part) = names.iter().find(|(name, _)| {
-            name.as_bytes().first() == tail.first()
-                && tail.get(name.len()) == Some(&b'"')
-                && tail.starts_with(name.as_bytes())
-        })?;
-        let rest = &tail[name.len()..];
-        let end = pos + 6 + name.len();
+        let q = tail.iter().take(16).position(|&b| b == b'"')?;
+        let name = std::str::from_utf8(&tail[..q]).ok()?;
+        let part = lookup_node(set, name)?;
+        let rest = &tail[q..];
+        let end = pos + 6 + q;
         if let Part::Nothing = part {
             return (rest.get(1) == Some(&b'}')).then_some(end + 2);
         }
@@ -340,7 +439,7 @@ impl<'a> Validator<'a> {
                 0
             };
             pos = if start == 0 {
-                self.node(pos, room, OTHER_BLOCKS)?
+                self.node(pos, room, NodeSet::OtherBlocks)?
             } else {
                 let end = self.inlines(pos + start, room.checked_sub(1)?)?;
                 self.eat(end, b'}')?
@@ -383,7 +482,7 @@ impl<'a> Validator<'a> {
             } else if starts_with_17(tail, br#"{"t":"SoftBreak"}"#) {
                 pos += 17;
             } else {
-                pos = self.node(pos, room, OTHER_INLINES)?;
+                pos = self.node(pos, room, NodeSet::OtherInlines)?;
             }
             match bytes.get(pos)? {
                 b',' => pos += 1,
@@ -401,7 +500,7 @@ impl<'a> Validator<'a> {
         if room >= 2 && starts_with_10(self.bytes.get(pos..)?, br#"["",[],[]]"#) {
             return Some(pos + 10);
         }
-        self.array(pos, room, &[Part::String, List(&Part::String), List(&PAIR)])
+        self.array(pos, room, &[Part::String, Part::StringList, Part::PairList])
     }
 
     #[inline(never)]
@@ -480,7 +579,7 @@ impl<'a> Validator<'a> {
                 return None;
             }
             pos = self.eat(end, b':')?;
-            pos = self.node(pos, room, META_VALUE)?;
+            pos = self.node(pos, room, NodeSet::MetaValue)?;
             let Some(next) = self.eat(pos, b',') else {
                 return self.eat(pos, b'}');
             };

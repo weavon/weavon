@@ -206,6 +206,12 @@ impl Names {
         }
         u8::MAX
     }
+
+    #[inline(never)]
+    pub fn lookup_in(&self, word: &str, column: &Column) -> Option<&'static str> {
+        let slot = self.lookup(word);
+        (slot != u8::MAX).then(|| column.get(usize::from(slot)))
+    }
 }
 
 #[doc(hidden)]
@@ -262,8 +268,17 @@ impl Column {
         Self { offsets, text }
     }
 
+    #[inline(never)]
     pub fn get(&self, index: usize) -> &'static str {
-        &self.text[self.offsets[index] as usize..self.offsets[index + 1] as usize]
+        let Some(&start) = self.offsets.get(index) else {
+            return "";
+        };
+        let Some(&end) = self.offsets.get(index + 1) else {
+            return "";
+        };
+        self.text
+            .get(usize::from(start)..usize::from(end))
+            .unwrap_or_default()
     }
 
     /// Finds an exact match in a column sorted by its UTF-8 strings.
@@ -314,7 +329,26 @@ pub const fn concatenate<const N: usize>(words: &[&str]) -> [u8; N] {
 
 #[doc(hidden)]
 #[macro_export]
+macro_rules! map_name {
+    ($key:expr, $($first:literal $(| $alt:literal)* => $value:literal),+ $(,)?) => {{
+        const GROUPS: &[&[&str]] = &[$(&[$first, $($alt),*]),+];
+        const TABLE: $crate::keyword::Names =
+            $crate::keyword::pack::<{ $crate::keyword::size(GROUPS) }>(GROUPS).names();
+        const VALUES: &[&str] = &[$($value),+];
+        const COLUMN: $crate::keyword::Column = $crate::word_column!(VALUES);
+        TABLE.lookup_in($key, &COLUMN)
+    }};
+}
+
+#[doc(hidden)]
+#[macro_export]
 macro_rules! word_column {
+    ([$($word:literal),+ $(,)?]) => {{
+        const LIST: &[&str] = &[$($word),+];
+        const OFFSETS: [u16; LIST.len() + 1] = $crate::keyword::boundaries(LIST);
+        const BYTES: [u8; OFFSETS[LIST.len()] as usize] = $crate::keyword::concatenate(LIST);
+        $crate::keyword::Column::new(&OFFSETS, &BYTES)
+    }};
     ($rows:ident $(, $field:tt)?) => {{
         const N: usize = $rows.len();
         const WORDS: [&str; N] = {
@@ -485,6 +519,24 @@ mod tests {
                 crate::is_name!(word, "abc" | "bc" | "b"),
                 matches!(word, "abc" | "bc" | "b")
             );
+        }
+    }
+
+    #[test]
+    fn map_name_and_literal_word_column_return_exact_values() {
+        const COL: super::Column = crate::word_column!(["alpha", "beta", "gamma"]);
+        assert_eq!(
+            (COL.get(0), COL.get(1), COL.get(2)),
+            ("alpha", "beta", "gamma")
+        );
+        for (key, expected) in [
+            ("a", Some("one")),
+            ("A", Some("one")),
+            ("b", Some("two")),
+            ("c", None),
+        ] {
+            let got = crate::map_name!(key, "a" | "A" => "one", "b" => "two");
+            assert_eq!(got, expected, "{key}");
         }
     }
 }
