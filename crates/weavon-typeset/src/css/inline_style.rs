@@ -184,6 +184,7 @@ pub(crate) struct InlineStyle {
 }
 
 /// Parses a `style` attribute.
+#[inline(never)]
 pub(crate) fn inline_style(style: &str) -> InlineStyle {
     let mut out = InlineStyle::default();
     let mut pending_em_color: Option<Rgb> = None;
@@ -261,6 +262,7 @@ pub(crate) fn inline_style(style: &str) -> InlineStyle {
     out
 }
 
+#[inline(never)]
 pub(super) fn apply_emphasis_style(slot: &mut Option<Option<EmphasisStyle>>, value: &str) {
     if let Some(parsed) = parse_emphasis_style(value) {
         match parsed {
@@ -278,6 +280,7 @@ pub(super) fn apply_emphasis_style(slot: &mut Option<Option<EmphasisStyle>>, val
     }
 }
 
+#[inline(never)]
 pub(super) fn apply_emphasis_shorthand(slot: &mut Option<Option<EmphasisStyle>>, value: &str) {
     let trimmed = value.trim();
     if trimmed.eq_ignore_ascii_case("none") {

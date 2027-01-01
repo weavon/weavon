@@ -65,10 +65,13 @@ use super::output_record::{
     Existing, Journal, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
 };
 use crate::settings::Settings;
-use assemble::{BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
+use assemble::{
+    AssembledBook, BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes,
+};
 use book_args::{
-    BookCli, apply_book_cli_overrides, apply_book_trust_policy, check_book_settings,
-    load_raw_book_config, resolve_book_pdf_css_paths, resolve_targets, scan_build_args,
+    BookCli, apply_book_cli_overrides, apply_book_trust_policy, book_chapters, book_output_root,
+    book_persistent_cache, check_book_settings, load_raw_book_config, resolve_book_pdf_css_paths,
+    resolve_targets, scan_build_args,
 };
 use dep_hash::build_dep_hash_for_book;
 use files::{
@@ -92,7 +95,7 @@ use paths::{
     resolve_metadata_css, validate_book_input_paths, validate_project_paths,
 };
 pub(super) use paths::{ensure_within_root, resolve_real_path};
-use target_steps::{BookFilters, expand_target_figures};
+use target_steps::{BookFilters, expand_target_figures, optimize_book_assets, tally_book_targets};
 use weavon::shared::is_scheme_url as is_url_like;
 use weavon::shared::{Quotes, escape_html};
 use writes::BuildLock;
@@ -445,7 +448,14 @@ fn run_multi_target_book(
     };
     let cache = BatchCache::new();
     let access = BookAccess::new(cli.sandbox, cli.offline, trusted);
-    let (mut assembled, book_extensions, mut book_media, chapter_anchors) = assemble_book(
+    let AssembledBook {
+        doc: mut assembled,
+        extensions: book_extensions,
+        media: mut book_media,
+        anchors: chapter_anchors,
+        html_head_styles: book_html_styles,
+        html_head_styles_truncated: book_html_styles_truncated,
+    } = assemble_book(
         config,
         &project_dir,
         &canonical_project_root,
@@ -536,6 +546,7 @@ fn run_multi_target_book(
                 cli.allow_missing_glyphs,
                 &cache,
                 &book_media,
+                (&book_html_styles, book_html_styles_truncated),
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
                 &journal,
@@ -581,141 +592,6 @@ fn run_multi_target_book(
         persistent_cache.as_deref(),
     )?;
     Ok(i32::from(failed > 0 || built < plans.len()))
-}
-
-#[inline(never)]
-fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> {
-    if !config.base.chapters.is_empty() {
-        if !cli.positionals.is_empty() {
-            return Err(opt_err!(
-                "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
-                cli.positionals[0]
-            ));
-        }
-        Ok(config.base.chapters.clone())
-    } else if !cli.positionals.is_empty() {
-        Ok(cli.positionals.clone())
-    } else if !config.input_files.is_empty() {
-        Ok(config.input_files.clone())
-    } else {
-        Err(opt_err!(
-            "weavon build: no chapters or input files declared in weavon.yaml."
-        ))
-    }
-}
-
-/// The output folder of a book and its real path. The command line names
-/// any folder, and `weavon.yaml` names a folder inside the project. The
-/// check comes before any folder is made, cleaned or written.
-#[inline(never)]
-fn book_output_root(
-    cli: &BookCli,
-    config: &ResolvedConfig,
-    project_dir: &str,
-    canonical_project_root: &Path,
-) -> Result<(String, PathBuf)> {
-    Ok(match &cli.output_dir {
-        Some(dir) => {
-            let root = resolve_real_path(&weavon::os_path::decode(dir))
-                .map_err(|error| crate::io_error(dir, "canonicalize", &error))?;
-            (dir.clone(), root)
-        }
-        None => {
-            let raw = config
-                .output_dir
-                .clone()
-                .unwrap_or_else(|| join(project_dir, "dist"));
-            let root =
-                ensure_within_root(canonical_project_root, Path::new(&raw), "output-dir", &raw)?;
-            (raw, root)
-        }
-    })
-}
-
-fn book_persistent_cache(cli: &BookCli, project_dir: &str) -> Option<Arc<PersistentCache>> {
-    if cli.sandbox || cli.no_cache {
-        None
-    } else {
-        let dir = cli
-            .cache_dir
-            .clone()
-            .unwrap_or_else(|| join(project_dir, DEFAULT_CACHE_DIR));
-        PersistentCache::open(&dir).map(Arc::new)
-    }
-}
-
-/// Optimizes the images of the assembled book into the `assets` folder.
-/// Gives the URLs of the written assets and the summary line of the
-/// optimizer.
-#[inline(never)]
-fn optimize_book_assets(
-    cli: &BookCli,
-    config: &ResolvedConfig,
-    project_dir: &str,
-    canonical_project_root: &Path,
-    approved_output_root: &Path,
-    assembled: &mut Pandoc,
-    context: &mut Context,
-) -> Result<(HashSet<String>, Option<String>)> {
-    let max_w = cli
-        .max_image_width
-        .or(config.max_image_width)
-        .unwrap_or(assets::DEFAULT_MAX_IMAGE_WIDTH);
-    let read_policy = if cli.sandbox {
-        AssetReadPolicy::MediaOnly
-    } else {
-        AssetReadPolicy::ConfinedRoots(vec![canonical_project_root.to_path_buf()])
-    };
-    let optimizer = AssetOptimizer::new(
-        approved_output_root.join("assets"),
-        approved_output_root.to_path_buf(),
-        read_policy,
-        max_w,
-    );
-    optimizer.optimize_document(
-        assembled,
-        Path::new(project_dir),
-        approved_output_root,
-        context,
-    )?;
-    Ok((
-        optimizer.emitted_root_urls(),
-        optimizer.stats().summary_line(),
-    ))
-}
-
-#[inline(never)]
-fn tally_book_targets(
-    plans: &[TargetPlan],
-    results: Vec<Mutex<Option<Result<()>>>>,
-    json: crate::JsonMode,
-    errors: &mut Vec<String>,
-) -> (usize, usize) {
-    let mut built = 0usize;
-    let mut failed = 0usize;
-    for (plan, slot) in plans.iter().zip(results) {
-        match slot.into_inner().ok().flatten() {
-            Some(Ok(())) => built += 1,
-            Some(Err(err)) => {
-                failed += 1;
-                if json.enabled() {
-                    errors.push(crate::report::failure(
-                        &err,
-                        Some(&plan.output_path.to_string_lossy()),
-                    ));
-                } else {
-                    note(&weavon::ast::join_text!(
-                        "target ",
-                        plan.target.format,
-                        ": ",
-                        err.to_string().trim_end()
-                    ));
-                }
-            }
-            None => {}
-        }
-    }
-    (built, failed)
 }
 
 /// The status line of a run of `total` steps. The label is `verb`, then
@@ -833,6 +709,7 @@ fn emit_book_target(
     allow_missing_glyphs: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
+    book_html_styles: (&[weavon::HtmlStyleEntry], bool),
     emitted_asset_urls: &HashSet<String>,
     persistent_cache: Option<&PersistentCache>,
     journal: &Journal,
@@ -846,6 +723,9 @@ fn emit_book_target(
     }
     let mut doc = assembled.clone();
     let format = target.format.as_str();
+    if FormatId::from_name(format) == Some(FormatId::Pdf) {
+        ctx.set_html_head_styles(book_html_styles.0.to_vec(), book_html_styles.1);
+    }
 
     if !is_self_contained_binary_target(format)
         && let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty())

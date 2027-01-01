@@ -61,6 +61,7 @@ pub(super) fn is_background_shorthand_token(token: &str) -> bool {
 
 /// Parses a `background` shorthand declaration, rejecting declarations with
 /// unknown tokens, malformed `/` position-size separators, or duplicate colors.
+#[inline(never)]
 pub(super) fn parse_background_shorthand(value: &str) -> Option<Option<Rgb>> {
     let tokens = split_tokens(value);
     if tokens.is_empty() {
@@ -115,6 +116,7 @@ pub(super) fn parse_finite_channel(part: &str) -> Option<f64> {
 
 /// Parses a CSS color: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or a common name.
 /// Rejects malformed `rgb`/`rgba` channel syntax and non-finite components.
+#[inline(never)]
 pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
     let value = value.trim().to_ascii_lowercase();
     if let Some(hex) = value.strip_prefix('#') {

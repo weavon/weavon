@@ -71,7 +71,7 @@ pub use context::{
     write_real_media_file,
 };
 #[doc(hidden)]
-pub use context::{ScenePayload, ScenePayloadMismatch};
+pub use context::{HtmlStyleEntry, ScenePayload, ScenePayloadMismatch};
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticFix, DiagnosticFormat, FixKind, LabeledSpan, Paint,
@@ -98,6 +98,11 @@ pub use options::{
     Abbreviations, CaptionPosition, CiteMethod, HighlightMethod, HtmlMathMethod, IpynbOutput,
     LoadedFile, ObfuscationMethod, Password, ReaderOptions, ReferenceLocation, TopLevelDivision,
     TrackChanges, WrapOption, WriterOptions,
+};
+#[doc(hidden)]
+pub use shared::css_media::{
+    HtmlStyleFingerprint, HtmlStyleOrder, fingerprint_block, fingerprint_blocks,
+    has_style_or_template,
 };
 pub use sniff::{
     SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,

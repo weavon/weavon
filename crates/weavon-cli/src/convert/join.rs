@@ -8,7 +8,9 @@ use std::path::Path;
 use weavon::ast::walk::{Visitor, VisitorMut, query, walk_inlines_mut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon::shared::{IntoText, is_scheme_url, percent_decode};
-use weavon::{Context, FormatId, FormatSpec, MediaBag, MediaItem, ReaderOptions, formats};
+use weavon::{
+    Context, FormatId, FormatSpec, HtmlStyleEntry, MediaBag, MediaItem, ReaderOptions, formats,
+};
 use weavon_archive::media::image_size_and_mime;
 
 use super::input::{self, InputReader, RawInput};
@@ -81,12 +83,16 @@ pub(in crate::convert) struct JoinedRead {
     reusable: bool,
 }
 
+pub(crate) use weavon::shared::css_media::HtmlStyleCollector as HtmlStyleAccumulator;
+
 #[derive(Clone)]
 struct JoinedPart {
     doc: Pandoc,
     media: MediaBag,
     source: String,
     expand_charts: bool,
+    html_head_styles: Vec<HtmlStyleEntry>,
+    html_head_styles_truncated: bool,
 }
 
 impl JoinedRead {
@@ -104,6 +110,7 @@ impl JoinedRead {
         }
     }
 
+    #[inline(never)]
     pub(super) fn finish(
         self,
         writer: &str,
@@ -132,12 +139,16 @@ impl JoinedRead {
             parts.push(Part {
                 doc: part.doc,
                 media: part.media,
+                html_head_styles: part.html_head_styles,
+                html_head_styles_truncated: part.html_head_styles_truncated,
             });
         }
-        let joined = join_parts(parts, &self.image_files, &mut context.media);
+        let (joined, html_head_styles, html_head_styles_truncated) =
+            join_parts(parts, &self.image_files, &mut context.media);
         for (path, item) in self.images {
             context.media.insert(path, item);
         }
+        context.set_html_head_styles(html_head_styles, html_head_styles_truncated);
         Ok(joined)
     }
 }
@@ -165,6 +176,7 @@ impl JoinReader {
         input::format_spec_with_mode(name, weavon::CompatMode::Native)
     }
 
+    #[inline(never)]
     pub(super) fn read(
         &mut self,
         format: &str,
@@ -178,6 +190,7 @@ impl JoinReader {
         joined.finish(writer, settings, None, context)
     }
 
+    #[inline(never)]
     pub(super) fn read_parts(
         &mut self,
         format: &str,
@@ -213,6 +226,8 @@ impl JoinReader {
                     media: MediaBag::default(),
                     source: name,
                     expand_charts: false,
+                    html_head_styles: Vec::new(),
+                    html_head_styles_truncated: false,
                 });
                 continue;
             }
@@ -221,6 +236,7 @@ impl JoinReader {
                 None => format.clone(),
             };
             let earlier_media = std::mem::take(&mut context.media);
+            context.clear_html_head_styles();
             let (mut doc, expand_charts, part_reusable) = match &mut self.given {
                 Some(reader) => {
                     let mut doc = reader.read(&format, settings, vec![input], options, context)?;
@@ -233,6 +249,7 @@ impl JoinReader {
                 }
                 None => self.read_in_own_format(settings, input, options, context)?,
             };
+            let (html_head_styles, html_head_styles_truncated) = context.take_html_head_styles();
             reusable &= part_reusable;
             let media = std::mem::replace(&mut context.media, earlier_media);
             if let Some(paths) = &file_scope
@@ -240,13 +257,20 @@ impl JoinReader {
             {
                 input::scope_file(&mut doc, &own_format, prefix, paths);
             }
-            let mut part = Part { doc, media };
+            let mut part = Part {
+                doc,
+                media,
+                html_head_styles,
+                html_head_styles_truncated,
+            };
             resolve_image_paths(&mut part, &name, &mut image_files, context);
             parts.push(JoinedPart {
                 doc: part.doc,
                 media: part.media,
                 source: name,
                 expand_charts,
+                html_head_styles: part.html_head_styles,
+                html_head_styles_truncated: part.html_head_styles_truncated,
             });
         }
         // The spans and the source package belong to one input, not to the
@@ -261,6 +285,7 @@ impl JoinReader {
         })
     }
 
+    #[inline(never)]
     fn read_in_own_format(
         &self,
         settings: &Settings,
@@ -324,6 +349,8 @@ fn include(
 struct Part {
     doc: Pandoc,
     media: MediaBag,
+    html_head_styles: Vec<HtmlStyleEntry>,
+    html_head_styles_truncated: bool,
 }
 
 fn media_name(path: &str) -> &str {
@@ -341,7 +368,7 @@ fn resolve_image_paths(
         .and_then(Path::to_str)
         .filter(|folder| !folder.is_empty() && !super::is_http_url(input));
     let host = context.host();
-    let Part { doc, media } = part;
+    let Part { doc, media, .. } = part;
     walk_inlines_mut(doc, |inline| {
         let Inline::Image(b) = inline else {
             return;
@@ -371,10 +398,22 @@ fn resolve_image_paths(
 /// Joins the parts. An identifier that an earlier part has, and a media path
 /// that an earlier part or an image file has, get a new name in the later
 /// part.
-fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut MediaBag) -> Pandoc {
+#[inline(never)]
+fn join_parts(
+    parts: Vec<Part>,
+    image_files: &HashSet<Text>,
+    all_media: &mut MediaBag,
+) -> (Pandoc, Vec<HtmlStyleEntry>, bool) {
     let mut joined = Pandoc::default();
     let mut all_ids = HashSet::new();
-    for Part { mut doc, media } in parts {
+    let mut html_styles = HtmlStyleAccumulator::default();
+    for Part {
+        mut doc,
+        media,
+        html_head_styles,
+        html_head_styles_truncated,
+    } in parts
+    {
         let mut renames = Renames::default();
         for (path, item) in media.iter() {
             let is_used = |path: &str| {
@@ -405,11 +444,18 @@ fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut Med
         all_ids.extend(ids.0);
         walk_mut(&mut doc, &mut renames);
         join_meta(&mut joined.meta, doc.meta);
+        html_styles.push(
+            html_head_styles,
+            html_head_styles_truncated,
+            joined.blocks.len(),
+        );
         joined.blocks.extend(doc.blocks);
     }
-    joined
+    let (styles, truncated) = html_styles.finish();
+    (joined, styles, truncated)
 }
 
+#[inline(never)]
 fn join_meta(joined: &mut Meta, part: Meta) {
     for (key, value) in part.0 {
         let keeps_all = matches!(key.as_str(), "references" | "bibliography");

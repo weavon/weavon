@@ -932,16 +932,23 @@ impl InputReader {
                     let sources = sources.0;
                     let paths = file_scope_paths(sources.iter().map(|source| source.name.as_str()));
                     let mut combined = Pandoc::default();
+                    let mut html_styles = super::join::HtmlStyleAccumulator::default();
                     for (source, (_, prefix)) in sources.into_iter().zip(&paths) {
+                        let block_offset = combined.blocks.len();
+                        context.clear_html_head_styles();
                         let mut part = reader.read_text_dedup_deprecated(
                             format,
                             &Sources(vec![source]),
                             reader_options,
                             context,
                         )?;
+                        let (part_styles, part_truncated) = context.take_html_head_styles();
+                        html_styles.push(part_styles, part_truncated, block_offset);
                         scope_file(&mut part, format, prefix, &paths);
                         append(&mut combined, part);
                     }
+                    let (styles, truncated) = html_styles.finish();
+                    context.set_html_head_styles(styles, truncated);
                     *context.span_table_mut() = weavon::SpanTable::default();
                     combined
                 } else {

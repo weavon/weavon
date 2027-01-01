@@ -473,10 +473,9 @@ fn main() -> io::Result<()> {
     // The order of the constants in `src/shared/name_lists.rs`.
     let names = [pack_html_attributes(&manifest)?, pack_schemes()?].join("\0");
     fs::write(
-        out_dir.join("names.zlib"),
-        weavon_buildutil::zlib(names.as_bytes())?,
+        out_dir.join("names.lzma"),
+        weavon_buildutil::lzma_compress(names.as_bytes())?,
     )?;
-    fs::write(out_dir.join("names.len"), names.len().to_string())?;
     pack_messages(&manifest, &out_dir)?;
     Ok(())
 }

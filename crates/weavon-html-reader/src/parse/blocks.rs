@@ -9,6 +9,8 @@ impl<'a> Parser<'a> {
         while !self.at_end() {
             let before_len = out.len();
             let before_refs = self.note_refs;
+            self.top_block_len = before_len;
+            self.style_seen_in_top_block = false;
             self.block(&mut out)?;
             if self.note_refs != before_refs {
                 self.note_ref_blocks.extend(before_len..out.len());
@@ -172,8 +174,16 @@ impl<'a> Parser<'a> {
             Tag::Script if self.is_math_script() => self.plain_or_raw(out),
             Tag::Iframe => self.iframe(attr_range, out),
             Tag::Script | Tag::Style | Tag::Textarea => {
+                let style_pos = self.pos;
                 let end = self.raw_element_end();
+                let is_native_style = tag == Tag::Style && self.native;
+                if is_native_style && !self.has(Extension::RawHtml) {
+                    self.capture_style_tokens(attr_range, style_pos + 1, end);
+                }
                 if let Some(raw) = self.skip_raw_escaped(end, tag == Tag::Textarea) {
+                    if is_native_style && !self.is_in_template(style_pos) {
+                        self.style_seen_in_top_block = true;
+                    }
                     out.push(Block::raw_block(Format::new("html"), raw));
                 }
                 Ok(())
@@ -426,6 +436,54 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
+    fn parse_note_body(&mut self, id: Text) -> Parse<()> {
+        let note_pos = self.pos;
+        let refs_before = self.note_refs;
+        let top_slot = self
+            .outer_head_style_slot
+            .unwrap_or_else(|| self.head_styles.len());
+        let saved_slot = self.outer_head_style_slot.replace(top_slot);
+        let saved_styles = std::mem::take(&mut self.head_styles);
+        let saved_fig_count = std::mem::replace(&mut self.figure_count, 0);
+        let saved_figs = std::mem::take(&mut self.reordered_figures);
+        let saved_tbl_count = std::mem::replace(&mut self.table_count, 0);
+        let saved_tbls = std::mem::take(&mut self.reordered_tables);
+        let saved_style_seen = self.style_seen_in_top_block;
+        let result = self.blocks_in();
+        let note_styles = std::mem::replace(&mut self.head_styles, saved_styles);
+        self.outer_head_style_slot = saved_slot;
+        self.figure_count = saved_fig_count;
+        let reordered_figures = std::mem::replace(&mut self.reordered_figures, saved_figs);
+        self.table_count = saved_tbl_count;
+        let reordered_tables = std::mem::replace(&mut self.reordered_tables, saved_tbls);
+        self.style_seen_in_top_block = saved_style_seen;
+        let content = result?;
+        if !id.is_empty() {
+            let has_refs = self.note_refs > refs_before;
+            let style = self.native.then(|| {
+                weavon_html_reader_cold::style_order::new_note_style(
+                    note_pos,
+                    self.top_block_len
+                        .saturating_add(usize::from(self.style_seen_in_top_block)),
+                    self.is_in_template(note_pos),
+                    top_slot,
+                    note_styles,
+                    reordered_figures,
+                    reordered_tables,
+                )
+            });
+            self.notes.push(Note {
+                id,
+                content,
+                has_refs,
+                style,
+            });
+        }
+        Ok(())
+    }
+
     /// A block or either element whose `epub:type` is exactly `footnote` or
     /// `rearnote`: its blocks are the note with its identifier, also without
     /// `native_divs`.
@@ -434,21 +492,16 @@ impl<'a> Parser<'a> {
             return Err(Stop::Fail);
         };
         let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
-        let refs_before = self.note_refs;
-        let content = self.blocks_in()?;
-        let has_refs = self.note_refs > refs_before;
-        self.notes.push(Note {
-            id,
-            content,
-            has_refs,
-        });
-        Ok(())
+        self.parse_note_body(id)
     }
 
     /// A block or either element whose `epub:type` is exactly `toc`: Pandoc
     /// drops it with its content.
     fn epub_contents(&mut self, _out: &mut Vec<Block>) -> Parse<()> {
-        self.blocks_in()?;
+        let saved = self.order_mark();
+        let result = self.blocks_in();
+        self.restore_order_mark(saved);
+        result?;
         Ok(())
     }
 
@@ -502,16 +555,7 @@ impl<'a> Parser<'a> {
                         }
                         parser.in_note_list = true;
                         let id = parser.item_id(attr_range);
-                        let refs_before = parser.note_refs;
-                        let content = parser.blocks_in()?;
-                        if !id.is_empty() {
-                            let has_refs = parser.note_refs > refs_before;
-                            parser.notes.push(Note {
-                                id,
-                                content,
-                                has_refs,
-                            });
-                        }
+                        parser.parse_note_body(id)?;
                         continue;
                     }
                     Some(Node::Close(_)) => return Err(Stop::Fail),
@@ -523,10 +567,18 @@ impl<'a> Parser<'a> {
                         parser.pos += 1;
                     }
                     Some(Node::Open(..)) if after_item => {
-                        dropped = parser.blocks_in()?;
+                        let saved = parser.order_mark();
+                        let res = parser.blocks_in();
+                        parser.restore_order_mark(saved);
+                        dropped = res?;
                     }
                     Some(Node::Text(_)) => parser.plain_or_raw(&mut dropped)?,
-                    _ => parser.block(&mut dropped)?,
+                    _ => {
+                        let saved = parser.order_mark();
+                        let res = parser.block(&mut dropped);
+                        parser.restore_order_mark(saved);
+                        res?;
+                    }
                 }
                 dropped.clear();
             }
@@ -651,6 +703,9 @@ impl<'a> Parser<'a> {
                                 self.base = uri_parts(href).map(|parts| BaseUri::new(&parts));
                             }
                         }
+                        Tag::Style if self.native => {
+                            self.head_style(attr_range)?;
+                        }
                         _ => {}
                     }
                 }
@@ -658,6 +713,90 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Reads one `<style>` element inside `<head>` in native mode.
+    #[inline(never)]
+    fn head_style(&mut self, attr_range: AttrRange) -> Parse<()> {
+        let start = self.pos;
+        let end = loop {
+            self.check_deadline_at_token(self.pos)?;
+            match self.peek() {
+                Some(Node::Close(Tag::Style)) => {
+                    let close = self.pos;
+                    self.pos += 1;
+                    break close;
+                }
+                Some(Node::Close(Tag::Head)) | Some(Node::Open(Tag::Body, _)) | None => {
+                    break self.pos;
+                }
+                _ => {
+                    self.pos += 1;
+                }
+            }
+        };
+        self.capture_style_tokens(attr_range, start, end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn is_in_template(&mut self, style_pos: usize) -> bool {
+        if self.template_ranges.is_none() {
+            let mut ranges = Vec::new();
+            let mut depth = 0usize;
+            let mut open_start = 0usize;
+            for (index, mark) in self.marks.iter().enumerate() {
+                if mark.tag == Tag::Other
+                    && matches!(mark.kind, CompactKind::Open | CompactKind::Close)
+                    && self.token_text(index).eq_ignore_ascii_case("template")
+                {
+                    if mark.kind == CompactKind::Open {
+                        if depth == 0 {
+                            open_start = index;
+                        }
+                        depth += 1;
+                    } else if depth > 0 {
+                        depth -= 1;
+                        if depth == 0 {
+                            ranges.push((open_start, index));
+                        }
+                    }
+                }
+            }
+            if depth > 0 {
+                ranges.push((open_start, self.marks.len()));
+            }
+            self.template_ranges = Some(ranges);
+        }
+        let ranges = self.template_ranges.as_deref().unwrap_or(&[]);
+        let idx = ranges.partition_point(|&(start, _)| start < style_pos);
+        idx > 0 && style_pos < ranges[idx - 1].1
+    }
+
+    /// Captures CSS text from tokens `start..end` of a `<style>` element when
+    /// it is outside `<template>`, its `type` is absent, empty, or `text/css`,
+    /// and its `media` query is not skipped for print output.
+    #[inline(never)]
+    pub(super) fn capture_style_tokens(&mut self, attr_range: AttrRange, start: usize, end: usize) {
+        if self.is_in_template(start.saturating_sub(1)) {
+            return;
+        }
+        let mut head_styles = std::mem::take(&mut self.head_styles);
+        let clean = self.clean_attrs(attr_range);
+        let is_css = attribute(&clean, "type")
+            .map(str::trim)
+            .is_none_or(|kind| kind.is_empty() || kind.eq_ignore_ascii_case("text/css"));
+        if is_css {
+            let media = attribute(&clean, "media");
+            let before_block = self.top_block_len;
+            let mut chunks = (start..end).filter_map(|index| match self.node(index) {
+                Some(Node::Text(text)) => Some(text),
+                _ => None,
+            });
+            head_styles.push_chunks(before_block, media, 0, &mut chunks);
+        }
+        drop(clean);
+        self.head_styles = head_styles;
     }
 }
 

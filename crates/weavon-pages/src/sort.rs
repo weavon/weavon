@@ -40,7 +40,7 @@ fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32)
         for (place, entry) in (0u64..).zip(&mut entries) {
             *entry = u64::from(key_of(*entry as u32 as usize, key)) << 32 | place;
         }
-        entries.sort_unstable();
+        sort_u64(&mut entries);
         for entry in &mut entries {
             *entry = before
                 .get(*entry as u32 as usize)
@@ -52,6 +52,38 @@ fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32)
         }
     }
     entries
+}
+
+pub(crate) fn sort_u64(items: &mut [u64]) {
+    let len = items.len();
+    if len < 2 {
+        return;
+    }
+    let sift = |items: &mut [u64], mut root: usize, end: usize| loop {
+        let child = root * 2 + 1;
+        if child >= end {
+            break;
+        }
+        let right = child + 1;
+        let best = if right < end && items[child] < items[right] {
+            right
+        } else {
+            child
+        };
+        if items[root] < items[best] {
+            items.swap(root, best);
+            root = best;
+        } else {
+            break;
+        }
+    };
+    for start in (0..len / 2).rev() {
+        sift(items, start, len);
+    }
+    for end in (1..len).rev() {
+        items.swap(0, end);
+        sift(items, 0, end);
+    }
 }
 
 #[cfg(test)]

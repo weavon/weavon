@@ -1,4 +1,4 @@
-//! Packs the string tables of `weavon::shield` into zlib blobs.
+//! Packs the string tables of `weavon::shield` into an LZMA blob.
 
 use std::env;
 use std::fs;
@@ -92,6 +92,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/shield");
     println!("cargo:rerun-if-changed=src/shield/intent/kind.rs");
+    println!("cargo:rerun-if-changed=src/shield/tables/format.rs");
     let out_dir = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
@@ -99,12 +100,14 @@ fn main() -> io::Result<()> {
     if fields.iter().any(|field| field.contains('\0')) {
         return Err(invalid("shield text with a null byte"));
     }
-    for (name, text) in [
-        ("shield_rules.zlib", fields.join("\0")),
-        ("shield_colors.zlib", pack_colors()?),
-        ("shield_patterns.zlib", pack_patterns()?),
-    ] {
-        fs::write(out_dir.join(name), weavon_buildutil::zlib(text.as_bytes())?)?;
+    let sections = [fields.join("\0"), pack_colors()?, pack_patterns()?];
+    if sections.iter().any(|section| section.contains('\n')) {
+        return Err(invalid("shield section with a newline"));
     }
+    let raw = sections.join("\n");
+    fs::write(
+        out_dir.join("shield.lzma"),
+        weavon_buildutil::lzma_compress(raw.as_bytes())?,
+    )?;
     Ok(())
 }

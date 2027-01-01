@@ -179,7 +179,14 @@ impl<'a> Parser<'a> {
                 let Some(close) = self.next_close(Tag::Style) else {
                     return Err(Stop::Fail);
                 };
+                let style_pos = self.pos;
+                if self.native && !self.has(Extension::RawHtml) {
+                    self.capture_style_tokens(attr_range, style_pos + 1, close);
+                }
                 if let Some(raw) = self.skip_raw(close + 1) {
+                    if self.native && !self.is_in_template(style_pos) {
+                        self.style_seen_in_top_block = true;
+                    }
                     out.push(Inline::raw_inline(Format::new("html"), raw));
                 }
                 Ok(())

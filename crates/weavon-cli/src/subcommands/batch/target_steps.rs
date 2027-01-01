@@ -142,6 +142,7 @@ fn filter_host(settings: &Settings, chapters: &[String], data_dir: &str) -> Box<
 }
 
 /// Draws the diagrams and the charts of `doc` for the writer of `format`.
+#[inline(never)]
 pub(super) fn expand_target_figures(
     doc: &mut Pandoc,
     format: &str,
@@ -174,6 +175,7 @@ pub(super) fn expand_target_figures(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn render_epub(
     doc: &Pandoc,
     target: &TargetConfig,
@@ -227,6 +229,80 @@ pub(super) fn render_epub(
     )?);
     apply_writer_css(&mut opts, target, config);
     Ok(writer.write(doc, &opts, ctx)?.into_bytes())
+}
+
+/// Optimizes the images of the assembled book into the `assets` folder.
+/// Gives the URLs of the written assets and the summary line of the
+/// optimizer.
+#[inline(never)]
+pub(super) fn optimize_book_assets(
+    cli: &BookCli,
+    config: &ResolvedConfig,
+    project_dir: &str,
+    canonical_project_root: &Path,
+    approved_output_root: &Path,
+    assembled: &mut Pandoc,
+    context: &mut Context,
+) -> Result<(HashSet<String>, Option<String>)> {
+    let max_w = cli
+        .max_image_width
+        .or(config.max_image_width)
+        .unwrap_or(assets::DEFAULT_MAX_IMAGE_WIDTH);
+    let read_policy = if cli.sandbox {
+        AssetReadPolicy::MediaOnly
+    } else {
+        AssetReadPolicy::ConfinedRoots(vec![canonical_project_root.to_path_buf()])
+    };
+    let optimizer = AssetOptimizer::new(
+        approved_output_root.join("assets"),
+        approved_output_root.to_path_buf(),
+        read_policy,
+        max_w,
+    );
+    optimizer.optimize_document(
+        assembled,
+        Path::new(project_dir),
+        approved_output_root,
+        context,
+    )?;
+    Ok((
+        optimizer.emitted_root_urls(),
+        optimizer.stats().summary_line(),
+    ))
+}
+
+#[inline(never)]
+pub(super) fn tally_book_targets(
+    plans: &[TargetPlan],
+    results: Vec<Mutex<Option<Result<()>>>>,
+    json: crate::JsonMode,
+    errors: &mut Vec<String>,
+) -> (usize, usize) {
+    let mut built = 0usize;
+    let mut failed = 0usize;
+    for (plan, slot) in plans.iter().zip(results) {
+        match slot.into_inner().ok().flatten() {
+            Some(Ok(())) => built += 1,
+            Some(Err(err)) => {
+                failed += 1;
+                if json.enabled() {
+                    errors.push(crate::report::failure(
+                        &err,
+                        Some(&plan.output_path.to_string_lossy()),
+                    ));
+                } else {
+                    note(&weavon::ast::join_text!(
+                        "target ",
+                        plan.target.format,
+                        ": ",
+                        err.to_string().trim_end()
+                    ));
+                }
+            }
+            None => {}
+        }
+    }
+    (built, failed)
 }
 
 #[cfg(test)]

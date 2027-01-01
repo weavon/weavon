@@ -57,7 +57,7 @@ impl LayoutFingerprint {
     pub(super) fn of(boxes: &[PageBox], (width, height): (f32, f32)) -> Self {
         let sorted = |hash: &dyn Fn(&PageBox) -> u64| {
             let mut hashes: Vec<u64> = boxes.iter().map(hash).collect();
-            hashes.sort_unstable();
+            crate::sort::sort_u64(&mut hashes);
             let all = hashes
                 .iter()
                 .fold(Hash::new(), |all, &hash| all.number(hash));

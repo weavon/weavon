@@ -74,12 +74,20 @@ pub(super) struct ChapterAnchor {
     pub(super) heading_ids: Vec<(String, String)>,
 }
 
-type AssembledBook = (Pandoc, Extensions, weavon::MediaBag, Vec<ChapterAnchor>);
+pub(super) struct AssembledBook {
+    pub(super) doc: Pandoc,
+    pub(super) extensions: Extensions,
+    pub(super) media: weavon::MediaBag,
+    pub(super) anchors: Vec<ChapterAnchor>,
+    pub(super) html_head_styles: Vec<weavon::HtmlStyleEntry>,
+    pub(super) html_head_styles_truncated: bool,
+}
 
 #[expect(
     clippy::too_many_arguments,
     reason = "book assembly takes config, roots, chapter list, trust and access, and caches"
 )]
+#[inline(never)]
 pub(super) fn assemble_book(
     config: &ResolvedConfig,
     project_dir: &str,
@@ -99,6 +107,7 @@ pub(super) fn assemble_book(
     let mut all_include_deps: Vec<DepDigest> = Vec::new();
     let mut chapter_anchors: Vec<ChapterAnchor> = Vec::new();
     let mut used_heading_ids: HashSet<String> = HashSet::new();
+    let mut html_styles = crate::convert::HtmlStyleAccumulator::default();
 
     for (chapter_idx, chapter_path) in chapters.iter().enumerate() {
         let bytes = context
@@ -123,53 +132,38 @@ pub(super) fn assemble_book(
         reader_opts.native_features = true;
 
         let chapter_key = persistent_cache.map(|_| {
-            let mut b = CacheKeyBuilder::new("ast")
-                .field_str("mode", "book-chapter")
-                .field_str("chapter_path", chapter_path)
-                .field_str("from", &fmt);
-            for ext in reader_opts.extensions.iter() {
-                b = b.field_str("ext", ext.name());
-            }
-            b.field_bool("x_include", extensions.contains(Extension::XInclude))
-                .field_str("book_deps", book_dep_hash)
-                .field("bytes", &bytes)
-                .finish()
+            chapter_cache_key(
+                chapter_path,
+                &fmt,
+                reader_opts.extensions,
+                extensions.contains(Extension::XInclude),
+                book_dep_hash,
+                &bytes,
+            )
         });
 
-        let mut ch_doc = if let Some(image) = image_chapter(config, chapter_path) {
-            image
+        let (mut ch_doc, chapter_styles, chapter_styles_truncated) = if let Some(image) =
+            image_chapter(config, chapter_path)
+        {
+            (image, Vec::new(), false)
         } else if let (Some(pc), Some(key)) = (persistent_cache, chapter_key.as_deref())
             && let Some(cached) = pc.get_ast(key)
         {
             all_include_deps.extend(cached.deps);
-            cached.document
+            (cached.document, Vec::new(), false)
         } else {
-            let parse_chapter = |ctx: &mut Context| -> Result<(Pandoc, Vec<String>)> {
-                let mut ch_doc = match reader {
-                    Reader::Binary(r) => r.read(&bytes, &reader_opts, ctx)?,
-                    Reader::Text(r) => {
-                        let text = crate::convert::decode(chapter_path, &bytes, ctx)?;
-                        let sources = Sources(vec![Source {
-                            name: chapter_path.as_str().into_text(),
-                            text: text.into_text(),
-                        }]);
-                        r.read(&sources, &reader_opts, ctx)?
-                    }
-                };
-                let mut included_files = Vec::new();
-                if extensions.contains(Extension::XInclude) {
-                    let include = IncludeOptions {
-                        source_file: Some(chapter_path.clone()),
-                        base_dir: Some(crate::native::config::parent_folder(chapter_path)),
-                        root: Some(canonical_project_root.to_string_lossy().into_owned()),
-                        allow_outside_root: false,
-                        reader_options: reader_opts.clone(),
-                        ..IncludeOptions::default()
-                    };
-                    included_files = expand_includes(&mut ch_doc, &include, ctx)?;
-                }
-                Ok((ch_doc, included_files))
+            let parse_chapter = |ctx: &mut Context| {
+                parse_chapter_source(
+                    reader,
+                    &bytes,
+                    chapter_path,
+                    &reader_opts,
+                    extensions.contains(Extension::XInclude),
+                    canonical_project_root,
+                    ctx,
+                )
             };
+            context.clear_html_head_styles();
             if let (Some(pc), Some(key)) = (persistent_cache, chapter_key.as_deref()) {
                 let saved_media = std::mem::take(&mut context.media);
                 let log_len_before = context.log().len();
@@ -177,12 +171,16 @@ pub(super) fn assemble_book(
                 let (parsed_res, recorded) =
                     crate::convert::record_host_reads(&mut context, parse_chapter);
                 let chapter_media = std::mem::replace(&mut context.media, saved_media);
+                let (chapter_styles, chapter_styles_truncated) = context.take_html_head_styles();
                 let chapter_wrote_media = !chapter_media.is_empty();
                 for (path, item) in chapter_media.iter() {
                     context.media.insert(path.clone(), item.clone());
                 }
                 let (ch_doc, included_files) = parsed_res?;
-                let has_media_or_shadow = chapter_wrote_media || context.office_shadow().is_some();
+                let has_reader_context = chapter_wrote_media
+                    || context.office_shadow().is_some()
+                    || !chapter_styles.is_empty()
+                    || chapter_styles_truncated;
                 let has_warning_or_error = context.log()[log_len_before..]
                     .iter()
                     .any(|message| message.level() <= weavon::Verbosity::Warning)
@@ -197,15 +195,16 @@ pub(super) fn assemble_book(
                     &included_files,
                     context.host(),
                 ) {
-                    if !has_media_or_shadow && !has_warning_or_error {
+                    if !has_reader_context && !has_warning_or_error {
                         let _ = pc.put_ast_borrowed(key, &ch_doc, &included_files, &ch_deps);
                     }
                     all_include_deps.extend(ch_deps);
                 }
-                ch_doc
+                (ch_doc, chapter_styles, chapter_styles_truncated)
             } else {
                 let (ch_doc, _included_files) = parse_chapter(&mut context)?;
-                ch_doc
+                let (chapter_styles, chapter_styles_truncated) = context.take_html_head_styles();
+                (ch_doc, chapter_styles, chapter_styles_truncated)
             }
         };
         normalize_chapter_image_urls(&mut ch_doc, chapter_path, canonical_project_root);
@@ -220,6 +219,11 @@ pub(super) fn assemble_book(
         for (k, v) in ch_doc.meta.0 {
             assembled.meta.0.entry(k).or_insert(v);
         }
+        html_styles.push(
+            chapter_styles,
+            chapter_styles_truncated,
+            assembled.blocks.len(),
+        );
         assembled.blocks.extend(ch_doc.blocks);
     }
 
@@ -257,7 +261,73 @@ pub(super) fn assemble_book(
     }
 
     note_diagnostics(&context);
-    Ok((assembled, extensions, context.media, chapter_anchors))
+    let (html_head_styles, html_head_styles_truncated) = html_styles.finish();
+    Ok(AssembledBook {
+        doc: assembled,
+        extensions,
+        media: context.media,
+        anchors: chapter_anchors,
+        html_head_styles,
+        html_head_styles_truncated,
+    })
+}
+
+#[inline(never)]
+fn chapter_cache_key(
+    chapter_path: &str,
+    fmt: &str,
+    reader_extensions: Extensions,
+    x_include: bool,
+    book_dep_hash: &str,
+    bytes: &[u8],
+) -> String {
+    let mut b = CacheKeyBuilder::new("ast")
+        .field_str("mode", "book-chapter-v2")
+        .field_str("chapter_path", chapter_path)
+        .field_str("from", fmt);
+    for ext in reader_extensions.iter() {
+        b = b.field_str("ext", ext.name());
+    }
+    b.field_bool("x_include", x_include)
+        .field_str("book_deps", book_dep_hash)
+        .field("bytes", bytes)
+        .finish()
+}
+
+#[inline(never)]
+fn parse_chapter_source(
+    reader: Reader,
+    bytes: &[u8],
+    chapter_path: &str,
+    reader_opts: &ReaderOptions,
+    x_include: bool,
+    canonical_project_root: &Path,
+    ctx: &mut Context,
+) -> Result<(Pandoc, Vec<String>)> {
+    let mut ch_doc = match reader {
+        Reader::Binary(r) => r.read(bytes, reader_opts, ctx)?,
+        Reader::Text(r) => {
+            let text = crate::convert::decode(chapter_path, bytes, ctx)?;
+            let sources = Sources(vec![Source {
+                name: chapter_path.into_text(),
+                text: text.into_text(),
+            }]);
+            r.read(&sources, reader_opts, ctx)?
+        }
+    };
+    let mut included_files = Vec::new();
+    if x_include {
+        let include = IncludeOptions {
+            source_file: Some(chapter_path.to_owned()),
+            base_dir: Some(crate::native::config::parent_folder(chapter_path)),
+            root: Some(canonical_project_root.to_string_lossy().into_owned()),
+            allow_outside_root: false,
+            reader_options: reader_opts.clone(),
+            ..IncludeOptions::default()
+        };
+        included_files = expand_includes(&mut ch_doc, &include, ctx)?;
+    }
+    Ok((ch_doc, included_files))
 }
 
 fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> {
@@ -270,6 +340,7 @@ fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> 
 
 /// The reader format of the chapters. The native book extensions are on
 /// unless `from:` turns them off, and `x_charts` needs a trusted project.
+#[inline(never)]
 fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec, Extensions)> {
     let default_from = if trusted {
         "markdown+x_include+x_crossref+x_diagrams+x_charts"
@@ -305,6 +376,7 @@ fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec
 }
 
 /// Writes the metadata of `weavon.yaml` into the assembled book.
+#[inline(never)]
 fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
     if let Some(title) = &config.title {
         doc.meta
@@ -340,6 +412,7 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
     }
 }
 
+#[inline(never)]
 fn run_cached_citeproc(
     doc: &mut Pandoc,
     project_dir: &str,
@@ -405,6 +478,7 @@ fn run_cached_citeproc(
 
 /// Removes speaker notes divs (`::: {.notes}`) recursively from a slide deck
 /// before rendering to embedded PDF.
+#[inline(never)]
 pub(super) fn strip_speaker_notes(blocks: &mut Vec<Block>) {
     blocks.retain(|block| !matches!(block, Block::Div(b) if b.0.has_class("notes")));
     for block in blocks {

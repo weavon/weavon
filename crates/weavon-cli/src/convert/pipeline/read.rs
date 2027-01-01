@@ -79,6 +79,8 @@ enum KeptDoc {
         doc: Pandoc,
         media: weavon::MediaBag,
         reader_translations: Option<std::collections::BTreeMap<weavon::Text, weavon::Text>>,
+        html_head_styles: Vec<weavon::HtmlStyleEntry>,
+        html_head_styles_truncated: bool,
     },
     Joined(join::JoinedRead),
 }
@@ -147,8 +149,11 @@ impl SharedRead {
                 doc,
                 media,
                 reader_translations,
+                html_head_styles,
+                html_head_styles_truncated,
             } => {
                 context.media = media;
+                context.set_html_head_styles(html_head_styles, html_head_styles_truncated);
                 Some(ReusedRead::Document(doc, reader_translations))
             }
             KeptDoc::Joined(joined) => Some(ReusedRead::Joined(joined)),
@@ -175,6 +180,8 @@ impl SharedRead {
                     doc: doc.clone(),
                     media: context.media.clone(),
                     reader_translations,
+                    html_head_styles: context.html_head_styles().to_vec(),
+                    html_head_styles_truncated: context.html_head_styles_truncated(),
                 },
                 log: context.log().at(read_start..).to_vec(),
             });
@@ -507,6 +514,9 @@ fn read_document(
         preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
+            && !(mode.is_native()
+                && FormatId::from_name(&from_spec.name) == Some(FormatId::Html)
+                && (format.embedded_pdf || !json_passthrough))
             && !inputs.iter().any(|p| is_http_url(p))
             && envelope_facts.is_none()
             && reader_options.password.as_bytes().is_empty()

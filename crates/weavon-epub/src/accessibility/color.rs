@@ -15,9 +15,12 @@ pub(super) enum CssColor {
     Unknown,
 }
 
+const COLOR_NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!(NAMES, 0);
+const COLOR_HEX: weavon_ast::keyword::Column = weavon_ast::word_column!(NAMES, 1);
+
 /// The named colors of CSS Color Module Level 4. A system color is not here,
 /// because the program of the reader sets it.
-const NAMES: [(&str, &str); 149] = [
+const NAMES: &[(&str, &str)] = &[
     ("aliceblue", "f0f8ff"),
     ("antiquewhite", "faebd7"),
     ("aqua", "00ffff"),
@@ -192,9 +195,8 @@ impl CssColor {
         if !is_name {
             return None;
         }
-        let index = NAMES.binary_search_by_key(&value, |(name, _)| name);
-        let digits = index.ok().and_then(|index| NAMES.get(index));
-        digits.map_or(Some(Self::Unknown), |(_, digits)| {
+        let digits = COLOR_NAMES.find(value).map(|index| COLOR_HEX.get(index));
+        digits.map_or(Some(Self::Unknown), |digits| {
             Color::from_hex(digits).map(Self::Is)
         })
     }

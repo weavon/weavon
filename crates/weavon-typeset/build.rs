@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use weavon_buildutil::zlib;
+use weavon_buildutil::lzma_compress;
 
 #[path = "build/char_classes.rs"]
 mod char_classes;
@@ -466,7 +466,7 @@ fn pack_cold_tables(out: &Path) -> io::Result<(Vec<u8>, String)> {
         .map_err(io::Error::other)?;
         start = end;
     }
-    Ok((zlib(&raw)?, ranges))
+    Ok((lzma_compress(&raw)?, ranges))
 }
 
 fn main() -> io::Result<()> {
@@ -484,6 +484,6 @@ fn main() -> io::Result<()> {
     fs::write(out.join("patterns.bin"), patterns)?;
     fs::write(out.join("patterns.rs"), languages)?;
     let (data, ranges) = pack_cold_tables(&out)?;
-    fs::write(out.join("cold_tables.zlib"), data)?;
+    fs::write(out.join("cold_tables.lzma"), data)?;
     fs::write(out.join("cold_tables.rs"), ranges)
 }

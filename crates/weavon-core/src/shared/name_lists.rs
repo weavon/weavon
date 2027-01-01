@@ -13,10 +13,12 @@ pub(super) fn names(list: usize) -> &'static str {
     static LISTS: OnceLock<String> = OnceLock::new();
     LISTS
         .get_or_init(|| {
-            crate::inflate_text(
-                include_bytes!(concat!(env!("OUT_DIR"), "/names.zlib")),
-                include!(concat!(env!("OUT_DIR"), "/names.len")),
+            crate::lzma_decompress_prefix(
+                include_bytes!(concat!(env!("OUT_DIR"), "/names.lzma")),
+                usize::MAX,
             )
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default()
         })
         .split('\0')
         .nth(list)

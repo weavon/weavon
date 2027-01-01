@@ -597,6 +597,15 @@ impl Targets {
     }
 }
 
+/// One style sheet source with an optional HTML `media` query list.
+#[derive(Clone, Copy, Debug)]
+pub struct StyleBlock<'a> {
+    /// The HTML `media` attribute value, if any.
+    pub media: Option<&'a str>,
+    /// The CSS text of the style sheet.
+    pub css: &'a str,
+}
+
 /// Parses a style sheet. Unknown rules and declarations do not count.
 ///
 /// The work is linear in the size of the style sheet: each declaration
@@ -609,6 +618,24 @@ pub fn parse_sheet(css: &str) -> Sheet {
 /// Parses a style sheet and lists the rules and declarations that it ignores.
 pub fn parse_sheet_with_warnings(css: &str) -> (Sheet, Vec<CssWarning>) {
     parser::parse(css, Notes::new())
+}
+
+/// Parses one or more style sheet blocks in cascade order, evaluating each
+/// block's optional `media` query list for the print medium and collecting
+/// warnings for ignored rules, properties, and values.
+pub fn parse_sheets_with_warnings(blocks: &[StyleBlock<'_>]) -> (Sheet, Vec<CssWarning>) {
+    parser::parse_blocks(blocks, Notes::new())
+}
+
+/// Parses document style sheet blocks followed by an optional explicit caller
+/// override sheet with its own byte and rule budget so inline document CSS
+/// cannot starve caller overrides.
+pub fn parse_sheets_with_override_warnings(
+    document: &[StyleBlock<'_>],
+    document_truncated: bool,
+    explicit: Option<&str>,
+) -> (Sheet, Vec<CssWarning>) {
+    parser::parse_cascade(document, document_truncated, explicit, Notes::new())
 }
 
 /// Splits a declaration block on `;` while keeping strings and parenthesized

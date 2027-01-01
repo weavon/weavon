@@ -610,6 +610,8 @@ struct CellFlow {
     header: Option<HeaderScope>,
     fill: Option<Rgb>,
     edges: Edges,
+    /// Explicit CSS cell padding when set on a non-Word table cell.
+    pad: Option<crate::source::Pad>,
     /// The [`SourceCell::valign`](super::source::SourceCell::valign) of a
     /// Word cell, else 0.
     valign: f64,
@@ -659,6 +661,7 @@ struct CellLayout {
     align: Align,
     fill: Option<Rgb>,
     edges: Edges,
+    pad: Option<crate::source::Pad>,
     valign: f64,
     lines: Vec<Line>,
     boxes: Vec<table::LineBox>,

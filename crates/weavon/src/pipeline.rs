@@ -139,7 +139,23 @@ pub fn convert_bytes(
     options: &PipelineOptions,
     context: &mut Context,
 ) -> Result<PipelineResult> {
+    let (result, _, _) = convert_bytes_with_html_styles(bytes, source_name, options, context)?;
+    Ok(result)
+}
+
+/// Converts input bytes like [`convert_bytes`] and returns the captured native
+/// HTML `<style>` entries and truncation flag scoped to the converted document.
+/// HTML style state on `context` is cleared on both entry and exit.
+#[doc(hidden)]
+#[inline(never)]
+pub fn convert_bytes_with_html_styles(
+    bytes: &[u8],
+    source_name: Option<&str>,
+    options: &PipelineOptions,
+    context: &mut Context,
+) -> Result<(PipelineResult, Vec<weavon_core::HtmlStyleEntry>, bool)> {
     context.set_office_shadow(None);
+    context.clear_html_head_styles();
     let mode = options.compat;
     context.set_compat_mode(mode);
     let from_text = match &options.from {
@@ -162,12 +178,14 @@ pub fn convert_bytes(
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
     context.set_office_shadow(None);
+    let (styles, truncated) = context.take_html_head_styles();
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }
-    result
+    Ok((result?, styles, truncated))
 }
 
+#[inline(never)]
 fn convert_with_formats(
     bytes: &[u8],
     source_name: Option<&str>,
@@ -337,6 +355,7 @@ pub fn read_bytes(
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let mode = CompatMode::Native;
+    context.clear_html_head_styles();
     weavon_core::set_language(context, None);
     let spec = match from {
         Some(from) => from,
@@ -676,6 +695,59 @@ mod crlf_tests {
         let doc_plain = Pandoc::default();
         formats::write_native(&doc_plain, "html", None, &mut context).unwrap();
         assert_eq!(context.term(weavon_core::Term::Abstract), "Abstract");
+    }
+
+    #[cfg(feature = "format-html")]
+    #[test]
+    fn convert_bytes_clears_html_head_styles_on_success_and_error() {
+        let mut context = Context::pure().with_compat(CompatMode::Native);
+        for from in ["html", "html+raw_html"] {
+            let mut options = PipelineOptions::new(CompatMode::Native, "plain");
+            options.from = Some(from.into());
+            let styled = b"<head><style>@page{size:A4}</style></head><body><p>Styled</p></body>";
+            convert_bytes(styled, Some("styled.html"), &options, &mut context).unwrap();
+            assert!(
+                context.html_head_styles().is_empty(),
+                "{from}: styles must not remain on context after convert_bytes"
+            );
+            assert!(
+                !context.html_head_styles_truncated(),
+                "{from}: truncation flag must not remain on context after convert_bytes"
+            );
+
+            let over = format!(
+                "<head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body>",
+                " ".repeat(1 << 20)
+            );
+            convert_bytes(over.as_bytes(), Some("over.html"), &options, &mut context).unwrap();
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let mut failing = options.clone();
+            failing.to = "no-such-writer".into();
+            assert!(convert_bytes(styled, Some("styled.html"), &failing, &mut context).is_err());
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let (_, styles, truncated) =
+                convert_bytes_with_html_styles(styled, Some("styled.html"), &options, &mut context)
+                    .unwrap();
+            assert_eq!(styles.len(), 1);
+            assert!(!truncated);
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let (_, _, over_truncated) = convert_bytes_with_html_styles(
+                over.as_bytes(),
+                Some("over.html"),
+                &options,
+                &mut context,
+            )
+            .unwrap();
+            assert!(over_truncated);
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+        }
     }
 }
 

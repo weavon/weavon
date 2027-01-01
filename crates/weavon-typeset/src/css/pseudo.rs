@@ -17,6 +17,7 @@ pub(super) struct PseudoRule {
 }
 
 impl Sheet {
+    #[inline(never)]
     pub(crate) fn pseudo_style(
         &self,
         pos: LinkPseudoPos,
@@ -49,6 +50,7 @@ impl Sheet {
     }
 }
 
+#[inline(never)]
 pub(super) fn parse_pseudo_selector(selector: &str) -> Option<PseudoTarget> {
     let (base, suffix) = selector.rsplit_once(':')?;
     let pos = if suffix.eq_ignore_ascii_case("before") {
@@ -103,6 +105,7 @@ pub(crate) struct PseudoStyle {
     pub(crate) font_size: Option<Size>,
 }
 
+#[inline(never)]
 pub(crate) fn parse_pseudo_body(
     decls: &[(String, String)],
     notes: &mut Notes,

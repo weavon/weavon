@@ -45,6 +45,7 @@ impl InlineOut {
 }
 
 impl Converter<'_> {
+    #[inline(never)]
     pub(super) fn inline_parts(
         &mut self,
         sequence: &mut Sequence,
@@ -91,6 +92,7 @@ impl Converter<'_> {
         }
     }
 
+    #[inline(never)]
     fn native_inline(
         &mut self,
         sequence: &mut Sequence,
@@ -112,6 +114,7 @@ impl Converter<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn inline_elem(
         &mut self,
         sequence: &mut Sequence,
@@ -156,6 +159,7 @@ impl Converter<'_> {
     /// open, such as `javascript:`, keeps only the text and is lost. An
     /// `<a>` without `href` is a span with the identifier of its `id` or
     /// `name`.
+    #[inline(never)]
     fn anchor(
         &mut self,
         sequence: &mut Sequence,
@@ -199,6 +203,7 @@ impl Converter<'_> {
     /// source. An empty `alt` marks decoration. A `title` that starts with
     /// `fig:` gets a leading space, so that the image does not become a
     /// captioned figure.
+    #[inline(never)]
     fn image(&mut self, token: &Token, path: &NodePath) -> Option<(Inline, String)> {
         let src = attribute(token, "src")?.trim();
         if src.is_empty() {

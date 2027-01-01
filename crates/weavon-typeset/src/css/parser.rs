@@ -5,22 +5,43 @@ struct SheetParser {
     notes: Notes,
     selector_budget: usize,
     box_rule_count: usize,
+    box_rule_order: usize,
     rule_count: usize,
 }
 
-pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
-    if css.len() > MAX_CSS_BYTES {
-        notes.limit("style sheet byte");
-    }
-    let css = strip_comments(truncate_utf8(css, MAX_CSS_BYTES));
+pub(super) fn parse(css: &str, notes: Notes) -> (Sheet, Vec<CssWarning>) {
+    parse_blocks(&[StyleBlock { media: None, css }], notes)
+}
+
+pub(super) fn parse_blocks(blocks: &[StyleBlock<'_>], notes: Notes) -> (Sheet, Vec<CssWarning>) {
+    parse_cascade(blocks, false, None, notes)
+}
+
+#[inline(never)]
+pub(super) fn parse_cascade(
+    document: &[StyleBlock<'_>],
+    document_truncated: bool,
+    explicit: Option<&str>,
+    notes: Notes,
+) -> (Sheet, Vec<CssWarning>) {
     let mut parser = SheetParser {
         sheet: Sheet::default(),
         notes,
         selector_budget: MAX_SELECTORS,
         box_rule_count: 0,
+        box_rule_order: 0,
         rule_count: 0,
     };
-    parser.parse_rules(&css, 0);
+    parser.parse_block_group(document);
+    if document_truncated {
+        parser.notes.limit("style sheet byte");
+    }
+    if let Some(css) = explicit.filter(|css| !css.trim().is_empty()) {
+        parser.selector_budget = MAX_SELECTORS;
+        parser.box_rule_count = 0;
+        parser.rule_count = 0;
+        parser.parse_block_group(&[StyleBlock { media: None, css }]);
+    }
     let mut sheet = parser.sheet;
     sheet.page_size = sheet.page.default.size;
     sheet.margin = sheet.page.default.margin_top;
@@ -28,6 +49,40 @@ pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
 }
 
 impl SheetParser {
+    #[inline(never)]
+    fn parse_block_group(&mut self, blocks: &[StyleBlock<'_>]) {
+        let mut remaining_bytes = MAX_CSS_BYTES;
+        for block in blocks {
+            if let Some(media) = block.media.map(str::trim).filter(|m| !m.is_empty()) {
+                match evaluate_media_query_list(media) {
+                    MediaEval::Applies => {}
+                    MediaEval::Skipped => continue,
+                    MediaEval::Unsupported => {
+                        let mut label = String::with_capacity(7 + media.len());
+                        label.push_str("@media ");
+                        label.push_str(media);
+                        self.notes.rule(&label, block.css);
+                        continue;
+                    }
+                }
+            }
+            if block.css.trim().is_empty() {
+                continue;
+            }
+            if remaining_bytes == 0 {
+                self.notes.limit("style sheet byte");
+                break;
+            }
+            if block.css.len() > remaining_bytes {
+                self.notes.limit("style sheet byte");
+            }
+            let slice = truncate_utf8(block.css, remaining_bytes);
+            remaining_bytes = remaining_bytes.saturating_sub(slice.len());
+            let cleaned = strip_comments(slice);
+            self.parse_rules(&cleaned, 0);
+        }
+    }
+    #[inline(never)]
     fn parse_rules(&mut self, mut rest: &str, depth: usize) {
         while !rest.trim_start().is_empty() {
             if self.rule_count == MAX_RULES {
@@ -131,9 +186,10 @@ impl SheetParser {
                             }
 
                             self.box_rule_count += 1;
+                            self.box_rule_order += 1;
                             self.sheet.insert_box_rule(
                                 selector,
-                                self.box_rule_count,
+                                self.box_rule_order,
                                 box_rule.clone(),
                             );
                         }

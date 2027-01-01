@@ -215,6 +215,19 @@ impl Term {
     }
 }
 
+/// One extracted HTML `<style>` entry anchored before a top-level AST block
+/// index so native PDF rendering preserves document order alongside raw AST
+/// `<style>` blocks.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct HtmlStyleEntry {
+    pub before_block: usize,
+    pub media: Option<Text>,
+    pub css: Text,
+    pub bytes: usize,
+    pub order: crate::shared::css_media::HtmlStyleOrder,
+}
+
 /// The settings that all steps of one conversion share.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CommonState {
@@ -357,6 +370,8 @@ struct ContextPrivate {
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
     allow_missing_pdf_glyphs: bool,
+    html_head_styles: Vec<HtmlStyleEntry>,
+    html_head_styles_truncated: bool,
 }
 
 impl Drop for ContextPrivate {
@@ -400,6 +415,21 @@ pub fn fixed_timestamp(context: &mut Context) -> Option<i64> {
             .ok()
     } else {
         value.trim().parse().ok()
+    }
+}
+
+struct HtmlStyleGuard<'a> {
+    context: &'a mut Context,
+    previous_styles: Vec<HtmlStyleEntry>,
+    previous_truncated: bool,
+}
+
+impl Drop for HtmlStyleGuard<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {
+        let styles = std::mem::take(&mut self.previous_styles);
+        self.context
+            .set_html_head_styles(styles, self.previous_truncated);
     }
 }
 
@@ -483,6 +513,8 @@ impl Context {
                 max_xml_memory: None,
                 trusted_pdf_fallback: None,
                 allow_missing_pdf_glyphs: false,
+                html_head_styles: Vec::new(),
+                html_head_styles_truncated: false,
             }),
         }
     }
@@ -544,6 +576,71 @@ impl Context {
         } else {
             None
         }
+    }
+
+    /// Replaces the extracted HTML `<style>` entries and truncation flag for
+    /// native PDF rendering.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn set_html_head_styles(&mut self, styles: Vec<HtmlStyleEntry>, truncated: bool) {
+        self.inner.html_head_styles = styles;
+        self.inner.html_head_styles_truncated = truncated;
+    }
+
+    /// Clears the extracted HTML `<style>` entries and truncation flag.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn clear_html_head_styles(&mut self) {
+        self.inner.html_head_styles.clear();
+        self.inner.html_head_styles_truncated = false;
+    }
+
+    /// Takes the extracted HTML `<style>` entries and truncation flag, resetting
+    /// the stored state on this context.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn take_html_head_styles(&mut self) -> (Vec<HtmlStyleEntry>, bool) {
+        let styles = std::mem::take(&mut self.inner.html_head_styles);
+        let truncated = std::mem::replace(&mut self.inner.html_head_styles_truncated, false);
+        (styles, truncated)
+    }
+
+    /// Runs `f` with `styles` and `truncated` active on this context, restoring
+    /// the prior HTML style state on return or unwind.
+    #[doc(hidden)]
+    pub fn with_html_head_styles<R>(
+        &mut self,
+        styles: Vec<HtmlStyleEntry>,
+        truncated: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let (previous_styles, previous_truncated) = self.take_html_head_styles();
+        self.set_html_head_styles(styles, truncated);
+        let guard = HtmlStyleGuard {
+            context: self,
+            previous_styles,
+            previous_truncated,
+        };
+        f(guard.context)
+    }
+
+    /// Returns the extracted HTML `<style>` entries in document order.
+    /// Always empty in compat mode.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn html_head_styles(&self) -> &[HtmlStyleEntry] {
+        if self.inner.compat.is_native() {
+            &self.inner.html_head_styles
+        } else {
+            &[]
+        }
+    }
+
+    /// Returns `true` when applicable HTML `<style>` content exceeded the
+    /// collection byte limit. Always `false` in compat mode.
+    #[doc(hidden)]
+    pub fn html_head_styles_truncated(&self) -> bool {
+        self.inner.compat.is_native() && self.inner.html_head_styles_truncated
     }
 
     /// Returns the context with the given conversion mode.

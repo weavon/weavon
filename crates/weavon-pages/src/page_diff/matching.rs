@@ -44,7 +44,7 @@ pub(super) fn pair_pages(old: &[Prepared], new: &[Prepared]) -> Vec<PagePairInde
             for item in &page.boxes {
                 words.extend_from_slice(&item.words);
             }
-            words.sort_unstable();
+            crate::sort::sort_u64(&mut words);
             words.truncate(PAGE_WORDS);
             words
         };

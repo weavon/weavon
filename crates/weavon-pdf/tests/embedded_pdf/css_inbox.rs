@@ -1136,3 +1136,87 @@ fn heading_resolves_rem_margins_from_body_and_em_from_own_size() {
         "em and rem gaps should differ by 7pt top and 10.5pt bottom: em=({em_top}, {em_bot}) rem=({rem_top}, {rem_bot})"
     );
 }
+
+#[test]
+fn table_css_cell_padding_borders_and_text_align_apply() {
+    let make_cell = |class: &str, text: &str| Cell {
+        attr: if class.is_empty() {
+            Attr::default()
+        } else {
+            Attr::new("", vec![class.into()], vec![])
+        },
+        align: Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: vec![para(text)],
+    };
+    let table = Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: Caption {
+            short: None,
+            long: Vec::new(),
+        },
+        col_specs: vec![
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+        ],
+        head: TableHead {
+            attr: Attr::default(),
+            rows: vec![Row {
+                attr: Attr::default(),
+                cells: vec![make_cell("", "Item"), make_cell("num", "Price")],
+            }],
+        },
+        bodies: vec![TableBody {
+            attr: Attr::default(),
+            row_head_columns: 0,
+            head: Vec::new(),
+            body: vec![
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![make_cell("", "Widget"), make_cell("num", "42.00")],
+                },
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![make_cell("", "Total"), make_cell("num", "42.00")],
+                },
+            ],
+        }],
+        foot: TableFoot::default(),
+    }));
+
+    let styled = render_css(
+        "th { background: #1e3a5f; color: #ffffff; padding: 10pt 12pt; }\n\
+         td { padding: 10pt 12pt; border-bottom: 2pt solid #cc0000; }\n\
+         td.num { text-align: right; }",
+        vec![table.clone()],
+    );
+    let plain = render_css("", vec![table]);
+    let styled_stream = &content_streams(&styled)[0];
+    let plain_stream = &content_streams(&plain)[0];
+
+    assert!(
+        styled_stream.contains("0.8 0 0 RG 2 w"),
+        "expected custom red bottom border:\n{styled_stream}"
+    );
+    let (_, styled_w_y) = text_xy(styled_stream, "Widget").expect("Widget styled");
+    let (_, styled_t_y) = text_xy(styled_stream, "Total").expect("Total styled");
+    let (_, plain_w_y) = text_xy(plain_stream, "Widget").expect("Widget plain");
+    let (_, plain_t_y) = text_xy(plain_stream, "Total").expect("Total plain");
+    assert!(
+        (styled_w_y - styled_t_y) > (plain_w_y - plain_t_y) + 6.0,
+        "10pt cell padding should increase row height"
+    );
+    let (styled_num_x, _) = text_xy(styled_stream, "42.00").expect("42.00 styled");
+    let (plain_num_x, _) = text_xy(plain_stream, "42.00").expect("42.00 plain");
+    assert!(
+        styled_num_x > plain_num_x + 40.0,
+        "td.num text-align:right should shift x right: styled={styled_num_x}, plain={plain_num_x}"
+    );
+}

@@ -79,10 +79,13 @@ pub(crate) fn caller_font_files(settings: &Settings) -> BTreeSet<String> {
             }
         }
     }
-    values
-        .iter()
-        .filter_map(|value| weavon_pdf::embedded_font_path(value))
-        .collect()
+    let mut out = BTreeSet::new();
+    for value in &values {
+        if let Some(path) = weavon_pdf::embedded_font_path(value) {
+            out.insert(path);
+        }
+    }
+    out
 }
 
 /// Reads the font pack `path` when it is a regular file in its folder (the

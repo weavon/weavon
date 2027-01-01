@@ -41,6 +41,9 @@ use crate::parse::{Parser, Stop};
 pub use crate::readability::{
     MainContentOptions, extract_main_html, read_html_main_content, read_html_main_content_with,
 };
+use weavon_html_reader_cold::style_order::{
+    NoteStyleData, capture_note_order, finalize_html_styles, push_surviving_note,
+};
 
 /// Returns the reader when the format name is `html`.
 pub fn reader(format: &str) -> Option<Reader> {
@@ -78,7 +81,7 @@ pub fn read_fragment(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    read_tracked(input, SOURCE_NAME, options, context, false)
+    read_tracked(input, SOURCE_NAME, options, context, false, false)
 }
 
 /// Reads HTML text. `source` is the source name for the positions in messages.
@@ -89,7 +92,7 @@ fn read_html(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let track = context.track_source_spans();
-    read_tracked(input, source, options, context, track)
+    read_tracked(input, source, options, context, track, true)
 }
 
 fn read_tracked(
@@ -98,6 +101,7 @@ fn read_tracked(
     options: &ReaderOptions,
     context: &mut Context,
     track: bool,
+    capture_styles: bool,
 ) -> Result<Pandoc> {
     let limits = context.conversion_limits();
     let native = context.compat_mode().is_native();
@@ -114,7 +118,7 @@ fn read_tracked(
         page = Page::new(text);
     }
     let mut iframes = iframe::Iframes::new(context);
-    let (doc, logs, spans) = read_document(
+    let (doc, logs, spans, head_styles, head_style_truncated) = read_document(
         page,
         source,
         options,
@@ -125,6 +129,9 @@ fn read_tracked(
     )?;
     for message in logs {
         context.report(message);
+    }
+    if capture_styles && native {
+        context.set_html_head_styles(head_styles, head_style_truncated);
     }
     context.store_spans(spans, &doc.blocks);
     Ok(doc)
@@ -214,6 +221,14 @@ impl<'a> Page<'a> {
     }
 }
 
+type ReadDocumentOutput = (
+    Pandoc,
+    Vec<LogMessage>,
+    Option<weavon_core::SpanRecorder>,
+    Vec<weavon_core::HtmlStyleEntry>,
+    bool,
+);
+
 fn read_document(
     page: Page<'_>,
     source: &str,
@@ -222,7 +237,7 @@ fn read_document(
     iframes: &mut iframe::Iframes<'_>,
     track: bool,
     native: bool,
-) -> Result<(Pandoc, Vec<LogMessage>, Option<weavon_core::SpanRecorder>)> {
+) -> Result<ReadDocumentOutput> {
     let Page {
         text: input,
         mut tokens,
@@ -243,7 +258,7 @@ fn read_document(
             SOURCE_NAME,
             |input, source, opts, lim, ifr| {
                 read_document(Page::new(input), source, opts, lim, ifr, false, false)
-                    .map(|(doc, msgs, _)| (doc, msgs))
+                    .map(|(doc, msgs, _, _, _)| (doc, msgs))
             },
         )
     };
@@ -288,18 +303,31 @@ fn read_document(
         &mut logs,
     );
     let mut missing_notes = Vec::new();
+    let raw_html = extensions.contains(weavon_core::Extension::RawHtml);
     // Without a note reference, the walks of `resolve_notes` change nothing.
-    if parser.note_refs > 0 {
+    let surviving_notes = if parser.note_refs > 0 {
         resolve_notes_fast(
             &mut blocks,
             notes,
-            &parser.note_ref_uses,
-            &parser.note_ref_use_values,
-            &parser.note_ref_blocks,
-            parser.note_refs,
+            &mut parser,
             &mut missing_notes,
-        );
-    }
+            raw_html,
+        )
+    } else {
+        Vec::new()
+    };
+    let (head_styles, head_style_truncated) = if parser.native {
+        finalize_html_styles(
+            &blocks,
+            std::mem::take(&mut parser.head_styles),
+            surviving_notes,
+            std::mem::take(&mut parser.reordered_figures),
+            std::mem::take(&mut parser.reordered_tables),
+            raw_html,
+        )
+    } else {
+        (Vec::new(), false)
+    };
     logs.sort_cold_by_key(|(index, _)| *index);
     let messages =
         logs.into_iter()
@@ -324,6 +352,8 @@ fn read_document(
         },
         messages.collect(),
         parser.spans.take(),
+        head_styles,
+        head_style_truncated,
     ))
 }
 
@@ -350,28 +380,40 @@ use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 /// notes that contain no nested note references, moves single-use notes instead
 /// of deep-cloning them, and stops walking once all references have been
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
-struct NoteTable {
-    by_id: std::collections::HashMap<Text, usize>,
-    entries: Vec<(Vec<Block>, bool)>,
+struct NoteEntry {
+    content: Vec<Block>,
+    single_use: bool,
+    style: Option<Box<NoteStyleData>>,
 }
 
+struct NoteTable<'a> {
+    by_id: std::collections::HashMap<Text, usize>,
+    entries: Vec<NoteEntry>,
+    remaining: usize,
+    missing: &'a mut Vec<Text>,
+    capture_raw_order: bool,
+}
+
+#[inline(never)]
 fn resolve_notes_fast(
     blocks: &mut [Block],
     notes: Vec<parse::Note>,
-    uses: &std::collections::HashMap<Text, usize>,
-    use_values: &[parse::NoteRefUses],
-    note_ref_blocks: &[usize],
-    total_refs: usize,
+    parser: &mut Parser<'_>,
     missing: &mut Vec<Text>,
-) {
+    raw_html: bool,
+) -> Vec<NoteStyleData> {
     let mut table = NoteTable {
         by_id: std::collections::HashMap::with_capacity(notes.len()),
         entries: Vec::with_capacity(notes.len()),
+        remaining: parser.note_refs,
+        missing,
+        capture_raw_order: parser.native && raw_html,
     };
     for parse::Note {
         id,
         mut content,
         has_refs,
+        style,
     } in notes
     {
         if has_refs {
@@ -385,128 +427,123 @@ fn resolve_notes_fast(
                 }
             });
         }
-        let single_use = uses
+        let single_use = parser
+            .note_ref_uses
             .get(id.as_str())
-            .is_none_or(|&slot| use_values[slot].count <= 1);
+            .is_none_or(|&slot| parser.note_ref_use_values[slot].count <= 1);
+        let entry = NoteEntry {
+            content,
+            single_use,
+            style,
+        };
         // The last note with an identifier wins.
         if let Some(&slot) = table.by_id.get(&id) {
-            table.entries[slot] = (content, single_use);
+            table.entries[slot] = entry;
         } else {
             let slot = table.entries.len();
-            table.entries.push((content, single_use));
+            table.entries.push(entry);
             table.by_id.insert(id, slot);
         }
     }
-    let mut remaining = total_refs;
-    for &idx in note_ref_blocks {
-        if remaining == 0 {
+    for &idx in &parser.note_ref_blocks {
+        if table.remaining == 0 {
             break;
         }
         if let Some(block) = blocks.get_mut(idx) {
-            replace_note_refs_in_blocks(
-                std::slice::from_mut(block),
-                &mut table,
-                &mut remaining,
-                missing,
-            );
+            replace_note_refs_in_blocks(std::slice::from_mut(block), &mut table);
         }
     }
+    if !parser.native {
+        return Vec::new();
+    }
+    let mut surviving = Vec::new();
+    for entry in table.entries {
+        push_surviving_note(&mut surviving, entry.style);
+    }
+    surviving
 }
 
-fn replace_note_refs_in_blocks(
-    blocks: &mut [Block],
-    table: &mut NoteTable,
-    remaining: &mut usize,
-    missing: &mut Vec<Text>,
-) {
+#[inline(never)]
+fn replace_note_refs_in_blocks(blocks: &mut [Block], table: &mut NoteTable<'_>) {
     for block in blocks {
-        if *remaining == 0 {
+        if table.remaining == 0 {
             return;
         }
         match block {
             Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_note_refs_in_inlines(inlines, table, remaining, missing);
+                replace_note_refs_in_inlines(inlines, table);
             }
             Block::LineBlock(lines) => {
                 for line in lines {
-                    replace_note_refs_in_inlines(line, table, remaining, missing);
+                    replace_note_refs_in_inlines(line, table);
                 }
             }
             Block::Header(b) => {
-                replace_note_refs_in_inlines(&mut b.2, table, remaining, missing);
+                replace_note_refs_in_inlines(&mut b.2, table);
             }
             Block::BlockQuote(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, missing);
+                replace_note_refs_in_blocks(inner, table);
             }
             Block::Div(b) => {
-                replace_note_refs_in_blocks(&mut b.1, table, remaining, missing);
+                replace_note_refs_in_blocks(&mut b.1, table);
             }
             Block::BulletList(items) => {
                 for item in items {
-                    replace_note_refs_in_blocks(item, table, remaining, missing);
+                    replace_note_refs_in_blocks(item, table);
                 }
             }
             Block::OrderedList(b) => {
                 for item in &mut b.1 {
-                    replace_note_refs_in_blocks(item, table, remaining, missing);
+                    replace_note_refs_in_blocks(item, table);
                 }
             }
             Block::DefinitionList(items) => {
                 for (term, defs) in items {
-                    replace_note_refs_in_inlines(term, table, remaining, missing);
+                    replace_note_refs_in_inlines(term, table);
                     for def in defs {
-                        replace_note_refs_in_blocks(def, table, remaining, missing);
+                        replace_note_refs_in_blocks(def, table);
                     }
                 }
             }
             Block::Table(t) => {
                 if let Some(short) = &mut t.caption.short {
-                    replace_note_refs_in_inlines(short, table, remaining, missing);
+                    replace_note_refs_in_inlines(short, table);
                 }
-                replace_note_refs_in_blocks(&mut t.caption.long, table, remaining, missing);
+                replace_note_refs_in_blocks(&mut t.caption.long, table);
                 for row in &mut t.head.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
+                        replace_note_refs_in_blocks(&mut cell.content, table);
                     }
                 }
                 for body in &mut t.bodies {
                     for row in body.head.iter_mut().chain(body.body.iter_mut()) {
                         for cell in &mut row.cells {
-                            replace_note_refs_in_blocks(
-                                &mut cell.content,
-                                table,
-                                remaining,
-                                missing,
-                            );
+                            replace_note_refs_in_blocks(&mut cell.content, table);
                         }
                     }
                 }
                 for row in &mut t.foot.rows {
                     for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
+                        replace_note_refs_in_blocks(&mut cell.content, table);
                     }
                 }
             }
             Block::Figure(b) => {
                 if let Some(short) = &mut b.1.short {
-                    replace_note_refs_in_inlines(short, table, remaining, missing);
+                    replace_note_refs_in_inlines(short, table);
                 }
-                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, missing);
-                replace_note_refs_in_blocks(&mut b.2, table, remaining, missing);
+                replace_note_refs_in_blocks(&mut b.1.long, table);
+                replace_note_refs_in_blocks(&mut b.2, table);
             }
             Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
         }
     }
 }
 
-fn replace_note_refs_in_inlines(
-    inlines: &mut [Inline],
-    table: &mut NoteTable,
-    remaining: &mut usize,
-    missing: &mut Vec<Text>,
-) {
+#[inline(never)]
+fn replace_note_refs_in_inlines(inlines: &mut [Inline], table: &mut NoteTable<'_>) {
     for inline in inlines {
-        if *remaining == 0 {
+        if table.remaining == 0 {
             return;
         }
         match inline {
@@ -517,14 +554,24 @@ fn replace_note_refs_in_inlines(
             | Inline::Code(_)
             | Inline::Math(..) => {}
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
-                *remaining -= 1;
+                table.remaining -= 1;
                 let content = match table.by_id.get(&b.1).copied() {
-                    Some(slot) if table.entries[slot].1 => {
-                        std::mem::take(&mut table.entries[slot].0)
+                    Some(slot) => {
+                        let entry = &mut table.entries[slot];
+                        if let Some(style) = entry.style.as_deref_mut() {
+                            if style.ref_count == 0 && table.capture_raw_order {
+                                capture_note_order(style, &entry.content);
+                            }
+                            style.ref_count = style.ref_count.saturating_add(1);
+                        }
+                        if entry.single_use {
+                            std::mem::take(&mut entry.content)
+                        } else {
+                            entry.content.clone()
+                        }
                     }
-                    Some(slot) => table.entries[slot].0.clone(),
                     None => {
-                        missing.push(b.1.clone());
+                        table.missing.push(b.1.clone());
                         Vec::new()
                     }
                 };
@@ -539,23 +586,23 @@ fn replace_note_refs_in_inlines(
             | Inline::Subscript(inner)
             | Inline::SmallCaps(inner)
             | Inline::Quoted(_, inner) => {
-                replace_note_refs_in_inlines(inner, table, remaining, missing);
+                replace_note_refs_in_inlines(inner, table);
             }
             Inline::Span(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
+                replace_note_refs_in_inlines(&mut b.1, table);
             }
             Inline::Link(b) | Inline::Image(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
+                replace_note_refs_in_inlines(&mut b.1, table);
             }
             Inline::Cite(b) => {
                 for c in &mut b.0 {
-                    replace_note_refs_in_inlines(&mut c.prefix, table, remaining, missing);
-                    replace_note_refs_in_inlines(&mut c.suffix, table, remaining, missing);
+                    replace_note_refs_in_inlines(&mut c.prefix, table);
+                    replace_note_refs_in_inlines(&mut c.suffix, table);
                 }
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
+                replace_note_refs_in_inlines(&mut b.1, table);
             }
             Inline::Note(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, missing);
+                replace_note_refs_in_blocks(inner, table);
             }
         }
     }
@@ -1751,5 +1798,81 @@ mod gdocs_integration_tests {
         let json = weavon_ast::json::value_to_json(&doc.blocks);
         assert!(json.contains("\"Keep\""), "got: {json}");
         assert!(json.contains("\"After\""), "got: {json}");
+    }
+
+    #[test]
+    fn native_mode_captures_head_and_body_style_blocks_and_respects_compat_and_fragments() {
+        let html = concat!(
+            "<html><head>",
+            "<style>h1 { color: #0f4c81; }</style>",
+            "<style media=\"screen\">body { color: red; }</style>",
+            "<style type=\"text/plain\">ignored { color: green; }</style>",
+            "<style type=\"TEXT/CSS\" media=\"print\">h1 { font-size: 20pt; }</style>",
+            "</head><body>",
+            "<style>h1 { color: #008000; }</style>",
+            "<h1>Hello</h1>",
+            "</body></html>",
+        );
+        let options = ReaderOptions::default();
+
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
+        read_html(html, "", &options, &mut compat_ctx).expect("compat read");
+        assert!(compat_ctx.html_head_styles().is_empty());
+
+        let mut native_ctx = Context::pure().with_compat(CompatMode::Native);
+        read_html(html, "", &options, &mut native_ctx).expect("native read");
+        let styles: Vec<(usize, Option<&str>, &str)> = native_ctx
+            .html_head_styles()
+            .iter()
+            .map(|entry| {
+                (
+                    entry.before_block,
+                    entry.media.as_deref(),
+                    entry.css.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            styles,
+            vec![
+                (0, None, "h1 { color: #0f4c81; }"),
+                (0, Some("print"), "h1 { font-size: 20pt; }"),
+                (0, None, "h1 { color: #008000; }"),
+            ]
+        );
+        assert!(!native_ctx.html_head_styles_truncated());
+
+        read_fragment("<em>fragment</em>", &options, &mut native_ctx).expect("fragment read");
+        assert_eq!(native_ctx.html_head_styles().len(), 3);
+
+        let template_html = concat!(
+            "<html><head>",
+            "<template><style>@page { size: A5; }</style></template>",
+            "<style>h1 { color: #111111; }</style>",
+            "</head><body>",
+            "<template><style>@page { size: A3; }</style></template>",
+            "<p>Body</p></body></html>",
+        );
+        read_html(template_html, "", &options, &mut native_ctx).expect("template read");
+        let template_styles: Vec<(usize, Option<&str>, &str)> = native_ctx
+            .html_head_styles()
+            .iter()
+            .map(|entry| {
+                (
+                    entry.before_block,
+                    entry.media.as_deref(),
+                    entry.css.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(template_styles, vec![(0, None, "h1 { color: #111111; }")]);
+
+        let unclosed = "<html><head><style>p { color: #123456; }<body><p>Body</p></body></html>";
+        let doc = read_html(unclosed, "", &options, &mut native_ctx).expect("unclosed style");
+        assert_eq!(native_ctx.html_head_styles().len(), 1);
+        assert!(
+            weavon_ast::json::value_to_json(&doc.blocks).contains("\"Body\""),
+            "unclosed <style> must not swallow <body>"
+        );
     }
 }

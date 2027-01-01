@@ -34,24 +34,50 @@ use syntax_pack::{
 /// LZMA groups, which are smaller and need more time to decode.
 /// `tools/first_use.py` measures the effect of a change.
 const COMMON_GROUPS: &[&[&str]] = &[
-    &["Alerts", "Comments", "Modelines", "SPDX-Comments"],
     &[
+        "Alerts",
+        "Comments",
+        "Modelines",
+        "SPDX-Comments",
         "Doxygen",
         "DoxygenLua",
         "C",
         "C++",
         "ISO C++",
         "GCCExtensions",
+        "XML",
+        "TOML",
+        "JSON",
+        "Diff",
+        "YAML",
+        "SQL",
+        "Rust",
+        "Go",
+        "Python",
+        "Bash",
     ],
     &[
-        "XML", "TOML", "JSON", "Diff", "YAML", "SQL", "Rust", "Go", "Python", "Bash",
+        "JavaScript",
+        "TypeScript",
+        "JavaScript React (JSX)",
+        "SCSS",
+        "CSS",
+        "SASS",
+        "HTML",
+        "Markdown",
+        "LaTeX",
+        "SQL (PostgreSQL)",
+        "SQL (MySQL)",
     ],
-    &["JavaScript", "TypeScript"],
-    &["SCSS", "CSS", "HTML"],
     &[
-        "Java", "PHP/PHP", "Scala", "Kotlin", "C#", "Swift", "Ruby", "Haskell",
-    ],
-    &[
+        "Java",
+        "PHP/PHP",
+        "Scala",
+        "Kotlin",
+        "C#",
+        "Swift",
+        "Ruby",
+        "Haskell",
         "Lua",
         "R Script",
         "Makefile",
@@ -61,17 +87,7 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "INI Files",
         "Zsh",
     ],
-    &[
-        "JavaScript React (JSX)",
-        "SQL (PostgreSQL)",
-        "SQL (MySQL)",
-        "SASS",
-        "Markdown",
-        "LaTeX",
-    ],
 ];
-
-const LZMA_GROUPS: usize = 3;
 
 const LAZY_CONTEXT_SYNTAXES: &[&str] = &[
     "C",
@@ -462,15 +478,7 @@ fn group_definitions(defs: &[OwnedDefinition]) -> io::Result<Vec<Vec<usize>>> {
             .filter(|def| !groups.iter().flatten().any(|common| common == def))
             .collect(),
     );
-    let bytes: usize = others.iter().map(|&def| defs[def].packed.len()).sum();
-    let size = (bytes / LZMA_GROUPS).max(1);
-    let mut used = 0;
-    let first = groups.len();
-    groups.resize(first + LZMA_GROUPS, Vec::new());
-    for def in others {
-        groups[first + (used / size).min(LZMA_GROUPS - 1)].push(def);
-        used += defs[def].packed.len();
-    }
+    groups.push(others);
     Ok(groups)
 }
 

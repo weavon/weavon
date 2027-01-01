@@ -49,29 +49,47 @@ pub(super) struct Texts {
     groups: String,
     group_count: usize,
     count: usize,
+    pending: String,
+    pending_count: usize,
 }
 
 impl Texts {
-    pub(super) fn add<T: AsRef<str>>(&mut self, texts: &[T]) -> io::Result<usize> {
+    pub(super) fn stage<T: AsRef<str>>(&mut self, texts: &[T]) -> io::Result<usize> {
         let first = self.count;
-        let mut raw = String::new();
-        for (index, text) in texts.iter().enumerate() {
+        for text in texts {
             let text = text.as_ref();
             if text.contains(SEPARATOR) {
                 return Err(io::Error::other("a text contains the separator"));
             }
-            if index > 0 {
-                raw.push(SEPARATOR);
+            if self.pending_count > 0 {
+                self.pending.push(SEPARATOR);
             }
-            raw.push_str(text);
+            self.pending.push_str(text);
+            self.pending_count += 1;
+            self.count += 1;
         }
-        self.count += texts.len();
+        Ok(first)
+    }
+
+    pub(super) fn flush_group(&mut self) -> io::Result<()> {
+        if self.pending_count == 0 {
+            return Ok(());
+        }
+        let raw = std::mem::take(&mut self.pending);
+        self.pending_count = 0;
         self.group_count += 1;
         let (start, text_len, end_slot) = (self.blob.len(), raw.len(), self.count);
         self.groups +=
             &format!("Group {{ start: {start}, text_len: {text_len}, end_slot: {end_slot} }},\n");
         self.blob
             .extend(weavon_buildutil::lzma_compress(raw.as_bytes())?);
+        Ok(())
+    }
+
+    pub(super) fn add<T: AsRef<str>>(&mut self, texts: &[T]) -> io::Result<usize> {
+        self.flush_group()?;
+        let first = self.stage(texts)?;
+        self.flush_group()?;
         Ok(first)
     }
 

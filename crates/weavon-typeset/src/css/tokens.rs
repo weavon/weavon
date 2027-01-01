@@ -1,32 +1,5 @@
 use super::*;
-
-/// Truncates `text` to at most `max_bytes` UTF-8 bytes on a char boundary.
-pub(super) fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut cut = max_bytes;
-    while cut > 0 && !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    str_to(text, cut)
-}
-
-/// Returns the position after the quoted string that starts at `open`.
-pub(super) fn skip_string(bytes: &[u8], open: usize) -> usize {
-    let quote = bytes.get(open);
-    let mut i = open + 1;
-    while let Some(b) = bytes.get(i) {
-        i += 1;
-        if Some(b) == quote {
-            break;
-        }
-        if *b == b'\\' && i < bytes.len() {
-            i += 1;
-        }
-    }
-    i
-}
+pub(super) use weavon_core::shared::css_media::{is_css_ident, skip_string, truncate_utf8};
 
 /// Returns the position of the first `separator` at or after `from` that is
 /// outside parentheses and quotes, or the end of `bytes`.
@@ -140,16 +113,6 @@ pub(super) fn scan_parens(s: &str, open: usize) -> Option<(&str, usize)> {
         i += 1;
     }
     None
-}
-
-pub(super) fn is_css_ident(s: &str) -> bool {
-    let start = s.strip_prefix('-').unwrap_or(s);
-    start
-        .as_bytes()
-        .first()
-        .is_some_and(|b| !b.is_ascii() || b.is_ascii_alphabetic() || matches!(b, b'_' | b'-'))
-        && s.bytes()
-            .all(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 pub(crate) fn split_tokens(value: &str) -> Vec<&str> {

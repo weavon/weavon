@@ -52,6 +52,7 @@ struct Parser<'s> {
 
 /// Reads `sequence` as a tree. `room` is the deepest element nesting that
 /// the depth limit leaves.
+#[inline(never)]
 pub(super) fn parse(sequence: &mut Sequence, room: usize) -> PdfResult<Vec<Part>> {
     let mut parser = Parser {
         sequence,
@@ -79,6 +80,7 @@ pub(super) fn parse(sequence: &mut Sequence, room: usize) -> PdfResult<Vec<Part>
 }
 
 impl Parser<'_> {
+    #[inline(never)]
     fn tokens(&mut self, item: u32, count: usize) -> PdfResult<()> {
         let mut inert: Option<String> = None;
         for index in 0..count {
@@ -120,6 +122,7 @@ impl Parser<'_> {
 
     /// Reads an open tag. Returns the name of an element whose content the
     /// parse skips.
+    #[inline(never)]
     fn open(&mut self, name: &str, tok: Tok) -> PdfResult<Option<String>> {
         let element = match classify(name) {
             TagClass::Element(element) => element,
@@ -184,6 +187,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn close(&mut self, name: &str, tok: Tok) {
         let element = match classify(name) {
             TagClass::Element(element) if element.is_void() => return,

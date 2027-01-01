@@ -20,7 +20,10 @@ mod blocks;
 mod inlines;
 mod origins;
 mod parse;
+mod styles;
 mod table;
+
+pub use styles::{extract_document_style_blocks, extract_style_blocks};
 
 use std::borrow::Cow;
 

@@ -7,6 +7,7 @@ use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody,
     TableFoot, TableHead,
 };
+use weavon_core::Extension;
 pub(crate) use weavon_html_reader_cold::table::CellBudget;
 use weavon_html_reader_cold::table::{
     ReadCell, ReadRow, TableBuildError, Width, build, build_cell, parse_col_width,
@@ -97,6 +98,14 @@ impl Section {
 /// Reads the `table` element at the current token.
 pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> {
     let attr = open_attr(parser);
+    let track_order = parser.native && parser.has(Extension::RawHtml);
+    let ord = if track_order {
+        let ord = parser.table_count;
+        parser.table_count += 1;
+        ord
+    } else {
+        0
+    };
     parser.nested(|parser| {
         parser.advance();
         skip_blank(parser);
@@ -127,6 +136,7 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             foot = Some(section(parser)?);
             skip_blank(parser);
         }
+        let foot_before_bodies = foot.is_some();
         let mut bodies: Vec<Section> = Vec::with_capacity(1);
         loop {
             parser.step()?;
@@ -150,8 +160,14 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             skip_blank(parser);
         }
         if parser.at_open(Tag::Tfoot) {
-            let last = section(parser)?;
-            foot.get_or_insert(last);
+            if foot.is_some() {
+                let saved = parser.order_mark();
+                let res = section(parser);
+                parser.restore_order_mark(saved);
+                let _ = res?;
+            } else {
+                foot = Some(section(parser)?);
+            }
             skip_blank(parser);
         }
         // A table needs its close tag.
@@ -161,6 +177,8 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             return Err(Stop::Fail);
         }
         let foot = foot.unwrap_or_default();
+        let record_foot_first =
+            track_order && foot_before_bodies && !foot.rows.is_empty() && !bodies.is_empty();
         let table = if let Some(cols) = grid_columns(&widths, &head, &bodies, &foot) {
             if !parser.cell_budget.take(cols) {
                 return Err(Stop::TooLarge);
@@ -181,6 +199,9 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
                 TableBuildError::TooLarge => Stop::TooLarge,
             })?
         };
+        if record_foot_first {
+            parser.reordered_tables.push(ord);
+        }
         out.push(Block::Table(Box::new(table)));
         Ok(())
     })

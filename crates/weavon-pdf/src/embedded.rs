@@ -40,7 +40,7 @@ use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
 use weavon_typeset::layout::{self, DocInfo};
 use weavon_typeset::page_size::{parse_length, parse_margin};
 use weavon_typeset::source::{self, SourceLayout, use_source};
-use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary, render_scene_sections};
+use weavon_typeset::{css, html, hyphen, latex_boundary, render_scene_sections};
 
 pub use fragment::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
@@ -80,7 +80,7 @@ use options::{
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
     apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
-    check_attachment_standards, check_preamble, configure_highlighting, document_css,
+    check_attachment_standards, check_preamble, configure_highlighting, document_css_blocks,
     explicit_fonts, first_text, parse_bates, resolve_fallback, resolve_standards, settings,
 };
 use stamps::build_page_stamps;
@@ -433,16 +433,17 @@ fn render(
     check_preamble(&preamble, doc, fallback, context)?;
     apply_preamble_page(&mut options, &preamble);
 
-    let css = document_css(&options, lookup, doc, native, context);
-    let mut sheet = render_setup::parse_css_sheet(&css, flag, context)?;
+    let css_blocks = document_css_blocks(&options, lookup, doc, native, context);
+    let mut sheet = render_setup::parse_css_sheet(&css_blocks, flag, context)?;
+    let has_css = css_blocks.has_any();
+    drop(css_blocks);
     let prepared = if native {
         html::prepare(doc, context)?
     } else {
         html::Prepared::unchanged(doc)
     };
     let doc: &Pandoc = &prepared.doc;
-    let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
-    drop(css);
+    let scene = scene_pages::source_pages(context, doc, &options, has_css, lookup);
     let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {

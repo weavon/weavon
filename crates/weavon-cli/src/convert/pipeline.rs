@@ -745,6 +745,7 @@ fn configure_run(
     context.set_office_shadow(None);
     context.set_scene(None);
     context.set_capture_scene(needs_source_layout);
+    context.clear_html_head_styles();
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback
     {

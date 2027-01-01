@@ -10,7 +10,9 @@ use weavon::citations_lock::{
 };
 use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::lint::{LintOptions, lint_document};
-use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
+use weavon::pipeline::{
+    PipelineOptions, convert_bytes, convert_bytes_with_html_styles, read_bytes,
+};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 use weavon::{
     CompatMode, Context, HtmlMathMethod, Output, Result as WResult, WrapOption, WriterOptions,
@@ -38,6 +40,7 @@ impl McpServer {
         self.source_at(a.str("path"), a, cx)
     }
 
+    #[inline(never)]
     pub(super) fn source_at(
         &self,
         path: Option<&str>,
@@ -164,6 +167,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn convert(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let to = a.str("to").unwrap_or("html");
         let is_standalone = a.flag("standalone");
@@ -187,6 +191,7 @@ impl McpServer {
         Ok(output_with_standalone(result.output, to, is_standalone))
     }
 
+    #[inline(never)]
     pub(super) fn extract(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         for candidate in [a.str("path"), a.str("input")].into_iter().flatten() {
             if is_http_url(candidate) {
@@ -215,6 +220,7 @@ impl McpServer {
         Ok(output(result.output, to))
     }
 
+    #[inline(never)]
     pub(super) fn chunk(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let doc = self.read(a, cx)?.document;
         let mut options = ChunkOptions::default();
@@ -227,6 +233,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn lint(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let input = self.read(a, cx)?;
         let options = self.lint_options(a.str("path"));
@@ -240,6 +247,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn citations(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let lockfile = match a.str("mode").unwrap_or("verify") {
             "verify" => None,
@@ -320,6 +328,7 @@ impl McpServer {
     }
 }
 
+#[inline(never)]
 pub(super) fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
     let reason = match kind {
         io::ErrorKind::FileTooLarge => {
@@ -424,6 +433,7 @@ fn output(output: Output, to: &str) -> Out {
     output_with_standalone(output, to, false)
 }
 
+#[inline(never)]
 fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out {
     match output {
         Output::Text(text) => {
@@ -471,6 +481,7 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     })
 }
 
+#[inline(never)]
 pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     let from = a.str("from").unwrap_or("markdown");
     let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
@@ -488,6 +499,7 @@ pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     }
 }
 
+#[inline(never)]
 pub(super) fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     let width = a.num("width");
     let options = FmtOptions {
@@ -504,6 +516,7 @@ pub(super) fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     Ok(Out::Text(result.formatted))
 }
 
+#[inline(never)]
 pub(crate) fn pdf(
     bytes: &[u8],
     name: &str,
@@ -514,15 +527,18 @@ pub(crate) fn pdf(
     steps.to = "plain".to_owned();
     steps.writer_options = WriterOptions::default();
     let source = (!name.is_empty()).then_some(name);
-    let result = convert_bytes(bytes, source, &steps, cx)?;
-    let pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
-        &result.document,
-        &options.writer_options,
-        cx,
-    )?;
+    let (result, styles, truncated) = convert_bytes_with_html_styles(bytes, source, &steps, cx)?;
+    let pdf = cx.with_html_head_styles(styles, truncated, |cx| {
+        weavon_pdf::write_embedded_pdf_from_writer_options(
+            &result.document,
+            &options.writer_options,
+            cx,
+        )
+    })?;
     Ok((pdf, result.included_files))
 }
 
+#[inline(never)]
 pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context) -> WResult<()> {
     let name = formats::format_spec_with_mode(to, CompatMode::Native).name;
     let mut budget = crate::convert::file_budget();
@@ -536,6 +552,7 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)
@@ -688,6 +705,83 @@ mod tests {
         );
         assert!(reply.contains(r#""mimeType":"application/pdf""#), "{reply}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pdf_preserves_html_styles_without_leaking_to_context() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut cx = server.context(None, crate::mcp::tools::find("convert").unwrap());
+        for from in ["html", "html+raw_html"] {
+            let mut plain_steps = PipelineOptions::new(CompatMode::Native, "plain");
+            plain_steps.from = Some(from.into());
+            let unrelated = convert_bytes(
+                b"<p>Unrelated</p>",
+                Some("plain.html"),
+                &plain_steps,
+                &mut cx,
+            )
+            .unwrap()
+            .document;
+
+            let mut options = server.options(Args(None), "pdf");
+            options.from = Some(from.into());
+            let (styled_pdf, _) = pdf(
+                b"<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>",
+                "styled.html",
+                &options,
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&styled_pdf).contains("/MediaBox [0 0 595."),
+                "{from}: mcp pdf must apply HTML head styles"
+            );
+            assert!(
+                cx.html_head_styles().is_empty() && !cx.html_head_styles_truncated(),
+                "{from}: mcp pdf must leave context clean"
+            );
+
+            let unrelated_pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
+                &unrelated,
+                &WriterOptions::default(),
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&unrelated_pdf).contains("/MediaBox [0 0 612 "),
+                "{from}: unrelated PDF after mcp pdf must remain Letter"
+            );
+
+            let over = format!(
+                "<html><head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body></html>",
+                " ".repeat(1 << 20)
+            );
+            let mut strict = options.clone();
+            strict
+                .writer_options
+                .variables
+                .insert("pdf-css-strict", weavon::templates::Val::text("true"));
+            let err = pdf(over.as_bytes(), "over.html", &strict, &mut cx).unwrap_err();
+            assert!(
+                err.to_string().contains("style sheet byte"),
+                "{from}: expected style sheet byte error, got {err}"
+            );
+            assert!(
+                cx.html_head_styles().is_empty() && !cx.html_head_styles_truncated(),
+                "{from}: failed strict mcp pdf must leave context clean"
+            );
+
+            let strict_unrelated = weavon_pdf::write_embedded_pdf_from_writer_options(
+                &unrelated,
+                &strict.writer_options,
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&strict_unrelated).contains("/MediaBox [0 0 612 "),
+                "{from}: strict unrelated PDF after failed mcp pdf must remain Letter"
+            );
+        }
     }
 
     #[test]

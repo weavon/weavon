@@ -175,7 +175,10 @@ impl FsPackStore {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        let staged: BTreeSet<_> = names.lines().collect();
+        let mut staged = BTreeSet::new();
+        for line in names.lines() {
+            staged.insert(line);
+        }
         for name in self.names_with_suffix(".wvpk.ready")? {
             let ready = concat2(name.as_str(), ".wvpk.ready");
             if staged.contains(name.as_str()) {
