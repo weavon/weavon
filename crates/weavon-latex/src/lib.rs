@@ -36,6 +36,7 @@ mod inlines;
 mod lang;
 #[cfg(test)]
 mod option_tests;
+mod parallel;
 pub mod shared;
 mod sink;
 mod standalone;
@@ -197,25 +198,31 @@ fn write_document(
         };
         writer.language_sections = !beamer;
         let blocks = body_blocks(&doc.blocks, options.cite_method);
-        let mut wrote = false;
-        let mut write = |writer: &mut LatexWriter<'_>, blocks: &[&Block]| {
+        let write = |writer: &mut LatexWriter<'_>, wrote: &mut bool, blocks: &[&Block]| {
             writer.out.reserve(blocks.len().saturating_mul(192));
             if beamer {
                 writer.write_slides(blocks)
             } else {
-                writer.write_blocks_after(&mut wrote, BlockSlice::Refs(blocks))
+                writer.write_blocks_after(wrote, BlockSlice::Refs(blocks))
             }
         };
-        let start = if live {
-            live_blocks(&blocks, beamer)
-        } else {
-            0
+        let (start, limit) = match options.template {
+            Some(_) if live => (live_blocks(&blocks, beamer), output_limit(context)),
+            Some(_) => (0, 0),
+            None => (live_blocks(&blocks, beamer), usize::MAX),
         };
         let (start, rest) = blocks.split_at(start);
-        let laid_out = start.is_empty()
-            || writer.write_live(width, output_limit(context), |writer| write(writer, start))?;
-        if laid_out && (start.is_empty() || !rest.is_empty()) {
-            write(&mut writer, rest)?;
+        let mut wrote = false;
+        if writer.write_parallel(width, limit, start) {
+            wrote = true;
+        } else if !live || start.is_empty() {
+            write(&mut writer, &mut wrote, &blocks)?;
+            return Ok(fields);
+        } else if !writer.write_live(width, limit, |writer| write(writer, &mut wrote, start))? {
+            return Ok(fields);
+        }
+        if !rest.is_empty() {
+            write(&mut writer, &mut wrote, rest)?;
         }
         Ok(fields)
     })();
@@ -309,31 +316,32 @@ fn render_after_newline(
 /// Code and raw text can end in a line break, and [`LatexWriter::write_live`]
 /// needs an end in text.
 fn live_blocks(blocks: &[&Block], beamer: bool) -> usize {
-    let ends_in_text = |block: &&Block| {
-        let mut last = *block;
-        while let Block::Div(b) = last
-            && let Some(inner) = b.1.last()
-        {
-            last = inner;
-        }
-        !matches!(last, Block::CodeBlock(..) | Block::RawBlock(..))
-    };
     // The slide level and the sections depend on all blocks.
     if beamer {
         return blocks.len();
     }
     // A heading with a language can hold the blocks after it.
-    if !blocks.last().is_some_and(ends_in_text)
-        && blocks.iter().any(
-            |block| matches!(block, Block::Header(b) if b.1.get("lang").or(b.1.get("dir")).is_some()),
-        )
+    if !blocks.last().is_some_and(|block| ends_in_text(block))
+        && blocks
+            .iter()
+            .any(|block| parallel::holds_next_blocks(block))
     {
         return 0;
     }
     blocks
         .iter()
-        .rposition(ends_in_text)
+        .rposition(|block| ends_in_text(block))
         .map_or(0, |last| last + 1)
+}
+
+/// `false` for a block whose output can end in a line break.
+fn ends_in_text(mut block: &Block) -> bool {
+    while let Block::Div(b) = block
+        && let Some(last) = b.1.last()
+    {
+        block = last;
+    }
+    !matches!(block, Block::CodeBlock(..) | Block::RawBlock(..))
 }
 
 fn finish_fragment(out: LatexSink, width: Option<usize>) -> String {
@@ -416,6 +424,10 @@ pub(crate) enum VsepGuard {
     First(weavon_layout::sink::Mark),
     Sep(weavon_latex_core::sink::DeferredSep),
 }
+
+/// Stands for the text before the lines of [`LatexWriter::lay_out`], which
+/// ends in a newline.
+const BEFORE: &str = "x\n";
 
 /// The state of one run of the writer.
 pub(crate) struct LatexWriter<'a> {
@@ -567,17 +579,31 @@ impl<'a> LatexWriter<'a> {
     }
 
     /// Lays out the output of `render` at once and sends the lines to
-    /// `self.out`. Sends nothing and returns `false` when the output does not
-    /// start and end in text or needs more than `limit` bytes. A template
-    /// joins a line break at each end of a body with its own line breaks.
+    /// `self.out`. Sends nothing and returns `false` when [`Self::lay_out`]
+    /// refuses the output.
     fn write_live(
         &mut self,
         width: Option<usize>,
         limit: usize,
         render: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<bool> {
-        // Stands for the template text before the body, which ends in a newline.
-        const BEFORE: &str = "x\n";
+        let text = self.lay_out(width, limit, render)?;
+        if let Some(text) = &text {
+            self.write_lines(text);
+        }
+        Ok(text.is_some())
+    }
+
+    /// Returns [`BEFORE`] and the lines of the output of `render`, or `None`
+    /// when the output does not start and end in text or needs more than
+    /// `limit` bytes. A template joins a line break at each end of a body with its own line
+    /// breaks.
+    fn lay_out(
+        &mut self,
+        width: Option<usize>,
+        limit: usize,
+        render: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<Option<String>> {
         // The layout drops a final break. A text after the break keeps it.
         const END: &str = "\0";
         let outer = std::mem::replace(&mut self.out, LatexSink::new(width, limit));
@@ -585,15 +611,18 @@ impl<'a> LatexWriter<'a> {
         render(self)?;
         self.out.text_sized(END, 0);
         let text = std::mem::replace(&mut self.out, outer).finish();
-        let Some(mut last) = text
-            .as_deref()
-            .and_then(|text| text.strip_prefix(BEFORE)?.strip_suffix(END))
-            .filter(|lines| {
-                !lines.is_empty() && !lines.starts_with('\n') && !lines.ends_with(['\n', ' '])
-            })
-        else {
-            return Ok(false);
-        };
+        Ok(text.and_then(|mut text| {
+            text.truncate(text.strip_suffix(END)?.len());
+            let lines = text.strip_prefix(BEFORE)?;
+            let refused =
+                lines.is_empty() || lines.starts_with('\n') || lines.ends_with(['\n', ' ']);
+            (!refused).then_some(text)
+        }))
+    }
+
+    /// Sends the lines of [`Self::lay_out`] to `self.out`.
+    fn write_lines(&mut self, text: &str) {
+        let mut last = text.strip_prefix(BEFORE).unwrap_or(text);
         if let Some((finished, rest)) = last.rsplit_once('\n') {
             // The text holds newlines, which `text_sized` does not expect. The
             // newline after it resets the column, so its width has no effect.
@@ -602,7 +631,6 @@ impl<'a> LatexWriter<'a> {
             last = rest;
         }
         self.out.text(last);
-        Ok(true)
     }
 
     #[inline(never)]

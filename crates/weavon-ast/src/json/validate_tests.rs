@@ -129,6 +129,52 @@ fn rejects_non_canonical_forms_and_accepts_canonical_counterparts() {
 }
 
 #[test]
+fn a_rewrite_gives_the_text_of_the_encoder_for_each_version_that_the_reader_accepts() {
+    let rest = r#""meta":{"k":{"t":"MetaString","c":"\u00e9"}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"}]}]}"#
+        .replace("\\u00e9", "\u{e9}");
+    let head = r#"{"pandoc-api-version":"#;
+    for version in [
+        "[1,24]",
+        "[1,24,0]",
+        "[1,23]",
+        "[1,23,1]",
+        "[1,23,1,2]",
+        "[1,23,-7,9223372036854775807]",
+    ] {
+        let text = format!("{head}{version},{rest}");
+        let mut bytes = text.clone().into_bytes();
+        let start = rewrite_canonical_pandoc_json(&mut bytes, 1024).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&bytes[start..]).unwrap(),
+            to_json(&from_json(&text).unwrap()),
+            "{version}"
+        );
+    }
+    for version in [
+        "[1,22]",
+        "[1,25]",
+        "[1,230]",
+        "[1,23,]",
+        "[1,23,1.0]",
+        "[1,23, 1]",
+        "[1,23,01]",
+        "[2,23]",
+        "[1]",
+        "[]",
+        "[1,23,9223372036854775808]",
+    ] {
+        let text = format!("{head}{version},{rest}");
+        let mut bytes = text.clone().into_bytes();
+        assert_eq!(
+            rewrite_canonical_pandoc_json(&mut bytes, 1024),
+            None,
+            "{version}"
+        );
+        assert_eq!(bytes, text.as_bytes(), "{version}");
+    }
+}
+
+#[test]
 fn respects_max_depth_limit() {
     let nested = |levels: usize| {
         format!(

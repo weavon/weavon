@@ -111,6 +111,24 @@ ssize_t write(int file, const void *bytes, size_t count) {
     return writev(file, &(struct iovec){(void *)bytes, count > 1 ? 1 : count}, 1);
 }
 """
+# The labels have the names that the outliner of LLVM gives to its functions.
+ORDERED = HEADERS + r"""
+#define CODE __attribute__((noinline))
+CODE int shared(int value) __asm__("_OUTLINED_FUNCTION_7");
+CODE int shared(int value) { return value * 3; }
+CODE int unused(int value) { return value + 40; }
+CODE int second(int value) __asm__("__RNvCs8cY7AoTXvTw_6weavon6second.12");
+CODE int second(int value) { return shared(value) + 2; }
+CODE int first(int value) { return value - 5; }
+int main(int argc, char **argv) { return argc > 7 ? unused(argc) : first(second(argc)) + 9; }
+"""
+# A compact entry cannot describe this frame, so the linker needs its DWARF table.
+DWARF_FRAME = HEADERS + r"""
+int nine(void);
+__asm__(".p2align 2\n_nine:\n.cfi_startproc\nsub sp, sp, #32\n.cfi_def_cfa_offset 32\nstr x30, [sp, #8]\n"
+        ".cfi_offset x30, -24\nmov w0, #9\nadd sp, sp, #32\nret\n.cfi_endproc");
+int main(void) { return nine(); }
+"""
 LIBRARY = "/usr/lib/system/lib%s.dylib"
 # A signal handler or the child of a fork can call these functions, and `dlopen` is not safe there.
 STAY_IMPORTS = """
@@ -273,6 +291,70 @@ class LazyLink(unittest.TestCase):
                 self.assertNotEqual(lazy_link.main(arguments), 0)
                 self.assertEqual(program.read_bytes() if program.exists() else None, before)
                 self.assertEqual({path.name for path in self.folder.iterdir()} - {program.name}, {"main.c"})
+
+    def test_the_listed_functions_start_the_code_with_the_outlined_functions_that_they_call(self) -> None:
+        order = self.folder / "order.txt"
+        order.write_text("__RNvC_6weavon6second\n_first\n_not_in_this_program\n", encoding="utf-8")
+        with mock.patch.object(lazy_link, "ORDER", order):
+            self.assertEqual(lazy_link.main(self.arguments(ORDERED)), 0)
+        names = [name for here in lazy_link.code_symbols(self.folder / "weavon-test").values() for name in here]
+        listed = ["__RNvCs8cY7AoTXvTw_6weavon6second.12", "_OUTLINED_FUNCTION_7", "_first"]
+        self.assertEqual([name for name in names if name in {*listed, "_unused", "_main"}], [*listed, "_unused", "_main"])
+        self.assertEqual(self.run_program().returncode, 9)
+
+    def test_an_object_file_brings_no_unwind_table_into_the_program(self) -> None:
+        *arguments, source, _, program = self.arguments(DWARF_FRAME)
+        unit = self.folder / "unit.o"
+        subprocess.run(["cc", "-c", source, "-o", str(unit)], check=True)
+        before = unit.read_bytes()
+
+        def tables(**environment: str) -> int:
+            with mock.patch.dict(lazy_link.os.environ, environment):
+                self.assertEqual(lazy_link.main([*arguments, str(unit), "-o", program]), 0)
+            self.assertEqual(self.run_program().returncode, 9)
+            command = ["xcrun", "dwarfdump", "--eh-frame", program]
+            return subprocess.run(command, check=True, capture_output=True, text=True).stdout.count(" FDE ")
+
+        self.assertLess(tables(CARGO_PROFILE_DIST_DEBUG=""), tables(CARGO_PROFILE_DIST_DEBUG="true"))
+        self.assertEqual(unit.read_bytes(), before)
+
+    def test_two_object_files_with_the_same_name_both_reach_the_program(self) -> None:
+        *arguments, _, _, program = self.arguments("")
+        sources = {
+            "main": "int foo(void);\nint bar(void);\nint main(void) { return foo() + bar(); }\n",
+            "a/unit": "int foo(void) { return 4; }\n",
+            "b/unit": "int bar(void) { return 5; }\n",
+        }
+        objects = []
+        for name, source in sources.items():
+            unit = self.folder / f"{name}.o"
+            unit.parent.mkdir(exist_ok=True)
+            subprocess.run(["cc", "-c", "-x", "c", "-", "-o", str(unit)], input=source, text=True, check=True)
+            objects.append(str(unit))
+        self.assertEqual(lazy_link.main([*arguments, *objects, "-o", program]), 0)
+        self.assertEqual(self.run_program().returncode, 9)
+
+    def test_a_toolchain_without_objcopy_links_the_object_files_as_they_are(self) -> None:
+        unit = self.folder / "unit.o"
+        unit.touch()
+        arguments = [f"-fuse-ld={self.folder / 'bin/gcc-ld/ld64.lld'}", str(unit)]
+        self.assertEqual(lazy_link.without_unwind_tables(arguments, self.folder), arguments)
+
+    def test_a_name_in_the_list_has_no_part_that_changes_from_build_to_build(self) -> None:
+        drop = "__RINvNtCs9f9OP0tojmh_4core3ptr9drop_glueNtNtCsabc_6weavon4main5ThingE"
+        changing = {
+            "__RNvCs5fGHjzWXRav_6weavon4main": "__RNvC_6weavon4main",
+            f"{drop}Cs8cY7AoTXvTw_10weavon_cli": "__RINvNtC_4core3ptr9drop_glueNtNtC_6weavon4main5ThingE",
+            f"{drop}Cs4M5VCbHhCs6_11weavon_core.Tgm": "__RINvNtC_4core3ptr9drop_glueNtNtC_6weavon4main5ThingE",
+            "__RNvNtCs8cY7AoTXvTw_3std7process4exit.llvm.77": "__RNvNtC_3std7process4exit",
+            "_rehash.12": "_rehash",
+            "_main": "_main",
+        }
+        self.assertEqual({name: lazy_link.stable_name(name) for name in changing}, changing)
+        names = lazy_link.ORDER.read_text(encoding="utf-8").split()
+        self.assertEqual(names, [lazy_link.stable_name(name) for name in names])
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn("_main", names)
 
     def test_a_name_that_assembly_cannot_hold_stops_the_link(self) -> None:
         for name in ('a"b', "a b", "a\n", ""):

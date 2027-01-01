@@ -8,7 +8,9 @@ use super::swar::{
 use super::unescape::unescape;
 use crate::{OrderedMap, PANDOC_API_VERSION};
 
-const START: &[u8] = br#"{"pandoc-api-version":[1,24],"meta":"#;
+const VERSIONS: &[u8] = br#"{"pandoc-api-version":[1,"#;
+/// The start of each document that the encoder writes.
+const START: &[u8; 29] = br#"{"pandoc-api-version":[1,24],"#;
 const _: () = assert!(matches!(PANDOC_API_VERSION, [1, 24]));
 
 enum Part {
@@ -148,6 +150,23 @@ const META_VALUE: &[(&str, Part)] = &[
 /// and no bytes after the document. When a newline can follow the document,
 /// remove the newline before the call.
 pub fn is_canonical_pandoc_json(bytes: &[u8], max_depth: usize) -> bool {
+    bytes.starts_with(START) && canonical_fields(bytes, max_depth).is_some()
+}
+
+/// Changes `bytes` to the text that the decoder and then the encoder give for
+/// it, and returns the offset of that text. Only the API version can differ
+/// from the text of [`is_canonical_pandoc_json`]. Returns `None` and changes
+/// nothing when another part differs.
+#[doc(hidden)]
+pub fn rewrite_canonical_pandoc_json(bytes: &mut [u8], max_depth: usize) -> Option<usize> {
+    let fields = canonical_fields(bytes, max_depth)?;
+    let start = fields.checked_sub(START.len())?;
+    bytes.get_mut(start..fields)?.copy_from_slice(START);
+    Some(start)
+}
+
+/// The offset of the key `meta` in a document that is canonical from there on.
+fn canonical_fields(bytes: &[u8], max_depth: usize) -> Option<usize> {
     let mut validator = Validator {
         bytes,
         high: 0,
@@ -155,8 +174,10 @@ pub fn is_canonical_pandoc_json(bytes: &[u8], max_depth: usize) -> bool {
         space: *br#""},{"t":"Space"}"#,
     };
     let room = max_depth.min(MAX_DEPTH);
-    validator.document(room) == Some(bytes.len())
-        && (validator.high & HIGHS == 0 || std::str::from_utf8(bytes).is_ok())
+    let (fields, end) = validator.document(room)?;
+    let whole =
+        end == bytes.len() && (validator.high & HIGHS == 0 || std::str::from_utf8(bytes).is_ok());
+    whole.then_some(fields)
 }
 
 struct Validator<'a> {
@@ -169,13 +190,22 @@ struct Validator<'a> {
 }
 
 impl<'a> Validator<'a> {
-    fn document(&mut self, room: usize) -> Option<usize> {
+    /// The offset of the key `meta` and the offset after the document.
+    fn document(&mut self, room: usize) -> Option<(usize, usize)> {
         let room = room.checked_sub(1)?;
-        let mut pos = self.eat_all(0, START)?;
+        let mut pos = self.eat_all(0, VERSIONS)?;
+        pos = self
+            .eat_all(pos, b"23")
+            .or_else(|| self.eat_all(pos, b"24"))?;
+        while let Some(next) = self.eat(pos, b',') {
+            pos = self.int(next)?;
+        }
+        let fields = self.eat_all(pos, b"],")?;
+        pos = self.eat_all(fields, br#""meta":"#)?;
         pos = self.meta_map(pos, room)?;
         pos = self.eat_all(pos, br#","blocks":"#)?;
         pos = self.blocks(pos, room)?;
-        self.eat(pos, b'}')
+        Some((fields, self.eat(pos, b'}')?))
     }
 
     #[inline(always)]

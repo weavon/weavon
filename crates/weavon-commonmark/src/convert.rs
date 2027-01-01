@@ -16,13 +16,25 @@ use crate::blocks::{
 use crate::inlines::{Env, LinkDef, parse_inlines};
 use crate::sourcepos::{CellPos, InlineSource};
 use crate::spans::{InlineSink, Spans};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 use crate::{Config, FastHashMap};
 use weavon_commonmark_cold::cold_helpers::{
     add_block_attrs, format_raw_text, make_figure, raw_format,
 };
+use weavon_core::parallel::with_helpers;
 use weavon_core::shared::{CommonmarkIdentifierSet, commonmark_auto_identifier};
+
+/// The size of the text that is worth one more thread.
+const THREAD_TEXT: usize = 48 << 10;
+const MOST_THREADS: usize = 8;
+const THREAD_NODES: usize = 128;
+/// A thread leaves a paragraph that reaches this depth to the caller. The
+/// release of such a tree is recursive, and [`THREAD_STACK`] has room for it.
+const THREAD_DEPTH: usize = 16_384;
+const THREAD_STACK: usize = THREAD_DEPTH << if cfg!(debug_assertions) { 11 } else { 10 };
 
 struct Converter<'a> {
     config: &'a Config,
@@ -102,6 +114,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
     if config.auto_identifiers || config.implicit_refs {
         converter.assign_heading_ids();
     }
+    converter.parse_paragraphs();
     let mut blocks = converter.blocks(0, 1);
     if config.implicit_figures {
         weavon_ast::walk::walk_blocks_mut(&mut blocks, make_figure);
@@ -238,11 +251,73 @@ impl Converter<'_> {
         self.parse_inlines(text, depth, dir, None)
     }
 
+    /// Parses the paragraphs of a long text on several threads, so that
+    /// [`Self::blocks`] takes finished inlines.
+    ///
+    /// The depth of a node is never less than the depth that [`Self::blocks`]
+    /// counts for it, and a thread has the lower limit. So the inlines of a
+    /// paragraph that stays below the limit here are the same there. Each other
+    /// paragraph keeps its text. So does one with a note, because the copy of a
+    /// note body can need a large stack.
+    fn parse_paragraphs(&mut self) {
+        let threads = (self.source.len() / THREAD_TEXT).min(MOST_THREADS);
+        if cfg!(target_arch = "wasm32")
+            || threads < 2
+            || self.config.sourcepos
+            || self.spans.is_some()
+        {
+            return;
+        }
+        let (config, source, refs) = (self.config, self.source, self.refs);
+        let (implicit_refs, notes) = (&self.implicit_refs, &self.notes);
+        let depth_limit = config.max_depth.min(THREAD_DEPTH);
+        let chunks = Mutex::new(self.nodes.chunks_mut(THREAD_NODES));
+        let work = || {
+            let tape = RefCell::default();
+            loop {
+                let chunk = chunks.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some(nodes) = chunk else {
+                    return;
+                };
+                for node in nodes {
+                    let text = node.content.as_str(source);
+                    if !matches!(node.kind, Kind::Paragraph)
+                        || text.is_empty()
+                        || (!notes.is_empty()
+                            && text.as_bytes().windows(2).any(|pair| pair == b"[^"))
+                    {
+                        continue;
+                    }
+                    let env = Env {
+                        spans: None,
+                        config,
+                        refs,
+                        implicit_refs,
+                        notes,
+                        note_bodies: &[],
+                        current_note: None,
+                        depth_budget: depth_limit.saturating_sub(node.depth),
+                        dir: config.source_dir(node.start_line),
+                        tape: &tape,
+                    };
+                    let inlines = parse_inlines(text, &env, None);
+                    if !tape.read_ref().exhausted {
+                        node.content = Content::Parsed(inlines.into_boxed_slice());
+                    }
+                }
+            }
+        };
+        with_helpers(threads - 1, THREAD_STACK, &work, &mut |_| work());
+    }
+
     fn take_node_inlines(&mut self, index: usize, depth: usize) -> Vec<Inline> {
         let Some(node) = self.nodes.get_mut(index) else {
             return Vec::new();
         };
         let content = std::mem::take(&mut node.content);
+        if let Content::Parsed(inlines) = content {
+            return inlines.into_vec();
+        }
         if matches!(content, Content::Empty) && !self.config.sourcepos && self.spans.is_none() {
             return Vec::new();
         }

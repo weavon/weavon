@@ -279,6 +279,11 @@ maintainer can review its effect on all crates.
   the system allocator and in its arena (ADR 40), in `lazy_imports.rs`,
   which calls the C code of ADR 48, and in `macos_acl.rs`, which calls the
   two macOS functions of ADR 39. Each exception has a `SAFETY` comment.
+- **Threads.** Start helper threads with `weavon_core::parallel::with_helpers`.
+  All conversions of a process share one thread for each core. The output must
+  be the same for each number of threads, and also when no helper starts. Give
+  a thread a depth limit that its stack can hold, and let the calling thread do
+  the parts that go deeper.
 - **Strings.** Use `weavon_ast::Text` for strings in the tree.
 - **General logic.** Implement the rule of the format. Do not add a special
   case for one test.
@@ -555,7 +560,13 @@ The recipe links the program for Apple silicon with
 their first call and not at its start. `weavon selftest` looks up each of these
 functions, and the recipe fails when the build machine does not have one.
 [ADR 48](ADR.md#adr-48-the-program-for-apple-silicon-finds-macos-functions-at-their-first-call-2026-12-22)
-records this decision.
+records this decision. The same step puts the functions of
+`tools/measure/function_order.txt` at the start of the code, so a conversion
+loads fewer pages.
+[ADR 49](ADR.md#adr-49-the-code-of-a-conversion-is-at-the-start-of-the-program-for-apple-silicon-2027-01-01)
+records this decision. The step also leaves out the unwind tables, as
+[ADR 50](ADR.md#adr-50-the-program-for-apple-silicon-has-no-unwind-tables-2027-01-01)
+records.
 
 ## Licence boundary
 

@@ -1884,3 +1884,41 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Consequences.** A build without the recipe, a debug build, and the program
   of each other platform do not change. `weavon-alloc` has `unsafe` code for
   the call of the check from Rust.
+
+## ADR 49: The code of a conversion is at the start of the program for Apple silicon (2027-01-01)
+
+- **Context.** macOS loads a page of code at the first call into it.
+  The machine outliner moves equal instructions of many functions into small
+  shared functions, and the linker spreads all of them over the program. An
+  empty document then needs about 750 page faults.
+- **Decision.** `tools/measure/function_order.txt` names the functions that a
+  conversion calls. `lazy_link.py` finds these functions in the result of its
+  first link, adds the outlined functions that they call, and gives the order to
+  its second link with `-order_file`. The names have no part that changes from
+  build to build, such as a crate hash or the crate that compiled a generic
+  function.
+- **Record.** `tools/measure/function_order.py` writes the list. It samples a
+  program with symbols with samply, for an empty document and for each
+  conversion of the speed suite.
+- **Alternatives.** A temporal profile of LLVM (`llvm-profdata order`) names
+  the functions before LTO inlines them, and its order saved no page fault. A
+  rule that puts whole crates first saved half of the page faults.
+- **Consequences.** An empty document needs about 240 fewer page faults, and
+  the size of the program does not change. The link skips a name that the
+  program does not have. So an old list makes the program slower, but it does
+  not stop a build or change an output. Record the list again after a large
+  change of the hot code.
+
+## ADR 50: The program for Apple silicon has no unwind tables (2027-01-01)
+
+- **Context.** The `dist` profile stops the program on a panic, and an error of
+  Lua returns with `longjmp`. So nothing in the program unwinds a stack. But
+  the functions that Lua can call still have DWARF unwind tables and tables of
+  cleanup code. The Linux recipe already leaves its tables out.
+- **Decision.** `lazy_link.py` gives the linker a copy of each object file
+  without `__eh_frame` and `__compact_unwind`. The linker then also removes the
+  cleanup code that only the tables name.
+- **Consequences.** The program has less code and data. A debugger and a crash
+  report follow the frame pointers, which each function of the platform keeps.
+  A build with `CARGO_PROFILE_DIST_DEBUG=true` keeps its tables, because its
+  debug information names the object files.

@@ -3,7 +3,7 @@ use weavon_core::Text;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::SliceCounts;
-use super::{COUNT_MAX_DEPTH, Html};
+use super::{COUNT_MAX_DEPTH, Html, is_section_key};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn count_slice_state(writer: &Html<'_>, blocks: &[Block]) -> SliceCounts {
@@ -107,6 +107,14 @@ impl Counter<'_> {
                     }
                 }
                 Block::Header(b) => {
+                    let attributes = &b.1.attributes;
+                    if self.collect_counts
+                        && attributes
+                            .iter()
+                            .any(|(key, value)| is_section_key(key, value))
+                    {
+                        return false;
+                    }
                     self.take_id(&b.1);
                     self.inlines(&b.2, next)
                 }

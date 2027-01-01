@@ -399,19 +399,35 @@ pub fn encode_pandoc_to<W: std::io::Write + ?Sized>(
     Out::stream(&mut writer, |out| encode_pandoc(doc, out, false))
 }
 
+/// Appends the JSON text of `doc` up to its first block.
+pub fn encode_head(doc: &Pandoc, out: &mut Vec<u8>) {
+    Out::append(out, |out| encode_head_to(doc, out, false));
+}
+
+/// Appends the JSON text of `blocks` with a comma after each block but the last.
+pub fn encode_blocks(blocks: &[Block], out: &mut Vec<u8>) {
+    Out::append(out, |out| encode_part(Part::Blocks(blocks), out));
+}
+
+/// The JSON text of a document after its last block.
+pub const TAIL: &[u8] = b"]}";
+
 const _: () = assert!(matches!(PANDOC_API_VERSION, [1, 24]));
 
-fn encode_pandoc(doc: &Pandoc, out: &mut Out<'_>, legacy_1_22: bool) {
+fn encode_head_to(doc: &Pandoc, out: &mut Out<'_>, legacy_1_22: bool) {
     out.extend_from_slice(if legacy_1_22 {
         b"{\"pandoc-api-version\":[1,22,2,1],\"meta\":"
     } else {
         b"{\"pandoc-api-version\":[1,24],\"meta\":"
     });
-    let mut encoder = Encoder::new(out, legacy_1_22);
-    encoder.run(Part::MetaMap(&doc.meta.0));
-    encoder.out.extend_from_slice(b",\"blocks\":[");
-    encoder.run(Part::Blocks(&doc.blocks));
-    encoder.out.extend_from_slice(b"]}");
+    Encoder::new(out, legacy_1_22).run(Part::MetaMap(&doc.meta.0));
+    out.extend_from_slice(b",\"blocks\":[");
+}
+
+fn encode_pandoc(doc: &Pandoc, out: &mut Out<'_>, legacy_1_22: bool) {
+    encode_head_to(doc, out, legacy_1_22);
+    Encoder::new(out, legacy_1_22).run(Part::Blocks(&doc.blocks));
+    out.extend_from_slice(TAIL);
 }
 
 #[cfg(test)]

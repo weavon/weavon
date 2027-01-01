@@ -104,24 +104,30 @@ impl Html<'_> {
                 w.out.cr();
             }
             w.section_element("ol", &ol_attrs, |w| {
-                let fast_li = w.html5() && !w.epub() && w.options.identifier_prefix.is_empty();
-                let mut id_buf = [0u8; 32];
-                for index in first..first + count {
-                    let number = w.note_number(index);
-                    if fast_li && let Some((_, note)) = w.notes.get(index) {
-                        weavon_html_core::write_footnote_li_html5_fast(&mut w.out, number, note);
-                        continue;
-                    }
-                    w.out.cr();
-                    let id_str = fmt_prefixed_usize(&mut id_buf, b"fn", number);
-                    let id = w.prefixed(id_str);
-                    w.open_str("li", &[("id", id.as_str())]);
-                    w.write_note(index);
-                    w.close("li");
-                }
+                w.note_items(first, count);
                 Ok(())
             })
         })
+    }
+
+    /// Writes the list items of `count` notes, starting with the note at `first`.
+    #[inline(never)]
+    pub(super) fn note_items(&mut self, first: usize, count: usize) {
+        let fast_li = self.html5() && !self.epub() && self.options.identifier_prefix.is_empty();
+        let mut id_buf = [0u8; 32];
+        for index in first..first + count {
+            let number = self.note_number(index);
+            if fast_li && let Some((_, note)) = self.notes.get(index) {
+                weavon_html_core::write_footnote_li_html5_fast(&mut self.out, number, note);
+                continue;
+            }
+            self.out.cr();
+            let id_str = fmt_prefixed_usize(&mut id_buf, b"fn", number);
+            let id = self.prefixed(id_str);
+            self.open_str("li", &[("id", id.as_str())]);
+            self.write_note(index);
+            self.close("li");
+        }
     }
 
     /// In native mode, use the first free `footnotes-N` if a document

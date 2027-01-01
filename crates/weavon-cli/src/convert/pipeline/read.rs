@@ -679,11 +679,13 @@ fn try_passthrough_json(
     context: &mut Context,
 ) -> Result<Option<Converted>> {
     let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
-    let input_bytes = &raw[0].bytes;
-    let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);
-    if !weavon::ast::json::is_canonical_pandoc_json(body, max_depth) {
+    let input = &mut raw[0].bytes;
+    let end = input.len() - usize::from(input.ends_with(b"\n"));
+    let Some(start) =
+        weavon::ast::json::rewrite_canonical_pandoc_json(&mut input[..end], max_depth)
+    else {
         return Ok(None);
-    }
+    };
     if job.can_stream_json {
         finalize_log_and_warnings(job.settings, context)?;
     }
@@ -695,7 +697,7 @@ fn try_passthrough_json(
         bytes.push(b'\n');
     }
     if job.can_stream_json {
-        write_output(format.mode, format.output, &bytes)?;
+        write_output(format.mode, format.output, &bytes[start..])?;
         if format.mode.is_native() {
             native_steps::print_diagnostics(&job.settings.native, context, None);
         }
@@ -704,6 +706,7 @@ fn try_passthrough_json(
         }
         return Ok(Some(Converted::Streamed));
     }
+    bytes.drain(..start);
     Ok(Some(Converted::Bytes(bytes)))
 }
 
@@ -779,6 +782,15 @@ fn read_scanned(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let mut doc = Pandoc::default();
+    if let [input] = raw.as_slice()
+        && job.settings.syntax_highlighting != "none"
+        && matches!(
+            FormatId::from_name(&format.to_spec.name),
+            Some(FormatId::Html | FormatId::Html5 | FormatId::Latex)
+        )
+    {
+        super::super::warm::start(format.from_spec.name == FormatId::Json, &input.bytes);
+    }
     scan_reads(facts, context, &mut |context| {
         let raw = std::mem::take(&mut raw);
         doc = reader.read(&format.from_spec.name, job.settings, raw, options, context)?;

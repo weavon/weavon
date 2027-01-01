@@ -3,6 +3,7 @@
 use super::*;
 use weavon::os_path::decode;
 
+use super::json_stream::stream_json;
 use crate::staged::{StagedFile, TEMPORARY, replaced_permissions};
 
 /// The start of the message for an output that is a link, a folder or a device.
@@ -370,8 +371,8 @@ fn stdout_stream() -> std::io::Result<std::io::StdoutLock<'static>> {
     Ok(std::io::stdout().lock())
 }
 
-/// Streams Pandoc JSON directly into a 64 KiB buffered writer without
-/// materializing the full JSON string while the `Pandoc` AST is still live.
+/// Writes Pandoc JSON in pieces, so that the whole text is never in memory
+/// while the `Pandoc` AST is still live.
 pub(super) fn stream_json_output(
     mode: weavon::CompatMode,
     doc: &Pandoc,
@@ -386,11 +387,12 @@ pub(super) fn stream_json_output(
     } else {
         b"\n"
     };
+    let alone = crate::memory::limited();
     match output {
-        Some(path) => write_file(path, &|file| stream_json(doc, trailer, file)),
+        Some(path) => write_file(path, &|file| stream_json(doc, trailer, alone, file)),
         None => {
-            let spool = crate::memory::limited()
-                .then(|| spool(&|file| stream_json(doc, trailer, file)))
+            let spool = alone
+                .then(|| spool(&|file| stream_json(doc, trailer, alone, file)))
                 .transpose()
                 .map_err(|error| write_error("<stdout>", "withFile", &error))?;
             let output = match stdout_stream() {
@@ -405,7 +407,7 @@ pub(super) fn stream_json_output(
             let written = if let Some((_stage, mut file)) = spool {
                 std::io::copy(&mut file, &mut stdout).and_then(|_| stdout.flush())
             } else {
-                stream_json(doc, trailer, &mut stdout)
+                stream_json(doc, trailer, alone, &mut stdout)
             };
             crate::memory::finish_staging();
             stdout_result(mode, written, stdout.offered)
@@ -432,13 +434,6 @@ impl<W: std::io::Write> std::io::Write for Counted<W> {
     fn flush(&mut self) -> std::io::Result<()> {
         self.output.flush()
     }
-}
-
-fn stream_json(doc: &Pandoc, trailer: &[u8], output: impl std::io::Write) -> std::io::Result<()> {
-    let mut writer = BufWriter::with_capacity(64 << 10, output);
-    weavon::ast::json::to_json_writer(doc, &mut writer)?;
-    writer.write_all(trailer)?;
-    writer.flush()
 }
 
 /// The writer of a conversion: a built-in writer, or a custom writer

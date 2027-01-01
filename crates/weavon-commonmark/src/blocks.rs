@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use weavon_ast::{Attr, Text};
+use weavon_ast::{Attr, Inline, Text};
 
 use crate::inlines::LinkDef;
 use crate::scan::is_space_or_tab;
@@ -33,13 +33,15 @@ pub(crate) enum Content {
     Empty,
     Slice(u32, u32),
     Owned(Text),
+    /// The finished inlines of a paragraph, from `Converter::parse_paragraphs`.
+    Parsed(Box<[Inline]>),
 }
 
 impl Content {
     #[inline]
     pub(crate) fn as_str<'a>(&'a self, full: &'a str) -> &'a str {
         match self {
-            Self::Empty => "",
+            Self::Empty | Self::Parsed(_) => "",
             Self::Slice(s, e) => full.get(*s as usize..*e as usize).unwrap_or(""),
             Self::Owned(t) => t.as_str(),
         }
@@ -48,7 +50,7 @@ impl Content {
     #[inline]
     pub(crate) fn len(&self) -> usize {
         match self {
-            Self::Empty => 0,
+            Self::Empty | Self::Parsed(_) => 0,
             Self::Slice(s, e) => (*e - *s) as usize,
             Self::Owned(t) => t.len(),
         }
@@ -64,7 +66,7 @@ impl Content {
             return;
         }
         match self {
-            Self::Empty => {}
+            Self::Empty | Self::Parsed(_) => {}
             Self::Slice(s, e) => {
                 let ns = (*s as usize).saturating_add(n);
                 if ns >= *e as usize {
@@ -115,7 +117,7 @@ impl Content {
         }
         let needed = rest.len() + to_tab + usize::from(want_nl);
         let text = match self {
-            Self::Empty => {
+            Self::Empty | Self::Parsed(_) => {
                 let mut t = Text::default();
                 if needed > 24 {
                     t.reserve(needed);

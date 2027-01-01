@@ -61,6 +61,40 @@ pub(crate) struct Usage {
     pub(crate) deferred_notes: bool,
 }
 
+impl Usage {
+    /// Adds the features that another writer used.
+    pub(crate) fn add(&mut self, other: Self) {
+        let Usage {
+            tables,
+            multirow,
+            graphics,
+            svg,
+            subfigure,
+            strikeout,
+            url,
+            verbatim_in_note,
+            highlighting,
+            csl_refs,
+            lhs,
+            cancel,
+            deferred_notes,
+        } = other;
+        self.tables |= tables;
+        self.multirow |= multirow;
+        self.graphics |= graphics;
+        self.svg |= svg;
+        self.subfigure |= subfigure;
+        self.strikeout |= strikeout;
+        self.url |= url;
+        self.verbatim_in_note |= verbatim_in_note;
+        self.highlighting |= highlighting;
+        self.csl_refs |= csl_refs;
+        self.lhs |= lhs;
+        self.cancel |= cancel;
+        self.deferred_notes |= deferred_notes;
+    }
+}
+
 /// The classes that have chapters.
 const CHAPTER_CLASSES: &str = "book memoir report scrreprt scrbook extbook extreport tufte-book";
 

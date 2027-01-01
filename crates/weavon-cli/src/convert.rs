@@ -11,6 +11,7 @@ pub(crate) mod clipper;
 mod depfile;
 mod input;
 mod join;
+mod json_stream;
 mod metadata;
 pub(crate) mod native_steps;
 mod output;
@@ -25,6 +26,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 mod tracks;
+mod warm;
 
 pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
@@ -57,7 +59,7 @@ use weavon::ast::SortCold as _;
 pub use weavon::formats::format_from_extension;
 pub(crate) use weavon::formats::is_http_url;
 
-use std::io::{BufWriter, IsTerminal, Write as _};
+use std::io::{IsTerminal, Write as _};
 use std::path::Path;
 
 use crate::envelope::{Facts, scan_reads};

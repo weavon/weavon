@@ -606,6 +606,47 @@ fn time_grows_linearly_with_large_inputs() {
     });
 }
 
+/// A long text has its paragraphs parsed on several threads, and each part
+/// alone is too short for that.
+#[test]
+fn a_long_text_gives_the_blocks_of_its_parts() {
+    let images = |levels| "![".repeat(levels) + "x" + &"]()".repeat(levels);
+    let quoted = format!("{}{}", "> ".repeat(20), images(60));
+    let part = [
+        "Some *text* with `code`, [a link][r], [^1], and an <b>inline</b> tag.",
+        "> - a quote with **strong** text\n>   and [r]\n>\n> 1. one\n>\n>    two",
+        "| a | *b* |\n|---|-----|\n| c | d   |",
+        "```python\n*code*\n```",
+        &quoted,
+        &images(60),
+        &"*a **b** c* ".repeat(40),
+        "A note[^1] and a line\\\nbreak.",
+        "[r]: /url \"title\"",
+        "[^1]: The *note*.\n\n    Its second paragraph with [r].",
+    ]
+    .join("\n\n")
+        + "\n\n";
+    let part = part.repeat((40 << 10) / part.len());
+    for format in ["commonmark", "gfm", "commonmark_x"] {
+        for depth in [30, 70, 16_384] {
+            let blocks = read_doc(format, &part, depth).unwrap().blocks;
+            let whole = read_doc(format, &part.repeat(9), depth).unwrap().blocks;
+            assert_eq!(whole.len(), 9 * blocks.len(), "{format} {depth}");
+            assert!(
+                whole.chunks(blocks.len()).all(|part| part == blocks),
+                "{format} {depth}"
+            );
+        }
+    }
+    on_big_stack(move || {
+        let deep = images(17_000) + "\n\n";
+        let alone = read_doc("commonmark", &deep, 20_000).unwrap().blocks;
+        let text = deep + &"Some text.\n\n".repeat(2_000);
+        let whole = read_doc("commonmark", &text, 20_000).unwrap().blocks;
+        assert!(whole[0] == alone[0], "deeper than a thread permits");
+    });
+}
+
 #[test]
 fn each_container_level_counts_against_the_inline_nesting_limit() {
     let images = format!("{}x{}", "![".repeat(20), "](u)".repeat(20));
