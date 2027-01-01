@@ -5,7 +5,7 @@ mod parse;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::json::JsonWriter;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -329,7 +329,7 @@ impl CitationGraph {
                 arxiv: &arxiv,
             };
             let mut found = reader.read(interrupt)?;
-            found.citations.sort_cold_by_key(|found| found.0);
+            found.citations.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             let first = graph.citations.len();
             let mut last = None;
             for (to, by, place, mentions) in found.citations {
@@ -352,7 +352,7 @@ impl CitationGraph {
                 last = Some(to);
             }
             for edge in &mut graph.citations[first..] {
-                edge.mentions.sort_cold_by(|a, b| {
+                edge.mentions.sort_cold_fn(|a, b| {
                     (&a.locator, a.span.start).cmp(&(&b.locator, b.span.start))
                 });
                 edge.mentions.dedup();
@@ -362,7 +362,7 @@ impl CitationGraph {
         }
         graph
             .citations
-            .sort_cold_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+            .sort_cold_fn(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         Ok(graph)
     }
 
@@ -469,11 +469,11 @@ impl CitationGraph {
             dot_line(&mut out, "  ", &ends, citation.by.name());
         }
         let mut references: Vec<&CrossReference> = self.cross_references.iter().collect();
-        references.sort_cold_by(|a, b| a.path.cmp(&b.path));
+        references.sort_cold_fn(|a, b| a.path.cmp(&b.path));
         for (cluster, references) in references.chunk_by(|a, b| a.path == b.path).enumerate() {
-            out.push_str("  subgraph \"cluster_");
+            out.push_str(cold!("  subgraph \"cluster_"));
             weavon_data::push_usize(&mut out, cluster);
-            out.push_str("\" {\n    label=");
+            out.push_str(cold!("\" {\n    label="));
             dot_id(&mut out, &references[0].path);
             out.push_str(";\n");
             for reference in references {

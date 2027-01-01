@@ -1183,6 +1183,7 @@ dependencies = [
  "flate2",
  "rustix",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-data",
 ]
@@ -1504,6 +1505,7 @@ dependencies = [
  "weavon",
  "weavon-archive",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-citeproc",
  "weavon-companion-ipc",
  "weavon-core",

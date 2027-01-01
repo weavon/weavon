@@ -341,21 +341,32 @@ pub(crate) fn ensure_stack(levels: usize) -> Peek<()> {
 pub(crate) fn on_enough_stack<R: Send>(levels: usize, work: impl FnOnce() -> R + Send) -> Peek<R> {
     let mut work = Some(work);
     let mut result = None;
-    run_on_enough_stack(levels, &mut || result = work.take().map(|work| work()))?;
+    let mut step = || result = work.take().map(|work| work());
+    run_on_enough_stack(levels, &mut step)?;
     result.ok_or_else(|| PeekError::throw("C stack overflow".into()))
 }
 
+trait StackWork: Send {
+    fn run(&mut self);
+}
+
+impl<F: FnMut() + Send> StackWork for F {
+    fn run(&mut self) {
+        self();
+    }
+}
+
 #[inline(never)]
-fn run_on_enough_stack(levels: usize, work: &mut (dyn FnMut() + Send)) -> Peek<()> {
+fn run_on_enough_stack(levels: usize, work: &mut dyn StackWork) -> Peek<()> {
     let need = stack_for(levels, FORMAT_LEVEL_STACK);
     if stack_left() > need {
-        work();
+        work.run();
         return Ok(());
     }
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .stack_size(need)
-            .spawn_scoped(scope, work)
+            .spawn_scoped(scope, || work.run())
             .map_err(|_| PeekError::throw("C stack overflow".into()))?;
         thread
             .join()

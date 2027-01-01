@@ -289,7 +289,7 @@ fn fill_image(cx: &Cx, host: &Host, context: &mut Context, inline: &mut Inline) 
             let tf = weavon_core::shared::text_from;
             context.report(LogMessage::CouldNotFetchResource(
                 source.clone(),
-                tf("replacing image with description"),
+                tf(cold!("replacing image with description")),
             ));
             let mut attr = std::mem::take(attr);
             let mut classes = vec![tf("image"), tf("placeholder")];
@@ -310,10 +310,7 @@ fn fill_image(cx: &Cx, host: &Host, context: &mut Context, inline: &mut Inline) 
 fn write_items(context: &mut Context, dir: &str, selected: Option<&str>) -> Peek<()> {
     let paths = if let Some(path) = selected {
         if context.media.get(path).is_none() {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "Resource not in mediabag: ",
-                path
-            )));
+            return Err(PeekError::throw(say!("Resource not in mediabag: {}", path)));
         }
         vec![weavon_core::shared::text_from(path)]
     } else {

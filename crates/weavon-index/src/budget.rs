@@ -118,11 +118,6 @@ impl BudgetedRead {
         self.omissions.is_empty()
     }
 
-    /// Returns `true` when the token budget did not drop any blocks or rows.
-    pub fn is_budget_complete(&self) -> bool {
-        self.omissions.is_empty()
-    }
-
     /// Classifies the read by separating unreadable/missing source content,
     /// token-budget truncation, intentional omissions, and genuinely empty inputs.
     pub fn completeness(

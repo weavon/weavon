@@ -14,14 +14,20 @@ use mlua::Lua;
 
 /// The banner of the standard Lua interpreter (`LUA_COPYRIGHT` of the
 /// Lua 5.4.8 sources), which Pandoc writes at the start of `pandoc.cli.repl()`.
-pub(crate) const BANNER: &str = "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n";
+pub(crate) fn banner_text() -> &'static str {
+    cold!("Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n")
+}
 
 /// The banner of `pandoc lua -v` and `pandoc lua -i`.
-pub(crate) const PANDOC_BANNER: &str = "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n\
-     Embedded in pandoc 3.15  Copyright (C) 2006-2024 John MacFarlane\n";
+pub(crate) fn pandoc_banner_text() -> &'static str {
+    cold!(
+        "Lua 5.4.8  Copyright (C) 1994-2025 Lua.org, PUC-Rio\n\
+     Embedded in pandoc 3.15  Copyright (C) 2006-2024 John MacFarlane\n"
+    )
+}
 
-/// Marker set by `pandoc lua` when it has already emitted [`PANDOC_BANNER`]
-/// so the subsequent `pandoc.cli.repl()` call does not duplicate [`BANNER`].
+/// Marker set by `pandoc lua` when it has already emitted [`pandoc_banner_text`]
+/// so the subsequent `pandoc.cli.repl()` call does not duplicate [`banner_text`].
 #[derive(Debug, Default)]
 pub(crate) struct SkipNextReplBanner;
 
@@ -51,7 +57,7 @@ pub(crate) fn banner_stdout(lua: &Lua) {
     if lua.remove_app_data::<SkipNextReplBanner>().is_some() {
         return;
     }
-    write_banner(lua, std::io::stdout().is_terminal(), BANNER);
+    write_banner(lua, std::io::stdout().is_terminal(), banner_text());
 }
 
 /// Writes `text` using standard output's terminal state (immediately on a
@@ -63,7 +69,7 @@ pub(crate) fn write_banner_stdout(lua: &Lua, text: &str) {
 /// Writes the banner now on a terminal, or keeps it until the state closes.
 #[cfg(test)]
 pub(crate) fn banner(lua: &Lua, terminal: bool) {
-    write_banner(lua, terminal, BANNER);
+    write_banner(lua, terminal, banner_text());
 }
 
 fn write_banner(lua: &Lua, terminal: bool, text: &str) {

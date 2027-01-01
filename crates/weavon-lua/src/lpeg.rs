@@ -73,7 +73,7 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
             let searchers = push::get_table(&package, "searchers")?;
             let re_src = push::text(lua, crate::chunks::re())?;
             let search = lua
-                .load("local l,s,ld=... return function(n) if n=='lpeg' then return l elseif n=='re' then return assert(ld(s,s)) end return nil end")
+                .load(cold!("local l,s,ld=... return function(n) if n=='lpeg' then return l elseif n=='re' then return assert(ld(s,s)) end return nil end"))
                 .into_function()?;
             let load = push::get_value(&globals, "load")?;
             let search = push::call(&search, vec![Value::Function(open_lpeg), re_src, load])?;
@@ -91,7 +91,7 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
         }
     };
     if mode != Mode::Full {
-        let hide = "getmetatable(lpeg.P(0)).__metatable = false";
+        let hide = cold!("getmetatable(lpeg.P(0)).__metatable = false");
         push::call(&push::load(lua, hide, "=weavon lpeg")?, Vec::new())?;
     }
     push::set_value(&globals, "re", Value::Table(re))

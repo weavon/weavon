@@ -31,6 +31,9 @@ weavon-pdf = { workspace = true }
 nix = { version = "0.31", default-features = false, features = ["fs"] }
 rustix = { version = "1", default-features = false, features = ["event", "fs", "std"] }
 
+[build-dependencies]
+weavon-buildutil.workspace = true
+
 [dev-dependencies]
 flate2 = { workspace = true }
 serde = { workspace = true }

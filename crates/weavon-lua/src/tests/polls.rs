@@ -225,7 +225,7 @@ fn each_loop_of_a_library_function_polls_the_limits() {
             if BOUNDED.contains(&(file, function, head)) {
                 bounded.push((file, function, head));
             } else {
-                unpolled.push(format!("{file} {function}: {head}"));
+                unpolled.push(say!("{} {}: {}", file, function, head));
             }
         }
     }

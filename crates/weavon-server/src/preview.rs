@@ -743,7 +743,7 @@ impl State {
     #[inline(never)]
     fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
-            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
+            .map_err(|err| say!("malformed JSON: {}", display: err))?;
         let root = tape.root();
         let (line, end_line) = Self::parse_line_range(root)?;
         let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
@@ -775,7 +775,7 @@ impl State {
     #[inline(never)]
     fn handle_cursor_post(&self, body: &[u8]) -> Result<String, String> {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
-            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
+            .map_err(|err| say!("malformed JSON: {}", display: err))?;
         let root = tape.root();
         let (line, end_line) = Self::parse_line_range(root)?;
         let source = Self::parse_opt_str(root, "source", cold!("field 'source' must be a string"))?
@@ -850,11 +850,8 @@ fn json_error(message: &str) -> String {
 }
 
 fn error_page(message: &str) -> Page {
-    let html = weavon_ast::join_text!(
-        "<pre class=\"wv-error\">",
-        escape_html(message, Quotes::None),
-        "</pre>"
-    );
+    let html =
+        say!("<pre class=\"wv-error\">{}</pre>", display: escape_html(message, Quotes::None));
     let found = page::Annotated::default();
     Page {
         parts: vec![Part::whole(Rendered { html, found })],
@@ -871,9 +868,9 @@ fn context(host: Box<dyn Host>) -> Context {
 }
 
 fn convert(name: &str, bytes: &[u8], options: &PipelineOptions) -> weavon::Result<Conversion> {
-    let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
+    let host = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
     let (host, log) = RecordingHost::new(host);
-    let mut cx = context(Box::new(host));
+    let mut cx = context(host.boxed());
     let result = convert_bytes(bytes, Some(name), options, &mut cx)?;
     let mut spans = cx.span_table().clone();
     spans.retain_valid(&result.document.blocks);

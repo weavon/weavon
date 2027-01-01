@@ -660,7 +660,7 @@ end",
     for i in 1..=4 {
         let mut doc = doc_with_text(&format!("Secret {i}"));
         apply_filter(&mut doc, &filter, &env, &mut ctx).unwrap();
-        assert_eq!(first_str(&doc), format!("Secret {i} sees nil|nil"));
+        assert_eq!(first_str(&doc), say!("Secret {} sees nil|nil", i));
     }
     assert_eq!(pool_stats().hits, 3);
     assert_eq!(pool_stats().evictions, 0);

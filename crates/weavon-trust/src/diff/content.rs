@@ -1,4 +1,4 @@
-use weavon_core::SortCold as _;
+use weavon_core::SortColdFn as _;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
     Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Page, Rect, RedactTarget, verify_redaction,
@@ -17,7 +17,7 @@ impl Diff<'_> {
         if overlays.is_empty() {
             return Ok(());
         }
-        overlays.sort_cold_by_key(|overlay| overlay.page);
+        overlays.sort_cold_fn(|a, b| a.page.cmp(&b.page));
         let by_page = || overlays.chunk_by(|a, b| a.page == b.page);
         let touched = by_page().map(|overlays| overlays[0].page);
         let covers_text = self.text_below(&overlays, pages, touched)?;

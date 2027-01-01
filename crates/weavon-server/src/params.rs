@@ -1,7 +1,7 @@
 use weavon_core::shared::{IntoText as _, is_haskell_alphanum};
 
 use weavon_ast::json::{JsonKind, JsonValue, JsonWriter};
-use weavon_ast::{Meta, SortCold as _, Text};
+use weavon_ast::{Meta, SortColdFn as _, Text};
 use weavon_core::{
     CaptionPosition, CiteMethod, HighlightMethod, HtmlMathMethod, ObfuscationMethod, ReaderOptions,
     ReferenceLocation, TopLevelDivision, TrackChanges, WrapOption, WriterOptions,
@@ -96,7 +96,7 @@ impl<'a> Params<'a> {
 /// with the first of equal keys.
 pub(crate) fn sorted_entries(object: JsonValue<'_>) -> Vec<(&str, JsonValue<'_>)> {
     let mut entries: Vec<_> = object.entries().collect();
-    entries.sort_cold_by_key(|&(key, _)| key);
+    entries.sort_cold_fn(|a, b| a.0.cmp(b.0));
     entries.dedup_by_key(|&mut (key, _)| key);
     entries
 }
@@ -106,7 +106,8 @@ pub(crate) fn sorted_entries(object: JsonValue<'_>) -> Vec<(&str, JsonValue<'_>)
 #[cold]
 #[inline(never)]
 fn first_error(fields: &Fields<'_, '_, '_>, error: String) -> String {
-    const ORDER: &str = "tab-stop preserve-tabs standalone from to table-of-contents list-of-figures \
+    cold!(
+        "tab-stop preserve-tabs standalone from to table-of-contents list-of-figures \
         list-of-tables shift-heading-level-by template variables metadata output-file input-files \
         number-sections number-offset section-divs incremental self-contained embed-resources \
         link-images html-q-tags syntax-highlighting top-level-division abbreviations reference-doc \
@@ -117,9 +118,9 @@ fn first_error(fields: &Fields<'_, '_, '_>, error: String) -> String {
         pdf-engine-opts slide-level setext-headers list-tables ascii default-image-extension \
         extract-media track-changes file-scope title-prefix css ipynb-output include-before-body \
         include-after-body include-in-header resource-path request-headers no-check-certificate eol \
-        strip-comments csl bibliography sandbox text files citeproc";
-    ORDER
-        .split(' ')
+        strip-comments csl bibliography sandbox text files citeproc"
+    )
+    .split(' ')
         .find_map(|name| {
             if name == "text" {
                 return fields.source().err();

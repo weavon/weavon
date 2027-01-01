@@ -75,13 +75,14 @@ fn nested_c_calls_of_lua_stop_before_the_stack_of_the_thread_ends() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let expected = |captures: &str| {
-        format!(
+        say!(
             "match C stack overflow\n\
-            captures {captures}\n\
+            captures {}\n\
             gsub C stack overflow\n\
             sort C stack overflow\n\
             coroutine C stack overflow\n\
-            handler handled C stack overflow\n"
+            handler handled C stack overflow\n",
+            captures
         )
     };
     for mode in ["Restricted", "Sandboxed"] {
@@ -202,7 +203,7 @@ fn host_functions_at_the_end_of_a_small_stack_give_a_result_or_a_lua_error() {
                 "decode",
                 "show",
             ] {
-                assert!(line.contains(&format!("{shape} {call} ok")), "{line}");
+                assert!(line.contains(&say!("{} {} ok", shape, call)), "{line}");
             }
         }
     }

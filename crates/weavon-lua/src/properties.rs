@@ -110,10 +110,9 @@ pub(crate) fn set_property(
     // Pandoc raises the error of the value with `forcePeek`.
     let mut field = field.map_err(PeekError::thrown)?;
     let Some((index, _)) = own else {
-        return Err(PeekError::throw(weavon_ast::join_text!(
-            "Trying to set unavailable property ",
-            key,
-            "."
+        return Err(PeekError::throw(say!(
+            "Trying to set unavailable property {}.",
+            key
         )));
     };
     if is_content {

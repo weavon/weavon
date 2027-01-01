@@ -135,7 +135,7 @@ fn is_outside_block(mut before: &str) -> bool {
 
 fn ends_in_expression(before: &str) -> bool {
     const OPERATORS: [char; 11] = ['#', '=', '>', '(', ',', ':', '+', '-', '*', '/', '<'];
-    const WORDS: [&str; 8] = ["and", "context", "if", "in", "not", "or", "return", "while"];
+    const WORDS: &[&str] = &["and", "context", "if", "in", "not", "or", "return", "while"];
     let word = before.rsplit(|c| !is_name(c)).next().unwrap_or_default();
-    WORDS.contains(&word) || (before.ends_with(OPERATORS) && !before.ends_with("//"))
+    weavon_ast::is_name!(word, in WORDS) || (before.ends_with(OPERATORS) && !before.ends_with("//"))
 }

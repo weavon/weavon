@@ -353,10 +353,7 @@ fn post(request: &Request, batch: bool, scope: &Scope) -> Response {
     if batch {
         return error_response(
             400,
-            weavon_ast::join_text!(
-                "Error in $: parsing [] failed, expected Array, but encountered ",
-                value.type_name()
-            ),
+            say!("Error in $: parsing [] failed, expected Array, but encountered {}", display: value.type_name()),
         );
     }
     let params = match Params::parse(value, "$") {
@@ -413,7 +410,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
     if raw.get(pos) == Some(&b']') {
         pos = skip_ws(pos + 1);
         if pos != raw.len() {
-            return Err("Trailing garbage".to_owned());
+            return Err(cold!("Trailing garbage").to_owned());
         }
         return Ok(Vec::new());
     }
@@ -440,7 +437,7 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<(usize, usize)>, String> {
             Some(b']') => {
                 pos = skip_ws(pos + 1);
                 if pos != raw.len() {
-                    return Err("Trailing garbage".to_owned());
+                    return Err(cold!("Trailing garbage").to_owned());
                 }
                 return Ok(item_ranges);
             }
@@ -534,7 +531,7 @@ fn babelmark(query: &str, scope: &Scope) -> Response {
         }
     }
     let Some(text) = text_val.as_ref().and_then(Option::as_deref) else {
-        return error_response(400, "Query parameter text is required");
+        return error_response(400, cold!("Query parameter text is required"));
     };
     let mut params = Params::new(text);
     if let Some(from) = from_val.as_ref().and_then(Option::as_deref) {
@@ -714,7 +711,7 @@ fn json_response_dyn(limit: usize, write: &mut dyn FnMut(&mut JsonWriter)) -> Re
 }
 
 fn response_limit() -> io::Error {
-    io::Error::other("The response exceeds the byte limit.")
+    io::Error::other(cold!("The response exceeds the byte limit."))
 }
 
 struct BoundedBytes {

@@ -83,7 +83,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             push::one(push::list_of(lua, "List", values)?)
         },
         "set" => Err(PeekError::string_error(
-            "Cannot set unknown property.".into(),
+            cold!("Cannot set unknown property.").into(),
         )),
         operation => {
             let value = call.argument(0);
@@ -112,61 +112,9 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
 }
 
 fn log_message_kind(message: &LogMessage) -> &'static str {
-    use LogMessage::*;
-    match message {
-        SkippedContent(..) => "SkippedContent",
-        IgnoredElement(..) => "IgnoredElement",
-        DuplicateLinkReference(..) => "DuplicateLinkReference",
-        DuplicateNoteReference(..) => "DuplicateNoteReference",
-        NoteDefinedButNotUsed(..) => "NoteDefinedButNotUsed",
-        DuplicateIdentifier(..) => "DuplicateIdentifier",
-        ReferenceNotFound(..) => "ReferenceNotFound",
-        CircularReference(..) => "CircularReference",
-        UndefinedToggle(..) => "UndefinedToggle",
-        ParsingUnescaped(..) => "ParsingUnescaped",
-        CouldNotLoadIncludeFile(..) => "CouldNotLoadIncludeFile",
-        CouldNotParseIncludeFile(..) => "CouldNotParseIncludeFile",
-        MacroAlreadyDefined(..) => "MacroAlreadyDefined",
-        InlineNotRendered(..) => "InlineNotRendered",
-        BlockNotRendered(..) => "BlockNotRendered",
-        DocxParserWarning(..) => "DocxParserWarning",
-        PowerpointTemplateWarning(..) => "PowerpointTemplateWarning",
-        IgnoredIoError(..) => "IgnoredIoError",
-        CouldNotFetchResource(..) => "CouldNotFetchResource",
-        CouldNotDetermineImageSize(..) => "CouldNotDetermineImageSize",
-        CouldNotConvertImage(..) => "CouldNotConvertImage",
-        CouldNotDetermineMimeType(..) => "CouldNotDetermineMimeType",
-        CouldNotConvertTexMath(..) => "CouldNotConvertTexMath",
-        CouldNotParseCss(..) => "CouldNotParseCss",
-        Fetching(..) => "Fetching",
-        Extracting(..) => "Extracting",
-        LoadedResource(..) => "LoadedResource",
-        ScriptingInfo(..) => "ScriptingInfo",
-        ScriptingWarning(..) => "ScriptingWarning",
-        NoTitleElement(..) => "NoTitleElement",
-        NoLangSpecified => "NoLangSpecified",
-        InvalidLang(..) => "InvalidLang",
-        CouldNotHighlight(..) => "CouldNotHighlight",
-        MissingCharacter(..) => "MissingCharacter",
-        Deprecated(..) => "Deprecated",
-        NoTranslation(..) => "NoTranslation",
-        CouldNotLoadTranslations(..) => "CouldNotLoadTranslations",
-        UnusualConversion(..) => "UnusualConversion",
-        UnexpectedXmlElement(..) => "UnexpectedXmlElement",
-        UnknownOrgExportOption(..) => "UnknownOrgExportOption",
-        CouldNotDeduceFormat(..) => "CouldNotDeduceFormat",
-        RunningFilter(..) => "RunningFilter",
-        FilterCompleted(..) => "FilterCompleted",
-        CiteprocWarning(..) => "CiteprocWarning",
-        AtxHeadingInLhs(..) => "AtxHeadingInLhs",
-        EnvironmentVariableUndefined(..) => "EnvironmentVariableUndefined",
-        DuplicateAttribute(..) => "DuplicateAttribute",
-        NotUtf8Encoded(..) => "NotUTF8Encoded",
-        MakePdfInfo(..) => "MakePdfInfo",
-        MakePdfWarning(..) => "MakePdfWarning",
-        UnclosedDiv(..) => "UnclosedDiv",
-        UnsupportedCodePage(..) => "UnsupportedCodePage",
-        YamlWarning(..) => "YamlWarning",
+    match message.kind_name() {
+        "NotUtf8Encoded" => "NotUTF8Encoded",
+        other => other,
     }
 }
 

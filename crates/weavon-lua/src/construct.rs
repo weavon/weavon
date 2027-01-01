@@ -28,12 +28,19 @@ impl<'a> Call<'a> {
         self.value(index).clone()
     }
 
+    #[inline(never)]
     pub(crate) fn value(&self, index: usize) -> &'a Value {
         argument(self.arguments, index)
     }
 
-    /// Reads a required argument.
+    #[cold]
     #[inline(never)]
+    fn arg_error(&self, parameter: &str, error: PeekError) -> PeekError {
+        error.with_argument(parameter, self.name)
+    }
+
+    /// Reads a required argument.
+    #[inline]
     pub(crate) fn required<T>(
         &self,
         index: usize,
@@ -44,24 +51,26 @@ impl<'a> Call<'a> {
     }
 
     /// Reads an optional argument: `nil` and a missing argument give `None`.
-    #[inline(never)]
+    #[inline]
     pub(crate) fn optional<T>(
         &self,
         index: usize,
         parameter: &str,
         read: fn(&Cx<'a>, &Value) -> Peek<T>,
     ) -> Peek<Option<T>> {
-        if is_none_or_nil(self.value(index)) {
+        let value = self.value(index);
+        if is_none_or_nil(value) {
             return Ok(None);
         }
-        self.required(index, parameter, read).map(Some)
+        self.named(parameter, read(self.cx, value)).map(Some)
     }
 
     /// Adds the names of a parameter and of the function to a failure.
+    #[inline]
     pub(crate) fn named<T>(&self, parameter: &str, result: Peek<T>) -> Peek<T> {
         match result {
             Ok(value) => Ok(value),
-            Err(error) => Err(error.with_argument(parameter, self.name)),
+            Err(error) => Err(self.arg_error(parameter, error)),
         }
     }
 
@@ -187,11 +196,7 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
             })
             .map(Field::Map)?,
         "MetaString" => field("s", b't')?,
-        other => return Err(PeekError::throw(weavon_ast::join_text!(
-            "pandoc.",
-            other,
-            " is not a constructor of Weavon"
-        ))),
+        other => return Err(PeekError::throw(say!("pandoc.{} is not a constructor of Weavon", other))),
     };
     push::field(lua, &field)
 }
@@ -213,9 +218,8 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
     let read = || match value {
         Value::String(text) => {
             let text = text.text();
-            parse(&text).ok_or_else(|| {
-                PeekError::failure(weavon_ast::join_text!("could not parse as Version: ", text))
-            })
+            parse(&text)
+                .ok_or_else(|| PeekError::failure(say!("could not parse as Version: {}", text)))
         }
         Value::Integer(number) => Ok(vec![*number]),
         Value::Number(_) => cx.integral(value).map(|number| vec![number]),

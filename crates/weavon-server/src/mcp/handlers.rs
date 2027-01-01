@@ -245,11 +245,9 @@ impl McpServer {
             "verify" => None,
             "update" => Some(self.lockfile()?),
             mode => {
-                return Err(ToolError::option(weavon_ast::join_text!(
-                    "invalid `mode` `",
-                    mode,
-                    "`: expected `verify` or `update`"
-                )));
+                return Err(ToolError::option(
+                    say!("invalid `mode` `{}`: expected `verify` or `update`", display: mode),
+                ));
             }
         };
         if let Some(path) = a.str("path") {
@@ -362,7 +360,10 @@ pub(super) fn leaves_root(path: &str) -> bool {
 pub(super) fn outside_root(path: &str) -> ToolError {
     let mut error = ToolError::new(
         "E_IO",
-        weavon_data::concat2(path, ": outside the workspace root, permission denied"),
+        weavon_data::concat2(
+            path,
+            cold!(": outside the workspace root, permission denied"),
+        ),
     );
     error.nearest = Some("--root DIR".to_owned());
     error

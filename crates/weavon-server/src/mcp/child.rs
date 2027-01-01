@@ -50,11 +50,7 @@ impl McpServer {
         let Some(_place) = ChildPlace::take(&self.children) else {
             let error = ToolError::new(
                 "E_BUSY",
-                weavon_ast::join_text!(
-                    "The server runs ",
-                    MAX_CHILDREN,
-                    " tool calls at one time. Send the call again when one ends."
-                ),
+                say!("The server runs {} tool calls at one time. Send the call again when one ends.", display: MAX_CHILDREN),
             );
             return Ok(tools::failure(error, version));
         };
@@ -85,7 +81,7 @@ impl McpServer {
             Outcome::Stopped => Ok(tools::failure(weavon::Error::Timeout.into(), version)),
             Outcome::Failed(detail) => {
                 worker::log(&weavon_data::concat3("weavon mcp: ", &detail, "\n"));
-                let error = ToolError::new("E_FATAL", "the conversion process failed");
+                let error = ToolError::new("E_FATAL", cold!("the conversion process failed"));
                 Ok(tools::failure(error, version))
             }
         }
@@ -131,7 +127,7 @@ impl ChildJob {
             isolation: Isolation::InProcess,
         };
         if !settings.0.is_empty() {
-            return Err(io::Error::other("the settings have too many bytes"));
+            return Err(io::Error::other(cold!("the settings have too many bytes")));
         }
         Ok(Self(McpServer::with_root(config, root, scan)))
     }
@@ -168,12 +164,12 @@ impl ChildJob {
             return Ok(Err((code, reply.str()?.to_owned())));
         }
         if usize::try_from(reply.u64()?).ok() != Some(reply.0.len()) {
-            return Err(io::Error::other("a bad reply length"));
+            return Err(io::Error::other(cold!("a bad reply length")));
         }
         payload.drain(..RESULT_HEAD);
         String::from_utf8(payload)
             .map(Ok)
-            .map_err(|_| io::Error::other("a reply that is not UTF-8"))
+            .map_err(|_| io::Error::other(cold!("a reply that is not UTF-8")))
     }
 }
 
@@ -181,7 +177,9 @@ fn flag(settings: &mut Decoder<'_>) -> io::Result<bool> {
     match settings.u64()? {
         0 => Ok(false),
         1 => Ok(true),
-        _ => Err(io::Error::other("a flag of the settings is not 0 or 1")),
+        _ => Err(io::Error::other(cold!(
+            "a flag of the settings is not 0 or 1"
+        ))),
     }
 }
 
@@ -190,10 +188,10 @@ fn pinned_root(path: &str, identity: [u64; 2]) -> io::Result<PinnedRoot> {
     let has_parent_part = path.split(is_separator).any(|part| part == "..");
     let path = PathBuf::from(path);
     if !path.is_absolute() || has_parent_part {
-        return Err(io::Error::other("the root is not a canonical path"));
+        return Err(io::Error::other(cold!("the root is not a canonical path")));
     }
     if cfg!(unix) && identity[1] == 0 {
-        return Err(io::Error::other("the root has no identity"));
+        return Err(io::Error::other(cold!("the root has no identity")));
     }
     Ok(PinnedRoot::from_parts(path, identity))
 }

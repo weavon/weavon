@@ -16,7 +16,7 @@ mod thin;
 
 use std::collections::{HashMap, HashSet};
 
-use weavon_core::SortCold as _;
+use weavon_core::{SortCold as _, SortColdFn as _};
 use weavon_cos::{CosDoc, Dict, Indirect, ObjRef, Object, Page, Rect};
 
 use self::overlay::Overlay;
@@ -324,7 +324,7 @@ struct FieldList<'f>(Vec<&'f Field>);
 impl<'f> FieldList<'f> {
     fn new(fields: &'f [Field]) -> Self {
         let mut fields: Vec<&Field> = fields.iter().collect();
-        fields.sort_cold_by_key(|field| field.r);
+        fields.sort_cold_fn(|a, b| a.r.cmp(&b.r));
         FieldList(fields)
     }
 

@@ -137,7 +137,7 @@ impl HostType for LuaDoc {
 }
 
 fn size_error() -> PeekError {
-    PeekError::throw("layout document exceeded size limit".into())
+    PeekError::throw(cold!("layout document exceeded size limit").into())
 }
 
 fn validate_doc_arg(cx: &Cx, value: &Value) -> Peek<()> {
@@ -392,7 +392,7 @@ fn color(cx: &Cx, value: &Value) -> Peek<Color> {
         "magenta" => Color::Magenta,
         "cyan" => Color::Cyan,
         "white" => Color::White,
-        _ => return Err(PeekError::failure(format!("Unknown color: {name}"))),
+        _ => return Err(PeekError::failure(say!("Unknown color: {}", name))),
     })
 }
 
@@ -425,8 +425,8 @@ fn render(call: &Call, value: &Value) -> Peek<Value> {
             match style.as_str() {
                 "plain" => Ok(false),
                 "ansi" => Ok(true),
-                _ => Err(PeekError::failure(weavon_ast::join_text!(
-                    "Unknown rendering style: ",
+                _ => Err(PeekError::failure(say!(
+                    "Unknown rendering style: {}",
                     style
                 ))),
             }
@@ -498,7 +498,7 @@ fn simple(name: &str) -> Peek<fn(Doc) -> Doc> {
         "flush" => layout::flush,
         "nestle" => layout::nestle,
         "nowrap" => layout::nowrap,
-        _ => return Err(PeekError::throw(format!("unknown layout function: {name}"))),
+        _ => return Err(PeekError::throw(say!("unknown layout function: {}", name))),
     })
 }
 

@@ -121,7 +121,7 @@ pub(crate) fn route(request: &Request, path: &str, query: &str, scope: &Scope) -
         _ => return None,
     };
     if request.method != "POST" {
-        let mut response = Failure::new(405, "The route accepts only POST.").response();
+        let mut response = Failure::new(405, cold!("The route accepts only POST.")).response();
         response.headers.push(("Allow".into(), "POST".into()));
         return Some(response);
     }
@@ -253,11 +253,9 @@ impl Failure {
 /// Makes a response if the body fits the response limit.
 fn reply(content_type: &'static str, body: Vec<u8>, scope: &Scope) -> Outcome {
     if body.len() > scope.limits.max_response_bytes {
-        return Err(Failure::bad(weavon_ast::join_text!(
-            "The response exceeds the response byte limit of ",
-            scope.limits.max_response_bytes,
-            " bytes."
-        )));
+        return Err(Failure::bad(
+            say!("The response exceeds the response byte limit of {} bytes.", display: scope.limits.max_response_bytes),
+        ));
     }
     Ok(Response::with_body(200, content_type, body))
 }
@@ -302,11 +300,9 @@ impl Query {
             }
             let value = form_decode(value)?;
             if values.iter().any(|(k, _)| k == &name) {
-                return Err(Failure::bad(weavon_ast::join_text!(
-                    "The query parameter '",
-                    name,
-                    "' occurs more than once."
-                )));
+                return Err(Failure::bad(
+                    say!("The query parameter '{}' occurs more than once.", display: name),
+                ));
             }
             values.push((name, value));
         }
@@ -325,11 +321,9 @@ impl Query {
         match self.get(name) {
             None | Some("false" | "0") => Ok(false),
             Some("" | "true" | "1") => Ok(true),
-            Some(_) => Err(Failure::bad(weavon_ast::join_text!(
-                "The query parameter '",
-                name,
-                "' must be true or false."
-            ))),
+            Some(_) => Err(Failure::bad(
+                say!("The query parameter '{}' must be true or false.", display: name),
+            )),
         }
     }
 
@@ -343,13 +337,7 @@ impl Query {
             .ok()
             .filter(|number| *number >= min)
             .ok_or_else(|| {
-                Failure::bad(weavon_ast::join_text!(
-                    "The query parameter '",
-                    name,
-                    "' must be a whole number of ",
-                    min,
-                    " or more."
-                ))
+                Failure::bad(say!("The query parameter '{}' must be a whole number of {} or more.", display: name, min))
             })
     }
 }
@@ -357,7 +345,7 @@ impl Query {
 /// Decodes a form value: `+` is a space and `%XX` is a byte. The bytes must
 /// be UTF-8.
 fn form_decode(text: &str) -> Result<String, Failure> {
-    let invalid = || Failure::bad("The query has an invalid percent-encoding.");
+    let invalid = || Failure::bad(cold!("The query has an invalid percent-encoding."));
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
@@ -373,7 +361,7 @@ fn form_decode(text: &str) -> Result<String, Failure> {
             _ => bytes.push(byte),
         }
     }
-    String::from_utf8(bytes).map_err(|_| Failure::bad("The query is not valid UTF-8."))
+    String::from_utf8(bytes).map_err(|_| Failure::bad(cold!("The query is not valid UTF-8.")))
 }
 
 /// Checks that `from` names an input format in `mode`.
@@ -559,7 +547,7 @@ fn native_text_bytes<'a>(bytes: &'a [u8], from: Option<&str>) -> Result<Cow<'a, 
     ) {
         return Ok(Cow::Borrowed(bytes));
     }
-    let invalid = || Failure::bad("The input is not valid UTF-16.");
+    let invalid = || Failure::bad(cold!("The input is not valid UTF-16."));
     let (pairs, remainder) = units.as_chunks::<2>();
     if !remainder.is_empty() {
         return Err(invalid());
@@ -690,7 +678,10 @@ struct DiffRequest {
 impl DiffRequest {
     fn parse(bytes: &[u8]) -> Result<Self, Failure> {
         let invalid = |detail: &str| {
-            Failure::bad(weavon_data::concat2("The JSON body is not valid: ", detail))
+            Failure::bad(weavon_data::concat2(
+                cold!("The JSON body is not valid: "),
+                detail,
+            ))
         };
         let text = std::str::from_utf8(bytes).map_err(|error| invalid(&error.to_string()))?;
         let tape = parse_value(text, 128).map_err(|error| invalid(&error.to_string()))?;
@@ -775,8 +766,8 @@ impl DiffRequest {
             }
         }
         Ok(Self {
-            old: old.ok_or_else(|| invalid("missing field `old`"))?,
-            new: new.ok_or_else(|| invalid("missing field `new`"))?,
+            old: old.ok_or_else(|| invalid(cold!("missing field `old`")))?,
+            new: new.ok_or_else(|| invalid(cold!("missing field `new`")))?,
             old_from: old_from.flatten(),
             new_from: new_from.flatten(),
             to: to.flatten(),

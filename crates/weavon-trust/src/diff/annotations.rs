@@ -8,35 +8,12 @@ use crate::report::{ChangeKind, FindingKind};
 
 /// The types of ISO 32000-2, Table 171, other than `/Widget`. A reader does
 /// not list an annotation of a different type, but can show its appearance.
-const TYPES: [&[u8]; 27] = [
-    b"Text",
-    b"Link",
-    b"FreeText",
-    b"Line",
-    b"Square",
-    b"Circle",
-    b"Polygon",
-    b"PolyLine",
-    b"Highlight",
-    b"Underline",
-    b"Squiggly",
-    b"StrikeOut",
-    b"Caret",
-    b"Stamp",
-    b"Ink",
-    b"Popup",
-    b"FileAttachment",
-    b"Sound",
-    b"Movie",
-    b"Screen",
-    b"PrinterMark",
-    b"TrapNet",
-    b"Watermark",
-    b"3D",
-    b"Redact",
-    b"Projection",
-    b"RichMedia",
-];
+const TYPES: &[u8] = concat!(
+    "Text Link FreeText Line Square Circle Polygon PolyLine Highlight Underline ",
+    "Squiggly StrikeOut Caret Stamp Ink Popup FileAttachment Sound Movie Screen ",
+    "PrinterMark TrapNet Watermark 3D Redact Projection RichMedia"
+)
+.as_bytes();
 
 impl Diff<'_> {
     /// Each signed annotation stays as it was, in the same order, because a
@@ -119,7 +96,10 @@ impl Diff<'_> {
             }
         } else {
             self.change(ChangeKind::Annotation, r, Some(page));
-            if !TYPES.iter().any(|name| dict.has_name(b"Subtype", name)) {
+            if !TYPES
+                .split(|&b| b == b' ')
+                .any(|name| dict.has_name(b"Subtype", name))
+            {
                 self.finding(FindingKind::AnnotationType, r, Some(page));
             }
         }

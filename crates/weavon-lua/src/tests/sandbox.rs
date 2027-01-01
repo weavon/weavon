@@ -124,9 +124,10 @@ fn filtered_with(
     context: &mut Context,
     limits: RuntimeLimits,
 ) -> Result<String, Error> {
-    let source = format!(
-        "local function probe()\n{body}\nend\n\
-         function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(probe())) return d end"
+    let source = say!(
+        "local function probe()\n{}\nend\n\
+         function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(probe())) return d end",
+        body
     );
     let filter = LuaFilter {
         path: "sandbox.lua",
@@ -144,7 +145,7 @@ fn filtered_with(
 }
 
 fn run(body: &str) -> String {
-    sandboxed(body, &mut sandbox_context()).unwrap_or_else(|error| format!("error: {error}"))
+    sandboxed(body, &mut sandbox_context()).unwrap_or_else(|error| say!("error: {}", error))
 }
 
 #[test]
@@ -510,7 +511,7 @@ fn zip_work_counts_against_the_instruction_limit() {
     for (name, work) in [
         (
             "read",
-            format!("{READ_BIG_ARCHIVE} pandoc.zip.Archive(bytes)"),
+            say!("{} pandoc.zip.Archive(bytes)", READ_BIG_ARCHIVE),
         ),
         (
             "write",
@@ -521,13 +522,13 @@ fn zip_work_counts_against_the_instruction_limit() {
         ),
     ] {
         let result = sandboxed_with(
-            &format!("{work} return 'done'"),
+            &say!("{} return 'done'", work),
             &mut sandbox_context_with(vec![("/srv/in/big.zip", big_archive())]),
             limits,
         );
         let text = format!("{result:?}");
         if !text.contains(crate::INSTRUCTION_LIMIT_MESSAGE) {
-            missed.push(format!("{name}: {text}"));
+            missed.push(say!("{}: {}", name, text));
         }
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
@@ -567,11 +568,13 @@ fn zip_work_counts_its_buffers_against_the_memory_limit() {
         ),
     ] {
         let result = sandboxed_with(
-            &format!(
-                "local f = io.open('/srv/in/{file}', 'rb') local bytes = f:read('a') \
+            &say!(
+                "local f = io.open('/srv/in/{}', 'rb') local bytes = f:read('a') \
                  f:close() f = nil collectgarbage() collectgarbage() \
-                 local ok, message = pcall(function() {work} end) \
-                 return ok and 'done' or message"
+                 local ok, message = pcall(function() {} end) \
+                 return ok and 'done' or message",
+                file,
+                work
             ),
             &mut sandbox_context_with(vec![
                 ("/srv/in/big.zip", big_archive()),
@@ -720,10 +723,11 @@ fn each_write_to_the_host_counts_against_the_instruction_limit() {
         "print(text)",
     ] {
         let error = sandboxed_with(
-            &format!(
+            &say!(
                 "local text = ('x'):rep(1 << 22) \
-                 for _ = 1, 200 do {write} end \
-                 return 'written'"
+                 for _ = 1, 200 do {} end \
+                 return 'written'",
+                write
             ),
             &mut sandbox_context(),
             limits,
@@ -823,16 +827,20 @@ fn each_warning_and_log_message_counts_against_the_memory_limit() {
     for mode in [Mode::Restricted, Mode::Sandboxed] {
         for function in ["warn", "pandoc.log.info", "pandoc.log.warn"] {
             for warnings in [
-                format!("local s = ('x'):rep(1 << 20) for _ = 1, 200 do {function}(s) end"),
-                format!("for _ = 1, 400000 do {function}('x') end"),
-                format!(
-                    "local f = load(\"{function}('x')\", '=' .. ('n'):rep(1 << 16)) \
-                     for _ = 1, 2000 do f() end"
+                say!(
+                    "local s = ('x'):rep(1 << 20) for _ = 1, 200 do {}(s) end",
+                    function
+                ),
+                say!("for _ = 1, 400000 do {}('x') end", function),
+                say!(
+                    "local f = load(\"{}('x')\", '=' .. ('n'):rep(1 << 16)) \
+                     for _ = 1, 2000 do f() end",
+                    function
                 ),
             ] {
                 let result = filtered_with(
                     mode,
-                    &format!("{warnings} return 'warned'"),
+                    &say!("{} return 'warned'", warnings),
                     &mut sandbox_context(),
                     limits,
                 );
@@ -857,9 +865,10 @@ fn each_log_message_counts_against_the_instruction_limit() {
         for function in ["warn", "pandoc.log.info", "pandoc.log.warn"] {
             let result = filtered_with(
                 mode,
-                &format!(
-                    "local s = ('x'):rep(1 << 20) for _ = 1, 200 do {function}(s) end \
-                     return 'logged'"
+                &say!(
+                    "local s = ('x'):rep(1 << 20) for _ = 1, 200 do {}(s) end \
+                     return 'logged'",
+                    function
                 ),
                 &mut sandbox_context(),
                 limits,
@@ -903,7 +912,7 @@ fn the_instruction_limit_stops_the_loop_of_each_list_function() {
         );
         let text = format!("{result:?}");
         if !text.contains(crate::INSTRUCTION_LIMIT_MESSAGE) {
-            missed.push(format!("{call}: {text}"));
+            missed.push(say!("{}: {}", call, text));
         }
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
@@ -984,19 +993,25 @@ fn a_list_does_not_replace_a_protected_metatable() {
             "tostring(getmetatable(t))",
         ),
     ] {
-        let before = run(&format!("local t = {table} return {state}"));
+        let before = run(&say!("local t = {} return {}", table, state));
         for call in [
             "pandoc.List(t)",
             "pandoc.List.new(nil, t)",
             "pandoc.List.new({}, t)",
         ] {
             assert_eq!(
-                run(&format!(
-                    "local t = {table} \
-                     local ok, message = pcall(function() return {call} end) \
-                     return tostring(ok) .. ' ' .. tostring(message) .. ' ' .. {state}"
+                run(&say!(
+                    "local t = {} \
+                     local ok, message = pcall(function() return {} end) \
+                     return tostring(ok) .. ' ' .. tostring(message) .. ' ' .. {}",
+                    table,
+                    call,
+                    state
                 )),
-                format!("false sandbox.lua:2: cannot change a protected metatable {before}"),
+                say!(
+                    "false sandbox.lua:2: cannot change a protected metatable {}",
+                    before
+                ),
                 "{call} of {table}"
             );
         }
@@ -1036,7 +1051,7 @@ fn an_argument_error_from_a_protected_call_names_the_list_function() {
             assert_eq!(
                 filtered_with(
                     mode,
-                    &format!("return select(2, pcall({call}))"),
+                    &say!("return select(2, pcall({}))", call),
                     &mut sandbox_context(),
                     RuntimeLimits::for_mode(mode),
                 )
@@ -1145,8 +1160,9 @@ fn a_read_of_a_fifo_fails_before_the_open() {
     };
     let path = fifo.to_string_lossy().into_owned();
     let (sender, receiver) = mpsc::channel();
-    let body = format!(
-        "local f, message, code = io.open('{path}') return tostring(f) .. ' ' .. tostring(code)"
+    let body = say!(
+        "local f, message, code = io.open('{}') return tostring(f) .. ' ' .. tostring(code)",
+        path
     );
     std::thread::spawn(move || {
         let mut context = Context::new(Box::new(weavon_core::NativeHost));

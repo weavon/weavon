@@ -49,7 +49,7 @@ pub fn reason(status: u16) -> &'static str {
         415 => "Unsupported Media Type",
         417 => "Expectation Failed",
         429 => "Too Many Requests",
-        431 => "Request Header Fields Too Large",
+        431 => cold!("Request Header Fields Too Large"),
         501 => "Not Implemented",
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
@@ -92,11 +92,7 @@ pub fn write_response(
 ///
 /// A write error of the stream.
 pub fn write_stream_head(out: &mut dyn Write, headers: &[(&str, &str)]) -> io::Result<()> {
-    let mut head = weavon_ast::join_text!(
-        "HTTP/1.1 200 OK\r\nContent-Type: ",
-        EVENT_STREAM,
-        "\r\nCache-Control: no-store\r\nConnection: close\r\n"
-    );
+    let mut head = say!("HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nConnection: close\r\n", display: EVENT_STREAM);
     for (name, value) in headers {
         if !value.contains(['\r', '\n']) {
             head.push_str(&weavon_data::concat4(name, ": ", value, "\r\n"));

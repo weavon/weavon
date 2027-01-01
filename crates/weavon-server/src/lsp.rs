@@ -60,7 +60,7 @@ const MAX_BIB_BYTES: usize = 4 << 20;
 /// The largest number of queued messages and of their bytes.
 const MAX_QUEUED: usize = 64;
 const MAX_QUEUED_BYTES: usize = 16 << 20;
-const CROSSREF_PREFIXES: &[&str] = &["fig:", "sec:", "tbl:", "eq:", "lst:"];
+const CROSSREF_PREFIXES: &str = "fig: sec: tbl: eq: lst:";
 fn x_options() -> impl Iterator<Item = (&'static str, &'static str)> {
     crate::cold_text::get(crate::cold_text::LSP_X_OPTIONS)
         .lines()
@@ -274,15 +274,6 @@ pub fn serve_lsp(
     })
 }
 
-/// Serves LSP on standard input and standard output.
-///
-/// # Errors
-///
-/// See [`serve_lsp`].
-pub fn run_lsp_stdio(preview: Option<&PreviewHandle>) -> io::Result<i32> {
-    serve_lsp(Box::new(io::stdin()), &mut io::stdout().lock(), preview)
-}
-
 fn value_at<'t>(value: Option<JsonValue<'t>>, path: &[&str]) -> Option<JsonValue<'t>> {
     path.iter().try_fold(value?, |value, key| value.lookup(key))
 }
@@ -339,11 +330,14 @@ impl Lsp<'_> {
     fn context(&self, token: Option<&CancelToken>, uri: &str) -> Context {
         let mut policy = CapabilityPolicy::deny_all();
         policy.sandboxed = false;
-        let mut host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
+        let mut host = PolicyHost::new(
+            ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed(),
+            policy,
+        );
         for root in self.roots(uri) {
             host = host.allow_pinned_read_root(&root.pinned);
         }
-        let mut context = Context::new(Box::new(host));
+        let mut context = Context::new(host.boxed());
         context.set_compat_mode(CompatMode::Native);
         context.set_cancel_token(token.cloned());
         context.set_deadline(Instant::now().checked_add(Duration::from_secs(10)));

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::Result;
-use weavon_ast::{Attr, Block, SortCold as _};
+use weavon_ast::{Attr, Block, SortCold as _, SortColdFn as _};
 use weavon_core::Context;
 use weavon_pages::{DocumentSummary, Rect};
 
@@ -115,7 +115,7 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
         }
     }
     items.extend(others);
-    items.sort_cold_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
+    items.sort_cold_fn(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut drafts = Vec::new();
     let mut run = Vec::new();
     for item in items {
@@ -169,7 +169,7 @@ impl Geometry {
         for pair in lines.windows(2) {
             gaps.push((pair[1].bbox.y0() - pair[0].bbox.y1()).max(0.0));
         }
-        gaps.sort_cold_by(f32::total_cmp);
+        gaps.sort_cold_fn(f32::total_cmp);
         Self {
             left: left as f32,
             right,
@@ -555,7 +555,7 @@ fn code_text(lines: &[TextLine<'_>]) -> String {
             }
         }
     }
-    widths.sort_cold_by(f32::total_cmp);
+    widths.sort_cold_fn(f32::total_cmp);
     let Some(&advance) = widths.get(widths.len() / 2) else {
         return line_text(lines);
     };

@@ -67,7 +67,7 @@ impl Cx<'_> {
         let address = value.to_pointer() as usize;
         let Some(active) = active_objects(self.lua) else {
             return Err(PeekError::throw(
-                "internal error: no list of active objects".into(),
+                cold!("internal error: no list of active objects").into(),
             ));
         };
         if active.shallow.get() {
@@ -207,14 +207,13 @@ impl<'a> ActiveObject<'a> {
             // The text of Pandoc, whose conversion of such a value ends
             // when its stack is full.
             return Err(PeekError::throw(
-                "stack overflow (retrieving a list)".into(),
+                cold!("stack overflow (retrieving a list)").into(),
             ));
         }
         if addresses.len() >= MAX_ACTIVE_OBJECTS {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "more than ",
-                MAX_ACTIVE_OBJECTS,
-                " objects with changed properties are nested in each other"
+            return Err(PeekError::throw(say!(
+                "more than {} objects with changed properties are nested in each other",
+                MAX_ACTIVE_OBJECTS
             )));
         }
         addresses.push(address);

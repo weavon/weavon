@@ -20,7 +20,7 @@ weavon-data = { workspace = true }
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 [build-dependencies]
-flate2 = { workspace = true }
+weavon-buildutil = { workspace = true }
 
 [lints]
 workspace = true

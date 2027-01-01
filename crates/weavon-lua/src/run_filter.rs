@@ -57,10 +57,9 @@ impl FilterGuard {
             depth
         });
         if depth.get() >= MAX_FILTER_DEPTH {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "run_lua_filter exceeds the limit of ",
-                MAX_FILTER_DEPTH,
-                " nested filters"
+            return Err(PeekError::throw(say!(
+                "run_lua_filter exceeds the limit of {} nested filters",
+                MAX_FILTER_DEPTH
             )));
         }
         depth.set(depth.get() + 1);
@@ -114,10 +113,9 @@ fn run_json(host: &Host, call: &Call, doc: &Pandoc, path: &str) -> Peek<Pandoc> 
         Some(args) => args,
         None => vec![cx.text(&crate::push::raw_get_value(&cx.lua.globals(), "FORMAT")?)?],
     };
-    let hook = host
-        .environment
-        .json_filter
-        .ok_or_else(|| PeekError::throw("pandoc.utils.run_json_filter is not available".into()))?;
+    let hook = host.environment.json_filter.ok_or_else(|| {
+        PeekError::throw(cold!("pandoc.utils.run_json_filter is not available").into())
+    })?;
     host.context(|context| {
         hook(context, doc, path, &args, host.environment)
             .map_err(|error| PeekError::throw(error.to_string()))

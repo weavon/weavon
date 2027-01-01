@@ -1,5 +1,5 @@
 use crate::Result;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::Context;
 use weavon_core::shared::parse_roman_numeral;
 use weavon_pages::DocumentSummary;
@@ -175,7 +175,7 @@ pub(crate) fn band_ratio(ratio: f32) -> f32 {
 }
 
 fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
-    runs.sort_cold_by(|a, b| {
+    runs.sort_cold_fn(|a, b| {
         a.bbox
             .y0()
             .total_cmp(&b.bbox.y0())
@@ -193,7 +193,7 @@ fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
     }
     let mut sorted = Vec::with_capacity(lines.len());
     for (_, mut line) in lines {
-        line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+        line.sort_cold_fn(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
         sorted.push(line);
     }
     sorted

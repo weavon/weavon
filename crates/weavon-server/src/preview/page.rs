@@ -137,15 +137,11 @@ impl Part {
             out.push_str(self.html.at(from..mark.at));
             from = mark.at;
             let (start, end) = (line + mark.lines.0, line + mark.lines.1);
-            out.push_str(&weavon_ast::join_text!(
-                " data-source-line=\"",
-                start,
-                "\" data-source-line-end=\"",
-                end,
-                "\""
-            ));
+            out.push_str(
+                &say!(" data-source-line=\"{}\" data-source-line-end=\"{}\"", display: start, end),
+            );
             if mark.is_heading {
-                out.push_str(&weavon_ast::join_text!(" data-wv-line=\"", start, "\""));
+                out.push_str(&say!(" data-wv-line=\"{}\"", display: start));
             }
         }
         out.push_str(self.html.at(from..));

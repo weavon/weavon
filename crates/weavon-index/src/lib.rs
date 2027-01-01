@@ -39,11 +39,15 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use(cold)]
+extern crate weavon_data;
+
 mod analyze;
 mod budget;
 mod builder;
 mod citations;
 mod codec;
+mod cold_text;
 mod document;
 mod entity;
 mod error;

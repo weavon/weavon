@@ -1,8 +1,8 @@
 //! The identifiers of a source text and the places that use them.
 
 use std::ops::Range;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use weavon::FormatId;
 use weavon::ast::source::NodeKind;
@@ -98,7 +98,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
                 .filter(|(kind, _)| matches!(kind, NodeKind::RawInline | NodeKind::RawBlock));
             let mut opaque = scan.hidden.clone();
             opaque.extend(raw.map(|(_, range)| range.clone()));
-            opaque.sort_cold_by_key(|range| range.start);
+            opaque.sort_cold_fn(|a, b| a.start.cmp(&b.start));
             lists = attribute_lists(text, format, &opaque);
             for id in lists.iter().filter_map(|list| list.id.clone()) {
                 let sign = usize::from(text.at(..id.start).ends_with('#'));
@@ -106,7 +106,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             }
             let full = lists.iter().map(|list| list.full.clone());
             scan.hidden.extend(full);
-            scan.hidden.sort_cold_by_key(|range| range.start);
+            scan.hidden.sort_cold_fn(|a, b| a.start.cmp(&b.start));
             rules_for(0)
         }
     };
@@ -129,7 +129,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         )
     });
     let mut inlines: Vec<usize> = inlines.map(|(_, range)| range.end).collect();
-    inlines.sort_unstable();
+    inlines.sort_cold();
     for heading in &parsed.outline {
         if !heading.id.is_empty() {
             let line = text.at(heading.start..heading.end).lines().next();
@@ -152,7 +152,8 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             });
         }
     }
-    scan.out.sort_cold_by_key(|mark| mark.full.start);
+    scan.out
+        .sort_cold_fn(|a, b| a.full.start.cmp(&b.full.start));
     scan.out
 }
 
@@ -204,7 +205,7 @@ fn code(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Vec<Range<usiz
         }
     }
     // The text of a footnote can come long after its place in the tree.
-    out.sort_cold_by_key(|range| range.start);
+    out.sort_cold_fn(|a, b| a.start.cmp(&b.start));
     let (open, close) = match format {
         Some(FormatId::Org) => ("#+begin_src", "#+end_src"),
         Some(FormatId::Asciidoc) => ("----", "----"),

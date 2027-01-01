@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::{sha256, sha256_parts};
 
 use crate::error::IndexError;
@@ -120,7 +120,7 @@ impl DictCjkSegmenter {
                 .iter()
                 .filter(|&&b| b == b'\n')
                 .count(),
-            reason: "the text is not UTF-8",
+            reason: cold!("the text is not UTF-8"),
         })?;
         let mut raw_words: Vec<(String, u32)> = Vec::new();
         for (number, line) in text.lines().enumerate() {
@@ -134,7 +134,7 @@ impl DictCjkSegmenter {
                 Some(field) => {
                     weavon_data::parse_u32(field).ok_or(IndexError::InvalidDictionary {
                         line: number + 1,
-                        reason: "the frequency is not a whole number",
+                        reason: cold!("the frequency is not a whole number"),
                     })?
                 }
                 None => 1,
@@ -142,7 +142,7 @@ impl DictCjkSegmenter {
             if word.chars().count() > MAX_WORD_CHARS {
                 return Err(IndexError::InvalidDictionary {
                     line: number + 1,
-                    reason: "the word has more than 32 characters",
+                    reason: cold!("the word has more than 32 characters"),
                 });
             }
             if word.is_empty() || !word.chars().all(is_cjk) {
@@ -150,7 +150,7 @@ impl DictCjkSegmenter {
             }
             raw_words.push((word, freq));
         }
-        raw_words.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        raw_words.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         let mut sorted: Vec<(String, u32)> = Vec::with_capacity(raw_words.len());
         for (word, freq) in raw_words {
             match sorted.last_mut() {

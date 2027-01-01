@@ -151,7 +151,7 @@ fn show_meta_value(value: &MetaValue, max_depth: usize, depth: usize) -> String 
                     )
                 })
                 .collect();
-            weavon_ast::join_text!("MetaMap (fromList [", items.join(","), "])")
+            say!("MetaMap (fromList [{}])", items.join(","))
         }
         MetaValue::MetaList(list) => {
             let items: Vec<String> = list

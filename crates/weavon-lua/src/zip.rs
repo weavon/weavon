@@ -110,7 +110,7 @@ fn read_entries_that_fit(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if paths.len() != archive.len() {
-        return Err(thrown("ZIP entry name is not valid UTF-8"));
+        return Err(thrown(cold!("ZIP entry name is not valid UTF-8")));
     }
     let mut entries = Vec::with_capacity(paths.len());
     for (index, path) in paths.into_iter().enumerate() {
@@ -205,7 +205,7 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
         ))
     })?;
     if entries.len() > max_entries {
-        return Err(thrown("ZIP archive exceeds the entry limit"));
+        return Err(thrown(cold!("ZIP archive exceeds the entry limit")));
     }
     let mut writer = ArchiveWriter::with_input_limit(limit);
     for entry in entries {
@@ -224,7 +224,7 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
     }
     let bytes = writer.finish().map_err(thrown)?;
     if bytes.len() as u64 > limit {
-        return Err(thrown("ZIP archive exceeds the size limit"));
+        return Err(thrown(cold!("ZIP archive exceeds the size limit")));
     }
     check_can_alloc_lua(call.cx.lua, bytes.len().saturating_mul(2))?;
     push::bytes(call.cx.lua, &bytes)
@@ -311,9 +311,9 @@ struct FileEntry {
 fn read_file(context: &mut Context, source: &str, location: &str) -> Peek<FileEntry> {
     let kind = context.host().path_kind(source, false).map_err(thrown)?;
     if kind == PathKind::Missing {
-        return Err(thrown(weavon_ast::join_text!(
-            source,
-            ": getSymbolicLinkStatus: does not exist (No such file or directory)"
+        return Err(thrown(say!(
+            "{}: getSymbolicLinkStatus: does not exist (No such file or directory)",
+            source
         )));
     }
     let directory = kind == PathKind::Directory;
@@ -385,12 +385,12 @@ fn read_paths(host: &Host, call: &Call) -> Peek<Value> {
         let mut remaining = context.limits.max_archive_size;
         while let Some(path) = pending.pop() {
             if files.len() >= context.limits.max_archive_entries {
-                return Err(thrown("ZIP archive exceeds the entry limit"));
+                return Err(thrown(cold!("ZIP archive exceeds the entry limit")));
             }
             let file = read_file(context, &path, &location)?;
             remaining = remaining
                 .checked_sub(file.bytes.len() as u64)
-                .ok_or_else(|| thrown("ZIP archive exceeds the size limit"))?;
+                .ok_or_else(|| thrown(cold!("ZIP archive exceeds the size limit")))?;
             if zip && recursive && file.directory {
                 let children = context.host().list_directory(&path).map_err(thrown)?;
                 if children
@@ -400,7 +400,7 @@ fn read_paths(host: &Host, call: &Call) -> Peek<Value> {
                     .saturating_add(1)
                     > context.limits.max_archive_entries
                 {
-                    return Err(thrown("ZIP archive exceeds the entry limit"));
+                    return Err(thrown(cold!("ZIP archive exceeds the entry limit")));
                 }
                 pending.extend(children.into_iter().rev().map(|child| {
                     let sep = if path.contains('\\') && !path.contains('/') {
@@ -498,7 +498,7 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
             Ok(vec![])
         }
         "set" => Err(PeekError::string_error(
-            "Cannot set unknown property.".into(),
+            cold!("Cannot set unknown property.").into(),
         )),
         _ => {
             let name = if archive { ARCHIVE } else { ENTRY };

@@ -59,7 +59,7 @@ fn alignment(cx: &Cx, value: &Value) -> Peek<Alignment> {
 }
 
 fn cell_limit() -> PeekError {
-    PeekError::throw("table exceeds the cell limit".into())
+    PeekError::throw(cold!("table exceeds the cell limit").into())
 }
 
 fn data(lua: &Lua, value: &Value) -> Peek<Rc<LuaSimpleTable>> {
@@ -268,7 +268,7 @@ fn property(call: &Call) -> Peek<Value> {
             (b"t", "get") => return push::text(call.cx.lua, "SimpleTable"),
             (b"t", _) => {
                 return Err(PeekError::string_error(
-                    "'t' is a read-only property.".into(),
+                    cold!("'t' is a read-only property.").into(),
                 ));
             }
             (b"caption" | b"aligns" | b"widths" | b"headers" | b"rows", "set") => {
@@ -286,7 +286,7 @@ fn property(call: &Call) -> Peek<Value> {
         get_field(call.cx.lua, &value, &data.0, &key)
     } else {
         Err(PeekError::string_error(
-            "Cannot set unknown property.".into(),
+            cold!("Cannot set unknown property.").into(),
         ))
     }
 }
@@ -311,11 +311,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 let node = cx.sblock(v)?;
                 match Block::from(&node) {
                     Block::Table(table) => Ok(table),
-                    _ => Err(PeekError::failure(weavon_ast::join_text!(
-                        "Expected Table, got ",
-                        node.kind().name(),
-                        "."
-                    ))),
+                    _ => Err(PeekError::failure(say!("Expected Table, got {}.", node.kind().name()))),
                 }
             })?;
             userdata(lua, to_simple(&table, budget.get())?)

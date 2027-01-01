@@ -5,7 +5,7 @@ mod xref;
 
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::FastHashMap;
 
@@ -134,7 +134,9 @@ pub(crate) fn extract(
         pass(&scan, &mut found)?;
     }
     let mut entities = found.entities;
-    entities.sort_cold_by_key(|entity| (entity.span.start, entity.kind, entity.span.end));
+    entities.sort_cold_fn(|a, b| {
+        (a.span.start, a.kind, a.span.end).cmp(&(b.span.start, b.kind, b.span.end))
+    });
     Ok(entities)
 }
 

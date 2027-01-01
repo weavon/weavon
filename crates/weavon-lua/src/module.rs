@@ -252,7 +252,7 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 "text" => |call| text::call(call, call.name),
                 "format" => |call| formats::call(call, call.name),
                 "json" => |call| json::call(call, call.name),
-                _ => return Err(PeekError::throw(weavon_ast::join_text!("internal error: unknown operation ", other))),
+                _ => return Err(PeekError::throw(say!("internal error: unknown operation {}", other))),
             };
             let name = name_argument(rest, 0)?;
             handler(&Call {
@@ -287,7 +287,7 @@ fn error_operation(lua: &Lua, rest: &[Value]) -> Peek<Vec<Value>> {
     match op.as_str() {
         "get" => push::one(Value::Nil),
         "set" => Err(PeekError::string_error(
-            "Cannot set unknown property.".into(),
+            cold!("Cannot set unknown property.").into(),
         )),
         "tostring" => {
             let value = argument(rest, 1);
@@ -295,8 +295,8 @@ fn error_operation(lua: &Lua, rest: &[Value]) -> Peek<Vec<Value>> {
                 .ok_or_else(|| mismatch(lua, "PandocError", value))?;
             push::one(Value::String(err.0.clone()))
         }
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown error operation ",
+        other => Err(PeekError::throw(say!(
+            "internal error: unknown error operation {}",
             other
         ))),
     }
@@ -412,10 +412,9 @@ fn walking(call: &Call, walk: impl FnOnce(&Filter) -> Peek<()>) -> Peek<()> {
     };
     if active(|count| count + 1).is_some_and(|count| count > MAX_ACTIVE_WALKS) {
         active(|count| count.saturating_sub(1));
-        return Err(PeekError::throw(weavon_ast::join_text!(
-            "more than ",
-            MAX_ACTIVE_WALKS,
-            " calls of walk are active"
+        return Err(PeekError::throw(say!(
+            "more than {} calls of walk are active",
+            MAX_ACTIVE_WALKS
         )));
     }
     let result = walk(&filter);
@@ -491,8 +490,8 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         }
         "walk" => node = walk_node(&call, node)?,
         other => {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "internal error: unknown method ",
+            return Err(PeekError::throw(say!(
+                "internal error: unknown method {}",
                 other
             )));
         }
@@ -586,10 +585,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 push::one(Value::Table(push::seq(lua, values)?))
             }
         },
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown operation ",
-            other
-        ))),
+        other => Err(PeekError::throw(say!("internal error: unknown operation {}", other))),
     }
 }
 

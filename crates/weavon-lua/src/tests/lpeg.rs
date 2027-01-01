@@ -146,9 +146,10 @@ fn a_pattern_too_large_for_lpeg_gives_a_lua_error() {
         ] {
             let text = eval(
                 &runtime,
-                &format!(
-                    "local ok, e = pcall(function() {code} end) \
-                     return tostring(ok) .. ' ' .. tostring(e)"
+                &say!(
+                    "local ok, e = pcall(function() {} end) \
+                     return tostring(ok) .. ' ' .. tostring(e)",
+                    code
                 ),
             );
             assert!(
@@ -415,8 +416,8 @@ fn a_walk_of_a_pattern_tree_counts_against_the_instruction_limit() {
     };
     for mode in [Mode::Restricted, Mode::Sandboxed] {
         for code in [
-            format!("{} return lpeg.P(g)", grammar("lpeg.P(true)")),
-            format!("{} return lpeg.B(lpeg.P(g))", grammar("lpeg.P'y'")),
+            say!("{} return lpeg.P(g)", grammar("lpeg.P(true)")),
+            say!("{} return lpeg.B(lpeg.P(g))", grammar("lpeg.P'y'")),
         ] {
             let runtime = LuaRuntime::with_limits(mode, limits).unwrap();
             let text = error_text(run(&runtime, &code));
@@ -464,7 +465,7 @@ fn a_match_of_nested_captures_gives_each_value_in_a_new_coroutine() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     for mode in ["Restricted", "Sandboxed"] {
         assert!(
-            stdout.contains(&format!("{mode} 150 true 150 true\n")),
+            stdout.contains(&say!("{} 150 true 150 true\n", mode)),
             "{stdout}"
         );
     }
@@ -570,8 +571,9 @@ fn deep_substitutions_give_a_lua_error_on_a_small_stack() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     for mode in ["Full", "Restricted", "Sandboxed"] {
         assert!(
-            stdout.contains(&format!(
-                "{mode} kept a subcapture nesting too deep subcapture nesting too deep\n"
+            stdout.contains(&say!(
+                "{} kept a subcapture nesting too deep subcapture nesting too deep\n",
+                mode
             )),
             "{stdout}"
         );
@@ -644,15 +646,16 @@ fn a_match_time_capture_drops_its_values_in_linear_time() {
     let seconds = |size: usize| -> f64 {
         eval(
             &runtime,
-            &format!(
+            &say!(
                 "local inner = lpeg.Cmt(lpeg.P'x', function(_, i) return i, 1 end) \
                  local outer = lpeg.Cmt(inner^0, function() return true end) \
-                 local subject, best = ('x'):rep({size}), math.huge \
+                 local subject, best = ('x'):rep({}), math.huge \
                  for _ = 1, 5 do \
                    local start = os.clock() lpeg.match(outer, subject) \
                    best = math.min(best, os.clock() - start) \
                  end \
-                 return best"
+                 return best",
+                size
             ),
         )
         .parse()

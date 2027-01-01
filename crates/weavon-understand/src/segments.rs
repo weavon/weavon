@@ -1,5 +1,5 @@
 use crate::Result;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_pages::layout::{COLUMN_EM, is_unspaced_script};
 
 use weavon_pages::Rect;
@@ -113,7 +113,7 @@ impl<'p> TextLine<'p> {
 }
 
 fn reading_order(runs: &mut [TextRun<'_>]) {
-    runs.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+    runs.sort_cold_fn(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
     let mut weights = [0, 0];
     for run in runs.iter() {
         weights[usize::from(run.is_rtl())] += run.chars();
@@ -137,7 +137,7 @@ pub(crate) fn needs_space(left: &TextRun<'_>, right: &TextRun<'_>) -> bool {
 }
 
 pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'p>>> {
-    runs.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+    runs.sort_cold_fn(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
     let mut pieces: Vec<Vec<TextRun<'p>>> = Vec::new();
     let mut right_edge = f32::NEG_INFINITY;
     for run in runs {
@@ -160,7 +160,7 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
 }
 
 pub(crate) fn cluster_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
-    runs.sort_cold_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    runs.sort_cold_fn(|a, b| a.baseline.total_cmp(&b.baseline));
     let mut lines = Vec::new();
     let mut runs = runs.into_iter().peekable();
     while let Some(first) = runs.next() {

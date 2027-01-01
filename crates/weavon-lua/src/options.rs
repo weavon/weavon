@@ -16,7 +16,7 @@ use crate::construct::Call;
 use crate::peek::{Cx, LuaText as _, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::typed::{ensure_cache, host, new_named_host};
-use access::{LIBRARY_DEFAULT_ABBREVIATIONS, Parts, push_context, unknown_property};
+use access::{Parts, library_default_abbreviations, push_context, unknown_property};
 
 /// The reader options of the command line of Pandoc for the input format
 /// `format`: the default extensions of the format and 72 columns (the
@@ -141,11 +141,10 @@ pub(crate) fn reader_options(cx: &Cx, value: &Value) -> Peek<ReaderOptions> {
 
 fn reader_argument(cx: &Cx, value: &Value) -> Peek<(ReaderOptions, Option<Vec<Text>>)> {
     let mut options = ReaderOptions::default();
-    let mut abbreviations = std::collections::BTreeSet::new();
-    for word in LIBRARY_DEFAULT_ABBREVIATIONS.split(' ') {
-        abbreviations.insert(Text::from(word));
-    }
-    options.abbreviations = abbreviations.into();
+    options.abbreviations = library_default_abbreviations()
+        .split(' ')
+        .map(Text::from)
+        .collect();
     match read(cx, value, READER, Options::Reader(Box::new(options)))? {
         Parts {
             options: Options::Reader(options),
@@ -179,11 +178,7 @@ fn wrong_value(cx: &Cx, value: &Value, name: &str) -> PeekError {
     match value {
         Value::UserData(_) if name == READER => PeekError::failure("all choices failed"),
         Value::UserData(_) => mismatch(cx.lua, name, value),
-        _ => mismatch(
-            cx.lua,
-            &weavon_ast::join_text!(name, " userdata or table"),
-            value,
-        ),
+        _ => mismatch(cx.lua, &say!("{} userdata or table", name), value),
     }
 }
 
@@ -269,7 +264,11 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     }
     let object = call.argument(0);
     let Some(options) = host::<LuaOptions>(cx.lua, &object) else {
-        return Err(mismatch(cx.lua, "ReaderOptions or WriterOptions", &object));
+        return Err(mismatch(
+            cx.lua,
+            cold!("ReaderOptions or WriterOptions"),
+            &object,
+        ));
     };
     let key = if let Value::String(key) = call.argument(1) {
         key.text()
@@ -281,7 +280,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         let value = call.argument(2);
         if options.is_read_only {
             return Err(PeekError::throw(
-                "This ReaderOptions value is read-only.".into(),
+                cold!("This ReaderOptions value is read-only.").into(),
             ));
         }
         options.record(&key, &value)?;
@@ -310,7 +309,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     }
     if call.name == "tostring" && options.is_read_only {
         return Err(PeekError::string_error(
-            "ReaderOptions expected, got ReaderOptions (read-only)\n\twhile retrieving function argument opts\n\twhile retrieving arguments for function ".into(),
+            cold!("ReaderOptions expected, got ReaderOptions (read-only)\n\twhile retrieving function argument opts\n\twhile retrieving arguments for function ").into(),
         ));
     }
     let mut parts = options.settled(cx, &object)?;
