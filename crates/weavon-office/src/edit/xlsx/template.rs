@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use weavon_core::Limits;
 use weavon_core::locator::Cell;
@@ -94,7 +94,7 @@ fn filled(
         }
         return Ok(value.cloned());
     }
-    let mut texts: BTreeMap<&str, Cow<'_, str>> = BTreeMap::new();
+    let mut texts: HashMap<&str, Cow<'_, str>> = HashMap::new();
     for placeholder in &found {
         let Some(value) = tally.take(placeholder.key) else {
             continue;

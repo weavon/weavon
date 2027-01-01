@@ -26,7 +26,7 @@ fn pair(
     };
     match (u32::try_from(num), usize::try_from(at)) {
         (Ok(num), Ok(at)) => Ok((num, at)),
-        _ => Err("the header of an object stream has a negative value"),
+        _ => Err(cold!("the header of an object stream has a negative value")),
     }
 }
 
@@ -124,9 +124,9 @@ impl ObjStm {
     ) -> Result<Self> {
         let malformed = |reason| Fault::malformed(offset, reason);
         if !dict.has_name(b"Type", b"ObjStm") {
-            return Err(malformed(
-                "a compressed object names a stream that is not an object stream",
-            ));
+            return Err(malformed(cold!(
+                "a compressed object names a stream that is not an object stream"
+            )));
         }
         let count = dict
             .get_int(b"N")
@@ -135,7 +135,9 @@ impl ObjStm {
             .get_int(b"First")
             .and_then(|first| usize::try_from(first).ok());
         let (Some(count), Some(first)) = (count, first) else {
-            return Err(malformed("an object stream has no valid /N or /First"));
+            return Err(malformed(cold!(
+                "an object stream has no valid /N or /First"
+            )));
         };
         if count > limits.max_objects {
             return Err(Fault::limit(Limit::Objects));
@@ -153,9 +155,9 @@ impl ObjStm {
             header.put((num, first.saturating_add(at)));
         }
         if !repair && (cur.pos() > first as u64 || first > data.len()) {
-            return Err(malformed(
-                "the /First value of an object stream is not between its header and its end",
-            ));
+            return Err(malformed(cold!(
+                "the /First value of an object stream is not between its header and its end"
+            )));
         }
         let ends = header.iter().skip(1).map(|&(_, start)| start);
         let objects = header
@@ -169,7 +171,11 @@ impl ObjStm {
                 }
             })
             .gather_all()
-            .ok_or_else(|| malformed("the offsets of an object stream go down or past its end"))?;
+            .ok_or_else(|| {
+                malformed(cold!(
+                    "the offsets of an object stream go down or past its end"
+                ))
+            })?;
         Ok(ObjStm {
             data,
             offset,
@@ -186,7 +192,7 @@ impl ObjStm {
             Some((found, range)) if *found == num => Ok(range.clone()),
             _ => Err(Fault::malformed(
                 self.offset,
-                "the place of a compressed object in its object stream holds another object",
+                cold!("the place of a compressed object in its object stream holds another object"),
             )),
         }
     }

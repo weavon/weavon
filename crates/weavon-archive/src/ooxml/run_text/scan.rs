@@ -60,7 +60,10 @@ fn read_runs(
         .map_err(|error| syntax(scope.start + error.valid_up_to(), "the bytes are not UTF-8"))?;
     let base = scope.start;
     if let Some((at, _)) = first_invalid_xml_char(source) {
-        return Err(syntax(base + at, "the character is not allowed in XML 1.0"));
+        return Err(syntax(
+            base + at,
+            cold!("the character is not allowed in XML 1.0"),
+        ));
     }
     let mut scan = Scan::new(dialect.vocabulary());
     if let Some(bindings) = bindings {
@@ -95,7 +98,10 @@ fn read_runs(
         }
     }
     if let Some(open) = scan.stack.last() {
-        return Err(syntax(open.start, "the element does not end in the scope"));
+        return Err(syntax(
+            open.start,
+            cold!("the element does not end in the scope"),
+        ));
     }
     let Scan {
         text,
@@ -202,7 +208,7 @@ impl<'s> Scan<'s> {
     fn open(&mut self, body: &'s str, start: usize, end: usize) -> Result<(), RunTextError> {
         let parent = self.stack.last().map(|open| &open.role);
         if matches!(parent, Some(Role::Text { .. })) {
-            return Err(syntax(start, "an element starts in a text element"));
+            return Err(syntax(start, cold!("an element starts in a text element")));
         }
         let in_symbol = matches!(parent, Some(Role::Symbol { .. }));
         let parent_run = match parent {
@@ -226,7 +232,7 @@ impl<'s> Scan<'s> {
         if in_symbol && !is(words.properties) {
             return Err(syntax(
                 start,
-                "an element other than run properties starts in a tab or a break",
+                cold!("an element other than run properties starts in a tab or a break"),
             ));
         }
         if self.skip_depth == 0
@@ -456,11 +462,11 @@ impl<'s> Scan<'s> {
             }
             Some(_) => Err(syntax(
                 tag.start,
-                "the end tag does not match the start tag",
+                cold!("the end tag does not match the start tag"),
             )),
             None => Err(syntax(
                 tag.start,
-                "the end tag has no start tag in the scope",
+                cold!("the end tag has no start tag in the scope"),
             )),
         }
     }
@@ -528,7 +534,10 @@ impl<'s> Scan<'s> {
             return Ok(());
         }
         if let Some(at) = body.find('&') {
-            return Err(syntax(start + at, "the & does not start a reference"));
+            return Err(syntax(
+                start + at,
+                cold!("the & does not start a reference"),
+            ));
         }
         self.append(&xml_scan::normalize_text(body));
         Ok(())
@@ -569,7 +578,7 @@ impl<'s> Scan<'s> {
             }
             _ => Err(syntax(
                 start,
-                "the reference is not a predefined entity or a character reference",
+                cold!("the reference is not a predefined entity or a character reference"),
             )),
         }
     }

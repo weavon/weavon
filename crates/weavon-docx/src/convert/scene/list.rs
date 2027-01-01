@@ -259,30 +259,15 @@ fn number_format(name: &str) -> NumberFormat {
 /// in decimal.
 #[inline(never)]
 fn push_number(out: &mut String, format: &NumberFormat, n: u32) {
-    /// The one, the five and the ten of each decimal place, from the
-    /// thousands. A thousands digit is at most 3, so it needs only `M`.
-    const ROMAN: [[u8; 3]; 4] = [*b"M  ", *b"CDM", *b"XLC", *b"IVX"];
     let lower = matches!(format, NumberFormat::LowerRoman | NumberFormat::LowerLetter);
-    let mut push = |b: u8| out.push(char::from(if lower { b.to_ascii_lowercase() } else { b }));
     match format {
         NumberFormat::None => {}
         NumberFormat::LowerRoman | NumberFormat::UpperRoman if (1..4000).contains(&n) => {
-            let mut unit = 1000;
-            for [one, five, ten] in ROMAN {
-                let digit = n / unit % 10;
-                unit /= 10;
-                let digits: &[u8] = match digit {
-                    4 => &[one, five],
-                    9 => &[one, ten],
-                    5.. => &[five, one, one, one][..digit as usize - 4],
-                    _ => &[one, one, one][..digit as usize],
-                };
-                digits.iter().for_each(|&b| push(b));
-            }
+            out.push_str(&weavon_ast::roman_numeral(i64::from(n), !lower).unwrap_or_default());
         }
         NumberFormat::LowerLetter | NumberFormat::UpperLetter if (1..4000).contains(&n) => {
-            let letter = b'A' + ((n - 1) % 26) as u8;
-            (0..=(n - 1) / 26).for_each(|_| push(letter));
+            let letter = if lower { b'a' } else { b'A' } + ((n - 1) % 26) as u8;
+            (0..=(n - 1) / 26).for_each(|_| out.push(char::from(letter)));
         }
         _ => weavon_data::push_u64(out, u64::from(n)),
     }

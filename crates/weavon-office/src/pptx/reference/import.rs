@@ -1,4 +1,5 @@
 use weavon_archive::media::is_safe_media_path;
+use weavon_ast::SortColdFn as _;
 
 use crate::package::internal_target;
 
@@ -17,7 +18,7 @@ impl Reference {
             .find(|rel| rel_kind(rel, "officeDocument"))
             .and_then(|rel| internal_target("", rel))
             .filter(|path| is_safe_media_path(path))
-            .ok_or_else(|| package.error("Missing presentation relationship"))?;
+            .ok_or_else(|| package.error(cold!("Missing presentation relationship")))?;
         let main = package.xml(&main_path)?;
         let mut main_rels = package.relationships(&main_path)?;
         let source_slides = if from_shadow {
@@ -124,7 +125,7 @@ impl Reference {
             for (_, v) in layouts {
                 custom.push(v);
             }
-            custom.sort_cold_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
+            custom.sort_cold_fn(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
             reference.layouts.extend(custom);
         }
         Ok(reference)
@@ -173,9 +174,9 @@ impl Reference {
         let mut id = u32::MAX;
         while ids.contains(&id) {
             if id <= 2_147_483_648 {
-                return Err(crate::BoxError::from(crate::app_err(
-                    "No slide master ID is available",
-                )));
+                return Err(crate::BoxError::from(crate::app_err(cold!(
+                    "No slide master ID is available"
+                ))));
             }
             id -= 1;
         }
@@ -183,9 +184,9 @@ impl Reference {
         let mut number = 1usize;
         while used.contains(weavon_data::prefix_u64("rId", number as u64).as_str()) {
             number = number.checked_add(1).ok_or_else(|| {
-                crate::BoxError::from(crate::app_err(
-                    "No slide master relationship ID is available",
-                ))
+                crate::BoxError::from(crate::app_err(cold!(
+                    "No slide master relationship ID is available"
+                )))
             })?;
         }
         let target = relative_target(&self.main_path, master);
@@ -266,16 +267,16 @@ impl Reference {
                 "presentationml.slideLayout",
                 weavon_data::concat_slices(&[
                     "<p:sldLayout ",
-                    NAMESPACES,
+                    namespaces(),
                     " type=\"",
                     kind,
-                    "\" preserve=\"1\"><p:cSld name=\"",
+                    cold!("\" preserve=\"1\"><p:cSld name=\""),
                     name,
                     "\"><p:spTree>",
-                    TREE,
+                    tree(),
                     &shapes,
                     "</p:spTree></p:cSld>",
-                    COLOR_OVERRIDE,
+                    color_override(),
                     "</p:sldLayout>",
                 ]),
             );
@@ -314,7 +315,7 @@ impl Reference {
                 "title",
                 r#"<a:bodyPr anchor="ctr"><a:normAutofit /></a:bodyPr>"#,
             ),
-            (1, "body", "<a:bodyPr><a:normAutofit /></a:bodyPr>"),
+            (1, "body", cold!("<a:bodyPr><a:normAutofit /></a:bodyPr>")),
         ] {
             let bounds =
                 default_bounds(Layout::Content, slot, self.width, self.height, self.native);
@@ -326,12 +327,12 @@ impl Reference {
             "presentationml.slideMaster",
             weavon_data::concat_slices(&[
                 "<p:sldMaster ",
-                NAMESPACES,
+                namespaces(),
                 r#"><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1" /></p:bgRef></p:bg><p:spTree>"#,
-                TREE,
+                tree(),
                 &shapes,
                 "</p:spTree></p:cSld>",
-                COLORS,
+                colors(),
                 "<p:sldLayoutIdLst>",
                 &layout_ids,
                 "</p:sldLayoutIdLst>",
@@ -360,7 +361,7 @@ fn push_placeholder(
             &weavon_data::usize_str(id),
             "\" name=\"",
             kind,
-            "\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"",
+            cold!("\" /><p:cNvSpPr /><p:nvPr><p:ph type=\""),
             kind,
             "\" idx=\"",
             &weavon_data::usize_str(slot),
@@ -368,7 +369,7 @@ fn push_placeholder(
             &bounds.transform("a"),
             "</p:spPr><p:txBody>",
             body,
-            "<a:lstStyle /><a:p /></p:txBody></p:sp>",
+            cold!("<a:lstStyle /><a:p /></p:txBody></p:sp>"),
         ],
     );
 }
@@ -400,7 +401,7 @@ fn content_types(
 }
 
 struct PartWalk {
-    parts: BTreeMap<String, Vec<u8>>,
+    parts: HashMap<String, Vec<u8>>,
     layouts: Vec<(String, LayoutPart)>,
     table_style: String,
     other_style_mar_l: [Option<i64>; 9],
@@ -415,7 +416,7 @@ fn collect_parts(
     main_path: &str,
     seen: &mut HashSet<String>,
 ) -> Result<PartWalk> {
-    let mut parts = BTreeMap::new();
+    let mut parts = HashMap::new();
     let mut queue: Vec<_> = roots
         .iter()
         .filter_map(|rel| internal_target("", rel))
@@ -517,10 +518,8 @@ fn collect_parts(
 }
 
 const DEFAULT_OTHER_STYLE_MAR_L: i64 = 347_663;
-const LVL_PPR_NAMES: [&str; 9] = [
-    "lvl1pPr", "lvl2pPr", "lvl3pPr", "lvl4pPr", "lvl5pPr", "lvl6pPr", "lvl7pPr", "lvl8pPr",
-    "lvl9pPr",
-];
+const LVL_PPR_NAMES: &str =
+    "lvl1pPr lvl2pPr lvl3pPr lvl4pPr lvl5pPr lvl6pPr lvl7pPr lvl8pPr lvl9pPr";
 
 fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     let mut margins = [None; 9];
@@ -530,7 +529,7 @@ fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     else {
         return margins;
     };
-    for (slot, name) in margins.iter_mut().zip(LVL_PPR_NAMES) {
+    for (slot, name) in margins.iter_mut().zip(LVL_PPR_NAMES.split(' ')) {
         if let Some(level) = other.child(A, name) {
             *slot = Some(
                 level
@@ -548,7 +547,7 @@ fn unreached_entries(
     names: Vec<String>,
     from_shadow: bool,
     seen: &mut HashSet<String>,
-    parts: &mut BTreeMap<String, Vec<u8>>,
+    parts: &mut HashMap<String, Vec<u8>>,
     overrides: &mut HashMap<String, String>,
 ) -> Result<Vec<(String, String)>> {
     let mut media_defaults = Vec::new();
@@ -583,26 +582,28 @@ fn unreached_entries(
 /// relationship reaches the entry. In each pattern, `*` matches a run of
 /// characters with no `/`, and it does not match a leading `.` at the start
 /// of a name.
-const KEPT_UNREACHED: [(&str, &str); 6] = [
-    ("ppt/theme/theme", ".xml"),
-    ("ppt/theme/_rels/theme", ".xml.rels"),
-    ("ppt/slideLayouts/slideLayout", ".xml"),
-    ("ppt/slideLayouts/_rels/slideLayout", ".xml.rels"),
-    ("ppt/media/image", ""),
-    ("ppt/fonts/", ""),
-];
+const KEPT_UNREACHED: &str = "\
+ppt/theme/theme\t.xml\n\
+ppt/theme/_rels/theme\t.xml.rels\n\
+ppt/slideLayouts/slideLayout\t.xml\n\
+ppt/slideLayouts/_rels/slideLayout\t.xml.rels\n\
+ppt/media/image\t\n\
+ppt/fonts/\t";
 
 pub(super) const APP_PART: &str = "docProps/app.xml";
 
 fn kept_unreached(name: &str) -> bool {
     name == APP_PART
-        || KEPT_UNREACHED.iter().any(|(prefix, suffix)| {
-            name.strip_prefix(prefix)
-                .and_then(|rest| rest.strip_suffix(suffix))
-                .is_some_and(|star| {
-                    !(star.contains('/') || prefix.ends_with('/') && star.starts_with('.'))
-                })
-        })
+        || KEPT_UNREACHED
+            .split('\n')
+            .filter_map(|line| line.split_once('\t'))
+            .any(|(prefix, suffix)| {
+                name.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                    .is_some_and(|star| {
+                        !(star.contains('/') || prefix.ends_with('/') && star.starts_with('.'))
+                    })
+            })
 }
 
 /// Gives a kept entry the content type that Pandoc gives its name: a theme or

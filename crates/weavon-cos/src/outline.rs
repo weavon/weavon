@@ -94,7 +94,10 @@ impl<'a, 's> Read<'_, 'a, 's> {
             }
             let Indirect::Object(Object::Dict(mut dict)) = self.source.doc.load_object(from)?
             else {
-                return Err(Fault::malformed(0, "an outline item is not a dictionary"));
+                return Err(Fault::malformed(
+                    0,
+                    cold!("an outline item is not a dictionary"),
+                ));
             };
             next = dict.get_ref(b"Next");
             let first_kid = dict.get_ref(b"First");

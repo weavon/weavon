@@ -228,10 +228,10 @@ fn visible_box(doc: &CosDoc<'_>, page: &Page, number: usize) -> Result<Rect> {
     match (rect(b"MediaBox")?, rect(b"CropBox")?) {
         (Some(media), Some(crop)) => media
             .intersect(crop)
-            .ok_or_else(|| refuse("the /CropBox does not overlap the /MediaBox")),
+            .ok_or_else(|| refuse(cold!("the /CropBox does not overlap the /MediaBox"))),
         (media, crop) => media
             .or(crop)
-            .ok_or_else(|| refuse("the page has no valid /MediaBox")),
+            .ok_or_else(|| refuse(cold!("the page has no valid /MediaBox"))),
     }
 }
 
@@ -256,32 +256,34 @@ impl Drawing {
     #[inline(never)]
     fn new(overlay: &mut Overlay<'_, '_>, stamp: &Stamp) -> Result<Drawing> {
         if !(0.0..=1.0).contains(&stamp.opacity) {
-            return Err(Fault::invalid("the opacity is not a number from 0 to 1"));
+            return Err(Fault::invalid(cold!(
+                "the opacity is not a number from 0 to 1"
+            )));
         }
         if !stamp.rotation.is_finite() {
-            return Err(Fault::invalid("the rotation is not a finite number"));
+            return Err(Fault::invalid(cold!("the rotation is not a finite number")));
         }
         if let Placement::At { x, y } = stamp.placement
             && !(x.abs() <= MAX_SIDE && y.abs() <= MAX_SIDE)
         {
-            return Err(Fault::invalid(
-                "the position is not from -14400 to 14400 points",
-            ));
+            return Err(Fault::invalid(cold!(
+                "the position is not from -14400 to 14400 points"
+            )));
         }
         match &stamp.content {
             StampContent::Text(text) => {
                 if !SIZES.contains(&text.size) {
-                    return Err(Fault::invalid(
-                        "the font size is not from 0.0001 to 14400 points",
-                    ));
+                    return Err(Fault::invalid(cold!(
+                        "the font size is not from 0.0001 to 14400 points"
+                    )));
                 }
                 if !text.color.iter().all(|part| (0.0..=1.0).contains(part)) {
-                    return Err(Fault::invalid(
-                        "a color component is not a number from 0 to 1",
-                    ));
+                    return Err(Fault::invalid(cold!(
+                        "a color component is not a number from 0 to 1"
+                    )));
                 }
                 if text.text.is_empty() {
-                    return Err(Fault::invalid("the stamp text is empty"));
+                    return Err(Fault::invalid(cold!("the stamp text is empty")));
                 }
                 let lettering = text.font.letter(overlay, &text.text, text.size)?;
                 Ok(Drawing {
@@ -298,9 +300,9 @@ impl Drawing {
             }
             StampContent::Image(image) => {
                 if !(SIZES.contains(&image.width) && SIZES.contains(&image.height)) {
-                    return Err(Fault::invalid(
-                        "the image size is not from 0.0001 to 14400 points",
-                    ));
+                    return Err(Fault::invalid(cold!(
+                        "the image size is not from 0.0001 to 14400 points"
+                    )));
                 }
                 let stream = image_stream(&image.image)?;
                 let image_ref = overlay.add(Node::Stream(stream))?;
@@ -353,9 +355,9 @@ impl Drawing {
             .then(Matrix::translate(center_x, center_y))
             .then(shown_to_user);
         if !matrix.has_pdf_form() {
-            return Err(Fault::invalid(
-                "the page coordinates are outside the range of a PDF number",
-            ));
+            return Err(Fault::invalid(cold!(
+                "the page coordinates are outside the range of a PDF number"
+            )));
         }
         let mut out = b"/Artifact BMC\nq\n".to_vec();
         if stamp.opacity < 1.0 {
@@ -434,7 +436,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
                 .checked_mul(u64::from(*height))
                 .and_then(|count| count.checked_mul(components));
             if *width == 0 || *height == 0 || expected != Some(pixels.len() as u64) {
-                return Err(Fault::invalid("the pixel data does not fit the image size"));
+                return Err(Fault::invalid(cold!(
+                    "the pixel data does not fit the image size"
+                )));
             }
             dict.set("Width", Object::Int(i64::from(*width)));
             dict.set("Height", Object::Int(i64::from(*height)));
@@ -445,7 +449,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
         }
         StampImage::Jpeg(data) => {
             let frame = jpeg_frame(data).ok_or_else(|| {
-                Fault::invalid("the JPEG data has no 8-bit frame header, scan and end of image")
+                Fault::invalid(cold!(
+                    "the JPEG data has no 8-bit frame header, scan and end of image"
+                ))
             })?;
             let space = match frame.components {
                 1 => "DeviceGray",

@@ -55,20 +55,20 @@ impl fmt::Display for SpliceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SpliceError::OutOfBounds { range, len } => {
-                f.write_str("the splice range ")?;
+                f.write_str(cold!("the splice range "))?;
                 fmt::Debug::fmt(range, f)?;
-                f.write_str(" is not in an input of ")?;
+                f.write_str(cold!(" is not in an input of "))?;
                 fmt::Display::fmt(len, f)?;
                 f.write_str(" bytes")
             }
             SpliceError::Overlap { range, existing } => {
-                f.write_str("the splice range ")?;
+                f.write_str(cold!("the splice range "))?;
                 fmt::Debug::fmt(range, f)?;
-                f.write_str(" overlaps the splice range ")?;
+                f.write_str(cold!(" overlaps the splice range "))?;
                 fmt::Debug::fmt(existing, f)
             }
             SpliceError::InputLength { expected, actual } => {
-                f.write_str("the splices are for an input of ")?;
+                f.write_str(cold!("the splices are for an input of "))?;
                 fmt::Display::fmt(expected, f)?;
                 f.write_str(" bytes, not ")?;
                 fmt::Display::fmt(actual, f)?;

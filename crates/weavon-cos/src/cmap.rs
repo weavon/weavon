@@ -162,14 +162,12 @@ enum Mapping<'a> {
 
 impl Section {
     fn of(name: &[u8]) -> Option<Self> {
-        crate::syntax::named(
-            name,
-            &[
-                (b"codespacerange", Self::Codespace),
-                (b"bfchar", Self::Char),
-                (b"bfrange", Self::Range),
-            ],
-        )
+        match name {
+            b"codespacerange" => Some(Self::Codespace),
+            b"bfchar" => Some(Self::Char),
+            b"bfrange" => Some(Self::Range),
+            _ => None,
+        }
     }
 
     fn mappings(

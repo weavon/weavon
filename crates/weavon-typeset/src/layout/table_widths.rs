@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::SortColdFn as _;
 
 pub(super) const MAX_TABLE_COLUMNS: usize = 512;
 
@@ -63,7 +64,7 @@ pub(super) fn distribute_spanned_widths(
         return;
     }
     let mut ordered = spanned.to_vec();
-    ordered.sort_cold_by_key(|&(_, span, _, _)| span);
+    ordered.sort_cold_fn(|a, b| a.1.cmp(&b.1));
     for (col, span, cell_nat, cell_min) in ordered {
         if span <= 1 || col >= natural.len() {
             continue;

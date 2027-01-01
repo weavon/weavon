@@ -271,8 +271,8 @@ impl Media<'_, '_> {
             Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
                 return Err(file_error("rsvg-convert", error));
             }
-            Err(error) => text_owned(weavon_ast::join_text!(
-                "check that rsvg-convert is in path.\n  rsvg-convert: ",
+            Err(error) => text_owned(say!(
+                "check that rsvg-convert is in path.\n  rsvg-convert: {}",
                 error
             )),
         };

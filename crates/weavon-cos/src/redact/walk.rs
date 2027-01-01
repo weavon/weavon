@@ -3,7 +3,7 @@ use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
 
-use weavon_core::SortCold as _;
+use weavon_core::SortColdFn as _;
 
 use crate::content::Item;
 use crate::error::Result;
@@ -12,7 +12,7 @@ use crate::geometry::{Bounds, Matrix};
 use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
-use crate::sort::sorted_by;
+use crate::sort::sorted_by_closure;
 use crate::syntax::is_one_of;
 use crate::text;
 
@@ -184,7 +184,7 @@ pub(crate) fn walk(
     for open in std::mem::take(&mut walker.marked).into_iter().flatten() {
         walker.close_marked(&open, items.len());
     }
-    walker.out.marks.sort_cold_by_key(|(idx, _)| *idx);
+    walker.out.marks.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     Ok(walker.out)
 }
 
@@ -716,7 +716,7 @@ pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {
         let step = (glyph.height / 2.0).max(1.0);
         (-glyph.origin.1 / step).round()
     };
-    sorted_by((0..glyphs.len()).collect(), |&a, &b| {
+    sorted_by_closure((0..glyphs.len()).collect(), |&a, &b| {
         let (a, b) = (&glyphs[a], &glyphs[b]);
         line(a)
             .total_cmp(&line(b))

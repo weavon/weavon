@@ -98,11 +98,7 @@ pub(super) fn xmp(info: &DocInfo, lang: &str, seconds: i64, profile: Profile) ->
             crate::cold_tables::PDFUA_EXTENSION,
         ));
     }
-    out.push_str(cold!(
-        "</rdf:RDF>
-</x:xmpmeta>
-<?xpacket end=\"r\"?>"
-    ));
+    out.push_str(cold!("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"r\"?>"));
     out
 }
 
@@ -209,12 +205,10 @@ pub(super) fn write_outlines(
         if index.is_multiple_of(4096) {
             context.check_deadline()?;
         }
-        let mut body = weavon_ast::join_text!(
-            "<< /Title ",
+        let mut body = say!(
+            "<< /Title {} /Parent {} 0 R",
             text_string(&outline.title),
-            " /Parent ",
-            parent.get(index).copied().flatten().map_or(root, id_of),
-            " 0 R"
+            parent.get(index).copied().flatten().map_or(root, id_of)
         );
         if let Some(before) = prev.get(index).copied().flatten() {
             body.push_str(" /Prev");

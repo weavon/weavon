@@ -94,7 +94,7 @@ impl<'d, 's> Overlay<'d, 's> {
     pub(crate) fn root(&self) -> Result<ObjRef> {
         self.doc
             .root()
-            .ok_or_else(|| Fault::malformed(0, "the trailer names no catalog dictionary"))
+            .ok_or_else(|| Fault::malformed(0, cold!("the trailer names no catalog dictionary")))
     }
 
     pub(crate) fn info(&self) -> Option<&Object> {
@@ -245,7 +245,7 @@ impl<'d, 's> Overlay<'d, 's> {
     fn filter_value(&self) -> impl FnMut(&Object) -> Result<Object> {
         |object| match self.resolve(object)? {
             Node::Object(object) => Ok(object),
-            Node::Stream(_) => Err(Fault::malformed(0, "a filter value is a stream")),
+            Node::Stream(_) => Err(Fault::malformed(0, cold!("a filter value is a stream"))),
         }
     }
 
@@ -263,7 +263,7 @@ impl<'d, 's> Overlay<'d, 's> {
         match &stream.data {
             Data::Source { offset, len } => {
                 let len = usize::try_from(*len)
-                    .map_err(|_| Fault::overflow("a stream is longer than the memory"))?;
+                    .map_err(|_| Fault::overflow(cold!("a stream is longer than the memory")))?;
                 read_range(self.doc.source(), *offset, len)
             }
             Data::Owned(data) => Ok(data.to_vec()),

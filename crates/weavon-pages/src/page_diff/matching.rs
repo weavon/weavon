@@ -44,7 +44,7 @@ pub(super) fn pair_pages(old: &[Prepared], new: &[Prepared]) -> Vec<PagePairInde
             for item in &page.boxes {
                 words.extend_from_slice(&item.words);
             }
-            words.sort_unstable();
+            crate::sort::sort_u64(&mut words);
             words.truncate(PAGE_WORDS);
             words
         };
@@ -292,16 +292,22 @@ impl Matcher<'_> {
                 continue;
             }
             let order = |boxes: &[PageBox], list: &mut Vec<usize>| {
-                let edge = |at: usize, edge: usize| {
-                    total_cmp_key(boxes.get(at).map_or(0.0, |item| item.bbox.edges()[edge]))
-                };
-                sort_by_keys(list, &[&|&at| edge(at, 1), &|&at| edge(at, 0)]);
+                let mut keyed: Vec<(u32, u32, usize)> = list
+                    .iter()
+                    .map(|&at| {
+                        let edges = boxes.get(at).map_or([0.0; 4], |item| item.bbox.edges());
+                        (total_cmp_key(edges[1]), total_cmp_key(edges[0]), at)
+                    })
+                    .collect();
+                sort_by_keys(&mut keyed, &[|entry| entry.0, |entry| entry.1]);
+                list.clear();
+                list.extend(keyed.into_iter().map(|entry| entry.2));
             };
             order(self.old, &mut old);
             order(self.new, &mut new);
             pairs.extend(old.into_iter().zip(new).map(|(a, b)| (0.0, a, b)));
         }
-        sort_by_keys(&mut pairs, &[&|pair| total_cmp_key(pair.0)]);
+        sort_by_keys(&mut pairs, &[|pair| total_cmp_key(pair.0)]);
         for (_, a, b) in pairs {
             self.link(a, b);
         }
@@ -328,10 +334,7 @@ impl Matcher<'_> {
                 }
             }
         }
-        sort_by_keys(
-            &mut pairs,
-            &[&|pair| !pair.0, &|pair| total_cmp_key(pair.1)],
-        );
+        sort_by_keys(&mut pairs, &[|pair| !pair.0, |pair| total_cmp_key(pair.1)]);
         for (.., a, b) in pairs {
             self.link(a, b);
         }
@@ -385,15 +388,17 @@ pub(super) fn pair_boxes(
     }
     // A box that is gone comes before a new box at the same place.
     out.extend(added);
-    let edge = |diff: &BoxDiff, edge: usize| {
+    fn diff_edge(diff: &BoxDiff, edge: usize) -> u32 {
         let side = diff.new.as_ref().or(diff.old.as_ref());
         total_cmp_key(side.map_or(0.0, |side| side.bbox.edges()[edge]))
-    };
+    }
     sort_by_keys(
         &mut out,
-        &[&|diff| edge(diff, 1), &|diff| edge(diff, 0), &|diff| {
-            diff.kind as u32
-        }],
+        &[
+            |diff| diff_edge(diff, 1),
+            |diff| diff_edge(diff, 0),
+            |diff| diff.kind as u32,
+        ],
     );
     out
 }

@@ -17,7 +17,6 @@ mod tables;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::sync::Arc;
 
 use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
 use weavon_ast::ucd::{is_letter, is_mark, is_number};
@@ -28,8 +27,8 @@ use weavon_ast::{
 use weavon_citeproc::{Lang, parse_lang};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{
-    BinaryWriter, CaptionPosition, Context, Error, Extension, FormatId, LogMessage, Result,
-    TemplateWriter, WrapOption, Writer, WriterOptions,
+    CaptionPosition, Context, Error, Extension, FormatId, LogMessage, Result, TemplateWriter,
+    WrapOption, Writer, WriterOptions,
 };
 use weavon_layout::{Doc, cr, hcat, nest, text, vcat};
 use weavon_templates::{Template, Val};
@@ -56,7 +55,9 @@ enum Format {
 pub(crate) fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
         Some(FormatId::Opendocument) => Some(TemplateWriter::writer(write_opendocument)),
-        Some(FormatId::Odt) => Some(Writer::Binary(Arc::new(OdtWriter))),
+        Some(FormatId::Odt) => Some(Writer::binary_template_fn(|doc, opts, ctx| {
+            package::write_odt(doc, opts, ctx).map_err(Into::into)
+        })),
         Some(FormatId::Fodt) => Some(TemplateWriter::writer(|doc, options, context| {
             package::write_fodt(doc, options, context).map_err(Into::into)
         })),
@@ -77,18 +78,6 @@ fn write_opendocument(
         Resources::default(),
     )
     .map(|(content, _)| text_owned(content))
-}
-
-struct OdtWriter;
-
-impl BinaryWriter for OdtWriter {
-    fn write(&self, doc: &Pandoc, opts: &WriterOptions, ctx: &mut Context) -> Result<Vec<u8>> {
-        (package::write_odt(doc, opts, ctx)).map_err(Into::into)
-    }
-
-    fn renders_template(&self) -> bool {
-        true
-    }
 }
 
 struct Renderer<'a> {

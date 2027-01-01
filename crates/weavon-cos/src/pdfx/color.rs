@@ -1,7 +1,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use weavon_core::SortCold as _;
+use weavon_core::SortColdFn as _;
 
 use super::intent::{IccHeader, Process, Target, WRONG_CHANNEL_COUNT, has_wrong_channel_count};
 use super::{PdfXProfile, PdfXRuleId, dict_of, follow, show};
@@ -63,7 +63,7 @@ impl<'a, 's> Colors<'a, 's> {
         let unreadable = |object, reason: &str| Violation {
             rule: PdfXRuleId::Unreadable,
             object,
-            message: format!("a color space cannot be read ({reason})"),
+            message: say!("a color space cannot be read ({})", reason),
         };
         if depth == MAX_NESTING {
             out.push(unreadable(space.as_reference(), "it has too many levels"));
@@ -100,7 +100,7 @@ impl<'a, 's> Colors<'a, 's> {
         match nested {
             Some(nested) => self.space(nested, defaults, depth + 1, out),
             None => {
-                let reason = format!("{} is not a color space", show(family));
+                let reason = say!("{} is not a color space", show(family));
                 out.push(unreadable(object, &reason));
                 Ok(())
             }
@@ -118,7 +118,7 @@ impl<'a, 's> Colors<'a, 's> {
         let key = process.default_space();
         if let Some(space) = defaults.and_then(|spaces| spaces.get(key)) {
             if self.profile.is_unmanaged() {
-                let message = format!(
+                let message = say!(
                     "{} gives {} another color space",
                     show(key),
                     process.space()
@@ -143,9 +143,9 @@ impl<'a, 's> Colors<'a, 's> {
             _ => PdfXRuleId::DeviceColor,
         };
         let message = if rule == PdfXRuleId::DeviceColor && self.profile.is_unmanaged() {
-            format!("{} does not permit {}", self.profile, process.space())
+            say!("{} does not permit {}", self.profile, process.space())
         } else {
-            format!("{} does not match the output intent", process.space())
+            say!("{} does not match the output intent", process.space())
         };
         out.push(Violation {
             rule,
@@ -159,12 +159,12 @@ impl<'a, 's> Colors<'a, 's> {
         let (rule, message) = if self.profile.is_unmanaged() {
             (
                 PdfXRuleId::ManagedColor,
-                format!("{} does not permit {}", self.profile, show(family)),
+                say!("{} does not permit {}", self.profile, show(family)),
             )
         } else if self.target.process.is_some() && self.target.profile.is_none() {
             (
                 PdfXRuleId::OutputProfile,
-                format!(
+                say!(
                     "{} needs an output intent with an embedded profile",
                     show(family)
                 ),
@@ -193,7 +193,7 @@ impl<'a, 's> Colors<'a, 's> {
         let object = found.as_ref().and_then(|(object, _)| *object).or(object);
         let message = match found {
             Some((_, Indirect::Stream(stream))) => self.bad_profile(&stream)?,
-            _ => Some("the ICC profile of a color space is missing"),
+            _ => Some(cold!("the ICC profile of a color space is missing")),
         };
         if let Some(message) = message {
             out.push(Violation {
@@ -210,7 +210,7 @@ impl<'a, 's> Colors<'a, 's> {
             return Ok(Some("the ICC profile of a color space is damaged"));
         };
         let Some(header) = IccHeader::parse(&bytes) else {
-            return Ok(Some("the ICC profile of a color space is damaged"));
+            return Ok(Some(cold!("the ICC profile of a color space is damaged")));
         };
         if has_wrong_channel_count(self.doc, stream, header)? {
             return Ok(Some(WRONG_CHANNEL_COUNT));
@@ -218,7 +218,9 @@ impl<'a, 's> Colors<'a, 's> {
         let is_the_target = self.profile == PdfXProfile::X4
             && header.process() == Some(Process::Cmyk)
             && self.target.profile.as_deref() == Some(bytes.as_slice());
-        Ok(is_the_target.then_some("a color space uses the CMYK profile of the output intent"))
+        Ok(is_the_target.then_some(cold!(
+            "a color space uses the CMYK profile of the output intent"
+        )))
     }
 
     fn spot(
@@ -251,7 +253,7 @@ impl<'a, 's> Colors<'a, 's> {
             out.push(Violation {
                 rule: PdfXRuleId::SpotAlternate,
                 object,
-                message: format!(
+                message: say!(
                     "the spot color {} has two alternate colors",
                     show(name.as_bytes())
                 ),
@@ -305,7 +307,7 @@ impl Fingerprint<'_, '_> {
             }
             Object::Dict(dict) => {
                 let mut entries: Vec<_> = dict.iter().collect();
-                entries.sort_cold_by_key(|(key, _)| *key);
+                entries.sort_cold_fn(|a, b| a.0.cmp(b.0));
                 for (key, item) in entries {
                     key.as_bytes().hash(&mut self.hasher);
                     self.add(item, depth + 1)?;

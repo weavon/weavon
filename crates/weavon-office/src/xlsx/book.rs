@@ -244,7 +244,7 @@ impl<'a> Book<'a> {
             CellKind::Inline => match &cell.item {
                 Some(item) => {
                     let text = SharedText::from_item(item, TextForm::native(native));
-                    self.charge(text.bytes, "Cell text exceeds the output limit")?;
+                    self.charge(text.bytes, cold!("Cell text exceeds the output limit"))?;
                     text.inlines(native)
                 }
                 None => Vec::new(),
@@ -252,7 +252,7 @@ impl<'a> Book<'a> {
             CellKind::Shared => match lookup_shared_string(&cell.value, &self.strings) {
                 Some(shared) => {
                     let (inlines, bytes) = (shared.inlines(native), shared.bytes);
-                    self.charge(bytes, "Shared strings exceed the output limit")?;
+                    self.charge(bytes, cold!("Shared strings exceed the output limit"))?;
                     inlines
                 }
                 None => Vec::new(),

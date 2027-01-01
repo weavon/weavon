@@ -1,6 +1,7 @@
 use weavon_archive::opc::Relationship;
 use weavon_archive::xml::{XmlBudget, XmlLimits};
 use weavon_archive::zip::ArchiveWriter;
+use weavon_ast::SortColdFn as _;
 
 use crate::package::{P, R};
 
@@ -89,7 +90,7 @@ pub(super) fn finish(
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .gather();
-    entries.sort_cold_by(|a, b| a.0.cmp(b.0));
+    entries.sort_cold_fn(|a, b| a.0.cmp(b.0));
     write_entries(&entries, stamp, context)
 }
 
@@ -197,7 +198,7 @@ fn slide_id_list(
             max_slide_id = max_slide_id
                 .checked_add(1)
                 .filter(|&id| id < (1 << 31))
-                .ok_or_else(|| crate::app_err("PPTX slide ID limit exceeded"))?;
+                .ok_or_else(|| crate::app_err(cold!("PPTX slide ID limit exceeded")))?;
             max_slide_id
         };
         {
@@ -239,9 +240,9 @@ fn content_types_xml(reference: &Reference) -> String {
             .gather()
     };
     let mut overrides: Vec<_> = reference.overrides.iter().gather();
-    overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
+    overrides.sort_cold_fn(|a, b| a.0.cmp(b.0));
     if !reference.imported || reference.from_shadow {
-        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
+        defaults.sort_cold_fn(|a, b| a.0.cmp(b.0));
     }
     if reference.imported {
         if reference.from_shadow {
@@ -287,9 +288,9 @@ pub(super) fn write_entries(
     context: &Context,
 ) -> Result<Vec<u8>> {
     if entries.len() > context.limits.max_archive_entries {
-        return Err(crate::BoxError::from(crate::app_err(
-            "PPTX exceeds the archive entry limit",
-        )));
+        return Err(crate::BoxError::from(crate::app_err(cold!(
+            "PPTX exceeds the archive entry limit"
+        ))));
     }
     let mut archive = ArchiveWriter::with_input_limit(output_limit(context));
     let error = |error| crate::app_err_fmt(format_args!("Could not write PPTX: {error}"));

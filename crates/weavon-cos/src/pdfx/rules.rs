@@ -17,9 +17,8 @@ macro_rules! rule_ids {
 
             /// Returns the stable identifier of the rule.
             pub fn id(self) -> &'static str {
-                match self {
-                    $($name::$variant => $id,)*
-                }
+                const IDS: &str = concat!($($id, "\n",)*);
+                IDS.split('\n').nth(self as usize).unwrap_or_default()
             }
         }
 

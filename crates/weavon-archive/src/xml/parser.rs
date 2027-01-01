@@ -316,7 +316,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     if body.starts_with('&') {
                         return Err(self.fault(
                             &span,
-                            "entity or character reference not closed: `;` not found before end of input",
+                            cold!("entity or character reference not closed: `;` not found before end of input"),
                         ));
                     }
                     self.push_text(&xml_scan::normalize_text(body), &span)?;
@@ -325,7 +325,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 Kind::Reference => self.on_general_ref(body, span, entity_depth)?,
                 Kind::Doctype => {
                     if entity_depth > 0 {
-                        return Err(self.fault(&span, "DOCTYPE not allowed inside entity"));
+                        return Err(self.fault(&span, cold!("DOCTYPE not allowed inside entity")));
                     }
                     if self.seen_doctype
                         || !self.stack.is_empty()
@@ -333,7 +333,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                             |node| !matches!(node, XmlNode::Text(text) if is_xml_whitespace(text)),
                         )
                     {
-                        return Err(self.fault(&span, "unexpected DOCTYPE"));
+                        return Err(self.fault(&span, cold!("unexpected DOCTYPE")));
                     }
                     self.seen_doctype = true;
                     self.parse_doctype(body, span)?;
@@ -346,7 +346,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                         let at = start + "<!--".len() + at;
                         return Err(self.fault(
                             &origin.clone().unwrap_or(at..end),
-                            "forbidden string `--` was found in a comment",
+                            cold!("forbidden string `--` was found in a comment"),
                         ));
                     }
                 }
@@ -365,9 +365,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     {
                         let name = input.at(open.name.clone());
                         let local = name.split_once(':').map_or(name, |(_, local)| local);
-                        return Err(
-                            self.fault(&span, &join_text!("unclosed element <", local, ">"))
-                        );
+                        return Err(self.fault(&span, &say!("unclosed element <{}>", local)));
                     }
                     return Ok(());
                 }
@@ -436,7 +434,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         span: &Range<usize>,
     ) -> Parsed<()> {
         if !self.fragment && self.stack.is_empty() && !self.nodes.is_empty() {
-            return Err(self.fault(span, "multiple root elements"));
+            return Err(self.fault(span, cold!("multiple root elements")));
         }
         if self.stack.len() >= self.limits.max_depth {
             return Err(XmlError::Depth(self.limits.max_depth).into());
@@ -446,10 +444,10 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             Some((tag, empty)) => {
                 let (raw_name, _) = xml_scan::split_name(tag);
                 if raw_name.is_empty() {
-                    return Err(self.fault(span, "empty element name"));
+                    return Err(self.fault(span, cold!("empty element name")));
                 }
                 if !self.fragment && !xml_scan::is_name(raw_name) {
-                    return Err(self.fault(span, "invalid element name"));
+                    return Err(self.fault(span, cold!("invalid element name")));
                 }
                 let attributes = Attributes::new(tag, raw_name.len());
                 let scan = (attributes, AttributeNames::new(tag));
@@ -465,10 +463,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         loop {
             let (key, raw, has_markup, repeated) = if let Some((attributes, names)) = &mut scan {
                 let attr = attributes.read().map_err(|error| {
-                    self.fault(
-                        span,
-                        &join_text!("position ", error.at, ": malformed attribute"),
-                    )
+                    self.fault(span, &say!("position {}: malformed attribute", error.at))
                 })?;
                 let Some(attr) = attr else {
                     break;
@@ -490,17 +485,20 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 (key, raw, attr.has_markup, previous)
             };
             if let Some((at, previous)) = repeated {
-                return Err(self.fault(span,
-                    &format!(
-                        "position {at}: duplicated attribute, previous declaration at position {previous}",
+                return Err(self.fault(
+                    span,
+                    &say!(
+                        "position {}: duplicated attribute, previous declaration at position {}",
+                        at,
+                        previous
                     ),
                 ));
             }
             if scan.is_some() && !self.fragment && !xml_scan::is_name(key) {
-                return Err(self.fault(span, "invalid attribute name"));
+                return Err(self.fault(span, cold!("invalid attribute name")));
             }
             if has_markup && !self.fragment && raw.contains('<') {
-                return Err(self.fault(span, "unescaped '<' in attribute"));
+                return Err(self.fault(span, cold!("unescaped '<' in attribute")));
             }
             let value = if has_markup && raw.contains('&') {
                 let mut out = String::with_capacity(raw.len());
@@ -580,7 +578,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             self.pop_element();
             return Ok(());
         }
-        Err(self.fault(&span, &join_text!("Unexpected close tag ", raw_end)))
+        Err(self.fault(&span, &say!("Unexpected close tag {}", raw_end)))
     }
 
     fn pop_element(&mut self) {
@@ -611,7 +609,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             if is_xml_whitespace(text) {
                 return Ok(());
             }
-            return Err(self.fault(span, "character data outside root element"));
+            return Err(self.fault(span, cold!("character data outside root element")));
         }
         let joins = matches!(self.nodes.last(), Some(XmlNode::Text(_)));
         let (nodes, own) = if joins { (0, 0) } else { (1, NODE_BYTES) };
@@ -637,7 +635,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
         if let Some(Entity::Internal(replacement)) = self.entities.get(name).cloned() {
             if self.expanding.iter().any(|k| k.as_str() == name) {
-                return Err(self.fault(&span, &join_text!("recursive entity &", name, ";")));
+                return Err(self.fault(&span, &say!("recursive entity &{};", name)));
             }
             self.charge_entity_bytes(replacement.len())?;
             let key = text_from(name);
@@ -652,7 +650,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         }
         if let Some(val) = self.lookup_entity(name)? {
             if first_invalid_xml_char(val).is_some() {
-                return Err(self.fault(&span, "invalid XML 1.0 character in text"));
+                return Err(self.fault(&span, cold!("invalid XML 1.0 character in text")));
             }
             self.push_text(val, &span)?;
             return Ok(());
@@ -675,7 +673,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             out.push_str(rest.at(..amp));
             let after_amp = rest.at(amp + 1..);
             let Some(semi) = after_amp.find(';') else {
-                return Err(self.fault(span, "unterminated entity reference in attribute"));
+                return Err(self.fault(span, cold!("unterminated entity reference in attribute")));
             };
             let name = after_amp.at(..semi);
             rest = after_amp.at(semi + 1..);
@@ -689,7 +687,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 out.push(resolved.map_err(|bad| self.fault(span, bad.message()))?);
             } else if let Some(Entity::Internal(replacement)) = self.entities.get(name).cloned() {
                 if self.expanding.iter().any(|k| k.as_str() == name) {
-                    return Err(self.fault(span, &join_text!("recursive entity &", name, ";")));
+                    return Err(self.fault(span, &say!("recursive entity &{};", name)));
                 }
                 self.charge_entity_bytes(replacement.len())?;
                 if out.len().saturating_add(replacement.len()) > self.limits.max_attr_bytes {
@@ -705,7 +703,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                     return Err(XmlError::EntityBudget.into());
                 }
                 if first_invalid_xml_char(val).is_some() {
-                    return Err(self.fault(span, "invalid XML 1.0 character in attribute"));
+                    return Err(self.fault(span, cold!("invalid XML 1.0 character in attribute")));
                 }
                 out.push_str(val);
             } else {
@@ -745,9 +743,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 };
                 for (prev, _) in &attrs[..i] {
                     if prev.ns.as_ref().is_some_and(|p_ns| p_ns == ns) && prev.local == name.local {
-                        return Err(
-                            self.fault(span, &join_text!("duplicated attribute ", name.local))
-                        );
+                        return Err(self.fault(span, &say!("duplicated attribute {}", name.local)));
                     }
                 }
             }
@@ -760,9 +756,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 let key = (ns, name.local.as_str());
                 match seen.binary_search(&key) {
                     Ok(_) => {
-                        return Err(
-                            self.fault(span, &join_text!("duplicated attribute ", name.local))
-                        );
+                        return Err(self.fault(span, &say!("duplicated attribute {}", name.local)));
                     }
                     Err(pos) => seen.insert_at(pos, key),
                 }
@@ -793,13 +787,13 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         span: &Range<usize>,
     ) -> Parsed<(Arc<str>, Option<Arc<str>>)> {
         if prefix.is_empty() {
-            return Err(self.fault(span, "empty namespace prefix"));
+            return Err(self.fault(span, cold!("empty namespace prefix")));
         }
         if local.is_empty() {
-            return Err(self.fault(span, &join_text!("empty ", kind, " local name")));
+            return Err(self.fault(span, &say!("empty {} local name", kind)));
         }
         if !self.fragment && local.contains(':') {
-            return Err(self.fault(span, &join_text!("multiple colons in ", kind, " name")));
+            return Err(self.fault(span, &say!("multiple colons in {} name", kind)));
         }
         let declares = |known: &Namespace| known.prefix.as_deref() == Some(prefix);
         if !self
@@ -817,10 +811,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             None => self.intern(prefix)?,
         };
         if !self.fragment && ns.is_none() {
-            return Err(self.fault(
-                span,
-                &join_text!("undeclared namespace prefix '", prefix, "'"),
-            ));
+            return Err(self.fault(span, &say!("undeclared namespace prefix '{}'", prefix)));
         }
         Ok((p, ns))
     }
@@ -833,7 +824,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                 if prefix == "xmlns" {
                     return Err(self.fault(
                         span,
-                        "reserved 'xmlns' prefix is not allowed on an element name",
+                        cold!("reserved 'xmlns' prefix is not allowed on an element name"),
                     ));
                 }
                 let (p, ns) = self.resolve_prefix(prefix, local, "element", span)?;

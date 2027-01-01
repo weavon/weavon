@@ -23,32 +23,33 @@ enum CopyRule {
     Refuse,
 }
 
-const COPY_RULES: &[(&str, CopyRule)] = &[
-    ("notesSlide", CopyRule::CopyNotes),
-    ("chart", CopyRule::Refuse),
-    ("chartEx", CopyRule::Refuse),
-    ("chartUserShapes", CopyRule::Refuse),
-    ("diagramData", CopyRule::Refuse),
-    ("diagramLayout", CopyRule::Refuse),
-    ("diagramQuickStyle", CopyRule::Refuse),
-    ("diagramColors", CopyRule::Refuse),
-    ("diagramDrawing", CopyRule::Refuse),
-    ("oleObject", CopyRule::Refuse),
-    ("package", CopyRule::Refuse),
-    ("comments", CopyRule::Refuse),
-    ("control", CopyRule::Refuse),
-    ("ctrlProp", CopyRule::Refuse),
-    ("activeXControl", CopyRule::Refuse),
-    ("vmlDrawing", CopyRule::Refuse),
-    ("tags", CopyRule::Refuse),
-];
-
 fn copy_rule(kind: &str) -> CopyRule {
     let last = kind.rsplit('/').next().unwrap_or(kind);
-    COPY_RULES
-        .iter()
-        .find(|(name, _)| *name == last)
-        .map_or(CopyRule::Share, |(_, rule)| *rule)
+    if last == "notesSlide" {
+        CopyRule::CopyNotes
+    } else if weavon_ast::is_name!(
+        last,
+        "chart"
+            | "chartEx"
+            | "chartUserShapes"
+            | "diagramData"
+            | "diagramLayout"
+            | "diagramQuickStyle"
+            | "diagramColors"
+            | "diagramDrawing"
+            | "oleObject"
+            | "package"
+            | "comments"
+            | "control"
+            | "ctrlProp"
+            | "activeXControl"
+            | "vmlDrawing"
+            | "tags"
+    ) {
+        CopyRule::Refuse
+    } else {
+        CopyRule::Share
+    }
 }
 
 pub(super) struct NewOrder {
@@ -519,7 +520,7 @@ fn refuse_own_parts(rels: &Rels, what: &str) -> EditResult<()> {
 
 fn copy_notes(parts: &mut Parts<'_>, notes: &str, slide: &str) -> EditResult<String> {
     let rels = Rels::load(parts, notes)?;
-    refuse_own_parts(&rels, &format!("The notes slide {notes}"))?;
+    refuse_own_parts(&rels, &say!("The notes slide {}", notes))?;
     let path = fresh_name(parts, notes, "notesSlide")?;
     let bytes = parts
         .read(notes)?

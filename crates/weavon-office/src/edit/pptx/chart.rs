@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use weavon_ast::{Attr, Block, Pandoc};
 use weavon_core::locator::{PageNo, Part};
 use weavon_core::revision::{EditChange, Sha256Digest};
-use weavon_core::{BinaryWriter, Context, Limits, PureHost, WriterOptions};
+use weavon_core::{Context, Limits, PureHost, WriterOptions};
 
 use super::deck::Deck;
 use super::read_deck;
@@ -14,7 +14,7 @@ use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_st
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::Vocab;
 use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
-use crate::pptx::PptxWriter;
+use crate::pptx::write_pptx;
 
 const DATA_SHEET: &str = "Sheet1";
 
@@ -51,8 +51,7 @@ pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8
         blocks: vec![Block::Div(Box::new((Attr::default(), Vec::new())))],
         ..Pandoc::default()
     };
-    let deck = PptxWriter
-        .write(&blank, &WriterOptions::default(), &mut context)
+    let deck = write_pptx(&blank, &WriterOptions::default(), &mut context)
         .map_err(|error| edit_err!(Limit, "{}", error.message()))?;
     let first =
         PageNo::new(1).ok_or_else(|| edit_err!(Parse, "The presentation has no slide 1"))?;

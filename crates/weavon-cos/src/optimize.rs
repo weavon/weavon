@@ -101,9 +101,9 @@ pub fn optimize_pdf(
     if options.strip_signatures {
         strip_signatures(&mut overlay)?;
     } else if has_signature(&overlay, FieldTree::read(&overlay)?.as_ref())? {
-        return Err(CosError::Invalid(
-            "an optimize breaks the signature of the document",
-        ));
+        return Err(CosError::Invalid(cold!(
+            "an optimize breaks the signature of the document"
+        )));
     }
     if options.strip_metadata {
         strip_metadata(&mut overlay)?;

@@ -3,9 +3,17 @@
 
 use std::cmp::Ordering;
 
-use weavon_core::SortCold as _;
+use weavon_core::{SortCold as _, SortColdFn as _};
 
-pub(crate) fn sorted_by<T>(mut items: Vec<T>, compare: impl FnMut(&T, &T) -> Ordering) -> Vec<T> {
+pub(crate) fn sorted_by<T>(mut items: Vec<T>, compare: fn(&T, &T) -> Ordering) -> Vec<T> {
+    items.sort_cold_fn(compare);
+    items
+}
+
+pub(crate) fn sorted_by_closure<T>(
+    mut items: Vec<T>,
+    compare: impl FnMut(&T, &T) -> Ordering,
+) -> Vec<T> {
     items.sort_cold_by(compare);
     items
 }

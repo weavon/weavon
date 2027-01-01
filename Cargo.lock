@@ -827,6 +827,7 @@ dependencies = [
  "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-data",
  "weavon-opc-kernel",
 ]
 
@@ -1338,9 +1339,9 @@ dependencies = [
 name = "weavon-math"
 version = "0.3.3"
 dependencies = [
- "flate2",
  "weavon-ast",
  "weavon-buildutil",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1377,6 +1378,7 @@ dependencies = [
  "weavon-align",
  "weavon-archive",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-data",
  "weavon-highlight",

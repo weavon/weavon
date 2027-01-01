@@ -117,12 +117,10 @@ pub(super) fn tree_objects(
                 )),
                 Kid::Annot(index) => {
                     if let Some(Some(annot)) = annots.get(index) {
-                        kids.push(join_text!(
-                            "<< /Type /OBJR /Pg ",
+                        kids.push(say!(
+                            "<< /Type /OBJR /Pg {} 0 R /Obj {} 0 R >>",
                             id_at(page_ids, annot.page),
-                            " 0 R /Obj ",
-                            annot.obj,
-                            " 0 R >>"
+                            annot.obj
                         ));
                     }
                 }
@@ -171,7 +169,7 @@ pub(super) fn tree_objects(
             .iter()
             .map(|(note_id, elem_id)| join_text!("(", note_id, ") ", elem_id, " 0 R"))
             .collect();
-        join_text!(" /IDTree << /Names [", names.join(" "), "] >>")
+        say!(" /IDTree << /Names [{}] >>", names.join(" "))
     };
     objects.push((
         root,

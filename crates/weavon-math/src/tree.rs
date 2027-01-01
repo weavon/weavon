@@ -35,20 +35,92 @@ pub(crate) enum Wrap {
 }
 
 /// A math alphabet or a text style.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Alphabet {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Alphabet {
+    Normal,
+    Bold,
+    BoldFont,
+    DoubleStruck,
+    Script,
+    UprightBold,
+    BoldScript,
+    BoldFraktur,
+    BoldItalic,
+    Fraktur,
+    Italic,
+    Sans,
+    SansItalic,
+    BoldSans,
+    SansBoldItalic,
+    Monospace,
+}
+
+impl Alphabet {
     /// The `mathvariant` value of an italic identifier.
-    pub(crate) ident: &'static str,
+    pub(crate) const fn ident(self) -> &'static str {
+        match self {
+            Self::Bold | Self::BoldFont => "bold-italic",
+            _ => self.other(),
+        }
+    }
+
     /// The `mathvariant` value of each other item.
-    pub(crate) other: &'static str,
-    pub(crate) wrap: Wrap,
+    pub(crate) const fn other(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Bold | Self::BoldFont | Self::UprightBold => "bold",
+            Self::DoubleStruck => "double-struck",
+            Self::Script => "script",
+            Self::BoldScript => "bold-script",
+            Self::BoldFraktur => "bold-fraktur",
+            Self::BoldItalic => "bold-italic",
+            Self::Fraktur => "fraktur",
+            Self::Italic => "italic",
+            Self::Sans => "sans-serif",
+            Self::SansItalic => "sans-serif-italic",
+            Self::BoldSans => "bold-sans-serif",
+            Self::SansBoldItalic => "sans-serif-bold-italic",
+            Self::Monospace => "monospace",
+        }
+    }
+
+    pub(crate) const fn wrap(self) -> Wrap {
+        match self {
+            Self::Normal | Self::DoubleStruck | Self::Script | Self::Fraktur | Self::Sans => {
+                Wrap::Plain
+            }
+            Self::Italic | Self::SansItalic => Wrap::Emph,
+            Self::Bold
+            | Self::BoldFont
+            | Self::UprightBold
+            | Self::BoldScript
+            | Self::BoldFraktur
+            | Self::BoldSans => Wrap::Strong,
+            Self::BoldItalic | Self::SansBoldItalic => Wrap::StrongEmph,
+            Self::Monospace => Wrap::Code,
+        }
+    }
+
     /// The inline list holds the characters of the alphabet, not the plain
     /// characters.
-    pub(crate) inline_chars: bool,
+    pub(crate) const fn inline_chars(self) -> bool {
+        matches!(
+            self,
+            Self::DoubleStruck
+                | Self::Script
+                | Self::BoldScript
+                | Self::BoldFraktur
+                | Self::Fraktur
+        )
+    }
+
     /// True for font-family commands (`\mathrm`, `\mathbf`, `\mathsf`, etc.)
     /// that break out of an enclosing font-family command; false for bold
     /// modifiers (`\bm`, `\boldsymbol`, `\pmb`).
-    pub(crate) font_command: bool,
+    pub(crate) const fn font_command(self) -> bool {
+        !matches!(self, Self::Bold)
+    }
 }
 
 /// The column alignment of a table.
@@ -121,9 +193,9 @@ pub(crate) enum Exp {
     /// A space command.
     Space(Space),
     /// Text from `\text`. `None`: the text takes the alphabet around it.
-    Text(Option<&'static Alphabet>, Text),
+    Text(Option<Alphabet>, Text),
     /// A subtree in a math alphabet.
-    Styled(&'static Alphabet, Vec<Exp>),
+    Styled(Alphabet, Vec<Exp>),
     /// A base that takes its scripts above and below in display math, for
     /// example `\operatorname*` with a name that is not plain text.
     Limits(Box<Exp>),

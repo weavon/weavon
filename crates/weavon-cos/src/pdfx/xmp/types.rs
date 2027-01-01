@@ -167,7 +167,11 @@ fn is_date(text: &str) -> bool {
     };
     day == "0000-00-00"
         && is_time
-        && (zone.is_empty() || is_one_of(zone.as_bytes(), "Z +00:00 -00:00 +0000 -0000 +00 -00"))
+        && (zone.is_empty()
+            || is_one_of(
+                zone.as_bytes(),
+                cold!("Z +00:00 -00:00 +0000 -0000 +00 -00"),
+            ))
 }
 
 fn is_mime_type(text: &str) -> bool {

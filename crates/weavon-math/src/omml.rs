@@ -19,7 +19,7 @@ pub(crate) fn render(items: &[Exp], display: bool) -> Result<String, Unsupported
 struct Omml {
     output: String,
     display: bool,
-    style: Option<&'static Alphabet>,
+    style: Option<Alphabet>,
 }
 
 impl Omml {
@@ -133,7 +133,7 @@ impl Omml {
             return;
         }
         match exp {
-            Exp::Num(text) => self.run(text, self.style.map(|style| style.other), false, false),
+            Exp::Num(text) => self.run(text, self.style.map(Alphabet::other), false, false),
             Exp::Sym(class, text) => self.symbol(*class, text),
             Exp::Group(items) if items.is_empty() => self.unstyled_run("\u{200b}"),
             Exp::Group(items) | Exp::PaddedText(items) => self.list(items),
@@ -194,15 +194,15 @@ impl Omml {
                     "2.0em" => "\u{2001}\u{2001}",
                     _ => space.text.as_deref().unwrap_or_default(),
                 };
-                self.run(text, self.style.map(|style| style.other), false, false);
+                self.run(text, self.style.map(Alphabet::other), false, false);
             }
             Exp::Text(style, text) => {
-                self.run(text, style.map(|style| style.other), style.is_none(), false)
+                self.run(text, style.map(Alphabet::other), style.is_none(), false)
             }
             Exp::Styled(style, items) => {
                 let effective = self
                     .style
-                    .map_or(*style, |outer| compose_style(outer, style));
+                    .map_or(*style, |outer| compose_style(outer, *style));
                 let previous = self.style.replace(effective);
                 if items.is_empty() {
                     self.unstyled_run("\u{200b}");
@@ -275,8 +275,8 @@ impl Omml {
         }
         let style = match (self.style, class) {
             (_, Class::Text) => None,
-            (Some(style), Class::Ident) => Some(style.ident),
-            (Some(style), _) => Some(style.other),
+            (Some(style), Class::Ident) => Some(style.ident()),
+            (Some(style), _) => Some(style.other()),
             (None, Class::Ident | Class::Func | Class::FuncLimits) => None,
             (None, _) => Some("normal"),
         };

@@ -43,7 +43,7 @@ pub(crate) fn extent(
     let Some(at) = find_forward(src, data_offset, ENDSTREAM, limits, ends_object)? else {
         return Err(Fault::malformed(
             data_offset,
-            "a stream has no endstream keyword that endobj follows",
+            cold!("a stream has no endstream keyword that endobj follows"),
         ));
     };
     let from = at.saturating_sub(2).max(data_offset);
@@ -121,12 +121,20 @@ pub(crate) fn split_at_image_codec(
             for item in &items {
                 match resolve(item)? {
                     Object::Name(name) => out.push(name),
-                    _ => return Err(malformed("a /Filter array has an item that is not a name")),
+                    _ => {
+                        return Err(malformed(cold!(
+                            "a /Filter array has an item that is not a name"
+                        )));
+                    }
                 }
             }
             out
         }
-        Some(_) => return Err(malformed("the /Filter value is not a name or an array")),
+        Some(_) => {
+            return Err(malformed(cold!(
+                "the /Filter value is not a name or an array"
+            )));
+        }
     };
     let parms = match dict.get(b"DecodeParms").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => Vec::new(),
@@ -138,18 +146,18 @@ pub(crate) fn split_at_image_codec(
                     Object::Dict(parms) => out.push(Some(parms)),
                     Object::Null => out.push(None),
                     _ => {
-                        return Err(malformed(
-                            "a /DecodeParms array has an item that is not a dictionary",
-                        ));
+                        return Err(malformed(cold!(
+                            "a /DecodeParms array has an item that is not a dictionary"
+                        )));
                     }
                 }
             }
             out
         }
         Some(_) => {
-            return Err(malformed(
-                "the /DecodeParms value is not a dictionary or an array",
-            ));
+            return Err(malformed(cold!(
+                "the /DecodeParms value is not a dictionary or an array"
+            )));
         }
     };
     let parms = parms.into_iter().chain(std::iter::repeat(None));

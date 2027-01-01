@@ -11,11 +11,8 @@ mod xml_encoding;
 
 pub use ods::sheet_cells;
 
-use std::sync::Arc;
-
-use weavon_ast::{Pandoc, Text};
-use weavon_core::shared::text_from;
-use weavon_core::{BinaryReader, Context, Error, FormatId, Reader, ReaderOptions, Result, Sources};
+use weavon_ast::Pandoc;
+use weavon_core::{Context, Error, FormatId, Reader, ReaderOptions, Result, Sources};
 
 use crate::reader::Body;
 
@@ -24,48 +21,57 @@ use crate::reader::Body;
 /// Pandoc knows only `odt` and `fodt`. In compat mode the readers of `ods`,
 /// `odp`, `fods` and `fodp` give [`Error::UnknownReader`].
 pub fn reader(format: &str) -> Option<Reader> {
-    let body = match format {
-        "ods" | "fods" => Body::Spreadsheet,
-        "odp" | "fodp" => Body::Presentation,
+    Some(match format {
+        "ods" => {
+            Reader::binary_fn(|b, o, c| read_package_checked(Body::Spreadsheet, "ods", b, o, c))
+        }
+        "odp" => {
+            Reader::binary_fn(|b, o, c| read_package_checked(Body::Presentation, "odp", b, o, c))
+        }
+        "fods" => Reader::text_fn(|s, o, c| read_flat_checked(Body::Spreadsheet, "fods", s, o, c)),
+        "fodp" => Reader::text_fn(|s, o, c| read_flat_checked(Body::Presentation, "fodp", s, o, c)),
         _ => match FormatId::from_name(format)? {
-            FormatId::Odt | FormatId::Fodt => Body::Text,
+            FormatId::Odt => {
+                Reader::binary_fn(|b, o, c| read_package_checked(Body::Text, "odt", b, o, c))
+            }
+            FormatId::Fodt => {
+                Reader::text_fn(|s, o, c| read_flat_checked(Body::Text, "fodt", s, o, c))
+            }
             _ => return None,
         },
-    };
-    let name = text_from(format);
-    Some(if format.starts_with('f') {
-        Reader::Text(Arc::new(
-            move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-                check_mode(body, &name, context)?;
-                reader::read_flat(body, sources, options, context).map_err(Into::into)
-            },
-        ))
-    } else {
-        Reader::Binary(Arc::new(PackageReader { body, name }))
     })
 }
 
-fn check_mode(body: Body, name: &Text, context: &Context) -> Result<()> {
+fn check_mode(body: Body, name: &str, context: &Context) -> Result<()> {
     if body != Body::Text && context.compat_mode().is_compat() {
-        return Err(Error::UnknownReader(name.clone()));
+        return Err(Error::UnknownReader(weavon_core::shared::text_from(name)));
     }
     Ok(())
 }
 
-struct PackageReader {
+fn read_flat_checked(
     body: Body,
-    name: Text,
+    name: &str,
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    check_mode(body, name, context)?;
+    reader::read_flat(body, sources, options, context).map_err(Into::into)
 }
 
-impl BinaryReader for PackageReader {
-    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        check_mode(self.body, &self.name, context)?;
-        if let Some(repacked) = xml_encoding::transcode_package(bytes, self.body, context)? {
-            return reader::read_package(self.body, &repacked, options, context)
-                .map_err(Into::into);
-        }
-        reader::read_package(self.body, bytes, options, context).map_err(Into::into)
+fn read_package_checked(
+    body: Body,
+    name: &str,
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    check_mode(body, name, context)?;
+    if let Some(repacked) = xml_encoding::transcode_package(bytes, body, context)? {
+        return reader::read_package(body, &repacked, options, context).map_err(Into::into);
     }
+    reader::read_package(body, bytes, options, context).map_err(Into::into)
 }
 
 mod writer;

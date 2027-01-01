@@ -2,7 +2,7 @@
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
 use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
-use weavon_ast::{Attr, Block, Caption, Inline, SortCold as _, Target, is_name};
+use weavon_ast::{Attr, Block, Caption, Inline, SortColdFn as _, Target, is_name};
 use weavon_core::shared::{str_from, str_to, text_from};
 
 use super::content::{PageGraphic, PageRule, TextRun};
@@ -719,7 +719,7 @@ fn cluster_graphics(
     }
 
     // Merge overlapping/adjacent vector graphics into composite diagram boxes.
-    vectors.sort_cold_by(|a, b| b.bbox[3].total_cmp(&a.bbox[3]));
+    vectors.sort_cold_fn(|a, b| b.bbox[3].total_cmp(&a.bbox[3]));
     let mut merged: Vec<PageGraphic> = Vec::new();
     for g in vectors {
         let pad = 8.0;
@@ -802,7 +802,7 @@ pub(crate) fn pair_captions(
             }
         }
     }
-    pairs.sort_cold_by(|a, b| {
+    pairs.sort_cold_fn(|a, b| {
         a.0.total_cmp(&b.0)
             .then(a.1.cmp(&b.1))
             .then(a.2.cmp(&b.2))

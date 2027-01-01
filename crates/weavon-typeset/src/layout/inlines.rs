@@ -1,5 +1,6 @@
 use super::ruby::RubyAccum;
 use super::*;
+use weavon_ast::SortColdFn as _;
 
 impl<'d, 'c> Layout<'d, 'c> {
     #[expect(
@@ -122,7 +123,7 @@ impl<'d, 'c> Layout<'d, 'c> {
                 .enumerate()
                 .map(|(index, key)| (key, index))
                 .collect();
-            self.heading_index.sort_cold_by_key(|&(k, _)| k);
+            self.heading_index.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             self.toc_block(doc, info)?;
         }
         if self.s.list_of_figures {

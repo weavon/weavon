@@ -157,7 +157,9 @@ pub fn verify_redaction(
         match target {
             RedactTarget::Text { text, .. } => {
                 compiled.push(Pattern::new(text, true).ok_or_else(|| {
-                    Fault::invalid("a text target has no character other than whitespace")
+                    Fault::invalid(cold!(
+                        "a text target has no character other than whitespace"
+                    ))
                 })?);
                 forms.put(needles(text));
                 texts.push(index);
@@ -454,9 +456,9 @@ impl Check<'_> {
             .keys()
             .any(|page| !(1..=pages.len()).contains(page))
         {
-            return Err(Fault::invalid(
-                "a region is on a page that the document does not have",
-            ));
+            return Err(Fault::invalid(cold!(
+                "a region is on a page that the document does not have"
+            )));
         }
         for (index, page) in pages.iter().enumerate() {
             self.page = index + 1;
@@ -474,10 +476,8 @@ impl Check<'_> {
         self.earlier = true;
         let mut before = CosMap::new();
         doc.earlier_revisions(|old, changed| {
-            let newest = |num: u32| doc.xref_entry(num) != old.xref_entry(num);
-            let mut since_newest = Closure::new(old, &newest);
-            let revised = |num: u32| changed.contains(&num);
-            let mut since_before = Closure::new(old, &revised);
+            let mut since_newest = Closure::new(old, Changed::Newer(doc));
+            let mut since_before = Closure::new(old, Changed::Set(changed));
             self.fonts = Fonts::default();
             let mut pages = CosMap::new();
             let Some(tree) = skip_damage(old.page_list())? else {
@@ -842,18 +842,30 @@ impl Check<'_> {
     }
 }
 
+enum Changed<'c, 's> {
+    Newer(&'c CosDoc<'s>),
+    Set(&'c CosSet<u32>),
+}
+
 struct Closure<'c, 's> {
     doc: &'c CosDoc<'s>,
-    changed: &'c dyn Fn(u32) -> bool,
+    changed: Changed<'c, 's>,
     found: CosMap<ObjRef, bool>,
 }
 
 impl<'c, 's> Closure<'c, 's> {
-    fn new(doc: &'c CosDoc<'s>, changed: &'c dyn Fn(u32) -> bool) -> Self {
+    fn new(doc: &'c CosDoc<'s>, changed: Changed<'c, 's>) -> Self {
         Closure {
             doc,
             changed,
             found: CosMap::new(),
+        }
+    }
+
+    fn is_changed(&self, num: u32) -> bool {
+        match self.changed {
+            Changed::Newer(newer) => newer.xref_entry(num) != self.doc.xref_entry(num),
+            Changed::Set(set) => set.contains(&num),
         }
     }
 
@@ -873,10 +885,10 @@ impl<'c, 's> Closure<'c, 's> {
 
     fn number_changed(&self, num: u32) -> bool {
         let holder = match self.doc.xref_entry(num) {
-            Some(XrefEntry::Compressed { stream, .. }) => (self.changed)(stream),
+            Some(XrefEntry::Compressed { stream, .. }) => self.is_changed(stream),
             _ => false,
         };
-        holder || (self.changed)(num)
+        holder || self.is_changed(num)
     }
 
     fn object_changed(&mut self, object: &Object, depth: usize) -> Result<bool> {

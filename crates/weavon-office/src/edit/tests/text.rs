@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use weavon_core::locator::{BlockNo, Part};
-use weavon_core::{BinaryReader, Context, Limits, ReaderOptions};
+use weavon_core::{Context, Limits, ReaderOptions};
 
 use super::pptx::{NOTES1, SLIDE1, code, edit, paras, set};
 use super::{TRANSITIONAL, block, changed_entries, deck, page, part, patched};
 use crate::edit::{FillMode, PptxEdit, TextTarget, edit_pptx, fill_pptx};
-use crate::pptx::PptxReader;
+use crate::pptx::read_pptx;
 
 const SLIDE3: &str = "ppt/slides/slide3.xml";
 const EMPTY_PARAGRAPH: &str =
@@ -43,9 +43,7 @@ fn body_paragraph(paragraph: u32, text: &str) -> PptxEdit {
 }
 
 fn read(bytes: &[u8]) -> String {
-    let doc = PptxReader
-        .read(bytes, &ReaderOptions::default(), &mut Context::pure())
-        .unwrap();
+    let doc = read_pptx(bytes, &ReaderOptions::default(), &mut Context::pure()).unwrap();
     format!("{doc:?}")
 }
 

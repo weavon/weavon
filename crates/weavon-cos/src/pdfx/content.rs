@@ -246,7 +246,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
                 None => self.report(
                     PdfXRuleId::Unreadable,
                     item.as_reference(),
-                    "a content stream of the page is damaged",
+                    cold!("a content stream of the page is damaged"),
                 ),
             }
         }
@@ -303,7 +303,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         match skip_damage(doc.stream_data(&stream))? {
             Some(data) => self.run(&data, Some(job.object), resources, job.state),
             None => {
-                let message = "a content stream is damaged";
+                let message = cold!("a content stream is damaged");
                 self.report(PdfXRuleId::Unreadable, Some(job.object), message);
                 Ok(())
             }
@@ -322,7 +322,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             self.report(
                 PdfXRuleId::Transparency,
                 object,
-                "the content is a transparency group",
+                cold!("the content is a transparency group"),
             );
         } else if let Some(space) = group.get(b"CS") {
             let spaces = self.colors.spaces_of(resources)?;
@@ -355,7 +355,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
     ) -> Result<()> {
         let limits = self.check.doc.limits();
         let Some(items) = skip_damage(content::parse(data, limits))? else {
-            let message = "a content stream does not follow the PDF syntax";
+            let message = cold!("a content stream does not follow the PDF syntax");
             self.report(PdfXRuleId::Unreadable, object, message);
             return Ok(());
         };
@@ -463,7 +463,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
                 }
             }
             (b"PS", _) => {
-                let message = "the content has the operator PS";
+                let message = cold!("the content has the operator PS");
                 self.report(PdfXRuleId::PostScript, None, message);
             }
             _ => {}
@@ -644,12 +644,12 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             for key in [b"CA".as_slice(), b"ca"] {
                 let alpha = value_of(doc, state, key)?.and_then(|alpha| alpha.as_number());
                 if alpha.is_some_and(|alpha| alpha != 1.0) {
-                    let message = format!("the graphics state sets {} below 1", show(key));
+                    let message = say!("the graphics state sets {} below 1", show(key));
                     self.report(PdfXRuleId::Transparency, object, message);
                 }
             }
             if matches!(mask, Some(Object::Dict(_))) {
-                let message = "the graphics state sets a soft mask";
+                let message = cold!("the graphics state sets a soft mask");
                 self.report(PdfXRuleId::Transparency, object, message);
             }
             let modes = match value_of(doc, state, b"BM")? {
@@ -659,7 +659,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             };
             for mode in modes.iter().filter_map(Object::as_name) {
                 if !matches!(mode.as_bytes(), b"Normal" | b"Compatible") {
-                    let message = format!("the blend mode is {}", show(mode.as_bytes()));
+                    let message = say!("the blend mode is {}", show(mode.as_bytes()));
                     self.report(PdfXRuleId::Transparency, object, message);
                 }
             }
@@ -681,14 +681,14 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             found => found.is_some(),
         };
         if is_function {
-            let message = format!(
+            let message = say!(
                 "the graphics state sets a transfer function in {}",
                 show(key)
             );
             self.report(PdfXRuleId::TransferFunction, object, message);
         }
         if state.get(b"HTP").is_some() {
-            let message = "the graphics state sets a halftone phase";
+            let message = cold!("the graphics state sets a halftone phase");
             self.report(PdfXRuleId::Halftone, object, message);
         }
         if let Some((_, halftone)) = follow(doc, state.get(b"HT"))? {
@@ -714,11 +714,11 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         }
         for screen in &screens {
             if screen.get(b"HalftoneName").is_some() {
-                let message = "a halftone has a /HalftoneName";
+                let message = cold!("a halftone has a /HalftoneName");
                 self.report(PdfXRuleId::Halftone, object, message);
             }
             if let Some(kind @ (6 | 10 | 16)) = screen.get_int(b"HalftoneType") {
-                let message = format!("the halftone type {kind} is a threshold array");
+                let message = say!("the halftone type {} is a threshold array", kind);
                 self.report(PdfXRuleId::Halftone, object, message);
             }
         }
@@ -730,7 +730,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         let value = self.resource(scope, b"XObject", name)?;
         let Some((Some(object), Indirect::Stream(found))) = follow(self.check.doc, value.as_ref())?
         else {
-            let message = format!("the XObject {} is missing", show(name.as_bytes()));
+            let message = say!("the XObject {} is missing", show(name.as_bytes()));
             self.report(PdfXRuleId::Unreadable, None, message);
             return Ok(());
         };
@@ -789,7 +789,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             let mask = follow(doc, dict.get(b"SMask"))?;
             let in_data = value_of(doc, dict, b"SMaskInData")?.and_then(|flag| flag.as_int());
             if matches!(mask, Some((_, Indirect::Stream(_)))) || in_data.unwrap_or(0) != 0 {
-                let message = "the image has a soft mask";
+                let message = cold!("the image has a soft mask");
                 self.report(PdfXRuleId::Transparency, object, message);
             }
         }

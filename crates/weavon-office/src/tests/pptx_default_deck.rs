@@ -48,7 +48,7 @@ fn default_deck_defines_the_table_style_that_its_tables_use() {
         let used = between(&slide, "<a:tableStyleId>", "</a:tableStyleId>");
         assert!(used.starts_with('{'), "{slide}");
         let styles = text(&parts, "ppt/tableStyles.xml");
-        assert!(styles.contains(&format!("<a:tblStyle styleId=\"{used}\"")));
+        assert!(styles.contains(&say!("<a:tblStyle styleId=\"{}\"", used)));
         assert!(styles.contains(&format!(" def=\"{used}\"")));
     }
 }

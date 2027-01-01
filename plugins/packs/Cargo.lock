@@ -386,6 +386,7 @@ dependencies = [
  "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-data",
  "weavon-opc-kernel",
 ]
 

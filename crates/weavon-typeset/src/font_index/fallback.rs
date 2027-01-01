@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 const FIRST_CJK: char = '\u{1100}';

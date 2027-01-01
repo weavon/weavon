@@ -238,14 +238,16 @@ pub fn redact_pdf(
                 if !(1..=pages.len()).contains(page) {
                     return Err(CosError::Page {
                         number: *page,
-                        reason: "the document has no page with this number",
+                        reason: cold!("the document has no page with this number"),
                     });
                 }
                 regions[page - 1].push(Bounds::of_rect(*rect));
             }
             RedactTarget::Text { text, ignore_case } => {
                 patterns.push(Pattern::new(text, *ignore_case).ok_or_else(|| {
-                    Fault::invalid("a text target has no character other than whitespace")
+                    Fault::invalid(cold!(
+                        "a text target has no character other than whitespace"
+                    ))
                 })?)
             }
         }
@@ -253,16 +255,16 @@ pub fn redact_pdf(
     if let Some(fill) = options.fill
         && !fill.iter().all(|part| (0.0..=1.0).contains(part))
     {
-        return Err(CosError::Invalid(
-            "a fill component is not a number from 0 to 1",
-        ));
+        return Err(CosError::Invalid(cold!(
+            "a fill component is not a number from 0 to 1"
+        )));
     }
     let label = match options.label.as_deref().filter(|label| !label.is_empty()) {
         Some(label) => Some(
             Font::standard(StandardFont::Helvetica)
                 .encode(label)
                 .ok_or_else(|| {
-                    Fault::invalid("Helvetica has no glyph for a character of the label")
+                    Fault::invalid(cold!("Helvetica has no glyph for a character of the label"))
                 })?,
         ),
         None => None,
@@ -360,7 +362,7 @@ impl Run<'_> {
         let refuse = || {
             Fault::from(CosError::Page {
                 number,
-                reason: "a content stream of the page cannot be decoded",
+                reason: cold!("a content stream of the page cannot be decoded"),
             })
         };
         let mut data = Vec::new();

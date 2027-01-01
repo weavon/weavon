@@ -7,7 +7,7 @@
 //! leading rows of `<th>` cells are the head. Content outside the cells
 //! goes before the table, as HTML puts it.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::source::{NodeRef, resolve};
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot,
@@ -423,6 +423,6 @@ pub(super) fn cell_addresses(
             roles.push((std::ptr::from_ref(cell).addr(), role));
         }
     }
-    roles.sort_cold_by_key(|&(k, _)| k);
+    roles.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     roles
 }

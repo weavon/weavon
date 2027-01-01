@@ -8,6 +8,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
+use weavon_buildutil::messages;
+
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/mime.tsv");
@@ -91,7 +93,7 @@ fn main() -> io::Result<()> {
     let compressed = weavon_buildutil::lzma_compress(&raw)?;
     fs::write(out.join("cold-tables.lzma"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
-    Ok(())
+    messages::pack(&["cold!(", "say!("])
 }
 
 fn read_text(path: &Path) -> io::Result<String> {

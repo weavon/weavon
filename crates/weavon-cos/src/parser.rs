@@ -92,7 +92,7 @@ pub(crate) fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
     let end = cur.pos();
     match cur.next_token()? {
         None => Ok(object),
-        Some(_) => Err(Fault::malformed(end, "more bytes follow the object")),
+        Some(_) => Err(Fault::malformed(end, cold!("more bytes follow the object"))),
     }
 }
 
@@ -114,11 +114,15 @@ pub(crate) fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     else {
         return Err(Fault::malformed(
             start,
-            "an indirect object does not start with N G obj",
+            cold!("an indirect object does not start with N G obj"),
         ));
     };
-    object_ref(num, generation, cur.limits().policy)
-        .ok_or_else(|| Fault::malformed(start, "an object number or a generation is out of range"))
+    object_ref(num, generation, cur.limits().policy).ok_or_else(|| {
+        Fault::malformed(
+            start,
+            cold!("an object number or a generation is out of range"),
+        )
+    })
 }
 
 pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
@@ -134,7 +138,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     let Object::Dict(dict) = object else {
         return Err(Fault::malformed(
             after_object,
-            "a stream keyword follows an object that is not a dictionary",
+            cold!("a stream keyword follows an object that is not a dictionary"),
         ));
     };
     let eol = cur.pos();
@@ -146,7 +150,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     } else if policy == ParsePolicy::Strict {
         return Err(Fault::malformed(
             eol,
-            "the stream keyword is not followed by CR LF or LF",
+            cold!("the stream keyword is not followed by CR LF or LF"),
         ));
     }
     Ok((
@@ -169,7 +173,7 @@ pub(crate) fn check_object(
     if found.num != wanted.num || !same_generation {
         return Err(Fault::malformed(
             offset,
-            "the object at the offset of an entry has another number",
+            cold!("the object at the offset of an entry has another number"),
         ));
     }
     Ok(())
@@ -402,7 +406,7 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
 
     fn entry_start(&mut self) -> Result<Option<EntryStart<'static>>> {
         <Self as Values<T>>::named_entry(self, |start| {
-            Fault::malformed(start, "a dictionary key is not a name")
+            Fault::malformed(start, cold!("a dictionary key is not a name"))
         })
     }
 
@@ -410,10 +414,12 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
         let start = self.cur.pos();
         let token = T::next(self.cur)?;
         let token = match (slot, token) {
-            (Slot::Object, None) => Err("the input ends before an object"),
-            (Slot::Array, None) => Err("an array has no closing bracket"),
-            (Slot::Key, None) => Err("a dictionary has no closing brackets"),
-            (Slot::AfterKey, None | Some(Token::DictClose)) => Err("a dictionary key has no value"),
+            (Slot::Object, None) => Err(cold!("the input ends before an object")),
+            (Slot::Array, None) => Err(cold!("an array has no closing bracket")),
+            (Slot::Key, None) => Err(cold!("a dictionary has no closing brackets")),
+            (Slot::AfterKey, None | Some(Token::DictClose)) => {
+                Err(cold!("a dictionary key has no value"))
+            }
             (Slot::Array, Some(Token::ArrayClose)) => Ok(Token::ArrayClose),
             (Slot::Key, Some(token @ Token::Name(_))) | (Slot::Array, Some(token)) => {
                 self.entries += 1;
@@ -432,7 +438,10 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
         match token {
             Token::Int(value) => self.int_or_ref(value),
             Token::Real(value) => T::number(self.cur, Object::Real(value)),
-            _ => Err(Fault::malformed(start, "a token that starts no object")),
+            _ => Err(Fault::malformed(
+                start,
+                cold!("a token that starts no object"),
+            )),
         }
     }
 
@@ -716,22 +725,9 @@ impl<'a> Counted<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`ReadFault::End`] at EOF or the error of [`Self::value_from`].
+    /// Returns [`ReadFault::End`] at EOF or the error of [`Self::value_as`].
     pub fn object(&mut self) -> ReadResult<Object, ReadFault<'a>> {
         self.object_as()
-    }
-
-    /// Reads a value whose first token has already been charged.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first syntax, depth or token error.
-    pub fn value_from(
-        &mut self,
-        first: Token<'a>,
-        depth: usize,
-    ) -> ReadResult<Object, ReadFault<'a>> {
-        self.value_as(first, depth)
     }
 
     /// Reads an object directly into the caller's representation.
@@ -744,11 +740,12 @@ impl<'a> Counted<'a> {
         self.value_as(first, 0)
     }
 
-    /// Reads a value directly into the caller's representation after its first token.
+    /// Reads a value directly into the caller's representation after its first token,
+    /// which has already been charged.
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`Self::value_from`].
+    /// Returns the first syntax, depth or token error.
     pub fn value_as<T: Value + From<i64> + From<f64>>(
         &mut self,
         first: Token<'a>,

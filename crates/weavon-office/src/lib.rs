@@ -9,7 +9,7 @@ mod texts;
 mod chart_table;
 pub mod charts;
 pub mod edit;
-mod gather;
+pub(crate) use weavon_core::gather;
 mod package;
 mod pptx;
 mod xlsx;
@@ -21,8 +21,11 @@ use weavon_core::{FormatId, Reader, Writer};
 /// Returns a reader for the requested format, if available.
 pub fn reader(format: &str) -> Option<Reader> {
     match FormatId::from_name(format) {
-        Some(FormatId::Xlsx) => Some(Reader::Binary(std::sync::Arc::new(xlsx::XlsxReader))),
-        Some(FormatId::Pptx) => Some(Reader::Binary(std::sync::Arc::new(pptx::PptxReader))),
+        Some(FormatId::Xlsx) => Some(Reader::binary_source_fn(
+            xlsx::read_xlsx,
+            xlsx::read_xlsx_source,
+        )),
+        Some(FormatId::Pptx) => Some(Reader::binary_fn(pptx::read_pptx)),
         _ => None,
     }
 }
@@ -30,7 +33,7 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns a writer for the requested format, if available.
 pub fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
-        Some(FormatId::Pptx) => Some(Writer::Binary(std::sync::Arc::new(pptx::PptxWriter))),
+        Some(FormatId::Pptx) => Some(Writer::binary_fn(pptx::write_pptx)),
         _ => None,
     }
 }

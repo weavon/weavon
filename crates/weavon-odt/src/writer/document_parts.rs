@@ -1,4 +1,4 @@
-use weavon_ast::{Meta, MetaValue, SortCold as _, is_name};
+use weavon_ast::{Meta, MetaValue, SortCold as _, SortColdFn as _, is_name};
 use weavon_data::{concat_slices, concat2, concat3, concat5, iso_datetime, push_slices, push3};
 
 use crate::CrateResult as Result;
@@ -17,26 +17,19 @@ pub(super) const XML: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
 
 pub(super) const XLINK: &str = "http://www.w3.org/1999/xlink";
 pub(super) const OOO: &str = "http://openoffice.org/2004/office";
-const GRDDL: &str = "http://www.w3.org/2003/g/data-view#";
 
 /// Writes `meta.xml` with one line for each element, as Pandoc does.
 pub(super) fn meta_xml(meta: &Meta, stamp: i64) -> String {
-    let mut out = concat_slices(&[
-        XML,
-        "<office:document-meta xmlns:office=\"",
-        OFFICE,
-        "\" xmlns:xlink=\"",
-        XLINK,
-        "\" xmlns:dc=\"",
-        ns::DC,
-        "\" xmlns:meta=\"",
-        ns::META,
-        "\" xmlns:ooo=\"",
-        OOO,
-        "\" xmlns:grddl=\"",
-        GRDDL,
-        "\" office:version=\"1.3\">\n  <office:meta>\n",
-    ]);
+    let mut out = String::from(concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"",
+        " xmlns:xlink=\"http://www.w3.org/1999/xlink\"",
+        " xmlns:dc=\"http://purl.org/dc/elements/1.1/\"",
+        " xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\"",
+        " xmlns:ooo=\"http://openoffice.org/2004/office\"",
+        " xmlns:grddl=\"http://www.w3.org/2003/g/data-view#\"",
+        " office:version=\"1.3\">\n  <office:meta>\n",
+    ));
     for element in metadata(meta, stamp) {
         push3(&mut out, "    ", &element, "\n");
     }
@@ -92,7 +85,7 @@ pub(super) fn flat_document(
     if !attributes.iter().any(|(k, _)| k == &mime_key) {
         attributes.push((mime_key, MIME.into()));
     }
-    attributes.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    attributes.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let root = match &content.name.prefix {
         Some(prefix) => concat2(prefix, ":document"),
         None => "document".into(),
@@ -264,27 +257,27 @@ pub(super) fn styles_xml(
     ))
 }
 
-const COMPAT_LOOK: [(&str, &str); 8] = [
-    ("{{FONT}}", "Liberation Sans"),
-    ("{{INK}}", "#202020"),
-    ("{{HEAD}}", "#344b5c"),
-    ("{{MUTED}}", "#5c6b76"),
-    ("{{RULE}}", "#b4c0c8"),
-    ("{{PANEL}}", "#f5f5f5"),
-    ("{{LINK}}", "#165b92"),
-    ("{{HEAD_BORDER}}", "0.75pt solid #b4c0c8"),
-];
+const COMPAT_LOOK: &str = concat!(
+    "{{FONT}}\tLiberation Sans\n",
+    "{{INK}}\t#202020\n",
+    "{{HEAD}}\t#344b5c\n",
+    "{{MUTED}}\t#5c6b76\n",
+    "{{RULE}}\t#b4c0c8\n",
+    "{{PANEL}}\t#f5f5f5\n",
+    "{{LINK}}\t#165b92\n",
+    "{{HEAD_BORDER}}\t0.75pt solid #b4c0c8",
+);
 
-const NATIVE_LOOK: [(&str, &str); 8] = [
-    ("{{FONT}}", "Carlito"),
-    ("{{INK}}", "#233546"),
-    ("{{HEAD}}", "#17344a"),
-    ("{{MUTED}}", "#465d6e"),
-    ("{{RULE}}", "#7497a6"),
-    ("{{PANEL}}", "#f0f4f7"),
-    ("{{LINK}}", "#185d94"),
-    ("{{HEAD_BORDER}}", "none"),
-];
+const NATIVE_LOOK: &str = concat!(
+    "{{FONT}}\tCarlito\n",
+    "{{INK}}\t#233546\n",
+    "{{HEAD}}\t#17344a\n",
+    "{{MUTED}}\t#465d6e\n",
+    "{{RULE}}\t#7497a6\n",
+    "{{PANEL}}\t#f0f4f7\n",
+    "{{LINK}}\t#185d94\n",
+    "{{HEAD_BORDER}}\tnone",
+);
 
 fn default_styles(lang: Option<&Lang>, native: bool, highlight: &str) -> String {
     let mut language = String::new();
@@ -310,7 +303,8 @@ fn default_styles(lang: Option<&Lang>, native: bool, highlight: &str) -> String 
         .replace("{{DEFAULT}}", &default_block)
         .replace("{{LANG}}", &language)
         .replace("{{HIGHLIGHT}}", highlight);
-    for (token, value) in if native { NATIVE_LOOK } else { COMPAT_LOOK } {
+    let look = if native { NATIVE_LOOK } else { COMPAT_LOOK };
+    for (token, value) in look.split('\n').filter_map(|row| row.split_once('\t')) {
         styles = styles.replace(token, value);
     }
     styles

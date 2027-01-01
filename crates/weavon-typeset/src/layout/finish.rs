@@ -2,6 +2,7 @@ use super::super::display::{Artifact, Saved};
 use super::margins::MarginFamily;
 use super::*;
 use crate::source::has_stories;
+use weavon_ast::SortColdFn as _;
 
 impl<'d> Layout<'d, '_> {
     /// Draws the end section with the notes from index `first` on.
@@ -195,7 +196,7 @@ impl<'d> Layout<'d, '_> {
         for (index, (mut page, mut layer)) in bodies.into_iter().zip(layers).enumerate() {
             let blank = blanks.get(index).copied().unwrap_or(false);
             self.ctx.check_deadline()?;
-            page.bg.sort_cold_by_key(|(z, _, _)| *z);
+            page.bg.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             let mut content = DisplayList::new(self.canvas);
             for (_, dx, ops) in page.bg {
                 if ops.is_empty() {
@@ -286,7 +287,7 @@ impl<'d> Layout<'d, '_> {
             .filter(|(id, _)| !id.is_empty() && !id.starts_with("__weavon_"))
             .map(|(id, (page, x, y))| (id, page, x, y))
             .collect();
-        named_dests.sort_cold_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        named_dests.sort_cold_fn(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let tree = self.tags.finish(&mut pages);
         Ok(Rendered {
             width,

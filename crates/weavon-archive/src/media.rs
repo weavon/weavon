@@ -161,29 +161,10 @@ pub fn mime_from_extension(path: &str) -> Option<&'static str> {
     None
 }
 
-/// MIME types with their preferred filename extensions.
-const EXTENSIONS: &str = "\
-    image/png=png image/jpeg=jpg image/jpg=jpg image/gif=gif image/svg+xml=svg \
-    image/webp=webp image/bmp=bmp image/tiff=tif image/avif=avif image/x-icon=ico \
-    image/vnd.microsoft.icon=ico image/emf=emf image/x-emf=emf image/wmf=wmf \
-    image/x-wmf=wmf application/postscript=eps audio/mpeg=mp3 audio/mp4=m4a audio/ogg=ogg \
-    audio/wav=wav audio/x-wav=wav audio/webm=weba audio/flac=flac video/mp4=mp4 \
-    video/mpeg=mpeg video/ogg=ogv video/webm=webm font/ttf=ttf application/x-font-ttf=ttf \
-    font/otf=otf application/x-font-opentype=otf font/woff=woff application/font-woff=woff \
-    font/woff2=woff2 text/plain=txt text/css=css text/html=html text/xml=xml \
-    application/xml=xml application/xhtml+xml=xhtml application/pdf=pdf \
-    application/epub+zip=epub application/rtf=rtf text/rtf=rtf application/msword=doc \
-    application/vnd.openxmlformats-officedocument.wordprocessingml.document=docx \
-    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=xlsx \
-    application/vnd.openxmlformats-officedocument.presentationml.presentation=pptx \
-    application/vnd.oasis.opendocument.text=odt \
-    application/vnd.oasis.opendocument.spreadsheet=ods \
-    application/vnd.oasis.opendocument.presentation=odp";
-
 /// Returns the preferred filename extension for a MIME type.
 pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
     let mime = mime.split(';').next()?.trim().to_ascii_lowercase();
-    EXTENSIONS
+    crate::cold_tables::get(crate::cold_tables::MEDIA_EXTENSIONS)
         .split(' ')
         .filter_map(|row| row.split_once('='))
         .find(|(known, _)| *known == mime)

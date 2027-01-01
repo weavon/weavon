@@ -2,9 +2,9 @@
 
 use std::num::NonZeroU16;
 
-use weavon_ast::SortCold as _;
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use crate::NonEmpty;
 use crate::ids::{DrawingId, RunFormatId, SheetStyleId};
@@ -388,7 +388,7 @@ impl<I: GridIndex, S> Bands<I, S> {
     /// that starts first keeps the indexes. Of two bands that start at one
     /// index, the first one in the source keeps them.
     pub fn from_source(mut bands: Vec<Band<I, S>>) -> Self {
-        bands.sort_cold_by_key(|band| band.span.first);
+        bands.sort_cold_fn(|a, b| a.span.first.cmp(&b.span.first));
         let mut free = I::new(0);
         bands.retain_mut(|band| {
             let Some(from) = free.map(|free| free.max(band.span.first)) else {
@@ -435,7 +435,7 @@ impl SheetGrid {
     pub fn from_source(mut cells: Vec<SheetCell>, merges: Vec<CellRange>) -> Self {
         let all_cells = cells.len();
         cells.reverse();
-        cells.sort_cold_by_key(|cell| cell.pos);
+        cells.sort_cold_fn(|a, b| a.pos.cmp(&b.pos));
         cells.dedup_by_key(|cell| cell.pos);
         let (merges, dropped_merges) = separate(merges);
         Self {

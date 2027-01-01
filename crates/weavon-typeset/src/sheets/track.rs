@@ -100,8 +100,15 @@ impl Track {
     }
 
     #[inline(never)]
-    fn after_last_edge(&self, before: &dyn Fn(f64) -> bool) -> u32 {
-        let next = self.runs.partition_point(|run| before(run.at));
+    fn after_last_edge(&self, limit: f64, inclusive: bool) -> u32 {
+        let matches = |edge: f64| {
+            if inclusive {
+                edge <= limit
+            } else {
+                edge < limit
+            }
+        };
+        let next = self.runs.partition_point(|run| matches(run.at));
         let Some(run) = next.checked_sub(1).and_then(|at| self.runs.get(at)) else {
             return self.first;
         };
@@ -109,14 +116,23 @@ impl Track {
             .runs
             .get(next)
             .map_or(self.after() + 1, |run| run.first);
-        let edges = u64::from(run.first) + 1..u64::from(end);
-        partition(edges, &|index| before(run.start(index as u32))) as u32
+        let mut start = u64::from(run.first) + 1;
+        let mut hi = u64::from(end);
+        while start < hi {
+            let middle = start.midpoint(hi);
+            if matches(run.start(middle as u32)) {
+                start = middle + 1;
+            } else {
+                hi = middle;
+            }
+        }
+        start as u32
     }
 
     pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
-        let first = self.after_last_edge(&|edge| edge <= from + SAME_EDGE);
+        let first = self.after_last_edge(from + SAME_EDGE, true);
         let end = self
-            .after_last_edge(&|edge| edge < to - SAME_EDGE)
+            .after_last_edge(to - SAME_EDGE, false)
             .min(self.after());
         first.saturating_sub(1).clamp(self.first, end)..end
     }
@@ -221,8 +237,7 @@ impl Track {
         if to <= from + SLACK {
             return 0..0;
         }
-        bands.after_bands(&|band| band.to <= from + SLACK)
-            ..bands.after_bands(&|band| band.from < to - SLACK)
+        bands.after_bands(from + SLACK, true)..bands.after_bands(to - SLACK, false)
     }
 
     pub(super) fn bands<I: GridIndex>(
@@ -302,7 +317,7 @@ impl Track {
                 }
             }
 
-            let fits = self.after_last_edge(&|edge| edge <= from + body + SLACK);
+            let fits = self.after_last_edge(from + body + SLACK, true);
             let mut to = self.start(fits.saturating_sub(1));
             if to <= from + SLACK {
                 to = (from + body).min(end);
@@ -325,20 +340,6 @@ impl Track {
         }
         Ok(out)
     }
-}
-
-#[inline(never)]
-fn partition(range: Range<u64>, before: &dyn Fn(u64) -> bool) -> u64 {
-    let Range { mut start, mut end } = range;
-    while start < end {
-        let middle = start.midpoint(end);
-        if before(middle) {
-            start = middle + 1;
-        } else {
-            end = middle;
-        }
-    }
-    start
 }
 
 #[derive(Debug, Default)]
@@ -395,13 +396,31 @@ impl Bands {
     }
 
     #[inline(never)]
-    fn after_bands(&self, before: &dyn Fn(Band) -> bool) -> u64 {
-        let is_before = |group: &Group| before(group.band(group.first));
-        let next = self.groups.partition_point(is_before);
+    fn after_bands(&self, limit: f64, by_to_le: bool) -> u64 {
+        let matches = |band: Band| {
+            if by_to_le {
+                band.to <= limit
+            } else {
+                band.from < limit
+            }
+        };
+        let next = self
+            .groups
+            .partition_point(|group| matches(group.band(group.first)));
         let Some(group) = next.checked_sub(1).and_then(|at| self.groups.get(at)) else {
             return 0;
         };
-        partition(group.first + 1..group.after(), &|at| before(group.band(at)))
+        let mut start = group.first + 1;
+        let mut hi = group.after();
+        while start < hi {
+            let middle = start.midpoint(hi);
+            if matches(group.band(middle)) {
+                start = middle + 1;
+            } else {
+                hi = middle;
+            }
+        }
+        start
     }
 }
 

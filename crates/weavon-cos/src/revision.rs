@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use weavon_core::SortCold as _;
+use weavon_core::{SortCold as _, SortColdFn as _};
 
 use crate::map::{CosMap, CosSet};
 use std::ops::Range;
@@ -200,7 +200,9 @@ impl CosDoc<'_> {
         checks.updates(self)?;
         checks.trailing_bytes(self)?;
         let mut found = checks.found;
-        found.sort_cold_by_key(|anomaly| (anomaly.span.start, anomaly.span.end, anomaly.kind));
+        found.sort_cold_fn(|a, b| {
+            (a.span.start, a.span.end, a.kind).cmp(&(b.span.start, b.span.end, b.kind))
+        });
         found.dedup();
         Ok(found)
     }
@@ -420,7 +422,7 @@ fn object_with_end(doc: &CosDoc<'_>, cur: &mut Cursor<'_>, wanted: Option<ObjRef
     if is_stream && cur.next_token()? != Some(Token::Keyword(b"endstream"))
         || cur.next_token()? != Some(Token::Keyword(b"endobj"))
     {
-        return Err(Fault::malformed(start, "an object has no endobj"));
+        return Err(Fault::malformed(start, cold!("an object has no endobj")));
     }
     match wanted {
         Some(wanted) => check_object(found, wanted, ParsePolicy::Strict, start),

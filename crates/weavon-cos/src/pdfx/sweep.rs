@@ -8,16 +8,17 @@ use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::syntax::is_one_of;
 
 /// The action types of ISO 32000-2, Table 201.
-const ACTIONS: &str = "\
-    GoTo GoToR GoToE GoToDp Launch Thread URI Sound Movie Hide Named \
-    SubmitForm ResetForm ImportData SetOCGState Rendition Trans GoTo3DView \
-    JavaScript RichMediaExecute";
+fn actions() -> &'static str {
+    cold!(
+        "GoTo GoToR GoToE GoToDp Launch Thread URI Sound Movie Hide Named SubmitForm ResetForm ImportData SetOCGState Rendition Trans GoTo3DView JavaScript RichMediaExecute"
+    )
+}
 
 /// PDF/X-6 does not permit these actions (APTech application notes for
 /// PDF/X-6, 3.5).
-const ACTIONS_THAT_CHANGE_A_PAGE: &str = "\
-    Movie Hide ResetForm ImportData SetOCGState Rendition GoTo3DView \
-    RichMediaExecute";
+fn actions_that_change_a_page() -> &'static str {
+    cold!("Movie Hide ResetForm ImportData SetOCGState Rendition GoTo3DView RichMediaExecute")
+}
 
 #[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
@@ -70,13 +71,13 @@ fn dict(
     next: &mut Vec<ObjRef>,
 ) -> Result<()> {
     if let Some(name) = dict.get_name(b"S").map(|name| name.as_bytes())
-        && is_one_of(name, ACTIONS)
+        && is_one_of(name, actions())
         && !is_structure_element(dict)
     {
         action(check, name, place);
     }
     if check.profile.is_opaque() && dict.get(b"EF").is_some() {
-        let message = format!("{} does not permit an embedded file", check.profile);
+        let message = say!("{} does not permit an embedded file", check.profile);
         check.report(PdfXRuleId::EmbeddedFile, place, message);
     }
     for (_, item) in dict.iter() {
@@ -93,12 +94,12 @@ fn is_structure_element(dict: &Dict) -> bool {
 
 fn action(check: &mut Check<'_, '_>, name: &[u8], place: Place) {
     if name == b"JavaScript" {
-        let message = "the file has a JavaScript action";
+        let message = cold!("the file has a JavaScript action");
         check.report(PdfXRuleId::JavaScript, place, message);
     } else if check.profile.generation() != Generation::Interactive
-        || is_one_of(name, ACTIONS_THAT_CHANGE_A_PAGE)
+        || is_one_of(name, actions_that_change_a_page())
     {
-        let message = format!(
+        let message = say!(
             "{} does not permit the action {}",
             check.profile,
             show(name)
@@ -122,29 +123,29 @@ fn stream(check: &mut Check<'_, '_>, stream: &StreamRef, place: Place) -> Result
         }
     }
     if dict.get(b"F").is_some() {
-        let message = "the stream takes its data from an external file";
+        let message = cold!("the stream takes its data from an external file");
         check.report(PdfXRuleId::ExternalContent, place, message);
     }
     if dict.has_name(b"Subtype", b"PS")
         || dict.has_name(b"Subtype2", b"PS")
         || (dict.has_name(b"Subtype", b"Form") && dict.get(b"PS").is_some())
     {
-        let message = "the file has a PostScript XObject";
+        let message = cold!("the file has a PostScript XObject");
         check.report(PdfXRuleId::PostScript, place, message);
     }
     if dict.get(b"OPI").is_some() {
-        let message = "the object has an OPI link to an external image";
+        let message = cold!("the object has an OPI link to an external image");
         check.report(PdfXRuleId::ExternalContent, place, message);
     }
     if dict.has_name(b"Subtype", b"Form") && dict.get(b"Ref").is_some() {
-        let message = "the form refers to a page of another file";
+        let message = cold!("the form refers to a page of another file");
         check.report(PdfXRuleId::ExternalContent, place, message);
     }
     for alternate in list_of(doc, dict, b"Alternates")? {
         if let Some((_, Indirect::Object(Object::Dict(alternate)))) = follow(doc, Some(&alternate))?
             && value_of(doc, &alternate, b"DefaultForPrinting")? == Some(Object::Bool(true))
         {
-            let message = "an alternate image replaces the base image in print";
+            let message = cold!("an alternate image replaces the base image in print");
             check.report(PdfXRuleId::AlternateImage, place, message);
         }
     }
@@ -158,7 +159,7 @@ pub(super) fn filter(check: &mut Check<'_, '_>, name: &[u8], place: Place) {
         b"JPXDecode" if check.profile.is_opaque() => PdfXRuleId::JpxFilter,
         _ => return,
     };
-    let message = format!(
+    let message = say!(
         "{} does not permit the filter {}",
         check.profile,
         show(name)

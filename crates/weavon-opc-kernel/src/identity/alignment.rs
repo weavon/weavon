@@ -8,7 +8,9 @@ fn siblings(ids: &[StableId<'_>], fuel: &mut Fuel) -> Result<Vec<usize>> {
         order.push(i, fuel)?;
     }
     charge_sort(ids.len(), ids.len().saturating_mul(128), fuel)?;
-    order.sort_unstable_by_key(|&i| (ids[i].parent, ids[i].kind, i));
+    crate::sort_by(&mut order, |&a, &b| {
+        (ids[a].parent, ids[a].kind, a).cmp(&(ids[b].parent, ids[b].kind, b))
+    });
     Ok(order.into_vec())
 }
 
@@ -43,7 +45,7 @@ impl Matches<'_, '_, '_> {
             }
         }
         charge_sort(anchors.len(), anchors.len(), fuel)?;
-        anchors.sort_unstable();
+        crate::sort_by(&mut anchors, Ord::cmp);
         for block in anchors.chunk_by(|a, b| a.0 == b.0) {
             if let [(_, false, a), (_, true, b)] = block
                 && (self.base[*a].origin == Origin::Derived
@@ -160,7 +162,7 @@ pub fn align<'p>(
         }
     }
     charge_sort(native.len(), native.len().saturating_mul(128), fuel)?;
-    native.sort_unstable();
+    crate::sort_by(&mut native, Ord::cmp);
     let mut matched = BoundedVec::new();
     let mut taken = alloc_zeroed_bounded(base.len(), fuel)?;
     for id in &branch {

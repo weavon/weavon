@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
 
 /// Bounding box `[x0, y0, x1, y1]` of `runs`.
@@ -29,7 +30,7 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
         .copied()
         .filter(|run| !run.is_artifact && !run.text.trim().is_empty())
         .gather();
-    sorted.sort_cold_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
+    sorted.sort_cold_fn(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
     let mut lines: Vec<Line<'r>> = Vec::new();
     for run in sorted {
         match lines.last_mut() {
@@ -107,7 +108,7 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
     }
 
     for line in &mut merged {
-        line.runs.sort_cold_by(|a, b| a.x.total_cmp(&b.x));
+        line.runs.sort_cold_fn(|a, b| a.x.total_cmp(&b.x));
         // Anchor baseline y to the dominant non-superscript runs of the line.
         let max_size = line.runs.iter().map(|r| r.font_size).fold(0.0f64, f64::max);
         if max_size > 0.0 {
@@ -175,7 +176,7 @@ pub(crate) fn median_line_pitch(lines: &[Line<'_>], body: f64) -> f64 {
     if deltas.is_empty() {
         return 1.2 * body;
     }
-    deltas.sort_cold_by(f64::total_cmp);
+    deltas.sort_cold_fn(f64::total_cmp);
     deltas.get(deltas.len() / 2).copied().unwrap_or(1.2 * body)
 }
 

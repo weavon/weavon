@@ -247,7 +247,7 @@ fn embedded_workbook(pptx: &[u8], chart: &str) -> Vec<u8> {
 
 fn two_slide_deck() -> Vec<u8> {
     use weavon_ast::{Attr, Block, Inline, Pandoc};
-    use weavon_core::{BinaryWriter, PureHost, WriterOptions};
+    use weavon_core::{PureHost, WriterOptions};
     let words = |text: &str| vec![Inline::Str(text.into())];
     let doc = Pandoc {
         blocks: vec![
@@ -259,9 +259,7 @@ fn two_slide_deck() -> Vec<u8> {
         ..Pandoc::default()
     };
     let mut context = Context::new(Box::new(PureHost::default()));
-    crate::pptx::PptxWriter
-        .write(&doc, &WriterOptions::default(), &mut context)
-        .unwrap()
+    crate::pptx::write_pptx(&doc, &WriterOptions::default(), &mut context).unwrap()
 }
 
 fn two_sheet_workbook(strict: bool) -> Vec<u8> {

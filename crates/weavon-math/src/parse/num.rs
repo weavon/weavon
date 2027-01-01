@@ -4,10 +4,11 @@
 use weavon_ast::Text;
 use weavon_ast::keyword::Column;
 
-use super::commands::{ITALIC, MEDIUM};
+use super::commands::MEDIUM;
 use super::failure::{Expect, Follow, NumberPart, Parsed};
 use super::text::padded_text;
 use super::{Parser, Stop, single};
+use crate::tree::Alphabet;
 use crate::tree::{Class, Exp};
 
 impl Parser<'_> {
@@ -435,7 +436,7 @@ fn format_uncertainty(num: &str, unc: &str) -> String {
 
 fn italic_sup(base: &'static str, sup: Exp) -> Exp {
     Exp::Scripts {
-        base: Box::new(Exp::Text(Some(&ITALIC), Text::const_new(base))),
+        base: Box::new(Exp::Text(Some(Alphabet::Italic), Text::const_new(base))),
         sub: None,
         sup: Some(Box::new(sup)),
         limits: None,
@@ -449,17 +450,24 @@ fn si_unit_macro(name: &str) -> Option<Exp> {
         "electronmass" => {
             return Some(italic_sup(
                 "m",
-                Exp::Text(Some(&ITALIC), Text::const_new("e")),
+                Exp::Text(Some(Alphabet::Italic), Text::const_new("e")),
             ));
         }
-        "elementarycharge" => return Some(Exp::Text(Some(&ITALIC), Text::const_new("e"))),
+        "elementarycharge" => {
+            return Some(Exp::Text(Some(Alphabet::Italic), Text::const_new("e")));
+        }
         "hartree" => {
             return Some(italic_sup(
                 "E",
-                Exp::Text(Some(&ITALIC), Text::const_new("h")),
+                Exp::Text(Some(Alphabet::Italic), Text::const_new("h")),
             ));
         }
-        "planckbar" => return Some(Exp::Text(Some(&ITALIC), Text::const_new("\u{210f}"))),
+        "planckbar" => {
+            return Some(Exp::Text(
+                Some(Alphabet::Italic),
+                Text::const_new("\u{210f}"),
+            ));
+        }
         _ => {}
     }
     let index = UNIT_NAMES.find(name)?;

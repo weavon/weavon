@@ -12,8 +12,8 @@ use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
 use weavon_core::{
-    BinaryReader, Context, Extension, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions,
-    SlideShadow, SourcePackage,
+    Context, Extension, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions, SlideShadow,
+    SourcePackage,
 };
 
 use crate::package::{
@@ -29,17 +29,12 @@ use rich::RichText;
 const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
 const TABLE: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
 
-pub(crate) struct PptxReader;
-
-impl BinaryReader for PptxReader {
-    fn read(
-        &self,
-        bytes: &[u8],
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
-        read_pptx_inner(bytes, options, context).map_err(Into::into)
-    }
+pub(crate) fn read_pptx(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    read_pptx_inner(bytes, options, context).map_err(Into::into)
 }
 
 fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
@@ -180,7 +175,7 @@ impl SlideReader<'_, '_> {
         let hidden = show == Some("0") || (self.native && show == Some("false"));
         if hidden && !self.include_hidden {
             if self.native && !self.preserve_shadow {
-                self.emit_omitted(number, " was omitted because it is hidden.");
+                self.emit_omitted(number, cold!(" was omitted because it is hidden."));
             }
             return Ok(None);
         }
@@ -266,7 +261,7 @@ impl SlideReader<'_, '_> {
             && let Ok(parsed) = self.package.xml(path)
             && notes_slide_has_text(&parsed.root)
         {
-            self.emit_omitted(number, " speaker notes were omitted by default.");
+            self.emit_omitted(number, cold!(" speaker notes were omitted by default."));
         }
         if self.include_notes
             && let Some(path) = &notes_path
@@ -455,11 +450,11 @@ impl SlideReader<'_, '_> {
                             self.diagram(path, rels, data)?
                         } else if native || uri == Some(CHART) {
                             self.chart(path, rels, data)?
-                                .ok_or_else(|| weavon_ast::join_text!("Graphic: other: ", CHART))
+                                .ok_or_else(|| say!("Graphic: other: {}", CHART))
                         } else {
                             Err(match uri {
                                 Some(TABLE) => continue,
-                                Some(uri) => weavon_ast::join_text!("Graphic: other: ", uri),
+                                Some(uri) => say!("Graphic: other: {}", uri),
                                 None => "Graphic: no-uri".to_owned(),
                             })
                         };
@@ -516,7 +511,8 @@ impl SlideReader<'_, '_> {
             let contents = self.package.read(&part)?;
             if contents.len() as u64 > self.context.limits.max_resource_size {
                 return Err(crate::BoxError::from(
-                    self.package.error("Image exceeds the resource limit"),
+                    self.package
+                        .error(cold!("Image exceeds the resource limit")),
                 ));
             }
             let (_, mime) = image_size_and_mime(&contents, Some(&part));
@@ -569,7 +565,7 @@ impl SlideReader<'_, '_> {
             .and_then(|area| area.checked_sub(real_cells))
             .and_then(|padding| self.used_cells.checked_add(padding))
             .filter(|total| *total <= self.context.limits.max_table_cells)
-            .ok_or_else(|| self.package.error("Table exceeds the cell limit"))?;
+            .ok_or_else(|| self.package.error(cold!("Table exceeds the cell limit")))?;
         let mut rows = Vec::new();
         // In Pandoc a header cell ends with the header. Each column has the
         // number of rows that its header cell covers in the file.
@@ -667,7 +663,7 @@ impl SlideReader<'_, '_> {
         chart_block(&document.root, |cells| {
             self.used_cells = (self.used_cells.checked_add(cells))
                 .filter(|total| *total <= self.context.limits.max_table_cells)
-                .ok_or_else(|| self.package.error("Table exceeds the cell limit"))?;
+                .ok_or_else(|| self.package.error(cold!("Table exceeds the cell limit")))?;
             Ok(())
         })
     }
@@ -682,16 +678,15 @@ impl SlideReader<'_, '_> {
         name: &str,
     ) -> std::result::Result<String, String> {
         let Some(id) = rel_attr(ids, name) else {
-            return Err("Graphic: diagram-missing-rels".to_owned());
+            return Err(cold!("Graphic: diagram-missing-rels").to_owned());
         };
-        let part = (rels.get(id).and_then(|rel| internal_target(path, rel))).ok_or_else(|| {
-            weavon_ast::join_text!("Diagram parse error: Relationship not found: ", id)
-        })?;
+        let part = (rels.get(id).and_then(|rel| internal_target(path, rel)))
+            .ok_or_else(|| say!("Diagram parse error: Relationship not found: {}", id))?;
         if self.package.contains(&part) {
             Ok(part)
         } else {
-            Err(weavon_ast::join_text!(
-                "Diagram parse error: File not found in archive: ",
+            Err(say!(
+                "Diagram parse error: File not found in archive: {}",
                 part
             ))
         }
@@ -705,7 +700,7 @@ impl SlideReader<'_, '_> {
         frame: &XmlElement,
     ) -> Result<std::result::Result<Block, String>> {
         let Some(ids) = frame.child(DGM, "relIds") else {
-            return Ok(Err("Graphic: diagram-no-relIds".to_owned()));
+            return Ok(Err(cold!("Graphic: diagram-no-relIds").to_owned()));
         };
         let data = match self.diagram_part(path, rels, ids, "dm") {
             Ok(data) => data,
@@ -729,7 +724,9 @@ impl SlideReader<'_, '_> {
             None => String::new(),
         };
         if doc.root.child(DGM, "ptLst").is_none() {
-            return Ok(Err("Diagram parse error: Missing dgm:ptLst".to_owned()));
+            return Ok(Err(
+                cold!("Diagram parse error: Missing dgm:ptLst").to_owned()
+            ));
         }
         let mut text: Vec<(&str, Vec<Inline>)> = Vec::new();
         let mut root = None;
@@ -755,7 +752,9 @@ impl SlideReader<'_, '_> {
             }
         }
         let Some(root) = root else {
-            return Ok(Err("Diagram parse error: No document node found".to_owned()));
+            return Ok(Err(
+                cold!("Diagram parse error: No document node found").to_owned()
+            ));
         };
         let mut children: Vec<(&str, Vec<&str>)> = Vec::new();
         if let Some(list) = doc.root.child(DGM, "cxnLst") {

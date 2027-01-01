@@ -298,7 +298,7 @@ fn text_tokens(text: &str) -> Vec<Tok> {
 /// The TeX of a character that `\left`, `\middle` and `\right` take.
 #[inline(never)]
 fn fence(text: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { text,
+    weavon_ast::map_name! { text,
         "(" => "(",
         ")" => ")",
         "[" => "\\lbrack",
@@ -324,8 +324,7 @@ fn fence(text: &str) -> Option<&'static str> {
         "⌜" => " ⌜",
         "⌝" => " ⌝",
         "." => ".",
-        _ => return None,
-    })
+    }
 }
 
 /// An item that a delimiter without `\left` and `\right` can hold.
@@ -473,27 +472,27 @@ fn fenced(open: &str, close: &str, out: &mut Vec<Tok>, body: &mut dyn FnMut(&mut
 /// The accent command for a character above one item and above more items.
 #[inline(never)]
 fn accent(mark: &str) -> Option<(&'static str, &'static str)> {
-    Some(weavon_ast::match_name! { mark,
-        "^" => ("\\hat", "\\hat"),
-        "ˆ" | "\u{302}" => ("\\hat", "\\widehat"),
-        "˜" | "\u{303}" => ("\\tilde", "\\widetilde"),
-        "`" | "\u{300}" => ("\\grave", "\\grave"),
-        "´" | "\u{301}" => ("\\acute", "\\acute"),
-        "¯" | "\u{305}" => ("\\overline", "\\overline"),
-        "‾" | "\u{304}" => ("\\bar", "\\bar"),
-        "°" | "\u{30A}" => ("\\mathring", "\\mathring"),
-        "ˇ" | "\u{30C}" => ("\\check", "\\check"),
-        "˘" | "\u{306}" => ("\\breve", "\\breve"),
-        "\u{307}" => ("\\dot", "\\dot"),
-        "\u{308}" => ("\\ddot", "\\ddot"),
-        "\u{20DB}" => ("\\dddot", "\\dddot"),
-        "\u{20DC}" => ("\\ddddot", "\\ddddot"),
-        "\u{20D6}" => ("\\overleftarrow", "\\overleftarrow"),
-        "\u{20D7}" => ("\\vec", "\\overrightarrow"),
-        "⎴" => ("\\overbracket", "\\overbracket"),
-        "⏞" => ("\\overbrace", "\\overbrace"),
-        _ => return None,
-    })
+    let pair = weavon_ast::map_name! { mark,
+        "^" => "\\hat",
+        "ˆ" | "\u{302}" => "\\hat|\\widehat",
+        "˜" | "\u{303}" => "\\tilde|\\widetilde",
+        "`" | "\u{300}" => "\\grave",
+        "´" | "\u{301}" => "\\acute",
+        "¯" | "\u{305}" => "\\overline",
+        "‾" | "\u{304}" => "\\bar",
+        "°" | "\u{30A}" => "\\mathring",
+        "ˇ" | "\u{30C}" => "\\check",
+        "˘" | "\u{306}" => "\\breve",
+        "\u{307}" => "\\dot",
+        "\u{308}" => "\\ddot",
+        "\u{20DB}" => "\\dddot",
+        "\u{20DC}" => "\\ddddot",
+        "\u{20D6}" => "\\overleftarrow",
+        "\u{20D7}" => "\\vec|\\overrightarrow",
+        "⎴" => "\\overbracket",
+        "⏞" => "\\overbrace",
+    }?;
+    Some(pair.split_once('|').unwrap_or((pair, pair)))
 }
 
 /// A body that takes the narrow form of an accent: one character.

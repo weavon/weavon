@@ -11,12 +11,14 @@ impl Reference {
         let height = 6_858_000;
         let main = weavon_data::concat_slices(&[
             "<p:presentation ",
-            NAMESPACES,
-            "><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\" /></p:sldMasterIdLst><p:sldSz cx=\"",
+            namespaces(),
+            cold!(
+                "><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\" /></p:sldMasterIdLst><p:sldSz cx=\""
+            ),
             &weavon_data::i64_str(width),
             "\" cy=\"",
             &weavon_data::i64_str(height),
-            "\" type=\"screen4x3\" /><p:notesSz cx=\"",
+            cold!("\" type=\"screen4x3\" /><p:notesSz cx=\""),
             &weavon_data::i64_str(height),
             "\" cy=\"",
             &weavon_data::i64_str(width),
@@ -26,15 +28,15 @@ impl Reference {
         let main = PartXml::parse(&main, &XmlBudget::for_document(context))
             .map_err(|error| Error::App(error.format_pandoc()))?;
         let mut reference = Self {
-            parts: BTreeMap::new(),
+            parts: HashMap::new(),
             overrides: HashMap::from([(
                 main_path.clone(),
-                weavon_data::concat2(MIME, "presentationml.presentation.main+xml"),
+                weavon_data::concat2(MIME, cold!("presentationml.presentation.main+xml")),
             )]),
             defaults: HashMap::from([
                 (
                     "rels".into(),
-                    "application/vnd.openxmlformats-package.relationships+xml".into(),
+                    cold!("application/vnd.openxmlformats-package.relationships+xml").into(),
                 ),
                 ("xml".into(), "application/xml".into()),
             ]),
@@ -111,7 +113,7 @@ impl Reference {
             reference.add_xml(
                 weavon_data::concat2("ppt/", &file),
                 name,
-                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, rest]),
+                weavon_data::concat_slices(&["<", root, " ", namespaces(), rest]),
             );
         }
         Ok(reference)

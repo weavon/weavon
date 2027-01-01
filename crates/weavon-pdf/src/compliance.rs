@@ -441,7 +441,11 @@ fn check_document(
         } else {
             0
         };
-        for (id, check) in LEVEL_B_CHECKS.iter().chain(&LEVEL_A_CHECKS[..last]) {
+        for (id, check) in LEVEL_B_IDS
+            .split(' ')
+            .zip(LEVEL_B_CHECKS)
+            .chain(LEVEL_A_IDS.split(' ').zip(LEVEL_A_CHECKS).take(last))
+        {
             doc.start_part();
             checks.push(id, check(doc, &catalog, &pages));
         }
@@ -465,16 +469,11 @@ fn check_document(
 #[inline(never)]
 fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_ua1: bool) {
     if let Some(level) = level {
-        let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
-        let level_a = level_a.filter(|_| level == ArchiveLevel::A);
-        let ids = [
-            "pdfa.xmp_metadata",
-            "pdfa.output_intents",
-            "pdfa.fonts_embedded",
-            "pdfa.fonts_to_unicode",
-        ];
-        let level_b = LEVEL_B_CHECKS.iter().map(|(id, _)| *id);
-        for id in ids.into_iter().chain(level_b).chain(level_a) {
+        let level_a = LEVEL_A_IDS.split(' ').filter(|_| level == ArchiveLevel::A);
+        let ids = "pdfa.xmp_metadata pdfa.output_intents pdfa.fonts_embedded pdfa.fonts_to_unicode"
+            .split(' ');
+        let level_b = LEVEL_B_IDS.split(' ');
+        for id in ids.chain(level_b).chain(level_a) {
             if id == "pdfa.fonts_to_unicode" && level == ArchiveLevel::B {
                 continue;
             }
@@ -488,31 +487,39 @@ fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_u
     }
 }
 
-const LEVEL_B_CHECKS: [(&str, DocumentCheck); 3] = [
-    ("pdfa.no_forbidden_actions", check_no_forbidden_actions),
-    ("pdfa.annotations", check_annotations),
-    ("pdfa.graphics", check_graphics),
+const LEVEL_B_IDS: &str = "pdfa.no_forbidden_actions pdfa.annotations pdfa.graphics";
+const LEVEL_B_CHECKS: [DocumentCheck; 3] = [
+    check_no_forbidden_actions,
+    check_annotations,
+    check_graphics,
 ];
 
-const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
-    ("pdfa.mark_info", check_archive_mark_info),
-    ("pdfa.struct_tree_root", check_archive_structure),
-    ("pdfa.lang", check_archive_lang),
-    ("pdfa.marked_content", check_archive_content),
+const LEVEL_A_IDS: &str = "pdfa.mark_info pdfa.struct_tree_root pdfa.lang pdfa.marked_content";
+const LEVEL_A_CHECKS: [DocumentCheck; 4] = [
+    check_archive_mark_info,
+    check_archive_structure,
+    check_archive_lang,
+    check_archive_content,
 ];
 
-const UA_CHECKS: [(&str, DocumentCheck); 8] = [
-    ("pdfua.struct_tree_root", check_struct_tree_root),
-    ("pdfua.heading_hierarchy", check_heading_hierarchy),
-    ("pdfua.table_regularity", check_table_regularity),
-    ("pdfua.contents_list", check_contents_lists),
-    ("pdfua.figure_alt", check_figure_alt),
-    ("pdfua.link_annotations", check_tagged_annotations),
-    ("pdfua.page_tabs", check_page_tabs),
-    (
-        "pdfua.balanced_marked_content",
-        check_balanced_marked_content,
-    ),
+const UA_IDS: &str = "\
+pdfua.struct_tree_root \
+pdfua.heading_hierarchy \
+pdfua.table_regularity \
+pdfua.contents_list \
+pdfua.figure_alt \
+pdfua.link_annotations \
+pdfua.page_tabs \
+pdfua.balanced_marked_content";
+const UA_CHECKS: [DocumentCheck; 8] = [
+    check_struct_tree_root,
+    check_heading_hierarchy,
+    check_table_regularity,
+    check_contents_lists,
+    check_figure_alt,
+    check_tagged_annotations,
+    check_page_tabs,
+    check_balanced_marked_content,
 ];
 
 #[inline(never)]
@@ -536,7 +543,7 @@ fn run_pdfua_checks(
         checks.push("pdfua.fonts_embedded", embedded);
         checks.push("pdfua.fonts_to_unicode", to_unicode);
     }
-    for (id, check) in UA_CHECKS {
+    for (id, check) in UA_IDS.split(' ').zip(UA_CHECKS) {
         doc.check_deadline()?;
         doc.start_part();
         checks.push(id, check(doc, catalog, pages));

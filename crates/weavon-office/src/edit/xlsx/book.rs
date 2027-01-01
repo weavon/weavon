@@ -11,17 +11,7 @@ use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
 /// The children of `workbook` that come after `calcPr`, in schema order.
-const AFTER_CALC: &[&str] = &[
-    "oleSize",
-    "customWorkbookViews",
-    "pivotCaches",
-    "smartTagPr",
-    "smartTagTypes",
-    "webPublishing",
-    "fileRecoveryPr",
-    "webPublishObjects",
-    "extLst",
-];
+const AFTER_CALC: &str = "oleSize customWorkbookViews pivotCaches smartTagPr smartTagTypes webPublishing fileRecoveryPr webPublishObjects extLst";
 
 pub(super) struct Book {
     pub(super) workbook: XmlPart,
@@ -338,7 +328,8 @@ pub(super) fn recalculate(
             let name = tree.sibling_name(0, "calcPr");
             let element = markup::element(&name, &[("fullCalcOnLoad", "1")]);
             match tree.children(0).find(|&child| {
-                tree.vocab(child) == Vocab::Spreadsheet && AFTER_CALC.contains(&tree.local(child))
+                tree.vocab(child) == Vocab::Spreadsheet
+                    && AFTER_CALC.split(' ').any(|name| name == tree.local(child))
             }) {
                 Some(next) => {
                     let at = tree.outer(next).start;

@@ -229,14 +229,14 @@ pub(super) fn kind(item: &Exp, display: bool) -> Kind {
             Kind::Function => Kind::Function,
             _ => Kind::Scripts,
         },
-        Exp::Styled(style, items) if style.ident == "normal" && items.len() == 1 => {
+        Exp::Styled(style, items) if style.ident() == "normal" && items.len() == 1 => {
             match &items[..] {
                 [Exp::Sym(Class::Text, _)] => Kind::Text,
                 _ => Kind::Upright,
             }
         }
-        Exp::Styled(style, _) if matches!(style.ident, "sans-serif" | "monospace") => Kind::Font,
-        Exp::Styled(style, items) if style.ident == "normal" && styled_quote(items).is_some() => {
+        Exp::Styled(style, _) if matches!(style.ident(), "sans-serif" | "monospace") => Kind::Font,
+        Exp::Styled(style, items) if style.ident() == "normal" && styled_quote(items).is_some() => {
             Kind::Text
         }
         Exp::Text(Some(_), _) => Kind::StyledText,

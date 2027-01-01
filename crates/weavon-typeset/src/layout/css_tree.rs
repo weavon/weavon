@@ -6,6 +6,7 @@
 //! `tbody tr:nth-child(even) td` match. Inline elements use the current block
 //! node and a stack of open inline ancestors.
 
+use weavon_ast::SortColdFn as _;
 static EMPTY_ATTR: std::sync::LazyLock<Attr> = std::sync::LazyLock::new(Attr::default);
 
 use super::*;
@@ -60,7 +61,7 @@ impl<'d> CssTree<'d> {
         let body = tree.push_plain("body", 1, 1, Some(root), None);
         tree.add_blocks(blocks, Some(body), html, 0);
         for index in [&mut tree.by_block, &mut tree.by_attr, &mut tree.by_item] {
-            index.sort_cold_by_key(|&(k, _)| k);
+            index.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         }
         tree
     }

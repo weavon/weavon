@@ -1,12 +1,13 @@
 use super::*;
 use weavon_archive::gather::{Put as _, one};
+use weavon_ast::SortColdFn as _;
 
 /// The position, the font size and the runs of a line, from left to right.
 type RunLine<'r> = (f64, f64, Vec<(usize, &'r TextRun)>);
 
 /// Groups runs into lines from the top of the page to the bottom.
 pub(crate) fn group_lines<'r>(mut runs: Vec<(usize, &'r TextRun)>) -> Vec<RunLine<'r>> {
-    runs.sort_cold_by(|a, b| b.1.y.total_cmp(&a.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    runs.sort_cold_fn(|a, b| b.1.y.total_cmp(&a.1.y).then(a.1.x.total_cmp(&b.1.x)));
     let mut lines: Vec<RunLine<'r>> = Vec::new();
     for (index, run) in runs {
         if let Some((y, size, line)) = lines.last_mut()
@@ -19,7 +20,7 @@ pub(crate) fn group_lines<'r>(mut runs: Vec<(usize, &'r TextRun)>) -> Vec<RunLin
         }
     }
     for (_, _, line) in &mut lines {
-        line.sort_cold_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        line.sort_cold_fn(|a, b| a.1.x.total_cmp(&b.1.x));
     }
     lines
 }
@@ -116,7 +117,7 @@ pub(crate) fn running_header_footer_runs(
         }
     }
 
-    occurrences.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    occurrences.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let min_pages = 3usize.max((page_count * 6).div_ceil(10));
     let mut start = 0;
     while let Some(first_occ) = occurrences.get(start) {

@@ -307,17 +307,14 @@ impl Font {
         let weight = descriptor.get_f64("FontWeight").unwrap_or(0.0);
         let angle = descriptor.get_f64("ItalicAngle").unwrap_or(0.0);
         let name = strip_subset(base_font).to_ascii_lowercase();
-        let bold = has_word(&name, &["bold", "black", "heavy", "semibold", "demi"])
+        let bold = has_word(&name, cold!("bold black heavy semibold demi"))
             || weight >= 600.0
             || flags & 0x40000 != 0;
-        let italic =
-            has_word(&name, &["italic", "oblique"]) || angle.abs() > 0.5 || flags & 0x40 != 0;
+        let italic = has_word(&name, "italic oblique") || angle.abs() > 0.5 || flags & 0x40 != 0;
         let name_without_unicode = name.replace("unicode", "");
         let monospace = has_word(
             &name_without_unicode,
-            &[
-                "courier", "mono", "code", "consol", "menlo", "cousine", "monaco",
-            ],
+            cold!("courier mono code consol menlo cousine monaco"),
         ) || flags & 1 != 0;
 
         let (to_unicode, identity_unicode) = match document.lookup(dict, "ToUnicode")? {
@@ -644,8 +641,8 @@ fn be(bytes: &[u8]) -> u32 {
         .fold(0u32, |value, &byte| value << 8 | u32::from(byte))
 }
 
-fn has_word(name: &str, words: &[&str]) -> bool {
-    words.iter().any(|word| name.contains(word))
+fn has_word(name: &str, words: &str) -> bool {
+    words.split(' ').any(|word| name.contains(word))
 }
 
 /// Removes a subset prefix such as `ABCDEF+`.
@@ -672,7 +669,7 @@ fn simple_encoding(
     subtype: &str,
     name: &str,
 ) -> Result<Vec<Option<String>>> {
-    let symbolic = has_word(name, &["symbol", "dingbats"]);
+    let symbolic = has_word(name, "symbol dingbats");
     let default = if subtype == "TrueType" || symbolic {
         BaseEncoding::WinAnsi
     } else {
@@ -827,7 +824,7 @@ fn simple_widths(
             });
         }
     }
-    let fixed = has_word(name, &["courier", "mono", "code", "consol", "menlo"]);
+    let fixed = has_word(name, cold!("courier mono code consol menlo"));
     Ok(if fixed {
         Widths::Fixed(0.6)
     } else if bold {

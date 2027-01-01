@@ -121,7 +121,7 @@ pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<V
     let marked = || head.windows(5).any(|window| window == b"%PDF-");
     Version::from_header(&head)
         .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(FALLBACK_VERSION))
-        .ok_or_else(|| Fault::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
+        .ok_or_else(|| Fault::malformed(0, cold!("the first 1024 bytes have no %PDF-x.y header")))
 }
 
 pub(crate) struct Footer {
@@ -157,7 +157,7 @@ impl Footer {
         let Some(at) = last_startxref(&tail) else {
             return Err(Fault::malformed(
                 start,
-                "the last 1024 bytes have no startxref keyword",
+                cold!("the last 1024 bytes have no startxref keyword"),
             ));
         };
         let keyword = start + at as u64;
@@ -171,7 +171,10 @@ impl Footer {
 }
 
 fn not_an_offset(keyword: u64) -> Fault {
-    Fault::malformed(keyword, "the startxref value is not an offset in the file")
+    Fault::malformed(
+        keyword,
+        cold!("the startxref value is not an offset in the file"),
+    )
 }
 
 pub(crate) fn ends_with_marker(src: &dyn ByteSource, limits: &CosLimits) -> Result<bool> {
@@ -338,7 +341,10 @@ pub(crate) fn read_chain(
             None => None,
             Some(&Object::Int(prev)) if prev >= 0 => Some(prev as u64),
             Some(_) => {
-                return Err(Fault::malformed(offset, "the /Prev value is not an offset"));
+                return Err(Fault::malformed(
+                    offset,
+                    cold!("the /Prev value is not an offset"),
+                ));
             }
         };
         let supplement = revision.xref.stream_offset();
@@ -356,7 +362,7 @@ pub(crate) fn read_chain(
         Err(ChainFault::Cycle(_)) if limits.policy == ParsePolicy::Repair => Ok(chain),
         Err(ChainFault::Cycle(offset)) => Err(Fault::malformed(
             offset,
-            "the /Prev chain comes back to a section that it read before",
+            cold!("the /Prev chain comes back to a section that it read before"),
         )),
         Err(ChainFault::TooMany) => Err(Fault::limit(Limit::Revisions)),
     }
@@ -396,8 +402,9 @@ impl Section {
         let (xref, stream) = match trailer.get_int(b"XRefStm") {
             None => (XrefKind::Table { offset }, Vec::new()),
             Some(stream_offset) => {
-                let stream_offset = u64::try_from(stream_offset)
-                    .map_err(|_| Fault::malformed(offset, "the /XRefStm value is not an offset"))?;
+                let stream_offset = u64::try_from(stream_offset).map_err(|_| {
+                    Fault::malformed(offset, cold!("the /XRefStm value is not an offset"))
+                })?;
                 let (_, stream) = read_stream_section(src, stream_offset, limits, decoded)?;
                 let xref = XrefKind::Hybrid {
                     offset,
@@ -438,7 +445,7 @@ impl Section {
 
 pub(crate) fn skip_table(cur: &mut Cursor<'_>) -> Result<()> {
     if cur.next_token()? != Some(Token::Keyword(b"xref")) {
-        return Err(Fault::malformed(cur.token_start(), "expected xref"));
+        return Err(Fault::malformed(cur.token_start(), cold!("expected xref")));
     }
     let mut left = cur.limits().max_objects;
     table_rows(
@@ -477,7 +484,10 @@ pub(crate) fn read_table(
     let at = cur.pos();
     match Parser::new(cur).object(0)? {
         Object::Dict(trailer) => Ok((trailer, entries)),
-        _ => Err(Fault::malformed(at, "the trailer is not a dictionary")),
+        _ => Err(Fault::malformed(
+            at,
+            cold!("the trailer is not a dictionary"),
+        )),
     }
 }
 
@@ -574,7 +584,7 @@ fn table_rows<'t>(
         let not_subsection = || {
             Fault::malformed(
                 start,
-                "a cross-reference table has a line that is not a subsection",
+                cold!("a cross-reference table has a line that is not a subsection"),
             )
         };
         let first = match tokens.next()? {
@@ -588,7 +598,7 @@ fn table_rows<'t>(
         let subsection = Subsection::new(first, count).ok_or_else(|| {
             Fault::malformed(
                 start,
-                "a cross-reference subsection has a negative count or an object number past 4294967295",
+                cold!("a cross-reference subsection has a negative count or an object number past 4294967295"),
             )
         })?;
         if !permit(subsection) {
@@ -608,7 +618,10 @@ fn table_rows<'t>(
                 _ => None,
             };
             row.and_then(&mut *visit).ok_or_else(|| {
-                Fault::malformed(at, "a cross-reference table entry is not N G n or N G f")
+                Fault::malformed(
+                    at,
+                    cold!("a cross-reference table entry is not N G n or N G f"),
+                )
             })?;
         }
     }
@@ -646,7 +659,7 @@ fn check_disjoint(subsections: Vec<Subsection>, policy: ParsePolicy, offset: u64
     {
         return Err(Fault::malformed(
             offset,
-            "two subsections of a cross-reference section share an object number",
+            cold!("two subsections of a cross-reference section share an object number"),
         ));
     }
     Ok(())
@@ -678,13 +691,13 @@ fn read_stream_section(
     let Parsed::Stream { dict, data_offset } = parsed else {
         return Err(Fault::malformed(
             offset,
-            "the cross-reference offset names no xref table and no stream",
+            cold!("the cross-reference offset names no xref table and no stream"),
         ));
     };
     if !dict.has_name(b"Type", b"XRef") {
         return Err(Fault::malformed(
             offset,
-            "the cross-reference stream has no /Type /XRef",
+            cold!("the cross-reference stream has no /Type /XRef"),
         ));
     }
     let layout = RowLayout::read(&dict, limits.policy, offset)?;
@@ -695,7 +708,7 @@ fn read_stream_section(
     let mut direct = |object: &Object| match object {
         Object::Ref(_) => Err(Fault::malformed(
             offset,
-            "a cross-reference stream has an indirect filter value",
+            cold!("a cross-reference stream has an indirect filter value"),
         )),
         other => Ok(other.clone()),
     };
@@ -821,7 +834,7 @@ impl RowLayout {
         let malformed = || {
             Fault::malformed(
                 offset,
-                "the /W, /Index or /Size value of a cross-reference stream is not valid",
+                cold!("the /W, /Index or /Size value of a cross-reference stream is not valid"),
             )
         };
         let widths = match dict.get(b"W") {
@@ -880,7 +893,7 @@ impl RowLayout {
         if needed.is_none_or(|needed| data.len() < needed) {
             return Err(Fault::malformed(
                 offset,
-                "the data of a cross-reference stream ends before its last row",
+                cold!("the data of a cross-reference stream ends before its last row"),
             ));
         }
         let subsections: Vec<_> = self
@@ -896,7 +909,7 @@ impl RowLayout {
         .ok_or_else(|| {
             Fault::malformed(
                 offset,
-                "a field of a cross-reference stream row is out of range",
+                cold!("a field of a cross-reference stream row is out of range"),
             )
         })?;
         Ok(entries)

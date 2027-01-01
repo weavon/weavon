@@ -40,17 +40,17 @@ pub mod writer;
 
 pub mod edit;
 
-use std::sync::Arc;
-
-use weavon_ast::Pandoc;
-use weavon_core::{BinaryReader, Context, FormatId, Reader, ReaderOptions, Writer};
+use weavon_core::{FormatId, Reader, Writer};
 
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
 /// Returns the DOCX reader when `format == "docx"`.
 pub fn reader(format: &str) -> Option<Reader> {
     match FormatId::from_name(format) {
-        Some(FormatId::Docx) => Some(Reader::Binary(Arc::new(DocxReader))),
+        Some(FormatId::Docx) => Some(Reader::binary_source_fn(
+            convert::read_docx,
+            convert::read_source,
+        )),
         _ => None,
     }
 }
@@ -58,29 +58,31 @@ pub fn reader(format: &str) -> Option<Reader> {
 /// Returns the DOCX writer when the format is supported.
 pub fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
-        Some(FormatId::Docx) => Some(Writer::Binary(Arc::new(writer::DocxWriter))),
+        Some(FormatId::Docx) => Some(Writer::binary_template_fn(writer::write_docx)),
         _ => None,
     }
 }
 
+#[cfg(test)]
 struct DocxReader;
 
-impl BinaryReader for DocxReader {
+#[cfg(test)]
+impl weavon_core::BinaryReader for DocxReader {
     fn read(
         &self,
         bytes: &[u8],
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
+        options: &weavon_core::ReaderOptions,
+        context: &mut weavon_core::Context,
+    ) -> weavon_core::Result<weavon_ast::Pandoc> {
         convert::read_docx(bytes, options, context)
     }
 
     fn read_source(
         &self,
         source: &dyn weavon_core::byte_source::ByteSource,
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
+        options: &weavon_core::ReaderOptions,
+        context: &mut weavon_core::Context,
+    ) -> weavon_core::Result<weavon_ast::Pandoc> {
         convert::read_source(source, options, context)
     }
 }

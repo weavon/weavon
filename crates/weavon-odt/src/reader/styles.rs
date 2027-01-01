@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use weavon_archive::gather::Put as _;
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{ListNumberDelim, ListNumberStyle, SortCold as _};
+use weavon_ast::{ListNumberDelim, ListNumberStyle, SortColdFn as _};
 use weavon_core::Context;
 
 use crate::CrateResult as Result;
@@ -441,7 +441,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         };
         levels.put((level, kind));
     }
-    levels.sort_cold_by_key(|(level, _)| *level);
+    levels.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     levels.dedup_by(|later, earlier| {
         let same = later.0 == earlier.0;
         if same {

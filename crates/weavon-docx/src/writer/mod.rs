@@ -41,8 +41,7 @@ use weavon_archive::opc::Relationship;
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
-    BinaryWriter, BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions,
-    hash_block,
+    BlockHash, Context, Extension, OfficeFamily, OfficeShadow, WriterOptions, hash_block,
 };
 use weavon_highlight::Registry;
 
@@ -57,9 +56,11 @@ pub(crate) const CORE_PROPERTY_SEPARATORS: &[(&str, &str)] = &[
     ("keywords", ", "),
 ];
 
+#[cfg(test)]
 pub(crate) struct DocxWriter;
 
-impl BinaryWriter for DocxWriter {
+#[cfg(test)]
+impl weavon_core::BinaryWriter for DocxWriter {
     fn renders_template(&self) -> bool {
         true
     }
@@ -70,168 +71,177 @@ impl BinaryWriter for DocxWriter {
         options: &WriterOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Vec<u8>> {
-        limits::validate_depth(doc, context.limits.max_nesting_depth)?;
-        let native = context.compat_mode().is_native();
-        let replay = if native {
-            context
-                .office_shadow()
-                .filter(|shadow| shadow.family() == OfficeFamily::Docx)
-                .map(|shadow| Replay {
-                    shadow: shadow.clone(),
-                    used: Vec::new(),
-                })
-        } else {
-            None
-        };
-        if let Some(replay) = &replay
-            && options.reference_doc.is_none()
-            && options.template.is_none()
-            && !options.number_sections
-            && !options.table_of_contents
-            && !metadata::meta_truthy(&doc.meta, "toc")
-            && !options.list_of_figures
-            && !metadata::meta_truthy(&doc.meta, "lof")
-            && !options.list_of_tables
-            && !metadata::meta_truthy(&doc.meta, "lot")
-            && replay
-                .shadow
-                .block_occurrences(&crate::shadow::document_hash(doc))
-                .is_some()
-        {
-            let stamp = archive_timestamp(context);
-            return package::write_source(&replay.shadow, context, stamp).map_err(Into::into);
-        }
-        let reference = match &replay {
-            Some(replay) => package::Reference::from_shadow(replay.shadow.package(), context)?,
-            None => package::Reference::load(options, context)?,
-        };
-        let clock = archive_timestamp(context);
-        let budget = Budget::new(reference.remaining_bytes(context));
-        let (relations, next_id) = reference.document_relationships();
-        let part_links = reference.source_links();
-        let native_features = native || options.native_features;
-        let criticmarkup = options.extensions.contains(Extension::XCriticmarkup);
-        let collab = collab::Collab::new(
-            native_features,
-            native_features || criticmarkup,
-            native_features || criticmarkup,
-            context.source_date_epoch().map(metadata::iso_time),
-            native_features
-                .then(|| doc.meta.0.get("default-table-style").map(stringify_meta))
-                .flatten()
-                .filter(|name| !name.is_empty())
-                .map(weavon_ast::Text::into_string),
-        );
-        let live_citations =
-            native
-                && (options.variables.0.contains_key("docx-live-fields")
-                    || doc.meta.0.get("docx-live-fields").is_some_and(|value| {
-                        !matches!(value, weavon_ast::MetaValue::MetaBool(false))
-                    }));
-        let citation_items = if live_citations {
-            crate::csl::sources(&doc.meta, context)
-        } else {
-            crate::csl::Sources::default()
-        };
-        let lang = match options.variables.0.get("lang") {
-            Some(weavon_templates::Val::Simple(value)) => Some(value.render(None)),
-            Some(weavon_templates::Val::Bool(_)) => None,
-            _ => doc
+        write_docx(doc, options, context)
+    }
+}
+
+pub(crate) fn write_docx(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<u8>> {
+    limits::validate_depth(doc, context.limits.max_nesting_depth)?;
+    let native = context.compat_mode().is_native();
+    let replay = if native {
+        context
+            .office_shadow()
+            .filter(|shadow| shadow.family() == OfficeFamily::Docx)
+            .map(|shadow| Replay {
+                shadow: shadow.clone(),
+                used: Vec::new(),
+            })
+    } else {
+        None
+    };
+    if let Some(replay) = &replay
+        && options.reference_doc.is_none()
+        && options.template.is_none()
+        && !options.number_sections
+        && !options.table_of_contents
+        && !metadata::meta_truthy(&doc.meta, "toc")
+        && !options.list_of_figures
+        && !metadata::meta_truthy(&doc.meta, "lof")
+        && !options.list_of_tables
+        && !metadata::meta_truthy(&doc.meta, "lot")
+        && replay
+            .shadow
+            .block_occurrences(&crate::shadow::document_hash(doc))
+            .is_some()
+    {
+        let stamp = archive_timestamp(context);
+        return package::write_source(&replay.shadow, context, stamp).map_err(Into::into);
+    }
+    let reference = match &replay {
+        Some(replay) => package::Reference::from_shadow(replay.shadow.package(), context)?,
+        None => package::Reference::load(options, context)?,
+    };
+    let clock = archive_timestamp(context);
+    let budget = Budget::new(reference.remaining_bytes(context));
+    let (relations, next_id) = reference.document_relationships();
+    let part_links = reference.source_links();
+    let native_features = native || options.native_features;
+    let criticmarkup = options.extensions.contains(Extension::XCriticmarkup);
+    let collab = collab::Collab::new(
+        native_features,
+        native_features || criticmarkup,
+        native_features || criticmarkup,
+        context.source_date_epoch().map(metadata::iso_time),
+        native_features
+            .then(|| doc.meta.0.get("default-table-style").map(stringify_meta))
+            .flatten()
+            .filter(|name| !name.is_empty())
+            .map(weavon_ast::Text::into_string),
+    );
+    let live_citations = native
+        && (options.variables.0.contains_key("docx-live-fields")
+            || doc
                 .meta
                 .0
-                .get("lang")
-                .map(|value| stringify_meta(value).into_string()),
-        };
-        let mut renderer = Renderer {
+                .get("docx-live-fields")
+                .is_some_and(|value| !matches!(value, weavon_ast::MetaValue::MetaBool(false))));
+    let citation_items = if live_citations {
+        crate::csl::sources(&doc.meta, context)
+    } else {
+        crate::csl::Sources::default()
+    };
+    let lang = match options.variables.0.get("lang") {
+        Some(weavon_templates::Val::Simple(value)) => Some(value.render(None)),
+        Some(weavon_templates::Val::Bool(_)) => None,
+        _ => doc
+            .meta
+            .0
+            .get("lang")
+            .map(|value| stringify_meta(value).into_string()),
+    };
+    let mut renderer = Renderer {
+        options,
+        context,
+        styles: styles::Styles::new(
+            reference.styles.as_ref(),
             options,
-            context,
-            styles: styles::Styles::new(
-                reference.styles.as_ref(),
-                options,
-                &budget,
-                native,
-                lang.as_deref(),
-            )?,
-            numbering: numbering::Numbering::new(
-                reference.numbering.as_ref().filter(|_| replay.is_some()),
-            ),
-            registry: styles::registry(options)?,
-            notes: budget.xml(),
-            comments: budget.xml(),
-            budget,
-            relations,
-            next_id,
-            links: HashMap::new(),
-            link_ids: Vec::new(),
-            part_links,
-            link_part: LinkPart::Document,
-            has_comment_links: false,
-            updated_comment_ids: Vec::new(),
-            comment_ids: Vec::new(),
-            used_comment_ids: Vec::new(),
-            media: Vec::new(),
-            media_index: HashMap::new(),
-            fetched_index: HashMap::new(),
-            fetched: Vec::new(),
-            svg_copies: Vec::new(),
-            inherited_parts: reference.part_names(),
-            source_bookmarks: reference.source_bookmarks(),
-            source_comments: reference.source_comments(),
-            first: true,
-            table_cells: 0,
-            headings: [0; 10],
-            figure_count: 0,
-            table_count: 0,
-            width: reference.text_width(),
-            page_points: reference.page_points(),
-            figure_scales: Vec::new(),
-            collab,
-            ids: reference.word_ids(),
+            &budget,
             native,
-            replay,
-            live_citations,
-            citation_items,
-            citation_count: 0,
-            cross_refs: if live_citations {
-                cross_refs(&doc.blocks, options)
-            } else {
-                Vec::new()
-            },
-            caption_bookmarks: Vec::new(),
-            used_bookmarks: HashSet::new(),
-            ref_targets: HashSet::new(),
-        };
-        renderer.context.check_deadline()?;
-        if native {
-            renderer.plan_bookmarks(&doc.blocks);
+            lang.as_deref(),
+        )?,
+        numbering: numbering::Numbering::new(
+            reference.numbering.as_ref().filter(|_| replay.is_some()),
+        ),
+        registry: styles::registry(options)?,
+        notes: budget.xml(),
+        comments: budget.xml(),
+        budget,
+        relations,
+        next_id,
+        links: HashMap::new(),
+        link_ids: Vec::new(),
+        part_links,
+        link_part: LinkPart::Document,
+        has_comment_links: false,
+        updated_comment_ids: Vec::new(),
+        comment_ids: Vec::new(),
+        used_comment_ids: Vec::new(),
+        media: Vec::new(),
+        media_index: HashMap::new(),
+        fetched_index: HashMap::new(),
+        fetched: Vec::new(),
+        svg_copies: Vec::new(),
+        inherited_parts: reference.part_names(),
+        source_bookmarks: reference.source_bookmarks(),
+        source_comments: reference.source_comments(),
+        first: true,
+        table_cells: 0,
+        headings: [0; 10],
+        figure_count: 0,
+        table_count: 0,
+        width: reference.text_width(),
+        page_points: reference.page_points(),
+        figure_scales: Vec::new(),
+        collab,
+        ids: reference.word_ids(),
+        native,
+        replay,
+        live_citations,
+        citation_items,
+        citation_count: 0,
+        cross_refs: if live_citations {
+            cross_refs(&doc.blocks, options)
         } else {
-            renderer.prepare_media(doc);
-        }
-        let document = renderer.document(doc, &reference.section)?;
-        if !renderer.comment_ids.is_empty() {
-            let mut unclosed: Vec<&str> = renderer
-                .comment_ids
-                .iter()
-                .map(|(key, _)| key.as_str())
-                .collect();
-            unclosed.sort_cold();
-            for key in unclosed {
-                renderer
-                    .context
-                    .report(weavon_core::LogMessage::MakePdfWarning(
-                        weavon_ast::join_text!(
-                            "comment-start with id '",
-                            key,
-                            "' has no corresponding comment-end."
-                        )
-                        .into_text(),
-                    ));
-            }
-        }
-        renderer
-            .finish(reference, document, &doc.meta, clock)
-            .map_err(Into::into)
+            Vec::new()
+        },
+        caption_bookmarks: Vec::new(),
+        used_bookmarks: HashSet::new(),
+        ref_targets: HashSet::new(),
+    };
+    renderer.context.check_deadline()?;
+    if native {
+        renderer.plan_bookmarks(&doc.blocks);
+    } else {
+        renderer.prepare_media(doc);
     }
+    let document = renderer.document(doc, &reference.section)?;
+    if !renderer.comment_ids.is_empty() {
+        let mut unclosed: Vec<&str> = renderer
+            .comment_ids
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect();
+        unclosed.sort_cold();
+        for key in unclosed {
+            renderer
+                .context
+                .report(weavon_core::LogMessage::MakePdfWarning(
+                    weavon_ast::join_text!(
+                        "comment-start with id '",
+                        key,
+                        "' has no corresponding comment-end."
+                    )
+                    .into_text(),
+                ));
+        }
+    }
+    renderer
+        .finish(reference, document, &doc.meta, clock)
+        .map_err(Into::into)
 }
 
 #[derive(Clone, Copy)]

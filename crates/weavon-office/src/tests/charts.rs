@@ -172,7 +172,7 @@ fn both_readers_show_the_series_of_a_chart_in_tables() {
 
 #[test]
 fn a_chart_without_values_gives_a_note_only_in_a_compat_slide() {
-    let note = format!("[Graphic: other: {C}]");
+    let note = say!("[Graphic: other: {}]", C);
     for part in [chart(""), "<c:chartSpace".to_owned()] {
         let slide = read("pptx", &deck(&part), &mut Context::pure()).unwrap();
         assert_eq!(

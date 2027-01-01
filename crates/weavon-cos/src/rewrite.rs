@@ -164,7 +164,7 @@ impl<'a, 's> Copier<'a, 's> {
         self.pages
             .get(&(source.index, page))
             .map(Option::is_some)
-            .ok_or_else(|| Fault::malformed(0, "a structure element names an unknown page"))
+            .ok_or_else(|| Fault::malformed(0, cold!("a structure element names an unknown page")))
     }
 
     pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
@@ -223,7 +223,7 @@ impl<'a, 's> Copier<'a, 's> {
         if kind != name {
             return Err(Fault::malformed(
                 0,
-                "an object has both kinds of structure parent",
+                cold!("an object has both kinds of structure parent"),
             ));
         }
         Ok(key)
@@ -455,7 +455,7 @@ impl<'a, 's> Copier<'a, 's> {
             StreamBytes::Owned(data) => data.len() as u64,
         };
         let len = i64::try_from(len)
-            .map_err(|_| Fault::overflow("a stream is longer than an integer"))?;
+            .map_err(|_| Fault::overflow(cold!("a stream is longer than an integer")))?;
         let mut dict = stream.dict;
         dict.set("Length", Object::Int(len));
         let dict = self.remap_dict(source, &dict)?;

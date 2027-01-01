@@ -4,9 +4,9 @@ use std::collections::VecDeque;
 use weavon_scene::SceneContext as _;
 
 use weavon_align::{TreeIx, link};
-use weavon_ast::SortCold as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Text};
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_scene::tree::{NodeRef, Slot, TreeNode};
 use weavon_scene::{
     Align as SourceAlign, Attach, Border, BreakKind, ColorRef, Columns, Content, DrawingContent,
@@ -376,9 +376,9 @@ impl SourceLayout {
                 entries.push((key(block), entry));
             }
         }
-        entries.sort_cold_by_key(|&(k, _)| k);
+        entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         entries.dedup_by_key(|(k, _)| *k);
-        pictures.sort_cold_by_key(|&(k, _)| k);
+        pictures.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         pictures.dedup_by_key(|(k, _)| *k);
         border_rules.sort_cold();
         let stories = Running::new(scene);

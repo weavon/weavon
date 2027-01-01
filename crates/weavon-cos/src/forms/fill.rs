@@ -143,7 +143,7 @@ fn fill(
             })
         };
         if !named.insert(*name) {
-            return Err(refuse("the list names the field twice"));
+            return Err(refuse(cold!("the list names the field twice")));
         }
         let mut found = tree.iter().flat_map(|tree| {
             tree.fields
@@ -152,13 +152,13 @@ fn fill(
                 .map(move |field| (tree, field))
         });
         let Some((tree, field)) = found.next() else {
-            return Err(refuse("the form has no field with this name"));
+            return Err(refuse(cold!("the form has no field with this name")));
         };
         if found.next().is_some() {
-            return Err(refuse("more than one field has this name"));
+            return Err(refuse(cold!("more than one field has this name")));
         }
         if field.flag(READ_ONLY) {
-            return Err(refuse("the field is read-only"));
+            return Err(refuse(cold!("the field is read-only")));
         }
         fill_field(
             &mut overlay,
@@ -207,15 +207,15 @@ fn fill_field(
         (FieldKind::Text, FillValue::Text(text)) => {
             let max_len = field.inherited.get_int(b"MaxLen");
             if max_len.is_some_and(|max| text.chars().count() as i64 > max) {
-                return Err(Fault::invalid(
-                    "the text is longer than the /MaxLen of the field",
-                ));
+                return Err(Fault::invalid(cold!(
+                    "the text is longer than the /MaxLen of the field"
+                )));
             }
             if field.is_password() {
                 if !flatten {
-                    return Err(Fault::invalid(
-                        "a password field takes a value only with a flatten",
-                    ));
+                    return Err(Fault::invalid(cold!(
+                        "a password field takes a value only with a flatten"
+                    )));
                 }
                 return draw(overlay, tree, field, std::slice::from_ref(text), fallback);
             }
@@ -234,17 +234,17 @@ fn fill_field(
                     None => chosen = Some(state),
                     Some(prev) if *prev == state => {}
                     Some(_) => {
-                        return Err(Fault::invalid(
-                            "the buttons of the field have more than one on state",
-                        ));
+                        return Err(Fault::invalid(cold!(
+                            "the buttons of the field have more than one on state"
+                        )));
                     }
                 }
             }
             match chosen {
                 Some(state) => set_state(overlay, field, Some(state)),
-                None => Err(Fault::invalid(
-                    "the buttons of the field have more than one on state",
-                )),
+                None => Err(Fault::invalid(cold!(
+                    "the buttons of the field have more than one on state"
+                ))),
             }
         }
         (FieldKind::Checkbox | FieldKind::Radio, FillValue::Select(state)) if state == "Off" => {
@@ -269,15 +269,15 @@ fn fill_field(
             select(overlay, tree, field, choices, fallback)
         }
         (FieldKind::Choice, FillValue::SelectMany(_)) => {
-            Err(Fault::invalid("the list box takes one selection"))
+            Err(Fault::invalid(cold!("the list box takes one selection")))
         }
-        (FieldKind::Button, _) => Err(Fault::invalid("a push button holds no value")),
-        (FieldKind::Signature, _) => {
-            Err(Fault::invalid("fill_form does not sign a signature field"))
-        }
-        _ => Err(Fault::invalid(
-            "the value does not fit the type of the field",
-        )),
+        (FieldKind::Button, _) => Err(Fault::invalid(cold!("a push button holds no value"))),
+        (FieldKind::Signature, _) => Err(Fault::invalid(cold!(
+            "fill_form does not sign a signature field"
+        ))),
+        _ => Err(Fault::invalid(cold!(
+            "the value does not fit the type of the field"
+        ))),
     }
 }
 
@@ -288,7 +288,7 @@ fn set_state(
 ) -> Result<()> {
     let radio = field.kind == FieldKind::Radio;
     if radio && state.is_none() && field.flag(NO_TOGGLE_TO_OFF) {
-        return Err(Fault::invalid("the radio group keeps one button on"));
+        return Err(Fault::invalid(cold!("the radio group keeps one button on")));
     }
     let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
@@ -302,12 +302,14 @@ fn set_state(
     }
     let on = buttons.iter().filter(|(_, _, on)| *on).count();
     if state.is_some() && on == 0 {
-        return Err(Fault::invalid("no button of the field has this on state"));
+        return Err(Fault::invalid(cold!(
+            "no button of the field has this on state"
+        )));
     }
     if radio && on > 1 && !field.flag(RADIOS_IN_UNISON) {
-        return Err(Fault::invalid(
-            "more than one radio button has this on state, and they do not turn on in unison",
-        ));
+        return Err(Fault::invalid(cold!(
+            "more than one radio button has this on state, and they do not turn on in unison"
+        )));
     }
     for (widget, own, on) in buttons {
         let shown = if on { own } else { "Off".to_owned() };
@@ -362,7 +364,9 @@ fn select(
             }
             None if field.flag(COMBO) && field.flag(EDIT) => exports.push(choice.clone()),
             None => {
-                return Err(Fault::invalid("the choice is not an option of the field"));
+                return Err(Fault::invalid(cold!(
+                    "the choice is not an option of the field"
+                )));
             }
         }
     }

@@ -28,8 +28,6 @@ pub(crate) const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(crate) const META: &str = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
 /// `xmlns:config`
 pub(crate) const CONFIG: &str = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";
-/// `xmlns:manifest`
-pub(crate) const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 /// `xmlns:xml`
 pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";
 

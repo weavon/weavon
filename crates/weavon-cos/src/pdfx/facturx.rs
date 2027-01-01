@@ -140,13 +140,13 @@ pub fn check_facturx(doc: &CosDoc<'_>) -> CosResult<FacturXReport> {
         Ok(xmp) => xmp,
         Err(reason) => {
             let place = Place::object(catalog.get_ref(b"Metadata"));
-            let message = format!("the XMP metadata cannot be read ({reason})");
+            let message = say!("the XMP metadata cannot be read ({})", reason);
             check.report(FacturXRuleId::Metadata, place, message);
             Xmp::default()
         }
     };
     if xmp.get(PDFA_ID, "part") != Some("3") {
-        let message = "the XMP metadata does not claim PDF/A-3";
+        let message = cold!("the XMP metadata does not claim PDF/A-3");
         check.report(FacturXRuleId::PdfA3, Place::DOCUMENT, message);
     }
     let invoice = check.invoice(&catalog)?;
@@ -189,17 +189,17 @@ impl Check<'_, '_> {
         let associated = self.invoices(&list_of(self.doc, catalog, b"AF")?)?;
         let embedded = self.invoices(&self.embedded_files(catalog)?)?;
         let Some(invoice) = associated.first().or(embedded.first()).cloned() else {
-            let message = "the file has no embedded invoice with a name of the standard";
+            let message = cold!("the file has no embedded invoice with a name of the standard");
             self.report(FacturXRuleId::InvoiceFile, Place::DOCUMENT, message);
             return Ok(None);
         };
         let place = Place::object(invoice.object);
         if associated.is_empty() {
-            let message = "the /AF array of the catalog does not have the invoice file";
+            let message = cold!("the /AF array of the catalog does not have the invoice file");
             self.report(FacturXRuleId::AssociatedFile, place, message);
         }
         if embedded.is_empty() {
-            let message = "the /EmbeddedFiles name tree does not have the invoice file";
+            let message = cold!("the /EmbeddedFiles name tree does not have the invoice file");
             self.report(FacturXRuleId::EmbeddedFiles, place, message);
         }
         if associated
@@ -207,7 +207,7 @@ impl Check<'_, '_> {
             .chain(&embedded)
             .any(|other| other.object != invoice.object || other.dict != invoice.dict)
         {
-            let message = "the file has more than one invoice file";
+            let message = cold!("the file has more than one invoice file");
             self.report(FacturXRuleId::InvoiceFile, place, message);
         }
         Ok(Some(invoice))
@@ -262,34 +262,37 @@ impl Check<'_, '_> {
                 .any(|property| xmp.get(schema.namespace, property).is_some())
         };
         let Some(schema) = SCHEMAS.iter().find(has) else {
-            let message = "the XMP metadata has no Factur-X or ZUGFeRD properties";
+            let message = cold!("the XMP metadata has no Factur-X or ZUGFeRD properties");
             self.report(FacturXRuleId::Metadata, place, message);
             return None;
         };
         let prefix = schema.prefix;
         let get = |property| xmp.get(schema.namespace, property);
         if get("DocumentType") != Some("INVOICE") {
-            let message = format!("{prefix}:DocumentType is not INVOICE");
+            let message = say!("{}:DocumentType is not INVOICE", prefix);
             self.report(FacturXRuleId::DocumentType, place, message);
         }
         if get("Version").is_none_or(str::is_empty) {
-            let message = format!("the XMP metadata has no {prefix}:Version");
+            let message = say!("the XMP metadata has no {}:Version", prefix);
             self.report(FacturXRuleId::Version, place, message);
         }
         if let Some(file_name) = file_name
             && get("DocumentFileName") != Some(file_name)
         {
-            let message = format!("{prefix}:DocumentFileName is not {file_name}");
+            let message = say!("{}:DocumentFileName is not {}", prefix, file_name);
             self.report(FacturXRuleId::DocumentFileName, place, message);
         }
         let level = get("ConformanceLevel");
         if !level.is_some_and(|level| LEVELS.contains(&level)) {
-            let message = format!("{prefix}:ConformanceLevel is not a level of the standard");
+            let message = say!("{}:ConformanceLevel is not a level of the standard", prefix);
             self.report(FacturXRuleId::ConformanceLevel, place, message);
         } else if let Some(file_name) = file_name
             && (level == Some("XRECHNUNG")) != (file_name == XRECHNUNG_FILE)
         {
-            let message = format!("the level XRECHNUNG and the file {XRECHNUNG_FILE} go together");
+            let message = say!(
+                "the level XRECHNUNG and the file {} go together",
+                XRECHNUNG_FILE
+            );
             self.report(FacturXRuleId::ConformanceLevel, place, message);
         }
         level.map(str::to_owned)
@@ -303,7 +306,7 @@ impl Check<'_, '_> {
             .map(|name| name.as_bytes())
             .filter(|name| matches!(*name, b"Data" | b"Source" | b"Alternative"))
         else {
-            let message = "/AFRelationship is not /Data, /Source or /Alternative";
+            let message = cold!("/AFRelationship is not /Data, /Source or /Alternative");
             self.report(FacturXRuleId::Relationship, place, message);
             return Ok(());
         };
@@ -314,7 +317,7 @@ impl Check<'_, '_> {
             _ => return Ok(()),
         };
         if name != expected {
-            let message = format!(
+            let message = say!(
                 "/AFRelationship is {}, not {}, for the level {}",
                 show(name),
                 show(expected),
@@ -329,7 +332,7 @@ impl Check<'_, '_> {
         let place = Place::object(invoice.object);
         for key in [b"F".as_slice(), b"UF"] {
             if text_of(self.doc, &invoice.dict, key)?.as_ref() != Some(&invoice.name) {
-                let message = format!("{} is not {}", show(key), invoice.name);
+                let message = say!("{} is not {}", show(key), invoice.name);
                 self.report(FacturXRuleId::FileName, place, message);
             }
         }
@@ -339,7 +342,7 @@ impl Check<'_, '_> {
             found = follow(self.doc, files.get(b"UF"))?;
         }
         let Some((object, Indirect::Stream(stream))) = found else {
-            let message = "the file specification has no embedded file stream";
+            let message = cold!("the file specification has no embedded file stream");
             self.report(FacturXRuleId::InvoiceFile, place, message);
             return Ok(());
         };
@@ -350,12 +353,12 @@ impl Check<'_, '_> {
             .and_then(Object::as_name)
             .is_none_or(|name| name.as_bytes() != b"text/xml")
         {
-            let message = "the /Subtype of the embedded file is not text/xml";
+            let message = cold!("the /Subtype of the embedded file is not text/xml");
             self.report(FacturXRuleId::MediaType, place, message);
         }
         let parameters = dict_of(self.doc, &stream.dict, b"Params")?.unwrap_or_default();
         if text_of(self.doc, &parameters, b"ModDate")?.is_none() {
-            let message = "the embedded file has no /ModDate in /Params";
+            let message = cold!("the embedded file has no /ModDate in /Params");
             self.report(FacturXRuleId::ModDate, place, message);
         }
         self.invoice_xml(&stream, place)
@@ -363,7 +366,7 @@ impl Check<'_, '_> {
 
     fn invoice_xml(&mut self, stream: &StreamRef, place: Place) -> Result<()> {
         let Some(bytes) = skip_damage(self.doc.stream_data(stream))? else {
-            let message = "the data of the embedded file is damaged";
+            let message = cold!("the data of the embedded file is damaged");
             self.report(FacturXRuleId::InvoiceXml, place, message);
             return Ok(());
         };
@@ -379,12 +382,12 @@ impl Check<'_, '_> {
             let CosError::Malformed { reason, .. } = *error else {
                 return Err(error);
             };
-            let message = format!("the invoice is not well-formed XML ({reason})");
+            let message = say!("the invoice is not well-formed XML ({})", reason);
             self.report(FacturXRuleId::InvoiceXml, place, message);
             return Ok(());
         }
         if !root.is_some_and(|root| root.is(CII, "CrossIndustryInvoice")) {
-            let message = "the root element of the invoice is not rsm:CrossIndustryInvoice";
+            let message = cold!("the root element of the invoice is not rsm:CrossIndustryInvoice");
             self.report(FacturXRuleId::InvoiceRoot, place, message);
         }
         Ok(())

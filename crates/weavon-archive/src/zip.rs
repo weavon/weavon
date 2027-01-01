@@ -230,90 +230,65 @@ pub enum Malformed {
 
 impl fmt::Display for Malformed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        f.write_str(&match self {
             Malformed::VersionNeeded(_) => {
-                f.write_str("This archive requires zip >= 2.0 to extract.")
+                cold!("This archive requires zip >= 2.0 to extract.").to_owned()
             }
-            Malformed::UnknownMethod(method) => {
-                f.write_str("Unknown compression method ")?;
-                fmt::Display::fmt(method, f)
-            }
-            Malformed::Zip64 => f.write_str("Can't read ZIP64 archive."),
-            Malformed::NoDataAtOffset(offset) => {
-                f.write_str("Unable to find data at offset ")?;
-                fmt::Display::fmt(offset, f)
-            }
+            Malformed::UnknownMethod(method) => say!("Unknown compression method {}", method),
+            Malformed::Zip64 => cold!("Can't read ZIP64 archive.").to_owned(),
+            Malformed::NoDataAtOffset(offset) => say!("Unable to find data at offset {}", offset),
             Malformed::NoDescriptorSignature => {
-                f.write_str("getCompressedData can't find data descriptor signature")
+                cold!("getCompressedData can't find data descriptor signature").to_owned()
             }
-            Malformed::DescriptorSize { expected, got } => {
-                f.write_str("Content size mismatch in data descriptor record: expected ")?;
-                fmt::Display::fmt(expected, f)?;
-                f.write_str(", got ")?;
-                fmt::Display::fmt(got, f)?;
-                f.write_str(" bytes")
-            }
-        }
+            Malformed::DescriptorSize { expected, got } => say!(
+                "Content size mismatch in data descriptor record: expected {}, got {} bytes",
+                expected,
+                got
+            ),
+        })
     }
 }
 
 impl fmt::Display for ArchiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        f.write_str(&match self {
             ArchiveError::InputTooLarge { size, limit } => {
-                f.write_str("archive size ")?;
-                fmt::Display::fmt(size, f)?;
-                f.write_str(" exceeds limit of ")?;
-                fmt::Display::fmt(limit, f)?;
-                f.write_str(" bytes")
+                say!("archive size {} exceeds limit of {} bytes", size, limit)
             }
-            ArchiveError::NotEnoughBytes => f.write_str("not enough bytes"),
+            ArchiveError::NotEnoughBytes => cold!("not enough bytes").to_owned(),
             ArchiveError::NoCentralDirectory => {
-                f.write_str("Did not find end of central directory signature")
+                cold!("Did not find end of central directory signature").to_owned()
             }
             ArchiveError::TooManyEntries { count, limit } => {
-                f.write_str("archive has ")?;
-                fmt::Display::fmt(count, f)?;
-                f.write_str(" entries, exceeding limit of ")?;
-                fmt::Display::fmt(limit, f)
+                say!(
+                    "archive has {} entries, exceeding limit of {}",
+                    count,
+                    limit
+                )
             }
-            ArchiveError::DuplicateNames => f.write_str("archive contains duplicate entry names"),
+            ArchiveError::DuplicateNames => {
+                cold!("archive contains duplicate entry names").to_owned()
+            }
             ArchiveError::EntryTooLarge { name, limit } => {
-                f.write_str("archive entry '")?;
-                f.write_str(name)?;
-                f.write_str("' exceeds limit of ")?;
-                fmt::Display::fmt(limit, f)?;
-                f.write_str(" bytes")
+                say!("archive entry '{}' exceeds limit of {} bytes", name, limit)
             }
             ArchiveError::TotalTooLarge { limit } => {
-                f.write_str("decompressed archive size exceeds limit of ")?;
-                fmt::Display::fmt(limit, f)?;
-                f.write_str(" bytes")
+                say!("decompressed archive size exceeds limit of {} bytes", limit)
             }
-            ArchiveError::CompressionRatioExceeded { name, ratio, limit } => {
-                f.write_str("archive entry '")?;
-                f.write_str(name)?;
-                f.write_str("' has compression ratio ")?;
-                fmt::Display::fmt(ratio, f)?;
-                f.write_str("x, exceeding limit of ")?;
-                fmt::Display::fmt(limit, f)?;
-                f.write_str("x")
-            }
+            ArchiveError::CompressionRatioExceeded { name, ratio, limit } => say!(
+                "archive entry '{}' has compression ratio {}x, exceeding limit of {}x",
+                name,
+                ratio,
+                limit
+            ),
             ArchiveError::Corrupt { name, detail } if name.is_empty() => {
-                f.write_str("corrupt archive: ")?;
-                f.write_str(detail)
+                say!("corrupt archive: {}", detail)
             }
             ArchiveError::Corrupt { name, detail } => {
-                f.write_str("corrupt archive entry '")?;
-                f.write_str(name)?;
-                f.write_str("': ")?;
-                f.write_str(detail)
+                say!("corrupt archive entry '{}': {}", name, detail)
             }
-            ArchiveError::Write { detail } => {
-                f.write_str("failed to write archive: ")?;
-                f.write_str(detail)
-            }
-        }
+            ArchiveError::Write { detail } => say!("failed to write archive: {}", detail),
+        })
     }
 }
 

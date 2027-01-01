@@ -116,15 +116,7 @@ enum Dash {
     Dotted,
 }
 
-mod okabe_ito {
-    pub(super) const BLUE: &str = "#0072b2";
-    pub(super) const GREEN: &str = "#009e73";
-    pub(super) const VERMILION: &str = "#d55e00";
-    pub(super) const ORANGE: &str = "#e69f00";
-    pub(super) const PURPLE: &str = "#cc79a7";
-    pub(super) const SKY: &str = "#56b4e9";
-    pub(super) const BLACK: &str = "#000000";
-}
+const OKABE_ITO: &str = "#0072b2#009e73#d55e00#e69f00#cc79a7#56b4e9#000000";
 
 impl OverlayKind {
     /// The value of the `data-kind` attribute, for example `table-cell`.
@@ -133,23 +125,26 @@ impl OverlayKind {
     }
 
     fn style(self) -> (&'static str, &'static str, Dash) {
-        use okabe_ito::{BLACK, BLUE, GREEN, ORANGE, PURPLE, SKY, VERMILION};
-        match self {
-            Self::Heading => ("heading", BLUE, Dash::Solid),
-            Self::ListItem => ("list-item", BLUE, Dash::Dashed),
-            Self::Paragraph => ("paragraph", GREEN, Dash::Solid),
-            Self::Footnote => ("footnote", GREEN, Dash::Dashed),
-            Self::Table => ("table", VERMILION, Dash::Solid),
-            Self::TableCell => ("table-cell", VERMILION, Dash::Dashed),
-            Self::Suspicious => ("suspicious", VERMILION, Dash::Dotted),
-            Self::Figure => ("figure", ORANGE, Dash::Solid),
-            Self::Caption => ("caption", ORANGE, Dash::Dashed),
-            Self::Formula => ("formula", PURPLE, Dash::Solid),
-            Self::Code => ("code", PURPLE, Dash::Dashed),
-            Self::Header => ("header", SKY, Dash::Solid),
-            Self::Footer => ("footer", SKY, Dash::Dashed),
-            Self::FormField => ("form-field", BLACK, Dash::Dashed),
-        }
+        const NAMES: &str = "heading\nparagraph\ntable\ntable-cell\nformula\nfigure\ncaption\nheader\nfooter\nform-field\nfootnote\nlist-item\ncode\nsuspicious";
+        let (index, color, dash): (usize, usize, Dash) = match self {
+            Self::Heading => (0, 0, Dash::Solid),
+            Self::Paragraph => (1, 1, Dash::Solid),
+            Self::Table => (2, 2, Dash::Solid),
+            Self::TableCell => (3, 2, Dash::Dashed),
+            Self::Formula => (4, 4, Dash::Solid),
+            Self::Figure => (5, 3, Dash::Solid),
+            Self::Caption => (6, 3, Dash::Dashed),
+            Self::Header => (7, 5, Dash::Solid),
+            Self::Footer => (8, 5, Dash::Dashed),
+            Self::FormField => (9, 6, Dash::Dashed),
+            Self::Footnote => (10, 1, Dash::Dashed),
+            Self::ListItem => (11, 0, Dash::Dashed),
+            Self::Code => (12, 4, Dash::Dashed),
+            Self::Suspicious => (13, 2, Dash::Dotted),
+        };
+        let name = NAMES.split('\n').nth(index).unwrap_or_default();
+        let color = OKABE_ITO.get(color * 7..color * 7 + 7).unwrap_or_default();
+        (name, color, dash)
     }
 }
 
@@ -340,7 +335,7 @@ pub fn render_overlay_svg(
             .iter()
             .filter_map(|overlay| Some((overlay.reading_order?, overlay)))
             .collect();
-        sort_by_keys(&mut ordered, &[&|&(order, _)| order]);
+        sort_by_keys(&mut ordered, &[|&(order, _)| order]);
         drawing.reading_order(&mut svg, &ordered);
     }
     if options.show_labels {

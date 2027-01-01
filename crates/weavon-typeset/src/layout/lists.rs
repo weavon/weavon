@@ -17,11 +17,11 @@ pub(super) fn ordered_markers(attributes: &ListAttributes, count: usize) -> Vec<
             let label = match attributes.style {
                 ListNumberStyle::LowerAlpha => alpha(number).to_lowercase(),
                 ListNumberStyle::UpperAlpha => alpha(number),
-                ListNumberStyle::LowerRoman => roman(number).to_lowercase(),
-                ListNumberStyle::UpperRoman => roman(number),
-                ListNumberStyle::DefaultStyle
-                | ListNumberStyle::Example
-                | ListNumberStyle::Decimal => number.to_string(),
+                ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman if number > 0 => {
+                    let upper = attributes.style == ListNumberStyle::UpperRoman;
+                    weavon_ast::roman_numeral(number, upper).unwrap_or_else(|| number.to_string())
+                }
+                _ => number.to_string(),
             };
             match attributes.delim {
                 ListNumberDelim::OneParen => cat2(&label, ")"),
@@ -37,13 +37,6 @@ pub(super) fn alpha(number: i64) -> String {
         return number.to_string();
     }
     css::alpha(number as u64).to_ascii_uppercase()
-}
-
-pub(super) fn roman(number: i64) -> String {
-    if !(1..4000).contains(&number) {
-        return number.to_string();
-    }
-    css::roman(number as u64).to_ascii_uppercase()
 }
 
 /// Checks whether a bullet-list item starts with a task checkbox

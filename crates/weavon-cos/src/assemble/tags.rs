@@ -73,7 +73,7 @@ pub fn merge_tags<'s>(
         .len()
         .checked_sub(count(&after))
         .filter(|&last| last >= count(&before))
-        .ok_or_else(|| Fault::malformed(0, "the PDF has fewer pages than its sources"))?;
+        .ok_or_else(|| Fault::malformed(0, cold!("the PDF has fewer pages than its sources")))?;
     let mut order = Vec::with_capacity(before.len() + 1 + after.len());
     let mut at = 0;
     for (doc, tree) in sources.before.iter().zip(&before) {

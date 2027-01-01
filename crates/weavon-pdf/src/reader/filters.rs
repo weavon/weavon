@@ -91,13 +91,11 @@ pub(crate) fn decode(
         result?;
         let output = filter.undo_predictor(output, &parms, &limits);
         current = Some(output.map_err(|error| match (int("Predictor"), error) {
-            (
-                Some(predictor),
-                CosError::Malformed {
-                    reason: "the predictor is not 1, 2 or 10 to 15",
-                    ..
-                },
-            ) => other(say!("the predictor {} is not supported", predictor)),
+            (Some(predictor), CosError::Malformed { reason, .. })
+                if reason == cold!("the predictor is not 1, 2 or 10 to 15") =>
+            {
+                other(say!("the predictor {} is not supported", predictor))
+            }
             (_, error) => error.into(),
         })?);
     }

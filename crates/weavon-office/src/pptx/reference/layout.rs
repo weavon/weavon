@@ -188,7 +188,7 @@ impl Placeholder {
         weavon_data::push2(
             out,
             &self.before_body,
-            "<p:txBody><a:bodyPr /><a:lstStyle />",
+            cold!("<p:txBody><a:bodyPr /><a:lstStyle />"),
         );
     }
 }

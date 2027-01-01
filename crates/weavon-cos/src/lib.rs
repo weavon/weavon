@@ -10,6 +10,9 @@ mod header;
 pub use header::Version;
 
 #[cfg(feature = "document")]
+#[macro_use]
+mod cold_text;
+#[cfg(feature = "document")]
 mod assemble;
 #[cfg(feature = "document")]
 mod cmap;
@@ -34,7 +37,7 @@ mod font;
 #[cfg(feature = "document")]
 mod forms;
 #[cfg(feature = "document")]
-mod gather;
+pub(crate) use weavon_core::gather;
 #[cfg(feature = "document")]
 mod geometry;
 #[cfg(feature = "document")]

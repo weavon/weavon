@@ -249,8 +249,9 @@ fn pptx_packages_math_links_notes_images_and_animation() {
         .child(m, "jc")
         .unwrap();
     assert_eq!(alignment.attr(m, "val"), Some("center"));
-    assert!(slide.contains(&format!(
-        "<a14:m><m:oMathPara xmlns:m=\"{m}\"><m:oMathParaPr>"
+    assert!(slide.contains(&say!(
+        "<a14:m><m:oMathPara xmlns:m=\"{}\"><m:oMathParaPr>",
+        m
     )));
     assert!(slide.contains("<p:pRg st=\"1\" end=\"1\""));
     let timing = slide_xml.root.child(P, "timing").unwrap();
@@ -1395,7 +1396,7 @@ fn pptx_native_mode_rasterizes_svg_to_2x_png_and_compat_keeps_svg() {
     assert_eq!(dims, Some((200, 100)));
     let types = pptx_xml(&parts, "[Content_Types].xml");
     assert!(
-        types.contains(&format!(
+        types.contains(&say!(
             "PartName=\"/{}\" ContentType=\"image/png\"",
             png_entries[0]
         )),

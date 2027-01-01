@@ -146,7 +146,7 @@ fn check_width(width: usize, max_cells: usize) -> Result<()> {
         weavon_core::shared::text_owned(weavon_data::concat4(
             "table width (",
             &weavon_data::usize_str(width),
-            ") exceeds max_table_cells limit of ",
+            cold!(") exceeds max_table_cells limit of "),
             &weavon_data::usize_str(max_cells),
         )),
     )))
@@ -165,7 +165,7 @@ fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
             &weavon_data::usize_str(rows),
             "x",
             &weavon_data::usize_str(columns),
-            ") exceeds max_table_cells limit of ",
+            cold!(") exceeds max_table_cells limit of "),
             &weavon_data::usize_str(max_cells),
         ])),
     )))
@@ -276,7 +276,7 @@ pub(super) fn extract_sheet_values_inner(
     {
         return Err(crate::BoxError::from(Error::App(
             weavon_core::shared::text_owned(weavon_data::prefix_u64(
-                "worksheet exceeds the maximum column limit of ",
+                cold!("worksheet exceeds the maximum column limit of "),
                 (limit) as u64,
             )),
         )));
@@ -332,7 +332,7 @@ fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<Sheet
         CellKind::Inline => match &cell.item {
             Some(item) => {
                 let item = SharedText::from_item(item, TextForm::default());
-                book.charge(item.bytes, "Cell text exceeds the output limit")?;
+                book.charge(item.bytes, cold!("Cell text exceeds the output limit"))?;
                 text(item.text)
             }
             None => SheetValue::Empty,
@@ -344,13 +344,16 @@ fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<Sheet
         CellKind::Shared => match lookup_shared_string(value, &book.strings) {
             Some(shared) => {
                 let (shown, bytes) = (shared.text.clone(), shared.bytes);
-                book.charge(bytes, "Shared strings exceed the output limit")?;
+                book.charge(bytes, cold!("Shared strings exceed the output limit"))?;
                 text(shown)
             }
             None => SheetValue::Empty,
         },
         CellKind::Number | CellKind::Formula | CellKind::Error | CellKind::Other => {
-            book.charge(value.len() as u64, "Cell text exceeds the output limit")?;
+            book.charge(
+                value.len() as u64,
+                cold!("Cell text exceeds the output limit"),
+            )?;
             if !matches!(cell.kind, CellKind::Formula | CellKind::Error)
                 && (is_shortest_decimal(value) || read_double(value).is_some())
             {

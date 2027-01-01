@@ -7,21 +7,18 @@ use weavon_core::shared::words_to_inlines;
 use crate::ns::{DC, META, OFFICE};
 use weavon_archive::gather::Gather as _;
 
-const FIELDS: [(&str, &str, &str); 6] = [
-    ("title", DC, "title"),
-    ("author", META, "initial-creator"),
-    ("date", DC, "date"),
-    ("subject", DC, "subject"),
-    ("description", DC, "description"),
-    ("lang", DC, "language"),
-];
+/// The metadata keys with the names of their elements. The author is a `meta`
+/// element and the others are `dc` elements.
+const FIELDS: &str = "title:title author:initial-creator date:date subject:subject \
+    description:description lang:language";
 
 pub(super) fn read(root: &XmlElement) -> Meta {
     let mut out = Meta::default();
     let Some(meta) = root.child(OFFICE, "meta") else {
         return out;
     };
-    for (key, ns, name) in FIELDS {
+    for (key, name) in FIELDS.split(' ').filter_map(|field| field.split_once(':')) {
+        let ns = if key == "author" { META } else { DC };
         let element = meta.child(ns, name).or_else(|| {
             (key == "author")
                 .then(|| meta.child(DC, "creator"))

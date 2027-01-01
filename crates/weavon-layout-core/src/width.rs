@@ -2,7 +2,7 @@
 // See third_party/licences/doclayout.txt.
 //! Display width of text in a monospace font, as `doclayout` computes it.
 
-use crate::tables::{EMOJI, RANGES};
+use std::sync::OnceLock;
 
 /// The width class of a code point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,10 +24,6 @@ pub(crate) const SKIN_TONE_FLAG: u32 = 0b01;
 
 macro_rules! ranges {
     ($(($start:literal, $class:ident)),* $(,)?) => {
-        pub(crate) static RANGES: &[u32] = &[$(
-            ($start << $crate::width::CLASS_BITS) | $crate::width::Class::$class as u32
-        ),*];
-
         #[cfg(test)]
         pub(crate) static RANGE_ROWS: &[(u32, $crate::width::Class)] =
             &[$(($start, $crate::width::Class::$class)),*];
@@ -36,16 +32,67 @@ macro_rules! ranges {
 
 macro_rules! emojis {
     ($(($start:literal, $variation:literal, $skin:literal)),* $(,)?) => {
-        pub(crate) static EMOJI: &[u32] = &[$(
-            ($start << $crate::width::EMOJI_FLAG_BITS)
-                | ($variation as u32 * $crate::width::VARIATION_FLAG)
-                | ($skin as u32 * $crate::width::SKIN_TONE_FLAG)
-        ),*];
-
         #[cfg(any(test, feature = "test-hooks"))]
         pub static EMOJI_ROWS: &[(u32, bool, bool)] =
             &[$(($start, $variation, $skin)),*];
     };
+}
+
+fn read_varint(bytes: &mut &[u8]) -> Option<u32> {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+    while let Some((&byte, rest)) = bytes.split_first() {
+        *bytes = rest;
+        value |= u32::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+        shift += 7;
+        if shift >= 32 {
+            return None;
+        }
+    }
+    None
+}
+
+fn ranges() -> &'static [u32] {
+    static RANGES: OnceLock<Vec<u32>> = OnceLock::new();
+    RANGES.get_or_init(|| {
+        let mut bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ranges.bin"));
+        let count = read_varint(&mut bytes).unwrap_or(0) as usize;
+        let mut out = Vec::with_capacity(count);
+        let mut cp = 0u32;
+        while let Some(packed) = read_varint(&mut bytes) {
+            cp = cp.saturating_add(packed >> CLASS_BITS);
+            out.push((cp << CLASS_BITS) | (packed & CLASS_MASK));
+        }
+        out
+    })
+}
+
+fn emojis() -> &'static [u32] {
+    static EMOJI: OnceLock<Vec<u32>> = OnceLock::new();
+    EMOJI.get_or_init(|| {
+        let mut bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/emoji.bin"));
+        let count = read_varint(&mut bytes).unwrap_or(0) as usize;
+        let mut out = Vec::with_capacity(count);
+        let mut prev_end = 0u32;
+        while let Some(head) = read_varint(&mut bytes) {
+            let start = prev_end.saturating_add(head >> 3);
+            let flags = head & 0b11;
+            let extra = if head & 0b100 != 0 {
+                read_varint(&mut bytes).unwrap_or(0)
+            } else {
+                0
+            };
+            for offset in 0..=extra {
+                let cp = start.saturating_add(offset);
+                out.push((cp << EMOJI_FLAG_BITS) | flags);
+            }
+            prev_end = start.saturating_add(extra);
+        }
+        out
+    })
 }
 
 /// The class of the code points in the ranges that `doclayout` checks
@@ -147,10 +194,11 @@ fn class_of(c: char) -> Class {
 
 fn table_class(c: char) -> Class {
     let cp = u32::from(c);
-    let index = RANGES.partition_point(|&entry| entry >> CLASS_BITS <= cp);
+    let ranges = ranges();
+    let index = ranges.partition_point(|&entry| entry >> CLASS_BITS <= cp);
     match index
         .checked_sub(1)
-        .and_then(|i| RANGES.get(i))
+        .and_then(|i| ranges.get(i))
         .map(|entry| entry & CLASS_MASK)
     {
         Some(0) => Class::Narrow,
@@ -166,10 +214,11 @@ fn table_class(c: char) -> Class {
 /// Returns the variation selector and skin tone flags for an emoji base.
 fn emoji_info(c: char) -> Option<(bool, bool)> {
     let cp = u32::from(c);
-    EMOJI
+    let emojis = emojis();
+    emojis
         .binary_search_by_key(&cp, |&entry| entry >> EMOJI_FLAG_BITS)
         .ok()
-        .and_then(|i| EMOJI.get(i))
+        .and_then(|i| emojis.get(i))
         .map(|&entry| (entry & VARIATION_FLAG != 0, entry & SKIN_TONE_FLAG != 0))
 }
 

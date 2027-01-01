@@ -10,9 +10,10 @@ use crate::gather::Keep as _;
 use weavon_archive::opc::Relationship;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_ast::{
-    Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, Target, json::show_double,
+    Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, SortColdFn as _, Target,
+    json::show_double,
 };
-use weavon_core::{BinaryReader, Context, FormatId, ReaderOptions, locator};
+use weavon_core::{Context, FormatId, ReaderOptions, locator};
 
 use crate::package::{
     Package, PartXml, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table,
@@ -35,8 +36,6 @@ use scene::{Parts, Place, SceneFill, Sheet};
 use worksheet::{
     extract_sheet_rows_inner, extract_sheet_values_inner, lookup_shared_string, parse_excel_bool,
 };
-
-pub(crate) struct XlsxReader;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tables {
@@ -117,38 +116,34 @@ pub fn extract_sheet_values(
         .map_err(Into::into)
 }
 
-impl BinaryReader for XlsxReader {
-    fn read(
-        &self,
-        bytes: &[u8],
-        _options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
-        read_xlsx_inner(bytes, context, Tables::Dense).map_err(Into::into)
-    }
+pub(crate) fn read_xlsx(
+    bytes: &[u8],
+    _options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    read_xlsx_inner(bytes, context, Tables::Dense).map_err(Into::into)
+}
 
-    fn read_source(
-        &self,
-        source: &dyn weavon_core::byte_source::ByteSource,
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
-        use weavon_archive::zip::{KernelSource, SourceArchive};
-        let input = KernelSource::new(source);
-        let mut stop = SourceArchive::stop(context);
-        let Some(zip) = SourceArchive::open(&input, context, &mut stop)? else {
-            let bytes = weavon_core::byte_source::collect_source(source, context)?;
-            return self.read(&bytes, options, context);
-        };
-        let book = Book::from_package(
-            Package::indexed(zip, context, "XLSX"),
-            source.len(),
-            context,
-        )?;
-        let doc = read_book(book, context, Tables::Dense);
-        context.check_deadline()?;
-        doc.map_err(Into::into)
-    }
+pub(crate) fn read_xlsx_source(
+    source: &dyn weavon_core::byte_source::ByteSource,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    use weavon_archive::zip::{KernelSource, SourceArchive};
+    let input = KernelSource::new(source);
+    let mut stop = SourceArchive::stop(context);
+    let Some(zip) = SourceArchive::open(&input, context, &mut stop)? else {
+        let bytes = weavon_core::byte_source::collect_source(source, context)?;
+        return read_xlsx(&bytes, options, context);
+    };
+    let book = Book::from_package(
+        Package::indexed(zip, context, "XLSX"),
+        source.len(),
+        context,
+    )?;
+    let doc = read_book(book, context, Tables::Dense);
+    context.check_deadline()?;
+    doc.map_err(Into::into)
 }
 
 pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
@@ -328,7 +323,7 @@ fn sheet_charts(
         };
         let block = chart_block(&chart.root, |cells| {
             *remaining_cells = (remaining_cells.checked_sub(cells))
-                .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+                .ok_or_else(|| book.package.error(cold!("Table exceeds the cell limit")))?;
             Ok(())
         })?;
         blocks.extend(block);
@@ -365,7 +360,7 @@ impl CellLink<'_> {
         };
         *remaining_text = remaining_text
             .checked_sub(bytes as u64)
-            .ok_or_else(|| package.error("Cell link exceeds the output limit"))?;
+            .ok_or_else(|| package.error(cold!("Cell link exceeds the output limit")))?;
         let url = if self.fragment.is_empty() {
             weavon_core::shared::text_from(self.url)
         } else {
@@ -443,7 +438,7 @@ fn parse_clipped_merges(
             }
         }
     }
-    spans.sort_cold_by_key(|&(place, _)| place);
+    spans.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     rects.sort_cold();
     rects.keep_runs(|a, b| a == b);
     ClippedMerges { spans, rects }
@@ -508,18 +503,18 @@ fn sheet_table(
     let width = last_col
         .checked_sub(first_col)
         .and_then(|span| span.checked_add(1))
-        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error(cold!("Table exceeds the cell limit")))?;
     let height = last_row
         .checked_sub(first_row)
         .and_then(|span| span.checked_add(1))
-        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error(cold!("Table exceeds the cell limit")))?;
     let padding = height
         .checked_mul(width)
         .and_then(|area| area.checked_sub(occupied.len()))
-        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error(cold!("Table exceeds the cell limit")))?;
     *remaining_cells = remaining_cells
         .checked_sub(padding)
-        .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+        .ok_or_else(|| book.package.error(cold!("Table exceeds the cell limit")))?;
     let mut last_nonempty = first_row;
     let mut contents: Vec<(CellPos, Vec<Inline>)> = Vec::with_capacity(occupied.len());
     for cell in &occupied {
@@ -1321,7 +1316,7 @@ mod tests {
         bytes: &[u8],
         context: &mut Context,
     ) -> Result<Option<weavon_ast::Table>> {
-        let doc = XlsxReader.read(bytes, &ReaderOptions::default(), context)?;
+        let doc = read_xlsx(bytes, &ReaderOptions::default(), context)?;
         Ok(doc.blocks.into_iter().find_map(|block| match block {
             Block::Table(table) => Some(*table),
             _ => None,

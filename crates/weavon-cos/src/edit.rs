@@ -180,7 +180,7 @@ pub fn rotate_pages(
             Turn::By(delta) => rotation_of(doc, page)?
                 .ok_or(CosError::Page {
                     number,
-                    reason: "the /Rotate value is not a multiple of 90",
+                    reason: cold!("the /Rotate value is not a multiple of 90"),
                 })?
                 .turned(delta),
         };
@@ -217,11 +217,11 @@ pub fn crop_pages(
         }
         .ok_or(CosError::Page {
             number,
-            reason: "the page has no valid /MediaBox",
+            reason: cold!("the page has no valid /MediaBox"),
         })?;
         let rect = crop.intersect(media).ok_or(CosError::Page {
             number,
-            reason: "the crop box does not overlap the /MediaBox",
+            reason: cold!("the crop box does not overlap the /MediaBox"),
         })?;
         Ok(("CropBox", rect.to_object()))
     });
@@ -247,14 +247,14 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
     let all = doc.page_list()?;
     let order = order.resolve(all.len())?;
     if order.len() != all.len() {
-        return Err(CosError::Invalid("the page order leaves out a page"));
+        return Err(CosError::Invalid(cold!("the page order leaves out a page")));
     }
     let catalog = doc.catalog()?;
     let root = catalog
         .get_ref(b"Pages")
-        .ok_or_else(|| Fault::malformed(0, "the catalog has no /Pages reference"))?;
+        .ok_or_else(|| Fault::malformed(0, cold!("the catalog has no /Pages reference")))?;
     let mut node = live_dict(doc, root)?
-        .ok_or_else(|| Fault::malformed(0, "the /Pages root is not a dictionary"))?;
+        .ok_or_else(|| Fault::malformed(0, cold!("the /Pages root is not a dictionary")))?;
     node.set(
         "Kids",
         Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).gather()),

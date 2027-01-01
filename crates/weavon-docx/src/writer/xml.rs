@@ -181,12 +181,15 @@ impl Xml {
 
     /// Replaces each `(from, to)` pair in the bytes from `start` to the end,
     /// in order. The budget pays for the extra bytes.
-    pub(super) fn replace_from(&mut self, start: usize, pairs: &[(&str, &str)]) -> Result<()> {
+    pub(super) fn replace_from(&mut self, start: usize, pairs: &str) -> Result<()> {
         let Some(tail) = self.content.get(start..) else {
             return Ok(());
         };
         let mut tail = tail.to_owned();
-        for (from, to) in pairs {
+        for line in pairs.lines() {
+            let Some((from, to)) = line.split_once('\t') else {
+                continue;
+            };
             if tail.contains(from) {
                 tail = tail.replace(from, to);
             }

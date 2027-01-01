@@ -181,9 +181,9 @@ fn plain(
         end = end.saturating_add(body.len(num));
     }
     if offsets.last().is_some_and(|&last| last > MAX_TABLE_OFFSET) {
-        return Err(Fault::overflow(
-            "an object offset has more than the 10 digits of a cross-reference table",
-        ));
+        return Err(Fault::overflow(cold!(
+            "an object offset has more than the 10 digits of a cross-reference table"
+        )));
     }
     let size = bodies.len() + 1;
     let mut xref = b"xref\n0 ".to_vec();

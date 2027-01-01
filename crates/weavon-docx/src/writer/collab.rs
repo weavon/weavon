@@ -31,13 +31,12 @@ const DEFAULT_AUTHOR: &str = "unknown";
 
 /// The changes that make the runs of a deletion deleted text, as Word
 /// requires.
-const DELETED_TEXT: &[(&str, &str)] = &[
-    ("<w:t>", "<w:delText>"),
-    ("<w:t ", "<w:delText "),
-    ("</w:t>", "</w:delText>"),
-    ("<w:instrText", "<w:delInstrText"),
-    ("</w:instrText>", "</w:delInstrText>"),
-];
+const DELETED_TEXT: &str = "\
+<w:t>\t<w:delText>
+<w:t \t<w:delText\x20
+</w:t>\t</w:delText>
+<w:instrText\t<w:delInstrText
+</w:instrText>\t</w:delInstrText>";
 
 /// The kind of a tracked change.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -625,18 +624,36 @@ fn fields(value: &str, separator: char, widths: &[usize]) -> Option<[u32; 3]> {
 
 /// Returns the accent color and the fill color of a callout kind.
 fn colors(kind: &CalloutKind) -> (&'static str, &'static str) {
-    match kind {
-        CalloutKind::Note | CalloutKind::Custom(_) => ("448AFF", "ECF3FF"),
-        CalloutKind::Tip => ("00BFA5", "E5F8F6"),
-        CalloutKind::Important => ("8250DF", "F3EEFC"),
-        CalloutKind::Warning => ("FF9100", "FFF4E5"),
-        CalloutKind::Caution | CalloutKind::Danger => ("FF1744", "FFE9EC"),
-        CalloutKind::Info | CalloutKind::Todo => ("00B8D4", "E5F8FB"),
-        CalloutKind::Abstract => ("00B0FF", "E5F7FF"),
-        CalloutKind::Success => ("00C853", "E5F9EE"),
-        CalloutKind::Question => ("64DD17", "EFFCE8"),
-        CalloutKind::Failure | CalloutKind::Bug => ("F50057", "FEE5EE"),
-        CalloutKind::Example => ("7C4DFF", "F2EDFF"),
-        CalloutKind::Quote => ("9E9E9E", "F5F5F5"),
-    }
+    const TABLE: &str = concat!(
+        "448AFFECF3FF",
+        "00BFA5E5F8F6",
+        "8250DFF3EEFC",
+        "FF9100FFF4E5",
+        "FF1744FFE9EC",
+        "00B8D4E5F8FB",
+        "00B0FFE5F7FF",
+        "00C853E5F9EE",
+        "64DD17EFFCE8",
+        "F50057FEE5EE",
+        "7C4DFFF2EDFF",
+        "9E9E9EF5F5F5",
+    );
+    let idx = match kind {
+        CalloutKind::Note | CalloutKind::Custom(_) => 0,
+        CalloutKind::Tip => 1,
+        CalloutKind::Important => 2,
+        CalloutKind::Warning => 3,
+        CalloutKind::Caution | CalloutKind::Danger => 4,
+        CalloutKind::Info | CalloutKind::Todo => 5,
+        CalloutKind::Abstract => 6,
+        CalloutKind::Success => 7,
+        CalloutKind::Question => 8,
+        CalloutKind::Failure | CalloutKind::Bug => 9,
+        CalloutKind::Example => 10,
+        CalloutKind::Quote => 11,
+    } * 12;
+    (
+        TABLE.get(idx..idx + 6).unwrap_or("448AFF"),
+        TABLE.get(idx + 6..idx + 12).unwrap_or("ECF3FF"),
+    )
 }

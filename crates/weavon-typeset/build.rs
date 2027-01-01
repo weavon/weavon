@@ -228,10 +228,6 @@ const COLD_TEXTS: &[(&str, &str)] = &[
         "The PDF is larger than the output size limit.",
     ),
     (
-        "CSS_NAMED_COLORS",
-        "black=#000 white=#fff red=#f00 green=#008000 blue=#00f yellow=#ff0 orange=#ffa500 purple=#800080 gray=#808080 grey=#808080 silver=#c0c0c0 maroon=#800000 navy=#000080 teal=#008080 olive=#808000 lime=#0f0 aqua=#0ff cyan=#0ff fuchsia=#f0f magenta=#f0f pink=#ffc0cb brown=#a52a2a",
-    ),
-    (
         "CSS_BG_IMAGE_FNS",
         "url image-set linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient",
     ),

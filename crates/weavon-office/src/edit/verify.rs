@@ -49,7 +49,10 @@ pub(super) fn package(
             continue;
         }
         if !entry.is_copied_by(copy) {
-            return Err(failed("changed the bytes of the untouched entry", &name));
+            return Err(failed(
+                cold!("changed the bytes of the untouched entry"),
+                &name,
+            ));
         }
         untouched += 1;
     }
@@ -64,7 +67,7 @@ pub(super) fn package(
             .map(|name| String::from_utf8_lossy(name))
             .gather();
         return Err(failed(
-            "has other added entries than the edit",
+            cold!("has other added entries than the edit"),
             &added.join(", "),
         ));
     }
@@ -78,7 +81,7 @@ pub(super) fn package(
             .map_err(|error| failed("part does not read", &error))?
             .unwrap_or_default();
         PartXml::from_bytes(&bytes, &budget)
-            .map_err(|error| failed(&format!("part {name} is not valid XML"), &error))?;
+            .map_err(|error| failed(&say!("part {} is not valid XML", name), &error))?;
     }
     if let Err(error) = read_with(read, &written.bytes, &output_limits)
         && read_with(read, input, limits).is_ok()

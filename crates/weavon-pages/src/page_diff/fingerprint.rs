@@ -55,15 +55,15 @@ pub struct LayoutFingerprint {
 
 impl LayoutFingerprint {
     pub(super) fn of(boxes: &[PageBox], (width, height): (f32, f32)) -> Self {
-        let sorted = |hash: &dyn Fn(&PageBox) -> u64| {
+        let sorted = |hash: fn(&PageBox) -> u64| {
             let mut hashes: Vec<u64> = boxes.iter().map(hash).collect();
-            hashes.sort_unstable();
+            crate::sort::sort_u64(&mut hashes);
             let all = hashes
                 .iter()
                 .fold(Hash::new(), |all, &hash| all.number(hash));
             all.finish()
         };
-        let layout = |item: &PageBox| {
+        let layout: fn(&PageBox) -> u64 = |item: &PageBox| {
             let edges = item.bbox.edges();
             let hash = Hash::new().number(item.content).number(item.style);
             edges
@@ -72,9 +72,9 @@ impl LayoutFingerprint {
                 .finish()
         };
         Self {
-            content: sorted(&|item| item.content),
+            content: sorted(|item| item.content),
             layout: Hash::new()
-                .number(sorted(&layout))
+                .number(sorted(layout))
                 .length(width)
                 .length(height)
                 .finish(),

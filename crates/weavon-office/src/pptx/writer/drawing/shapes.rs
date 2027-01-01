@@ -4,7 +4,7 @@ use crate::package::PartXml;
 use weavon_ast::{Attr, Inline, Target};
 use weavon_core::LogMessage;
 
-use super::super::super::reference::TREE;
+use super::super::super::reference::tree;
 use super::flatten::Bullet;
 use super::runs::{length, number_style};
 use super::*;
@@ -274,9 +274,11 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             xml.push_str(&bounds.transform("a"));
         }
         if kind.is_none() {
-            xml.push_str(r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#);
+            xml.push_str(xml!(
+                r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#
+            ));
         }
-        xml.push_str("</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
+        xml.push_str(cold!("</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />"));
         OpenShape {
             start,
             id,
@@ -299,7 +301,10 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     pub(super) fn wrap_math(&mut self, xml: &mut String, start: usize) {
         if std::mem::take(&mut self.has_math) {
-            xml.insert_str(start, "<mc:AlternateContent><mc:Choice Requires=\"a14\">");
+            xml.insert_str(
+                start,
+                cold!("<mc:AlternateContent><mc:Choice Requires=\"a14\">"),
+            );
             xml.push_str("</mc:Choice></mc:AlternateContent>");
         }
     }
@@ -349,13 +354,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 &name,
                 "\" descr=\"",
                 &caption,
-                "\" /><p:cNvPicPr><a:picLocks noChangeAspect=\"1\" /></p:cNvPicPr>",
+                cold!("\" /><p:cNvPicPr><a:picLocks noChangeAspect=\"1\" /></p:cNvPicPr>"),
                 &placeholder,
-                "</p:nvPicPr><p:blipFill><a:blip r:embed=\"rId",
+                cold!("</p:nvPicPr><p:blipFill><a:blip r:embed=\"rId"),
                 &weavon_data::usize_str(rel),
-                "\" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>",
+                cold!("\" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>"),
                 &position,
-                "<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom></p:spPr></p:pic>",
+                cold!("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom></p:spPr></p:pic>"),
             ],
         );
         Ok(())
@@ -366,7 +371,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             return Ok(None);
         }
         self.suppress_notes = true;
-        let mut xml = weavon_data::concat4("<p:notes ", NAMESPACES, "><p:cSld><p:spTree>", TREE);
+        let mut xml =
+            weavon_data::concat4("<p:notes ", namespaces(), "><p:cSld><p:spTree>", tree());
         let body = self.open_text_shape(&mut xml, Some("body"), 1, None);
         let mut pending: Vec<_> = notes.iter().rev().copied().gather();
         let max_depth = self.state.context.limits.max_nesting_depth;
@@ -389,7 +395,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         weavon_data::push3(
             &mut xml,
             "</p:spTree></p:cSld>",
-            COLOR_OVERRIDE,
+            color_override(),
             "</p:notes>",
         );
         Ok(Some(xml))
@@ -400,11 +406,11 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             &self.state.context.conversion_limits(),
         ));
         if raw.len() as u64 > super::super::output_limit(self.state.context) {
-            return Err(crate::BoxError::from(crate::app_err(
-                "PPTX exceeds the output limit",
-            )));
+            return Err(crate::BoxError::from(crate::app_err(cold!(
+                "PPTX exceeds the output limit"
+            ))));
         }
-        let input = weavon_data::concat5("<root ", NAMESPACES, ">", raw, "</root>");
+        let input = weavon_data::concat5("<root ", namespaces(), ">", raw, "</root>");
         (PartXml::parse(&input, &budget)
             .map(|_| ())
             .map_err(|error| {

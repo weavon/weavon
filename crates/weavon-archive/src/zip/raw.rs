@@ -133,13 +133,13 @@ impl<'a> Archive<'a> {
         if self.layout != Layout::Directory {
             return Err(corrupt(
                 name,
-                "only an archive opened in native mode has raw entries",
+                cold!("only an archive opened in native mode has raw entries"),
             ));
         }
         if entry.method == STORED && entry.compressed != entry.uncompressed {
             return Err(corrupt(
                 name,
-                "the stored entry has a compressed size that is not its size",
+                cold!("the stored entry has a compressed size that is not its size"),
             ));
         }
         let record = local_record(self.bytes, entry).map_err(|detail| corrupt(name, detail))?;
@@ -149,13 +149,13 @@ impl<'a> Archive<'a> {
             let descriptor = data_descriptor(&record, entry).ok_or_else(|| {
                 corrupt(
                     name,
-                    "the data descriptor does not match the central directory",
+                    cold!("the data descriptor does not match the central directory"),
                 )
             })?;
             Some(descriptor)
         };
         let central = CentralHeader::parse(entry.central_header)
-            .ok_or_else(|| corrupt(name, "the central header has no valid ZIP64 offset"))?;
+            .ok_or_else(|| corrupt(name, cold!("the central header has no valid ZIP64 offset")))?;
         Ok(RawEntry {
             name: entry.raw,
             local_header: record.header,

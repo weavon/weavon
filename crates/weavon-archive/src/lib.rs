@@ -8,8 +8,12 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use(cold, say)]
+extern crate weavon_data;
+
 pub mod cfb;
 mod cold_tables;
+mod cold_text;
 pub mod fetch;
 #[doc(hidden)]
 pub mod gather;

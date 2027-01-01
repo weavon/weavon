@@ -43,7 +43,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         };
         // Find matching closing `]` scanning from the end.
         let Some(rel_end) = raw.at(start..).rfind(']') else {
-            return Err(self.fault(&span, "unclosed DOCTYPE internal subset"));
+            return Err(self.fault(&span, cold!("unclosed DOCTYPE internal subset")));
         };
         let subset = raw.at(start..start + rel_end);
         let mut cur = subset;
@@ -57,7 +57,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             }
             cur = cur.at(at..);
             let Some(length) = xml_scan::dtd_markup_len(cur.as_bytes()) else {
-                return Err(self.fault(&span, "unclosed markup in DTD"));
+                return Err(self.fault(&span, cold!("unclosed markup in DTD")));
             };
             let (markup, next) = cur.split_at(length);
             cur = next;

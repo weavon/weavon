@@ -126,7 +126,7 @@ pub(crate) struct FormWork {
 }
 
 /// A limit of [`CosLimits`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Limit {
     /// [`CosLimits::max_depth`].
@@ -155,21 +155,16 @@ pub enum Limit {
     FormGlyphs,
 }
 
+impl fmt::Debug for Limit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const NAMES: &str = "Depth\nEntries\nStringLen\nNameLen\nObjects\nRevisions\nRefDepth\nDecodedLen\nTotalDecodedLen\nOutputLen\nContentOps\nFormGlyphs";
+        f.write_str(NAMES.split('\n').nth(*self as usize).unwrap_or_default())
+    }
+}
+
 impl fmt::Display for Limit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Limit::Depth => "max_depth",
-            Limit::Entries => "max_entries",
-            Limit::StringLen => "max_string_len",
-            Limit::NameLen => "max_name_len",
-            Limit::Objects => "max_objects",
-            Limit::Revisions => "max_revisions",
-            Limit::RefDepth => "max_ref_depth",
-            Limit::DecodedLen => "max_decoded_len",
-            Limit::TotalDecodedLen => "max_total_decoded_len",
-            Limit::OutputLen => "max_output_len",
-            Limit::ContentOps => "max_content_ops",
-            Limit::FormGlyphs => "max_form_glyphs",
-        })
+        const NAMES: &str = "max_depth\nmax_entries\nmax_string_len\nmax_name_len\nmax_objects\nmax_revisions\nmax_ref_depth\nmax_decoded_len\nmax_total_decoded_len\nmax_output_len\nmax_content_ops\nmax_form_glyphs";
+        f.write_str(NAMES.split('\n').nth(*self as usize).unwrap_or_default())
     }
 }

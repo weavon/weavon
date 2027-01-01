@@ -131,7 +131,7 @@ pub(crate) fn holds(data: &[u8], format: Option<Format>, is_match: &dyn Fn(&[u8]
 
 pub(crate) fn with_codec(dict: &Dict, codec: &Codec) -> Dict {
     let mut dict = dict.clone();
-    for key in "Filter DecodeParms Length DL".split(' ') {
+    for key in cold!("Filter DecodeParms Length DL").split(' ') {
         dict.remove(key.as_bytes());
     }
     let (filters, parms): (Vec<Object>, Vec<Object>) = codec
