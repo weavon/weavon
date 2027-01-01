@@ -1,13 +1,15 @@
 use weavon_core::shared::is_haskell_alpha;
 use weavon_core::{Context, SourcePos};
 
-const CONTENT_COMMANDS: &[u8] =
-    b"|abstract|keywords|acknowledgments|acknowledgements|summary|epigraph|dedication|";
-const STRUCTURAL_INNER: &[u8] =
-    b"|section|subsection|subsubsection|chapter|part|paragraph|subparagraph|input|include|";
-const NON_PROSE_INNER_ARGS: &[u8] = b"|includegraphics|label|ref|eqref|pageref|autoref|cref|Cref|cite|citep|citet|citenum|citen|onlinecite|nocite|bibcite|url|setlength|addtolength|setcounter|addtocounter|hspace|vspace|";
-const NON_PROSE_SKIPPED: &[u8] = b"|bibliographystyle|bibliography|addbibresource|typeout|message|ClassWarning|PackageWarning|hypersetup|geometry|captionsetup|lstset|tikzset|pgfplotsset|usetikzlibrary|index|addcontentsline|markboth|markright|fancyhead|fancyfoot|hyphenation|citenum|citen|onlinecite|pdfbookmark|DeclareMathOperator|newtheorem|newcommand|renewcommand|providecommand|def|edef|gdef|xdef|graphicspath|tikz|draw|node|path|fill|shade|clip|coordinate|pgfdeclarelayer|pgfsetlayers|";
-const FILE_EXTS: &[u8] = b"|png|jpg|jpeg|pdf|eps|svg|tex|bib|sty|cls|bst|csv|tsv|dat|gif|webp|bmp|tif|tiff|tikz|pgf|mp4|mov|webm|";
+#[cold]
+#[inline(never)]
+fn pipe_list(row: usize) -> &'static [u8] {
+    weavon_data::cold::get(weavon_data::cold::LATEX_SKIPPED_PROSE)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+        .as_bytes()
+}
 
 #[cold]
 #[inline(never)]
@@ -96,14 +98,14 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
         .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
         .count();
     let command = rest.get(..name_len)?;
-    if command.is_empty() || in_pipe_list(NON_PROSE_SKIPPED, command.as_bytes()) {
+    if command.is_empty() || in_pipe_list(pipe_list(3), command.as_bytes()) {
         return None;
     }
     let after_name = &rest[name_len..];
     if !after_name.as_bytes().contains(&b'{') {
         return None;
     }
-    let content_command = in_pipe_list(CONTENT_COMMANDS, command.as_bytes());
+    let content_command = in_pipe_list(pipe_list(0), command.as_bytes());
     let mut brace_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut in_comment = false;
@@ -138,7 +140,7 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                     }
                     if brace_depth > 0 {
                         let inner = &after_name[start..i];
-                        if in_pipe_list(STRUCTURAL_INNER, inner.as_bytes()) {
+                        if in_pipe_list(pipe_list(1), inner.as_bytes()) {
                             return Some(command);
                         }
                         if matches!(inner, "begin" | "end")
@@ -146,7 +148,7 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                         {
                             return Some(command);
                         }
-                        if in_pipe_list(NON_PROSE_INNER_ARGS, inner.as_bytes()) {
+                        if in_pipe_list(pipe_list(2), inner.as_bytes()) {
                             i = skip_non_prose_inner_args(after_name, i);
                         }
                     }
@@ -355,7 +357,7 @@ fn try_skip_file_path_token(text: &str, start: usize) -> Option<usize> {
     for (dst, &src) in lower.iter_mut().zip(ext.as_bytes()) {
         *dst = src.to_ascii_lowercase();
     }
-    in_pipe_list(FILE_EXTS, &lower[..ext.len()]).then_some(end)
+    in_pipe_list(pipe_list(4), &lower[..ext.len()]).then_some(end)
 }
 
 #[cold]

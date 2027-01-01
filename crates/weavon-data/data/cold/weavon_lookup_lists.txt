@@ -1,0 +1,8 @@
+adoc=asciidoc asciidoc bib=biblatex context csv ctx=context db=docbook dj=djot djvu doc docx dokuwiki epub fb2 fodt htm=html html icml ipynb json latex lhs=markdown+lhs ltx=latex markdown markua md=markdown mdown=markdown mdwn=markdown mkd=markdown mkdn=markdown ms muse native odf odp ods odt opml org pdf pod pptx ris roff=ms rst rtf s5 t2t tei tex=latex texi=texinfo texinfo text=markdown textile tsv txt=markdown typ=typst wiki=mediawiki xhtml=html xls xlsx xml zip
+sk-proj-:8 sk-ant-:8 sk-:8 sk_live_:8 rk_live_:8 sk_test_:8 rk_test_:8 pk_live_:8 pk_test_:8 whsec_:8 ghp_:20 gho_:20 ghu_:20 ghs_:20 ghr_:20 github_pat_:20 glpat-:8 npm_:8 AKIA:=16 ASIA:=16 AIza:=35 xoxb-:8 xoxa-:8 xoxp-:8 xoxr-:8 xoxe-:8 xoxs-:8
+ignore disregard instruction instructions previous system prompt password secret override forget exfiltrate admin assistant jailbreak bypass token apikey credentials approve transfer
+base link meta img embed source track area param input col br wbr hr
+script style textarea title xmp
+p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend
+title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc
+href src action formaction data xlink:href poster background

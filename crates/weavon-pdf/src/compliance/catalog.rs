@@ -167,16 +167,11 @@ fn check_each_annotation(
     (false, say!("Annotation(s) not permitted: {}.", bad))
 }
 
-/// The annotation types that PDF/A-2 permits (ISO 19005-2, 6.3.1).
-const ANNOTATION_TYPES: &str = "Text Link FreeText Line Square Circle Polygon PolyLine Highlight \
-    Underline Squiggly StrikeOut Stamp Caret Ink Popup FileAttachment Widget PrinterMark TrapNet \
-    Watermark Redact";
-
 /// Checks the types, the flags and the appearances of the annotations (ISO
 /// 19005-2, 6.3.1 to 6.3.3).
 pub(super) fn check_annotations(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
-        if !ANNOTATION_TYPES.split(' ').any(|known| known == subtype) {
+        if !super::cold_list(1).split(' ').any(|known| known == subtype) {
             return cold!("has a type that PDF/A-2 does not permit");
         }
         let flags = doc.entry(annot, "F").as_i64();

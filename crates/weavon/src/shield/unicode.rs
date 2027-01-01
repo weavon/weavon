@@ -515,10 +515,6 @@ fn mark_is_normal(chars: &[(usize, char)], index: usize, rtl: bool) -> bool {
     }
 }
 
-const KEYWORDS: Words = Words(
-    "ignore disregard instruction instructions previous system prompt password secret override forget exfiltrate admin assistant jailbreak bypass token apikey credentials approve transfer",
-);
-
 fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
     let marks = runs(chars, is_hidden_mark);
     let mut suspicious = Vec::new();
@@ -622,7 +618,7 @@ fn split_words(
         let word = text_of(chars, (start, last))
             .replace(is_hidden_mark, "")
             .to_lowercase();
-        if inside >= 2 || KEYWORDS.contains(&word) {
+        if inside >= 2 || Words(crate::cold_lookup_list(2)).contains(&word) {
             report(
                 hits,
                 start,

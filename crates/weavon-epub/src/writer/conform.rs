@@ -15,7 +15,7 @@ use weavon_core::{Context, LogMessage};
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens, tokenize_borrowed};
 
 use super::elements::{
-    GLOBAL, GLOBAL_EPUB3, Rule, TEXT, base_rule, ends_and_limits, has_word, implied_child,
+    GLOBAL, Rule, TEXT, base_rule, ends_and_limits, global_epub3, has_word, implied_child,
     is_block, is_text_element, is_void, refuses_block, rule, text_look,
 };
 use super::figure::missing_images_with_equal_caption;
@@ -660,7 +660,7 @@ impl<'a> Writer<'a, '_> {
             "aria-hidden" => modern && !open.stands_for_image,
             _ => own
                 || has_word(GLOBAL, key)
-                || (modern && (has_word(GLOBAL_EPUB3, key) || is_custom(key))),
+                || (modern && (has_word(global_epub3(), key) || is_custom(key))),
         };
         if kept {
             self.attribute(key, value);

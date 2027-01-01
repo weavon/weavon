@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<display_options>
+  <platform name="*">
+    <option name="specified-fonts">true</option>
+  </platform>
+</display_options>
+
+---
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="
+---
+" media-type="application/oebps-package+xml" />
+  </rootfiles>
+</container>
+
+---
+ prefix="ibooks: http://vocabulary.itunes.apple.com/rdf/ibooks/vocabulary-extensions-1.0/"
+---
+    <reference type="cover" title="Cover" href="text/cover.xhtml" />
+
+---
+<package version="{}" xmlns="http://www.idpf.org/2007/opf"{} unique-identifier="epub-id-1"{}>
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+{}  </metadata>
+  <manifest>
+{}  </manifest>
+  <spine toc="ncx"{}>
+{}  </spine>
+  <guide>
+    <reference type="toc" title="{}" href="nav.xhtml" />
+{}  </guide>
+</package>
+
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<ncx version="2005-1" xmlns="http://www.daisy.org/z3986/2005/ncx/">
+  <head>
+    <meta name="dtb:uid" content="{}" />
+    <meta name="dtb:depth" content="1" />
+    <meta name="dtb:totalPageCount" content="0" />
+    <meta name="dtb:maxPageNumber" content="0" />
+{}  </head>
+  <docTitle>
+    <text>{}</text>
+  </docTitle>
+  <navMap>
+
+---
+<nav epub:type="landmarks" id="landmarks" hidden="hidden">
+  <ol>
+
+---
+    <li>
+      <a href="text/title_page.xhtml" epub:type="titlepage">Title Page</a>
+    </li>
+
+---
+    <li>
+      <a href="text/cover.xhtml" epub:type="cover">Cover</a>
+    </li>
+
+---
+    <li>
+      <a href="#toc" epub:type="toc">Table of Contents</a>
+    </li>
+
+---
+    <li>
+      <a href="text/ch001.xhtml" epub:type="bodymatter">Start of Content</a>
+    </li>
+
+---
+{}<navPoint id="navPoint-{}">
+{}  <navLabel>
+{}    <text>{}</text>
+{}  </navLabel>
+{}  <content src="{}" />
+
+---
+This publication has a table of contents and a logical reading order.
+---
+ Images without a text description: {} of {}.
+---
+ Each image has a text description or is decorative.
+---
+ Some headings skip a level.
+---
+ The audio and video content was not checked for captions or transcripts.
+---
+ The hazards of the moving or interactive content are not known.
+---
+ No evaluation for conformance to EPUB Accessibility is on record.
+---
+abracpactadiadpaftanlanmannantapeaplappaqtarcardarrartasgasnatoattaucaudauiausautbddbjdbkdbkpblwbndbpdbrdbrlbslcasccpchrclicllclrcltcmmcmpcmtcndcngcnscoecolcomconcorcoscotcoucovcpccpecphcplcptcrecrpcrrcrtcslcspcstctbctectgctrctscttcurcwtdbpdfddfedftdggdisdlndncdnrdpcdptdrmdrtdsrdstdtcdtedtmdtodubedcedmedtegrelgeltengenjetrevpexpfacfdsfldflmfmdfmkfmofmpfndfpyfrggishishnrhstilliluinsinvisbitriveivrjudjuglbrlbtldrledleelellenletlgdlielillitlsalselsoltglyrmcpmdcmfpmfrmodmonmrbmrkmsdmtemusnrtopnorgormospothownpanpatpbdpblpdrpfrphtpltpmapmnpopppmpptpraprcprdpreprfprgprmprnproprpprsprtprvptapteptfpthpttpuprbrrcdrcercprddredrenresrevrpcrpsrptrpyrsersgrsprsrrstrthrtmsadscesclscrsdssecsgdsgnshtsllsngspkspnspysrvstdstgstlstmstnstrtcdtchthstldtlptrctrltydtyguvpvdgwacwalwamwatwdcwdewit
+---
+abbr accept accept-charset accesskey action align alink alt archive axis background bgcolor border cellpadding cellspacing char charoff charset checked cite class classid clear code codebase codetype color cols colspan compact content coords data datetime declare defer dir disabled enctype face for frame frameborder headers height href hreflang hspace http-equiv id ismap label lang language link longdesc marginheight marginwidth maxlength media method multiple name nohref noresize noshade nowrap object onblur onchange onclick ondblclick onfocus onkeydown onkeypress onkeyup onload onmousedown onmousemove onmouseout onmouseover onmouseup onreset onselect onsubmit onunload profile prompt readonly rel rev rows rowspan rules scheme scope scrolling selected shape size span src standby start style summary tabindex target text title usemap valign value valuetype version vlink vspace width
+---
+accesskey contenteditable draggable hidden inputmode itemid itemprop itemref itemscope itemtype spellcheck tabindex translate epub:type role
+---
+autocomplete checked cols disabled for label max maxlength min minlength multiple name pattern placeholder readonly required rows selected size step type value wrap
+---
+autoplay controls crossorigin height loop muted playsinline poster preload src width

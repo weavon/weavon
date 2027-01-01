@@ -488,23 +488,14 @@ pub struct InterpreterRequest {
     pub arguments: Vec<String>,
 }
 
-const LUA_USAGE: &str = "\
-Usage: pandoc lua [options] [script [args]]
-  -e stat    execute string 'stat'
-  -i         interactive mode
-  -l mod     require library 'mod' into global 'mod';
-             if 'mod' has the pattern 'g=module', then
-             require library 'module' into global 'g'
-  -v         show version information
-  -E         ignore environment variables -- partially supported
-  -W         turn warnings on -- currently not supported";
-
 fn lua_option_error(reason: &str) -> Error {
+    let usage = weavon_data::cold::get(weavon_data::cold::LUA_USAGE);
+    let usage = usage.strip_suffix('\n').unwrap_or(usage);
     Error::Fatal(weavon_core::shared::text_owned(weavon_ast::join_text!(
         "pandoc: user error (",
         reason,
         "\n",
-        LUA_USAGE,
+        usage,
         "\n)"
     )))
 }

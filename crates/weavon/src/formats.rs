@@ -602,17 +602,6 @@ pub fn is_http_url(input: &str) -> bool {
     })
 }
 
-/// The file extensions that <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> maps to a format, checked with the
-/// oracle. A digit extension from `.1` to `.9` is `man`.
-/// An entry without `=` uses the extension as the format name.
-const EXTENSION_FORMATS: &str = "\
-    adoc=asciidoc asciidoc bib=biblatex context csv ctx=context db=docbook dj=djot djvu \
-    doc docx dokuwiki epub fb2 fodt htm=html html icml ipynb json latex lhs=markdown+lhs \
-    ltx=latex markdown markua md=markdown mdown=markdown mdwn=markdown mkd=markdown \
-    mkdn=markdown ms muse native odf odp ods odt opml org pdf pod pptx ris roff=ms rst \
-    rtf s5 t2t tei tex=latex texi=texinfo texinfo text=markdown textile tsv txt=markdown \
-    typ=typst wiki=mediawiki xhtml=html xls xlsx xml zip";
-
 /// Returns the format of a file name from its extension, as Pandoc guesses
 /// it.
 ///
@@ -657,7 +646,7 @@ pub fn format_from_extension_with_mode(path: &str, mode: CompatMode) -> Option<&
             _ => {}
         }
     }
-    EXTENSION_FORMATS.split(' ').find_map(|entry| {
+    crate::cold_lookup_list(0).split(' ').find_map(|entry| {
         let (ext, format) = entry.split_once('=').unwrap_or((entry, entry));
         (extension == ext).then_some(format)
     })

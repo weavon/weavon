@@ -487,12 +487,8 @@ fn element_text(element: &XmlElement) -> String {
     element.text().into_string()
 }
 
-/// The codes of the MARC relator list, <https://www.loc.gov/marc/relators/>,
-/// that Pandoc knows. Each code has three letters.
-const RELATORS: &str = "abracpactadiadpaftanlanmannantapeaplappaqtarcardarrartasgasnatoattaucaudauiausautbddbjdbkdbkpblwbndbpdbrdbrlbslcasccpchrclicllclrcltcmmcmpcmtcndcngcnscoecolcomconcorcoscotcoucovcpccpecphcplcptcrecrpcrrcrtcslcspcstctbctectgctrctscttcurcwtdbpdfddfedftdggdisdlndncdnrdpcdptdrmdrtdsrdstdtcdtedtmdtodubedcedmedtegrelgeltengenjetrevpexpfacfdsfldflmfmdfmkfmofmpfndfpyfrggishishnrhstilliluinsinvisbitriveivrjudjuglbrlbtldrledleelellenletlgdlielillitlsalselsoltglyrmcpmdcmfpmfrmodmonmrbmrkmsdmtemusnrtopnorgormospothownpanpatpbdpblpdrpfrphtpltpmapmnpopppmpptpraprcprdpreprfprgprmprnproprpprsprtprvptapteptfpthpttpuprbrrcdrcercprddredrenresrevrpcrpsrptrpyrsersgrsprsrrstrthrtmsadscesclscrsdssecsgdsgnshtsllsngspkspnspysrvstdstgstlstmstnstrtcdtchthstldtlptrctrltydtyguvpvdgwacwalwamwatwdcwdewit";
-
 fn relator(role: &str) -> Option<&str> {
-    let known = RELATORS
+    let known = super::epub_xml(20)
         .as_bytes()
         .as_chunks::<3>()
         .0

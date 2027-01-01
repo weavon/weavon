@@ -11,132 +11,11 @@ use super::page::{Page, attribute};
 const XML_NS_PREFIX: &str = "xml";
 const XMLNS_PREFIX: &str = "xmlns";
 
-const EPUB2_HTML4_ATTRS: &[&str] = &[
-    "abbr",
-    "accept",
-    "accept-charset",
-    "accesskey",
-    "action",
-    "align",
-    "alink",
-    "alt",
-    "archive",
-    "axis",
-    "background",
-    "bgcolor",
-    "border",
-    "cellpadding",
-    "cellspacing",
-    "char",
-    "charoff",
-    "charset",
-    "checked",
-    "cite",
-    "class",
-    "classid",
-    "clear",
-    "code",
-    "codebase",
-    "codetype",
-    "color",
-    "cols",
-    "colspan",
-    "compact",
-    "content",
-    "coords",
-    "data",
-    "datetime",
-    "declare",
-    "defer",
-    "dir",
-    "disabled",
-    "enctype",
-    "face",
-    "for",
-    "frame",
-    "frameborder",
-    "headers",
-    "height",
-    "href",
-    "hreflang",
-    "hspace",
-    "http-equiv",
-    "id",
-    "ismap",
-    "label",
-    "lang",
-    "language",
-    "link",
-    "longdesc",
-    "marginheight",
-    "marginwidth",
-    "maxlength",
-    "media",
-    "method",
-    "multiple",
-    "name",
-    "nohref",
-    "noresize",
-    "noshade",
-    "nowrap",
-    "object",
-    "onblur",
-    "onchange",
-    "onclick",
-    "ondblclick",
-    "onfocus",
-    "onkeydown",
-    "onkeypress",
-    "onkeyup",
-    "onload",
-    "onmousedown",
-    "onmousemove",
-    "onmouseout",
-    "onmouseover",
-    "onmouseup",
-    "onreset",
-    "onselect",
-    "onsubmit",
-    "onunload",
-    "profile",
-    "prompt",
-    "readonly",
-    "rel",
-    "rev",
-    "rows",
-    "rowspan",
-    "rules",
-    "scheme",
-    "scope",
-    "scrolling",
-    "selected",
-    "shape",
-    "size",
-    "span",
-    "src",
-    "standby",
-    "start",
-    "style",
-    "summary",
-    "tabindex",
-    "target",
-    "text",
-    "title",
-    "usemap",
-    "valign",
-    "value",
-    "valuetype",
-    "version",
-    "vlink",
-    "vspace",
-    "width",
-];
-
 fn is_epub2_attr(key: &str) -> bool {
     if key.starts_with("xml:") {
         is_xml_qname(key)
     } else {
-        weavon_ast::is_name!(key, in EPUB2_HTML4_ATTRS)
+        super::epub_xml(21).split(' ').any(|attr| attr == key)
     }
 }
 
@@ -687,8 +566,10 @@ mod tests {
 
     #[test]
     fn epub2_html4_attrs_table_is_strictly_sorted() {
-        assert!(EPUB2_HTML4_ATTRS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(EPUB2_HTML4_ATTRS.iter().all(|name| is_epub2_attr(name)));
+        let attrs: Vec<&str> = super::super::epub_xml(21).split(' ').collect();
+        assert_eq!(attrs.len(), 118);
+        assert!(attrs.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(attrs.iter().all(|name| is_epub2_attr(name)));
         assert!(is_epub2_attr("title"));
         assert!(is_epub2_attr("xml:lang"));
         assert!(!is_epub2_attr("xml:1abc"));

@@ -1,0 +1,46 @@
+Div|content:B attr:a?
+Figure|content:B caption:k? attr:a?
+Table|caption:k colspecs:s head:h bodies:b foot:f attr:a?
+HorizontalRule|
+Header|level:n content:I attr:a?
+DefinitionList|content:D
+BulletList|content/items:M
+OrderedList|content/items:M listAttributes:l?
+BlockQuote|content:B
+RawBlock|format:r text:t
+CodeBlock|text:t attr:a?
+LineBlock|content:L
+Para|content:I
+Plain|content:I
+Span|content:I attr:a?
+Note|content:B
+Image|caption:I src:t title:t? attr:a?
+Link|content:I target:t title:t? attr:a?
+RawInline|format:r text:t
+Math|mathtype:m text:t
+LineBreak|
+SoftBreak|
+Space|
+Code|text/code:t attr:a?
+Cite|content:I citations:c
+Quoted|quotetype:q content:I
+SmallCaps|content:I
+Subscript|content:I
+Superscript|content:I
+Strikeout|content:I
+Strong|content:I
+Underline|content:I
+Emph|content:I
+Str|text:t
+Cell|contents/blocks:B alignment/align:g? row_span/rowspan:n?1 col_span/colspan:n?1 attr:a?
+Row|cells:C? attr:a?
+TableHead|rows:R? attr:a?
+TableFoot|rows:R? attr:a?
+TableBody|body:R? head:R? row_head_columns:n? attr:a?
+Caption|long:B? short:S?
+Citation|id:t mode:o prefix:I? suffix:I? note_num:n? hash:n?
+ListAttributes|start:n?1 style:y? delimiter:d?
+Pandoc|blocks:B meta:e?
+Attr|identifier:t classes:x attributes:p
+AttributeList|
+Version|

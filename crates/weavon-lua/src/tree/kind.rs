@@ -16,7 +16,7 @@ macro_rules! kinds {
         const KINDS: &[Kind] = &[$(Kind::$kind),*];
 
         /// One line for each type: its name, then its fields.
-        const TABLE: &str = concat!($(stringify!($kind), " ", $fields, "\n"),*);
+        const TABLE: &str = concat!($(stringify!($kind), "|", $fields, "\n"),*);
     };
 }
 
@@ -88,7 +88,7 @@ struct Place(u16, u8);
 impl Place {
     fn text(self) -> &'static str {
         let start = usize::from(self.0);
-        TABLE
+        weavon_data::cold::get(weavon_data::cold::LUA_TREE_KINDS)
             .get(start..start + usize::from(self.1))
             .unwrap_or_default()
     }
@@ -97,6 +97,15 @@ impl Place {
     fn is(self, name: &str) -> bool {
         usize::from(self.1) == name.len() && self.text() == name
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cold_lua_tree_kinds_matches_compile_time_table() {
+    assert_eq!(
+        weavon_data::cold::get(weavon_data::cold::LUA_TREE_KINDS),
+        TABLE
+    );
 }
 
 /// The places of one field. The default is 0 for a required parameter, and
@@ -153,7 +162,7 @@ static LAYOUT: Layout = {
                 };
                 field += 1;
             }
-            b' ' if kinds[kind].0.1 == 0 => kinds[kind].0 = word,
+            b'|' => kinds[kind].0 = word,
             b' ' => {}
             b'\n' => {
                 kind += 1;

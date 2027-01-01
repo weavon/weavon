@@ -11,11 +11,6 @@ fn token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
 }
 
-const SECRET_PREFIXES: &str = "sk-proj-:8 sk-ant-:8 sk-:8 sk_live_:8 rk_live_:8 sk_test_:8 \
-rk_test_:8 pk_live_:8 pk_test_:8 whsec_:8 ghp_:20 gho_:20 ghu_:20 ghs_:20 ghr_:20 \
-github_pat_:20 glpat-:8 npm_:8 AKIA:=16 ASIA:=16 AIza:=35 xoxb-:8 xoxa-:8 xoxp-:8 xoxr-:8 \
-xoxe-:8 xoxs-:8";
-
 pub(super) fn secret(s: &str, prefix: &str, doc_aws_context: bool) -> usize {
     if let Some((label, body)) = pem_start(s) {
         let header = s.len() - body.len();
@@ -72,7 +67,7 @@ pub(super) fn secret(s: &str, prefix: &str, doc_aws_context: bool) -> usize {
             return s.len() - rest.len() + length;
         }
     }
-    for spec in SECRET_PREFIXES.split(' ') {
+    for spec in crate::cold_lookup_list(1).split(' ') {
         let Some((prefix, len_spec)) = spec.split_once(':') else {
             continue;
         };

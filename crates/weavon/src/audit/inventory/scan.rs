@@ -391,9 +391,7 @@ fn scan_ast_inlines(inlines: &[weavon_ast::Inline], scan: &mut TextScan, pdf_mat
                 }
             }
             Inline::Code(c) => {
-                if scan_ast_attr(&c.0, scan) {
-                    scan.math_count += 1;
-                }
+                scan_ast_attr(&c.0, scan);
                 scan.body_text.push_str(&c.1);
                 scan.body_text.push(' ');
                 if pdf_math {
@@ -425,16 +423,13 @@ fn scan_ast_inlines(inlines: &[weavon_ast::Inline], scan: &mut TextScan, pdf_mat
             }
             Inline::Superscript(xs) => {
                 if pdf_math {
-                    let start = scan.math_text.len();
-                    scan_ast_inlines(xs, scan, true);
-                    let sep = if !is_ordinal_script(&scan.math_text[start..])
-                        && prev_allows_math_sup(prev)
-                    {
+                    let sep = if !is_ordinal_inlines(xs) && prev_allows_math_sup(prev) {
                         " ^ "
                     } else {
                         " "
                     };
-                    scan.math_text.insert_str(start, sep);
+                    scan.math_text.push_str(sep);
+                    scan_ast_inlines(xs, scan, true);
                     scan.math_text.push(' ');
                 } else {
                     scan_ast_inlines(xs, scan, false);
@@ -504,12 +499,8 @@ fn scan_ast_blocks(blocks: &[weavon_ast::Block], scan: &mut TextScan, pdf_math: 
         match block {
             Block::Plain(xs) | Block::Para(xs) => scan_ast_inlines(xs, scan, pdf_math),
             Block::Header(b) => {
-                let is_math = scan_ast_attr(&b.1, scan);
-                let before = scan.math_count;
+                scan_ast_attr(&b.1, scan);
                 scan_ast_inlines(&b.2, scan, pdf_math);
-                if is_math && scan.math_count == before {
-                    scan.math_count += 1;
-                }
             }
             Block::LineBlock(lines) => {
                 for l in lines {
@@ -520,9 +511,7 @@ fn scan_ast_blocks(blocks: &[weavon_ast::Block], scan: &mut TextScan, pdf_math: 
                 }
             }
             Block::CodeBlock(cb) => {
-                if scan_ast_attr(&cb.0, scan) {
-                    scan.math_count += 1;
-                }
+                scan_ast_attr(&cb.0, scan);
                 scan.body_text.push_str(&cb.1);
                 scan.body_text.push(' ');
                 if pdf_math {
@@ -560,13 +549,9 @@ fn scan_ast_blocks(blocks: &[weavon_ast::Block], scan: &mut TextScan, pdf_math: 
                 }
             }
             Block::Figure(b) => {
-                let is_math = scan_ast_attr(&b.0, scan);
-                let before = scan.math_count;
+                scan_ast_attr(&b.0, scan);
                 scan_ast_blocks(&b.1.long, scan, pdf_math);
                 scan_ast_blocks(&b.2, scan, pdf_math);
-                if is_math && scan.math_count == before {
-                    scan.math_count += 1;
-                }
             }
             Block::Table(t) => {
                 scan.table_count += 1;
@@ -644,11 +629,16 @@ pub(super) fn scan_pandoc_doc(
     scan
 }
 
-fn is_ordinal_script(s: &str) -> bool {
-    matches!(
-        s.trim().to_ascii_lowercase().as_str(),
-        "st" | "nd" | "rd" | "th"
-    )
+fn is_ordinal_inlines(xs: &[weavon_ast::Inline]) -> bool {
+    let [weavon_ast::Inline::Str(s)] = xs else {
+        return false;
+    };
+    let t = s.trim();
+    t.len() == 2
+        && (t.eq_ignore_ascii_case("st")
+            || t.eq_ignore_ascii_case("nd")
+            || t.eq_ignore_ascii_case("rd")
+            || t.eq_ignore_ascii_case("th"))
 }
 
 fn prev_allows_math_sup(prev: Option<&weavon_ast::Inline>) -> bool {

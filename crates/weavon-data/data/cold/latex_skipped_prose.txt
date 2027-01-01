@@ -1,0 +1,5 @@
+|abstract|keywords|acknowledgments|acknowledgements|summary|epigraph|dedication|
+|section|subsection|subsubsection|chapter|part|paragraph|subparagraph|input|include|
+|includegraphics|label|ref|eqref|pageref|autoref|cref|Cref|cite|citep|citet|citenum|citen|onlinecite|nocite|bibcite|url|setlength|addtolength|setcounter|addtocounter|hspace|vspace|
+|bibliographystyle|bibliography|addbibresource|typeout|message|ClassWarning|PackageWarning|hypersetup|geometry|captionsetup|lstset|tikzset|pgfplotsset|usetikzlibrary|index|addcontentsline|markboth|markright|fancyhead|fancyfoot|hyphenation|citenum|citen|onlinecite|pdfbookmark|DeclareMathOperator|newtheorem|newcommand|renewcommand|providecommand|def|edef|gdef|xdef|graphicspath|tikz|draw|node|path|fill|shade|clip|coordinate|pgfdeclarelayer|pgfsetlayers|
+|png|jpg|jpeg|pdf|eps|svg|tex|bib|sty|cls|bst|csv|tsv|dat|gif|webp|bmp|tif|tiff|tikz|pgf|mp4|mov|webm|

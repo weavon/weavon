@@ -1,8 +1,8 @@
 use weavon_ast::{Meta, MetaValue};
 
 use super::conform::Content;
-use super::fill;
 use super::metadata::{Form, scalar, values};
+use super::{epub_xml, fill};
 
 /// The metadata keys, their properties, and the values that Pandoc writes
 /// without them.
@@ -71,9 +71,10 @@ pub(super) fn append(xml: &mut String, meta: &Meta, form: Form, content: &Conten
     } else {
         let language = if form.modern { " xml:lang=\"en\"" } else { "" };
         let mut summary = String::new();
+        let template = content.summary_template(form.modern, !claims.is_empty());
         fill(
             &mut summary,
-            &content.words(form.modern, !claims.is_empty(), &SUMMARY_TEXT),
+            &template,
             &[
                 &weavon_data::usize_str(content.undescribed_images),
                 &weavon_data::usize_str(content.images),
@@ -141,57 +142,55 @@ const VALUES: [&[(Fact, &str)]; 4] = [
     &[(Still, "none"), (Motion, "unknown")],
 ];
 
-const SUMMARY_TEXT: [(Fact, &str); 7] = [
-    (
-        Always,
-        "This publication has a table of contents and a logical reading order.",
-    ),
-    (Undescribed, " Images without a text description: {} of {}."),
-    (
-        Described,
-        " Each image has a text description or is decorative.",
-    ),
-    (SkippedLevel, " Some headings skip a level."),
-    (
-        Sound,
-        " The audio and video content was not checked for captions or transcripts.",
-    ),
-    (
-        Motion,
-        " The hazards of the moving or interactive content are not known.",
-    ),
-    (
-        NoClaim,
-        " No evaluation for conformance to EPUB Accessibility is on record.",
-    ),
+const SUMMARY_FACTS: [Fact; 7] = [
+    Always,
+    Undescribed,
+    Described,
+    SkippedLevel,
+    Sound,
+    Motion,
+    NoClaim,
 ];
 
 impl Content {
-    /// Joins the texts whose facts are true.
-    fn words(&self, modern: bool, claimed: bool, texts: &[(Fact, &str)]) -> String {
+    fn fact_applies(&self, modern: bool, claimed: bool, fact: Fact) -> bool {
         let visual = self.images > 0 || self.video;
         let sound = self.audio || self.video;
         let motion = sound || self.script || self.animation;
         let undescribed = self.undescribed_images > 0;
+        match fact {
+            Always => true,
+            Visual => visual,
+            Sound => sound,
+            Readable => !undescribed && !sound,
+            Mixed => visual || sound,
+            Described => self.images > 0 && !undescribed,
+            Undescribed => undescribed,
+            MathMl => modern && self.math,
+            Structured => self.headings && !self.skipped_level,
+            SkippedLevel => self.skipped_level,
+            Still => !motion,
+            Motion => motion,
+            NoClaim => !claimed,
+        }
+    }
+
+    /// Joins the texts whose facts are true.
+    fn words(&self, modern: bool, claimed: bool, texts: &[(Fact, &str)]) -> String {
         let mut out = String::new();
-        for (fact, text) in texts {
-            let applies = match fact {
-                Always => true,
-                Visual => visual,
-                Sound => sound,
-                Readable => !undescribed && !sound,
-                Mixed => visual || sound,
-                Described => self.images > 0 && !undescribed,
-                Undescribed => undescribed,
-                MathMl => modern && self.math,
-                Structured => self.headings && !self.skipped_level,
-                SkippedLevel => self.skipped_level,
-                Still => !motion,
-                Motion => motion,
-                NoClaim => !claimed,
-            };
-            if applies {
+        for &(fact, text) in texts {
+            if self.fact_applies(modern, claimed, fact) {
                 out.push_str(text);
+            }
+        }
+        out
+    }
+
+    fn summary_template(&self, modern: bool, claimed: bool) -> String {
+        let mut out = String::new();
+        for (idx, fact) in SUMMARY_FACTS.into_iter().enumerate() {
+            if self.fact_applies(modern, claimed, fact) {
+                out.push_str(epub_xml(13 + idx));
             }
         }
         out

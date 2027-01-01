@@ -106,19 +106,8 @@ pub(crate) fn sorted_entries(object: JsonValue<'_>) -> Vec<(&str, JsonValue<'_>)
 #[cold]
 #[inline(never)]
 fn first_error(fields: &Fields<'_, '_, '_>, error: String) -> String {
-    const ORDER: &str = "tab-stop preserve-tabs standalone from to table-of-contents list-of-figures \
-        list-of-tables shift-heading-level-by template variables metadata output-file input-files \
-        number-sections number-offset section-divs incremental self-contained embed-resources \
-        link-images html-q-tags syntax-highlighting top-level-division abbreviations reference-doc \
-        epub-subdirectory epub-metadata epub-fonts epub-cover-image epub-title-page toc-depth \
-        dump-args ignore-args verbosity trace log-file fail-if-warnings reference-links \
-        reference-location figure-caption-position table-caption-position dpi wrap columns filters \
-        email-obfuscation identifier-prefix indented-code-classes data-dir cite-method pdf-engine \
-        pdf-engine-opts slide-level setext-headers list-tables ascii default-image-extension \
-        extract-media track-changes file-scope title-prefix css ipynb-output include-before-body \
-        include-after-body include-in-header resource-path request-headers no-check-certificate eol \
-        strip-comments csl bibliography sandbox text files citeproc";
-    ORDER
+    weavon_data::cold::get(weavon_data::cold::SERVER_PARAMS_ORDER)
+        .trim_end_matches('\n')
         .split(' ')
         .find_map(|name| {
             if name == "text" {

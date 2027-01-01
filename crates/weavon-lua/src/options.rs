@@ -16,7 +16,7 @@ use crate::construct::Call;
 use crate::peek::{Cx, LuaText as _, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::typed::{ensure_cache, host, new_named_host};
-use access::{LIBRARY_DEFAULT_ABBREVIATIONS, Parts, push_context, unknown_property};
+use access::{Parts, library_default_abbreviations, push_context, unknown_property};
 
 /// The reader options of the command line of Pandoc for the input format
 /// `format`: the default extensions of the format and 72 columns (the
@@ -142,7 +142,7 @@ pub(crate) fn reader_options(cx: &Cx, value: &Value) -> Peek<ReaderOptions> {
 fn reader_argument(cx: &Cx, value: &Value) -> Peek<(ReaderOptions, Option<Vec<Text>>)> {
     let mut options = ReaderOptions::default();
     let mut abbreviations = std::collections::BTreeSet::new();
-    for word in LIBRARY_DEFAULT_ABBREVIATIONS.split(' ') {
+    for word in library_default_abbreviations().split(' ') {
         abbreviations.insert(Text::from(word));
     }
     options.abbreviations = abbreviations.into();

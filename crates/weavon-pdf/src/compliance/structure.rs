@@ -6,12 +6,6 @@ use super::tables::{MAX_STEPS, children};
 use super::*;
 use crate::reader::parser::Stream;
 
-/// The structure types of PDF 1.7 (ISO 32000-1, 14.8.4).
-const STANDARD_TYPES: &str = "Document Part Art Sect Div BlockQuote Caption TOC TOCI Index \
-    NonStruct Private P H H1 H2 H3 H4 H5 H6 L LI Lbl LBody Table TR TH TD THead TBody TFoot \
-    Span Quote Note Reference BibEntry Code Link Annot Ruby RB RT RP Warichu WT WP Figure \
-    Formula Form";
-
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Rulebook {
     PdfA2a,
@@ -33,8 +27,9 @@ impl Rulebook {
 }
 
 fn standard_type(tag: &str) -> Option<&'static str> {
-    let mut types = STANDARD_TYPES.split(' ');
-    types.find(|standard| *standard == tag)
+    super::cold_list(0)
+        .split(' ')
+        .find(|standard| *standard == tag)
 }
 
 /// The standard type of each structure type of the document (ISO 32000-1, 14.7.3).

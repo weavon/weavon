@@ -19,9 +19,19 @@ use super::Options;
 use crate::peek::{Budget, Cx, LuaText as _, Peek, PeekError, mismatch};
 use crate::push;
 
+#[cold]
+#[inline(never)]
+fn lua_table(row: usize) -> &'static str {
+    weavon_data::cold::get(weavon_data::cold::LUA_TABLES)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+}
+
 /// Pandoc 3.14 library default abbreviations for `pandoc.ReaderOptions{}`.
-pub(super) const LIBRARY_DEFAULT_ABBREVIATIONS: &str = "Capt. Dr. Gen. Gov. Hon. M.A. M.D. Mr. \
-    Mrs. Ms. Ph.D. Pres. Prof. Rep. Rev. Sen. Sgt. St. cf. ch. cp. e.g. i.e. p. pp. sec. vol. vs.";
+pub(super) fn library_default_abbreviations() -> &'static str {
+    lua_table(0)
+}
 
 /// Options, and the names of the extensions that Lua reads back. The names are
 /// `None` when the extensions come from a format and not from Lua.
@@ -117,22 +127,10 @@ impl Parts {
 
     /// The names of all options, in the order of the loop `pairs`.
     pub(super) fn names(&self) -> std::str::Split<'static, char> {
-        match self.options {
-            Options::Reader(_) => {
-                "abbreviations columns default_image_extension extensions \
-                indented_code_classes standalone strip_comments tab_stop track_changes"
-            }
-            Options::Writer(_) => {
-                "chunk_template cite_method columns dpi email_obfuscation epub_chapter_level \
-                epub_fonts epub_metadata epub_subdirectory epub_title_page extensions \
-                figure_caption_position highlight_method html_math_method html_q_tags \
-                identifier_prefix incremental link_images list_of_figures list_of_tables \
-                list_tables number_offset number_sections prefer_ascii reference_doc \
-                reference_links reference_location section_divs setext_headers slide_level \
-                split_level tab_stop table_caption_position table_of_contents template \
-                toc_depth top_level_division variables wrap_text"
-            }
-        }
+        lua_table(match self.options {
+            Options::Reader(_) => 1,
+            Options::Writer(_) => 2,
+        })
         .split(' ')
     }
 
@@ -144,46 +142,10 @@ impl Parts {
     /// The text of `tostring`. A name between `<` and `>` stands for the value
     /// of that option.
     pub(super) fn show(&mut self, max_depth: usize) -> String {
-        let form = match self.options {
-            Options::Reader(_) => {
-                "ReaderOptions {readerExtensions = Extensions (fromList <extensions>), \
-                readerStandalone = <standalone>, readerColumns = <columns>, \
-                readerTabStop = <tab_stop>, \
-                readerIndentedCodeClasses = <indented_code_classes>, \
-                readerAbbreviations = fromList <abbreviations>, \
-                readerDefaultImageExtension = <default_image_extension>, \
-                readerTrackChanges = <track_changes>, \
-                readerStripComments = <strip_comments>, readerTypstInputs = []}"
-            }
-            Options::Writer(_) => {
-                "WriterOptions {writerTemplate = <template>, \
-                writerVariables = Context {unContext = fromList []}, \
-                writerTabStop = <tab_stop>, writerTableOfContents = <table_of_contents>, \
-                writerListOfFigures = <list_of_figures>, writerListOfTables = <list_of_tables>, \
-                writerIncremental = <incremental>, writerMathMethod = <html_math_method>, \
-                writerNumberSections = <number_sections>, writerNumberOffset = <number_offset>, \
-                writerSectionDivs = <section_divs>, \
-                writerExtensions = Extensions (fromList <extensions>), \
-                writerReferenceLinks = <reference_links>, writerDpi = <dpi>, \
-                writerWrapText = <wrap_text>, writerColumns = <columns>, \
-                writerEmailObfuscation = <email_obfuscation>, \
-                writerIdentifierPrefix = <identifier_prefix>, writerCiteMethod = <cite_method>, \
-                writerHtmlQTags = <html_q_tags>, writerSlideLevel = <slide_level>, \
-                writerTopLevelDivision = <top_level_division>, \
-                writerHighlightMethod = <highlight_method>, \
-                writerSetextHeaders = <setext_headers>, writerListTables = <list_tables>, \
-                writerEpubSubdirectory = <epub_subdirectory>, \
-                writerEpubMetadata = <epub_metadata>, writerEpubFonts = <epub_fonts>, \
-                writerEpubTitlePage = <epub_title_page>, writerSplitLevel = <split_level>, \
-                writerChunkTemplate = PathTemplate {unPathTemplate = <chunk_template>}, \
-                writerTOCDepth = <toc_depth>, writerReferenceDoc = <reference_doc>, \
-                writerReferenceLocation = <reference_location>, \
-                writerFigureCaptionPosition = <figure_caption_position>, \
-                writerTableCaptionPosition = <table_caption_position>, \
-                writerSyntaxMap = fromList [], writerPreferAscii = <prefer_ascii>, \
-                writerLinkImages = <link_images>}"
-            }
-        };
+        let form = lua_table(match self.options {
+            Options::Reader(_) => 3,
+            Options::Writer(_) => 4,
+        });
         let mut shown = String::new();
         for piece in form.split('>') {
             let (text, name) = piece.split_once('<').unwrap_or((piece, ""));

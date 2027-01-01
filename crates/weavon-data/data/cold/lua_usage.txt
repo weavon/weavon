@@ -1,0 +1,9 @@
+Usage: pandoc lua [options] [script [args]]
+  -e stat    execute string 'stat'
+  -i         interactive mode
+  -l mod     require library 'mod' into global 'mod';
+             if 'mod' has the pattern 'g=module', then
+             require library 'module' into global 'g'
+  -v         show version information
+  -E         ignore environment variables -- partially supported
+  -W         turn warnings on -- currently not supported

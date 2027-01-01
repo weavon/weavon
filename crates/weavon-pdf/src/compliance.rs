@@ -58,6 +58,15 @@ use xmp::{
 /// Maximum number of structure-tree nodes traversed during compliance checks.
 pub(crate) const MAX_STRUCT_NODES: usize = 100_000;
 
+#[cold]
+#[inline(never)]
+pub(super) fn cold_list(row: usize) -> &'static str {
+    weavon_data::cold::get(weavon_data::cold::PDF_COMPLIANCE_LISTS)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+}
+
 /// Maximum number of tokens in one content stream that a check reads.
 pub(crate) const MAX_CONTENT_TOKENS: usize = 2_000_000;
 

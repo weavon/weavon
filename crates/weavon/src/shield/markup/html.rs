@@ -49,15 +49,9 @@ impl Tag<'_> {
     }
 }
 
-const VOID: Words = Words("base link meta img embed source track area param input col br wbr hr");
-const RAW_TEXT: Words = Words("script style textarea title xmp");
-const BLOCKS: Words = Words(
-    "p div li ul ol h1 h2 h3 h4 h5 h6 td th tr table section article header footer nav aside blockquote pre br hr dd dt dl figure figcaption main form body html head option caption summary details address fieldset legend",
-);
-const TEXT_ATTRIBUTES: Words = Words(
-    "title alt aria-label aria-description aria-roledescription aria-placeholder placeholder summary label longdesc srcdoc",
-);
-const URL_ATTRIBUTES: Words = Words("href src action formaction data xlink:href poster background");
+fn words(row: usize) -> Words {
+    Words(crate::cold_lookup_list(row))
+}
 const LOADS_SRC: Words = Words("img image video audio source iframe embed input");
 
 pub(super) fn find_ci(text: &str, from: usize, prefix: &str, name: &str) -> Option<usize> {
@@ -179,7 +173,7 @@ impl<'t> Tokens<'t> {
         }
         let tag = parse_tag(text, start);
         self.at = tag.end;
-        self.raw_until = RAW_TEXT.get(&tag.name);
+        self.raw_until = words(4).get(&tag.name);
         Step::Token(Token::Start(tag))
     }
 }
@@ -482,7 +476,7 @@ impl Walker<'_, '_, '_> {
         {
             self.close_hidden();
         }
-        if BLOCKS.contains(name) {
+        if words(5).contains(name) {
             self.flush();
         }
     }
@@ -495,7 +489,7 @@ impl Walker<'_, '_, '_> {
         let (new, open) = (optional_end_group(name), optional_end_group(&top));
         let implied = new.is_some()
             && (new == open || (new == Some(EndGroup::Row) && open == Some(EndGroup::Cell)));
-        let paragraph = top == "p" && BLOCKS.contains(name) && !matches!(name, "br" | "hr");
+        let paragraph = top == "p" && words(5).contains(name) && !matches!(name, "br" | "hr");
         if implied || paragraph {
             self.end(&top);
         }
@@ -503,7 +497,7 @@ impl Walker<'_, '_, '_> {
 
     fn start(&mut self, tag: &Tag<'_>) {
         self.close_implied(&tag.name);
-        if BLOCKS.contains(&tag.name) {
+        if words(5).contains(&tag.name) {
             self.flush();
         }
         self.attributes(tag);
@@ -515,7 +509,7 @@ impl Walker<'_, '_, '_> {
                 self.active_script(tag.start, tag.end, src);
             }
         }
-        if VOID.contains(&tag.name) {
+        if words(3).contains(&tag.name) {
             return;
         }
         if self.stack.len() >= MAX_DEPTH {
@@ -588,7 +582,7 @@ impl Walker<'_, '_, '_> {
             }
             let rule = if tag.name == "meta" && name == "content" {
                 Some(rules::HTML_META)
-            } else if TEXT_ATTRIBUTES.contains(name)
+            } else if words(6).contains(name)
                 || name.starts_with("data-")
                 || (hidden_input && name == "value")
             {
@@ -599,7 +593,7 @@ impl Walker<'_, '_, '_> {
             if let Some(rule) = rule {
                 hidden_entities(self.sink, rule, &site, attribute.value);
             }
-            if URL_ATTRIBUTES.contains(name) {
+            if words(7).contains(name) {
                 self.url(tag, name, &site, &decode_entities(attribute.value));
             }
         }

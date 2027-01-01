@@ -20,8 +20,9 @@ use Rule::{Keep, Rename, Skip, Unwrap};
 const TABLE_CELL: &str = "colspan rowspan headers";
 
 pub(super) const GLOBAL: &str = "class title";
-pub(super) const GLOBAL_EPUB3: &str = "accesskey contenteditable draggable hidden inputmode \
-    itemid itemprop itemref itemscope itemtype spellcheck tabindex translate epub:type role";
+pub(super) fn global_epub3() -> &'static str {
+    super::epub_xml(22)
+}
 
 pub(super) fn has_word(words: &str, word: &str) -> bool {
     !word.is_empty() && words.split(' ').any(|other| other == word)
@@ -64,14 +65,10 @@ fn epub3(name: &str) -> Rule {
         | "section" | "small" | "span" | "strong" | "sub" | "summary" | "sup" | "table"
         | "tbody" | "template" | "tfoot" | "thead" | "tr" | "u" | "ul" | "var" | "wbr" => Keep(""),
         "a" => Keep("download href hreflang referrerpolicy rel target type"),
-        "audio" | "video" => {
-            Keep("autoplay controls crossorigin height loop muted playsinline poster preload src width")
-        },
+        "audio" | "video" => Keep(super::epub_xml(24)),
         "blockquote" | "q" | "del" | "ins" => Keep("datetime"),
         "button" | "fieldset" | "input" | "label" | "optgroup" | "option" | "output"
-        | "select" | "textarea" => {
-            Keep("autocomplete checked cols disabled for label max maxlength min minlength multiple name pattern placeholder readonly required rows selected size step type value wrap")
-        },
+        | "select" | "textarea" => Keep(super::epub_xml(23)),
         "canvas" => Keep("height width"),
         "col" | "colgroup" => Keep("span"),
         "data" | "li" => Keep("value"),

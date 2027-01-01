@@ -51,6 +51,15 @@ pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type WeavonResult<T> = std::result::Result<T, BoxError>;
 
+#[cold]
+#[inline(never)]
+pub(crate) fn cold_lookup_list(row: usize) -> &'static str {
+    weavon_data::cold::get(weavon_data::cold::WEAVON_LOOKUP_LISTS)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+}
+
 /// Compact 8-byte boxed string error for internal diagram/chart parsers.
 #[derive(Debug)]
 #[allow(

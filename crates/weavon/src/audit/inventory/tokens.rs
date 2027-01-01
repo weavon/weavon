@@ -69,23 +69,27 @@ fn push_lower(s: &mut String, ch: char) {
 
 #[cold]
 #[inline(never)]
+fn flush_tok(buf: &mut String, out: &mut Vec<String>) {
+    if !buf.is_empty() {
+        out.push(std::mem::take(buf));
+    }
+}
+
+#[cold]
+#[inline(never)]
 fn push_tokens(text: &str, out: &mut Vec<String>) {
     let mut current = String::new();
     let mut prev_alnum = false;
     for (idx, ch) in text.char_indices() {
         if is_cjk_or_kana(ch) {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
+            flush_tok(&mut current, out);
             push_char_tok(out, ch);
             prev_alnum = true;
         } else if ch.is_alphanumeric() {
             push_lower(&mut current, ch);
             prev_alnum = true;
         } else {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
+            flush_tok(&mut current, out);
             if ch == '\u{2212}' {
                 push_char_tok(out, '-');
             } else if (matches!(ch, '-' | '+')
@@ -98,9 +102,7 @@ fn push_tokens(text: &str, out: &mut Vec<String>) {
             prev_alnum = false;
         }
     }
-    if !current.is_empty() {
-        out.push(current);
-    }
+    flush_tok(&mut current, out);
 }
 
 fn canonical_math_op(ch: char) -> Option<char> {
@@ -144,9 +146,7 @@ fn push_script_char(ch: char, digits: &mut String, out: &mut Vec<String>) {
         digits.push(ch);
         return;
     }
-    if !digits.is_empty() {
-        out.push(std::mem::take(digits));
-    }
+    flush_tok(digits, out);
     push_char_tok(out, ch);
 }
 
@@ -160,9 +160,7 @@ fn push_math_tokens(text: &str, out: &mut Vec<String>) {
     for ch in text.chars() {
         if let Some(base) = decode_superscript(ch) {
             if script == 0 {
-                if !digits.is_empty() {
-                    out.push(std::mem::take(&mut digits));
-                }
+                flush_tok(&mut digits, out);
                 if prev_ok_for_sup {
                     script = 1;
                     push_char_tok(out, '^');
@@ -179,9 +177,7 @@ fn push_math_tokens(text: &str, out: &mut Vec<String>) {
         }
         if let Some(base) = decode_subscript(ch) {
             if script != 3 {
-                if !digits.is_empty() {
-                    out.push(std::mem::take(&mut digits));
-                }
+                flush_tok(&mut digits, out);
                 script = 3;
                 push_char_tok(out, '_');
             }
@@ -191,9 +187,7 @@ fn push_math_tokens(text: &str, out: &mut Vec<String>) {
             continue;
         }
         if script != 0 {
-            if !digits.is_empty() {
-                out.push(std::mem::take(&mut digits));
-            }
+            flush_tok(&mut digits, out);
             script = 0;
         }
         if ch.is_ascii_digit() {
@@ -202,9 +196,7 @@ fn push_math_tokens(text: &str, out: &mut Vec<String>) {
             prev_ok_for_sup = true;
             continue;
         }
-        if !digits.is_empty() {
-            out.push(std::mem::take(&mut digits));
-        }
+        flush_tok(&mut digits, out);
         if ch.is_alphabetic() {
             let mut s = String::new();
             push_lower(&mut s, ch);
@@ -219,9 +211,7 @@ fn push_math_tokens(text: &str, out: &mut Vec<String>) {
             prev_ok_for_sup = matches!(ch, ')' | '|' | '}');
         }
     }
-    if !digits.is_empty() {
-        out.push(digits);
-    }
+    flush_tok(&mut digits, out);
 }
 
 #[cold]

@@ -36,7 +36,17 @@ use crate::{path, tree};
 
 const XHTML: &str = "application/xhtml+xml";
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-const IBOOKS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<display_options>\n  <platform name=\"*\">\n    <option name=\"specified-fonts\">true</option>\n  </platform>\n</display_options>\n";
+
+#[cold]
+#[inline(never)]
+pub(super) fn epub_xml(index: usize) -> &'static str {
+    let raw = weavon_data::cold::get(weavon_data::cold::EPUB_WRITER_XML);
+    raw.strip_suffix('\n')
+        .unwrap_or(raw)
+        .split("\n---\n")
+        .nth(index)
+        .unwrap_or_default()
+}
 
 pub(crate) struct EpubWriter(pub EpubVersion);
 
@@ -568,16 +578,16 @@ impl Files<'_> {
     ) -> Result<Vec<u8>> {
         let container = concat4(
             XML,
-            "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n  <rootfiles>\n    <rootfile full-path=\"",
+            epub_xml(1),
             &path::join(subdir, "content.opf"),
-            "\" media-type=\"application/oebps-package+xml\" />\n  </rootfiles>\n</container>\n",
+            epub_xml(2),
         );
 
         let mut zip = PackageZip::new(context, timestamp)?;
         zip.add("META-INF/container.xml", container.as_bytes())?;
         zip.add(
             "META-INF/com.apple.ibooks.display-options.xml",
-            IBOOKS.as_bytes(),
+            epub_xml(0).as_bytes(),
         )?;
         let mut add = |name: &str, bytes: &[u8]| zip.add(&path::join(subdir, name), bytes);
         add("content.opf", opf.as_bytes())?;
@@ -859,11 +869,7 @@ impl<'a> PackageDocument<'a> {
     #[inline(never)]
     fn finish(self, direction: Option<&str>, cover: bool) -> String {
         let version = if self.modern { "3.0" } else { "2.0" };
-        let prefix = if self.modern {
-            " prefix=\"ibooks: http://vocabulary.itunes.apple.com/rdf/ibooks/vocabulary-extensions-1.0/\""
-        } else {
-            ""
-        };
+        let prefix = if self.modern { epub_xml(3) } else { "" };
         let language = if self.modern {
             concat3(
                 " xml:lang=\"",
@@ -878,16 +884,12 @@ impl<'a> PackageDocument<'a> {
             Some("rtl") => " page-progression-direction=\"rtl\"",
             _ => "",
         };
-        let cover = if cover {
-            "    <reference type=\"cover\" title=\"Cover\" href=\"text/cover.xhtml\" />\n"
-        } else {
-            ""
-        };
+        let cover = if cover { epub_xml(4) } else { "" };
         let title = escape_package(&self.metadata.title);
         let mut out = String::from(XML);
         fill(
             &mut out,
-            "<package version=\"{}\" xmlns=\"http://www.idpf.org/2007/opf\"{} unique-identifier=\"epub-id-1\"{}>\n  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:opf=\"http://www.idpf.org/2007/opf\">\n{}  </metadata>\n  <manifest>\n{}  </manifest>\n  <spine toc=\"ncx\"{}>\n{}  </spine>\n  <guide>\n    <reference type=\"toc\" title=\"{}\" href=\"nav.xhtml\" />\n{}  </guide>\n</package>\n",
+            epub_xml(5),
             &[
                 version,
                 &language,

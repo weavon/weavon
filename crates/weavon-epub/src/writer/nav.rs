@@ -7,7 +7,8 @@ use weavon_core::{Context, WriterOptions};
 use weavon_html::{EpubVersion, write_epub_chapter};
 
 use super::{
-    chapters::Heading, escape_package as escape, fill, metadata::Metadata, resources::clean,
+    chapters::Heading, epub_xml, escape_package as escape, fill, metadata::Metadata,
+    resources::clean,
 };
 
 #[inline(never)]
@@ -40,11 +41,7 @@ pub(super) fn documents(
         weavon_data::concat3("    <meta name=\"cover\" content=\"", &id, "\" />\n")
     });
     let mut ncx = String::new();
-    fill(
-        &mut ncx,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx version=\"2005-1\" xmlns=\"http://www.daisy.org/z3986/2005/ncx/\">\n  <head>\n    <meta name=\"dtb:uid\" content=\"{}\" />\n    <meta name=\"dtb:depth\" content=\"1\" />\n    <meta name=\"dtb:totalPageCount\" content=\"0\" />\n    <meta name=\"dtb:maxPageNumber\" content=\"0\" />\n{}  </head>\n  <docTitle>\n    <text>{}</text>\n  </docTitle>\n  <navMap>\n",
-        &[&uid, &cover_meta, &title],
-    );
+    fill(&mut ncx, epub_xml(6), &[&uid, &cover_meta, &title]);
     if options.epub_title_page {
         let label = match metadata.document_title.as_deref() {
             Some(text) if !native || !text.trim().is_empty() => escape(text),
@@ -131,18 +128,18 @@ pub(super) fn documents(
     ncx.push_str("  </navMap>\n</ncx>\n");
     if modern && (native || options.epub_title_page || cover.is_some() || options.table_of_contents)
     {
-        nav.push_str("<nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"hidden\">\n  <ol>\n");
+        nav.push_str(epub_xml(7));
         if options.epub_title_page {
-            nav.push_str("    <li>\n      <a href=\"text/title_page.xhtml\" epub:type=\"titlepage\">Title Page</a>\n    </li>\n");
+            nav.push_str(epub_xml(8));
         }
         if cover.is_some() {
-            nav.push_str("    <li>\n      <a href=\"text/cover.xhtml\" epub:type=\"cover\">Cover</a>\n    </li>\n");
+            nav.push_str(epub_xml(9));
         }
         if options.table_of_contents {
-            nav.push_str("    <li>\n      <a href=\"#toc\" epub:type=\"toc\">Table of Contents</a>\n    </li>\n");
+            nav.push_str(epub_xml(10));
         }
         if native {
-            nav.push_str("    <li>\n      <a href=\"text/ch001.xhtml\" epub:type=\"bodymatter\">Start of Content</a>\n    </li>\n");
+            nav.push_str(epub_xml(11));
         }
         nav.push_str("  </ol>\n</nav>\n");
     }
@@ -164,7 +161,7 @@ fn nav_point(ncx: &mut String, depth: usize, id: usize, label: &str, href: &str)
     let indent = "  ".repeat(depth + 2);
     fill(
         ncx,
-        "{}<navPoint id=\"navPoint-{}\">\n{}  <navLabel>\n{}    <text>{}</text>\n{}  </navLabel>\n{}  <content src=\"{}\" />\n",
+        epub_xml(12),
         &[
             &indent,
             &weavon_data::usize_str(id),

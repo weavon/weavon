@@ -70,6 +70,10 @@ impl ScanState {
         self.roles.iter().any(|&v| (v & 0xf) as u8 == target)
     }
 
+    fn count_math(&self, out: &mut XmlScan) {
+        out.math_count += usize::from(!self.has_role(ROLE_MATH_SPAN));
+    }
+
     #[cold]
     #[inline(never)]
     fn unwind(&mut self, depth: usize, out: &mut XmlScan) {
@@ -256,9 +260,7 @@ fn handle_html_start(
     match low {
         "img" => {
             if has_word(class, "math") {
-                if !st.has_role(ROLE_MATH_SPAN) {
-                    out.math_count += 1;
-                }
+                st.count_math(out);
                 let tex = decode_opt(tag.attr_ci("alt").or_else(|| tag.attr_ci("title")));
                 if !tex.is_empty() {
                     push_math_operands(&tex, &mut out.math_text);
@@ -276,9 +278,7 @@ fn handle_html_start(
             out.image_count += 1;
         }
         "eq" if tag.attr_ci("env").is_some() => {
-            if !st.has_role(ROLE_MATH_SPAN) {
-                out.math_count += 1;
-            }
+            st.count_math(out);
             if !tag.self_closing {
                 st.push_role(tag.depth, ROLE_MATH_SPAN);
             }
@@ -403,9 +403,7 @@ fn handle_start(
         return;
     }
     if low == "math" {
-        if !st.has_role(ROLE_MATH_SPAN) {
-            out.math_count += 1;
-        }
+        st.count_math(out);
         if !tag.self_closing {
             st.math_depth = Some(tag.depth);
         }
@@ -415,9 +413,7 @@ fn handle_start(
         && matches!(tag.ns, NsKind::Xhtml | NsKind::None | NsKind::Other)
         && has_word(tag.attr_ci("class"), "math")
     {
-        if !st.has_role(ROLE_MATH_SPAN) {
-            out.math_count += 1;
-        }
+        st.count_math(out);
         if let Some(label) = tag.attr_ci("aria-label") {
             decode_xml_text(label, &mut st.cur_math_tex);
         }
