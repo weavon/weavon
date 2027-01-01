@@ -27,8 +27,10 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from html import escape
+from datetime import date
+from html import escape, unescape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -1322,7 +1324,7 @@ def web_page(page: str, spec: dict) -> dict:
         "description": fill(spec["description"]),
         "url": canonical(page),
         "inLanguage": "en",
-        "dateModified": D.SITE_DATE,
+        "dateModified": spec.get("date_modified", D.SITE_DATE),
         "publisher": {"@id": ORG_ID},
         "isPartOf": {"@id": SITE_ID},
         "about": {"@id": SOFTWARE_ID},
@@ -1388,7 +1390,7 @@ SECTION_RE = re.compile(r'<section id="([A-Za-z0-9-]+)"[^>]*>\s*<h2[^>]*>(.*?)</
 
 def toc_label(title: str) -> str:
     """A short chapter label: the section title without markup."""
-    return re.sub(r"<[^>]+>", "", re.sub(r'<span class="h-count.*?</span>', "", title)).strip()
+    return unescape(re.sub(r"<[^>]+>", "", re.sub(r'<span class="h-count.*?</span>', "", title))).strip()
 
 
 def toc_html(chapters: list[tuple[str, str]]) -> str:
@@ -1437,7 +1439,7 @@ def article_main(spec: dict, body: str, lead: str = "") -> str:
 
 
 def render_article(page: str, spec: dict) -> str:
-    body = fill(spec.get("body", ""))
+    body = spec.get("body", "") if spec.get("raw_body") else fill(spec.get("body", ""))
     if "howto" in spec:
         body = body.replace("<!--steps-->", steps_html(spec["howto"]["steps"]))
     graph: list[dict] = []
@@ -2006,10 +2008,25 @@ def render_embedded_pdf() -> str:
 _PRIVACY_INLINE_RE = re.compile(
     r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^)\s]+)\)"
 )
-_PRIVACY_FORBIDDEN_PLAIN_RE = re.compile(r"[`*\[\]<>]")
+_PRIVACY_FORBIDDEN_PLAIN_RE = re.compile(r"[`*\[\]<>_~]")
 _PRIVACY_FORBIDDEN_BLOCK_RE = re.compile(
-    r"^(?:[ \t]|#|```|~~~|>|\||---|===|\*\*\*|\d+\.\s|!\[)"
+    r"^(?:[ \t]|#|```|~~~|>|\||---|===|\*\*\*|\+\s|\d+\.\s|!\[)"
 )
+_PRIVACY_UPDATED_RE = re.compile(r"^Last updated ([1-9]\d?) ([A-Z][a-z]+) (\d{4})\.$")
+_PRIVACY_MONTHS = {
+    "January": 1,
+    "February": 2,
+    "March": 3,
+    "April": 4,
+    "May": 5,
+    "June": 6,
+    "July": 7,
+    "August": 8,
+    "September": 9,
+    "October": 10,
+    "November": 11,
+    "December": 12,
+}
 
 
 def _privacy_slug(heading: str) -> str:
@@ -2018,6 +2035,27 @@ def _privacy_slug(heading: str) -> str:
     if not slug:
         raise ValueError(f"empty heading slug for {heading!r}")
     return slug
+
+
+def _parse_privacy_updated_date(text: str) -> str:
+    match = _PRIVACY_UPDATED_RE.fullmatch(text)
+    if not match:
+        raise ValueError(f"PRIVACY.md must open with 'Last updated <D> <Month> <YYYY>.', got {text!r}")
+    day_str, month_name, year_str = match.groups()
+    month = _PRIVACY_MONTHS.get(month_name)
+    if month is None:
+        raise ValueError(f"invalid month in PRIVACY.md updated date: {text!r}")
+    return date(int(year_str), month, int(day_str)).isoformat()
+
+
+def _validate_privacy_url(url: str) -> None:
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError(f"PRIVACY.md link URL contains whitespace or control characters: {url!r}")
+    parsed = urlsplit(url)
+    _ = parsed.port
+    hostname = parsed.hostname
+    if parsed.scheme != "https" or not parsed.netloc or not hostname or "." not in hostname or not all(hostname.split(".")):
+        raise ValueError(f"PRIVACY.md links must use a valid https:// URL with a dotted host, got {url!r}")
 
 
 def _render_privacy_inline(text: str) -> str:
@@ -2036,8 +2074,7 @@ def _render_privacy_inline(text: str) -> str:
                 raise ValueError(f"unexpected Markdown syntax inside bold text: {bold_text!r}")
             parts.append(f"<strong>{escape(bold_text, quote=False)}</strong>")
         else:
-            if not link_url.startswith("https://"):
-                raise ValueError(f"PRIVACY.md links must use https://, got {link_url!r}")
+            _validate_privacy_url(link_url)
             if _PRIVACY_FORBIDDEN_PLAIN_RE.search(link_label):
                 raise ValueError(f"unexpected Markdown syntax inside link label: {link_label!r}")
             parts.append(f'<a href="{escape(link_url, quote=True)}">{escape(link_label, quote=False)}</a>')
@@ -2049,7 +2086,7 @@ def _render_privacy_inline(text: str) -> str:
     return "".join(parts)
 
 
-def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
+def parse_privacy_markdown(markdown: str) -> tuple[str, str, str]:
     lines = markdown.splitlines()
     idx = 0
     while idx < len(lines) and not lines[idx].strip():
@@ -2063,8 +2100,9 @@ def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
 
     intro_blocks: list[str] = []
     sections: list[tuple[str, str, list[str]]] = []
-    seen_slugs: set[str] = set()
+    seen_ids: set[str] = set()
     current_blocks = intro_blocks
+    updated_iso: str | None = None
 
     while idx < len(lines):
         line = lines[idx]
@@ -2076,9 +2114,10 @@ def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
             if not heading or _PRIVACY_FORBIDDEN_PLAIN_RE.search(heading):
                 raise ValueError(f"invalid PRIVACY.md section heading: {heading!r}")
             slug = _privacy_slug(heading)
-            if slug in seen_slugs:
-                raise ValueError(f"duplicate PRIVACY.md section slug: {slug!r}")
-            seen_slugs.add(slug)
+            title_id = f"{slug}-title"
+            if slug in seen_ids or title_id in seen_ids:
+                raise ValueError(f"duplicate PRIVACY.md HTML id for heading {heading!r}: {slug!r}")
+            seen_ids.update((slug, title_id))
             current_blocks = []
             sections.append((slug, heading, current_blocks))
             idx += 1
@@ -2104,8 +2143,13 @@ def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
                 raise ValueError(f"unsupported Markdown construct on line {idx + 1} of PRIVACY.md: {cur!r}")
             para_lines.append(cur.strip())
             idx += 1
-        current_blocks.append(f'<p class="prose">{_render_privacy_inline(" ".join(para_lines))}</p>')
+        para_text = " ".join(para_lines)
+        if current_blocks is intro_blocks and not intro_blocks:
+            updated_iso = _parse_privacy_updated_date(para_text)
+        current_blocks.append(f'<p class="prose">{_render_privacy_inline(para_text)}</p>')
 
+    if updated_iso is None:
+        raise ValueError("PRIVACY.md must open with 'Last updated <D> <Month> <YYYY>.'")
     if not sections:
         raise ValueError("PRIVACY.md must contain at least one '## ' section")
     html_parts: list[str] = []
@@ -2121,13 +2165,24 @@ def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
             f"{body_html}\n"
             "</section>"
         )
-    return title, "\n".join(html_parts)
+    return title, updated_iso, "\n".join(html_parts)
 
 
-def render_privacy() -> str:
-    title, body = parse_privacy_markdown((ROOT / "PRIVACY.md").read_text(encoding="utf-8"))
-    spec = {**site_copy.PRIVACY, "h1": escape(title, quote=False), "body": body}
-    return render_article("privacy.html", spec)
+def render_privacy_markdown(markdown: str) -> tuple[str, str]:
+    title, updated_iso, body = parse_privacy_markdown(markdown)
+    spec = {
+        **site_copy.PRIVACY,
+        "h1": escape(title, quote=False),
+        "body": body,
+        "raw_body": True,
+        "date_modified": updated_iso,
+    }
+    return render_article("privacy.html", spec), updated_iso
+
+
+def render_privacy(root: Path = ROOT) -> str:
+    html_page, _ = render_privacy_markdown((root / "PRIVACY.md").read_text(encoding="utf-8"))
+    return html_page
 
 
 def render_404() -> str:
@@ -2214,9 +2269,11 @@ def robots_txt() -> str:
     return "\n".join(lines) + "\n"
 
 
-def sitemap_xml() -> str:
+def sitemap_xml(page_dates: dict[str, str] | None = None) -> str:
+    dates = page_dates or {}
     urls = "".join(
-        f"  <url>\n    <loc>{canonical(page)}</loc>\n    <lastmod>{D.SITE_DATE}</lastmod>\n  </url>\n" for page in PAGES
+        f"  <url>\n    <loc>{canonical(page)}</loc>\n    <lastmod>{dates.get(page, D.SITE_DATE)}</lastmod>\n  </url>\n"
+        for page in PAGES
     )
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
 
@@ -2339,20 +2396,21 @@ def hosted_installer(name: str) -> bytes:
 # Main
 
 
-def outputs() -> dict[str, str | bytes]:
+def outputs(root: Path = ROOT) -> dict[str, str | bytes]:
     global _ACTIVE_REPO
-    repo = D.load_repo_facts(ROOT)
+    repo = D.load_repo_facts(root)
     _ACTIVE_REPO = repo
     try:
-        return _render_outputs(repo)
+        return _render_outputs(repo, root)
     finally:
         _ACTIVE_REPO = None
 
 
-def _render_outputs(repo: dict) -> dict[str, str | bytes]:
+def _render_outputs(repo: dict, root: Path = ROOT) -> dict[str, str | bytes]:
     latest = latest_json(repo)
     bench = benchmarks_json()
     proof = render_proof()
+    privacy_html, privacy_updated = render_privacy_markdown((root / "PRIVACY.md").read_text(encoding="utf-8"))
     files: dict[str, str | bytes] = {
         "CNAME": "weavon.org\n",
         "index.html": render_index(bench),
@@ -2361,7 +2419,7 @@ def _render_outputs(repo: dict) -> dict[str, str | bytes]:
         "proof.html": proof,
         "playground.html": render_playground(),
         "embedded-pdf.html": render_embedded_pdf(),
-        "privacy.html": render_privacy(),
+        "privacy.html": privacy_html,
         "404.html": render_404(),
     }
     for page, spec in site_copy.ARTICLES.items():
@@ -2384,7 +2442,7 @@ def _render_outputs(repo: dict) -> dict[str, str | bytes]:
             "llms.txt": fill(site_copy.LLMS_TXT),
             "llms-full.txt": fill(site_copy.llms_full(latest, bench)),
             "robots.txt": robots_txt(),
-            "sitemap.xml": sitemap_xml(),
+            "sitemap.xml": sitemap_xml({"privacy.html": privacy_updated}),
             "feed.xml": feed_xml(),
             "manifest.webmanifest": manifest(),
             f"{INDEXNOW_KEY}.txt": INDEXNOW_KEY,

@@ -2010,7 +2010,7 @@ def _generated_site_paths() -> set[str]:
 def _check_generated_site(root: Path, repo: dict) -> tuple[set[str], list[Finding]]:
     import build_site  # noqa: E402
 
-    site_out = build_site.outputs()
+    site_out = build_site.outputs(root=root) if repo == D._REPO else build_site.outputs()
     repo_out = build_site.repo_outputs()
     gen_paths = {"site/" + k for k in site_out.keys()} | {"assets/" + k for k in repo_out.keys()}
     findings: list[Finding] = []

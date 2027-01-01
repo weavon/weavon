@@ -731,6 +731,8 @@ class SiteSeoTests(unittest.TestCase):
                     self.assertEqual(article["speakable"]["cssSelector"], ["h1"])
                     self.assertEqual(article["image"], OG_IMAGE)
                     date.fromisoformat(article["dateModified"])
+                if "WebPage" in by_type:
+                    date.fromisoformat(by_type["WebPage"]["dateModified"])
                 if "Dataset" in by_type:
                     dataset = by_type["Dataset"]
                     self.assertEqual(dataset["license"], LICENSES)
@@ -1479,6 +1481,21 @@ class SiteSeoTests(unittest.TestCase):
         plain_lines: list[str] = []
         expected_headings: list[str] = []
         expected_links: list[tuple[str, str]] = []
+        expected_code: list[str] = []
+        expected_strong: list[str] = []
+        expected_list_items: list[str] = []
+        months = {
+            "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+            "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12,
+        }
+        updated_match = re.search(r"^Last updated (\d{1,2}) ([A-Z][a-z]+) (\d{4})\.$", md, re.MULTILINE)
+        self.assertIsNotNone(updated_match, "PRIVACY.md must state a Last updated date")
+        expected_updated_iso = date(
+            int(updated_match.group(3)),
+            months[updated_match.group(2)],
+            int(updated_match.group(1)),
+        ).isoformat()
+
         for line in md.splitlines():
             stripped = line.strip()
             if not stripped:
@@ -1491,14 +1508,23 @@ class SiteSeoTests(unittest.TestCase):
                 expected_headings.append(heading)
                 plain_lines.append(heading)
                 continue
-            if stripped.startswith("- "):
+            is_item = stripped.startswith("- ")
+            if is_item:
                 stripped = stripped[2:].strip()
-            for label, url in re.findall(r"\[([^\]\n]+)\]\(([^)\s]+)\)", stripped):
-                expected_links.append((url, label))
+            for match in re.finditer(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^)\s]+)\)", stripped):
+                code_text, strong_text, label, url = match.groups()
+                if code_text is not None:
+                    expected_code.append(code_text)
+                elif strong_text is not None:
+                    expected_strong.append(strong_text)
+                else:
+                    expected_links.append((url, label))
             text = re.sub(r"`([^`\n]+)`", r"\1", stripped)
             text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
             text = re.sub(r"\[([^\]\n]+)\]\([^)\s]+\)", r"\1", text)
             plain_lines.append(text)
+            if is_item:
+                expected_list_items.append(normalize(text))
 
         class PrivacyArticleExtractor(HTMLParser):
             def __init__(self) -> None:
@@ -1506,31 +1532,69 @@ class SiteSeoTests(unittest.TestCase):
                 self.chunks: list[str] = []
                 self.headings: list[str] = []
                 self.links: list[tuple[str, str]] = []
+                self.code_spans: list[str] = []
+                self.strong_spans: list[str] = []
+                self.list_items: list[str] = []
+                self.section_ids: list[str] = []
+                self.toc_links: list[tuple[str, str]] = []
                 self._in_h1 = False
+                self._in_toc = False
+                self._toc_href: str | None = None
+                self._in_toc_label = False
+                self._toc_label: list[str] = []
                 self._article_depth = 0
                 self._h2: list[str] | None = None
                 self._link_href: str | None = None
                 self._link_text: list[str] = []
+                self._code: list[str] | None = None
+                self._strong: list[str] | None = None
+                self._li: list[str] | None = None
 
             def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
                 a = {k: v or "" for k, v in attrs}
+                classes = a.get("class", "").split()
                 if tag == "h1":
                     self._in_h1 = True
-                elif tag == "div" and "article" in a.get("class", "").split():
+                elif tag == "nav" and "chapter-nav" in classes:
+                    self._in_toc = True
+                elif self._in_toc:
+                    if tag == "a":
+                        self._toc_href = a.get("href", "")
+                        self._toc_label = []
+                    elif tag == "span" and "toc-t" in classes:
+                        self._in_toc_label = True
+                elif tag == "div" and "article" in classes:
                     self._article_depth = 1
                 elif self._article_depth > 0:
                     if tag == "div":
                         self._article_depth += 1
+                    elif tag == "section" and "id" in a:
+                        self.section_ids.append(a["id"])
                     elif tag == "h2":
                         self._h2 = []
                     elif tag == "a":
                         self._link_href = a.get("href", "")
                         self._link_text = []
+                    elif tag == "code":
+                        self._code = []
+                    elif tag == "strong":
+                        self._strong = []
+                    elif tag == "li":
+                        self._li = []
 
             def handle_endtag(self, tag: str) -> None:
                 if tag == "h1":
                     self._in_h1 = False
                     self.chunks.append(" ")
+                elif self._in_toc:
+                    if tag == "nav":
+                        self._in_toc = False
+                    elif tag == "span" and self._in_toc_label:
+                        self._in_toc_label = False
+                    elif tag == "a" and self._toc_href is not None:
+                        self.toc_links.append((self._toc_href, normalize("".join(self._toc_label))))
+                        self._toc_href = None
+                        self._toc_label = []
                 elif self._article_depth > 0:
                     if tag == "div":
                         self._article_depth -= 1
@@ -1542,16 +1606,34 @@ class SiteSeoTests(unittest.TestCase):
                         self.links.append((self._link_href, normalize("".join(self._link_text))))
                         self._link_href = None
                         self._link_text = []
-                    elif tag in ("p", "li"):
+                    elif tag == "code" and self._code is not None:
+                        self.code_spans.append("".join(self._code))
+                        self._code = None
+                    elif tag == "strong" and self._strong is not None:
+                        self.strong_spans.append(normalize("".join(self._strong)))
+                        self._strong = None
+                    elif tag == "li" and self._li is not None:
+                        self.list_items.append(normalize("".join(self._li)))
+                        self._li = None
+                        self.chunks.append(" ")
+                    elif tag == "p":
                         self.chunks.append(" ")
 
             def handle_data(self, data: str) -> None:
+                if self._in_toc_label:
+                    self._toc_label.append(data)
                 if self._in_h1 or self._article_depth > 0:
                     self.chunks.append(data)
                 if self._h2 is not None:
                     self._h2.append(data)
                 if self._link_href is not None:
                     self._link_text.append(data)
+                if self._code is not None:
+                    self._code.append(data)
+                if self._strong is not None:
+                    self._strong.append(data)
+                if self._li is not None:
+                    self._li.append(data)
 
         raw, page = parse("privacy.html")
         extractor = PrivacyArticleExtractor()
@@ -1561,6 +1643,33 @@ class SiteSeoTests(unittest.TestCase):
         self.assertEqual(normalize("".join(extractor.chunks)), normalize(" ".join(plain_lines)))
         self.assertEqual(extractor.headings, expected_headings)
         self.assertEqual(extractor.links, expected_links)
+        self.assertTrue(expected_code)
+        self.assertEqual(extractor.code_spans, expected_code)
+        self.assertTrue(expected_strong)
+        self.assertEqual(extractor.strong_spans, expected_strong)
+        self.assertTrue(expected_list_items)
+        self.assertEqual(extractor.list_items, expected_list_items)
+        self.assertEqual(len(extractor.toc_links), len(extractor.section_ids))
+        for href, _ in extractor.toc_links:
+            self.assertTrue(href.startswith("#"), href)
+            self.assertIn(href[1:], page.ids)
+        self.assertEqual([href[1:] for href, _ in extractor.toc_links], extractor.section_ids)
+        self.assertEqual([label for _, label in extractor.toc_links], expected_headings)
+
+        webpage = {item["@type"]: item for item in graph("privacy.html")}["WebPage"]
+        self.assertEqual(webpage["dateModified"], expected_updated_iso)
+        sitemap_root = ET.parse(SITE / "sitemap.xml").getroot()
+        ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        sitemap_dates = {
+            item.findtext("sm:loc", namespaces=ns): item.findtext("sm:lastmod", namespaces=ns)
+            for item in sitemap_root.findall("sm:url", ns)
+        }
+        self.assertEqual(sitemap_dates[canonical("privacy.html")], expected_updated_iso)
+        site_data = importlib.import_module("site_data")
+        for name in EXPECTED_PAGES:
+            if name != "privacy.html":
+                self.assertEqual(sitemap_dates[canonical(name)], site_data.SITE_DATE, name)
+
         self.assertIn(("./privacy.html", "Privacy"), page.footer_links)
         self.assertIn("(PRIVACY.md)", (ROOT / "README.md").read_text(encoding="utf-8"))
         winget_locale = (ROOT / "packaging/winget/Weavon.Weavon.locale.en-US.yaml").read_text(encoding="utf-8")
@@ -1568,15 +1677,48 @@ class SiteSeoTests(unittest.TestCase):
 
     def test_privacy_markdown_renderer_rejects_unexpected_syntax(self) -> None:
         build_site = importlib.import_module("build_site")
+        header = "# Policy\n\nLast updated 1 January 2027.\n\n"
         for label, bad_md in (
-            ("non-https link", "# Policy\n\n## Section\n\nSee [site](http://example.com).\n"),
-            ("h3 heading", "# Policy\n\n## Section\n\n### Subsection\n\nText.\n"),
-            ("raw html", "# Policy\n\n## Section\n\nHello <script>alert(1)</script>.\n"),
-            ("single asterisk", "# Policy\n\n## Section\n\nHello *world*.\n"),
+            ("non-https link", f"{header}## Section\n\nSee [site](http://example.com).\n"),
+            ("empty host link", f"{header}## Section\n\nSee [site](https://).\n"),
+            ("single-label host link", f"{header}## Section\n\nSee [site](https://localhost/path).\n"),
+            ("control char link", f"{header}## Section\n\nSee [site](https://example.com/\x07).\n"),
+            ("h3 heading", f"{header}## Section\n\n### Subsection\n\nText.\n"),
+            ("raw html", f"{header}## Section\n\nHello <script>alert(1)</script>.\n"),
+            ("single asterisk", f"{header}## Section\n\nHello *world*.\n"),
+            ("underscore emphasis", f"{header}## Section\n\nHello _emphasis_.\n"),
+            ("underscore in bold", f"{header}## Section\n\n**bold_text**\n"),
+            ("underscore in link label", f"{header}## Section\n\n[_site_](https://example.com/).\n"),
+            ("tilde strikethrough", f"{header}## Section\n\nHello ~~old~~.\n"),
+            ("plus bullet", f"{header}## Section\n\n+ item\n"),
+            ("heading id collision", f"{header}## Cats & dogs\n\nOne.\n\n## Cats dogs title\n\nTwo.\n"),
+            ("heading id collision reversed", f"{header}## Cats dogs title\n\nOne.\n\n## Cats & dogs\n\nTwo.\n"),
+            ("missing updated date", "# Policy\n\n## Section\n\nText.\n"),
+            ("invalid calendar date", "# Policy\n\nLast updated 31 February 2027.\n\n## Section\n\nText.\n"),
+            ("invalid month name", "# Policy\n\nLast updated 1 Smarch 2027.\n\n## Section\n\nText.\n"),
         ):
             with self.subTest(case=label):
                 with self.assertRaises(ValueError):
                     build_site.parse_privacy_markdown(bad_md)
+
+    def test_privacy_markdown_renderer_escaping_and_literal_brackets(self) -> None:
+        build_site = importlib.import_module("build_site")
+        sample = (
+            "# Policy & Notice\n\n"
+            "Last updated 2 February 2027.\n\n"
+            "## Cats & dogs\n\n"
+            "Use `[[version]]` and `[[crates]]` with `foo_bar` and [Docs](https://example.com/a_b).\n"
+        )
+        rendered, updated_iso = build_site.render_privacy_markdown(sample)
+        self.assertEqual(updated_iso, "2027-02-02")
+        self.assertIn('<h1 class="mast-h1">Policy &amp; Notice</h1>', rendered)
+        self.assertIn('<h2 id="cats-dogs-title">Cats &amp; dogs</h2>', rendered)
+        self.assertIn('<span class="toc-t">Cats &amp; dogs</span>', rendered)
+        self.assertNotIn("&amp;amp;", rendered)
+        self.assertIn("<code>[[version]]</code>", rendered)
+        self.assertIn("<code>[[crates]]</code>", rendered)
+        self.assertIn("<code>foo_bar</code>", rendered)
+        self.assertIn('"dateModified":"2027-02-02"', rendered)
 
     def test_generator_output_is_in_sync(self) -> None:
         spec = importlib.util.spec_from_file_location("build_site", ROOT / "tools/site/build_site.py")

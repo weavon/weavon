@@ -234,6 +234,25 @@ class TestSingleSourceFacts(unittest.TestCase):
         self.assertTrue(skipped, msg="the byte compare of the generated site files skipped in silence")
         self.assertIn("rustToolchain", skipped[0].found)
 
+    def test_mutating_privacy_md_marks_generated_privacy_and_sitemap_stale(self) -> None:
+        self._mutate_file(
+            "PRIVACY.md",
+            lambda text: text.replace("Weavon converts documents on your own computer.", "Weavon converts files locally.", 1),
+        )
+        _, body_findings = check_facts.check_repo(self.tmp_root)
+        body_stale = {f.path for f in body_findings if f.status == "stale" and f.fact == "site_generated"}
+        self.assertIn("site/privacy.html", body_stale, msg=body_findings)
+        self.assertNotIn("site/sitemap.xml", body_stale, msg=body_findings)
+
+        self._mutate_file(
+            "PRIVACY.md",
+            lambda text: text.replace("Last updated 1 January 2027.", "Last updated 2 January 2027.", 1),
+        )
+        _, findings = check_facts.check_repo(self.tmp_root)
+        stale_paths = {f.path for f in findings if f.status == "stale" and f.fact == "site_generated"}
+        self.assertIn("site/privacy.html", stale_paths, msg=findings)
+        self.assertIn("site/sitemap.xml", stale_paths, msg=findings)
+
     def test_each_place_with_the_test_suite_result_states_the_tree_count(self) -> None:
         tokens = check_facts.build_fact_tokens(D._REPO)
         result = tokens["pandoc_testsuite_of"].value
