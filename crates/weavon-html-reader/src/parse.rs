@@ -86,6 +86,7 @@ pub(crate) struct Note {
     pub(crate) id: Text,
     pub(crate) content: Vec<Block>,
     pub(crate) has_refs: bool,
+    pub(crate) style_range: std::ops::Range<usize>,
 }
 
 pub(crate) struct NoteRefUses {

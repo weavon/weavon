@@ -129,7 +129,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
         )
     });
     let mut inlines: Vec<usize> = inlines.map(|(_, range)| range.end).collect();
-    inlines.sort_unstable();
+    inlines.sort_cold();
     for heading in &parsed.outline {
         if !heading.id.is_empty() {
             let line = text.at(heading.start..heading.end).lines().next();

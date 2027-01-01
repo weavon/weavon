@@ -173,11 +173,16 @@ impl<'a> Parser<'a> {
             Tag::Script if self.is_math_script() => self.plain_or_raw(out),
             Tag::Iframe => self.iframe(attr_range, out),
             Tag::Script | Tag::Style | Tag::Textarea => {
+                let style_pos = self.pos;
                 let end = self.raw_element_end();
-                if tag == Tag::Style && self.native && !self.has(Extension::RawHtml) {
-                    self.capture_style_tokens(attr_range, self.pos + 1, end);
+                let is_native_style = tag == Tag::Style && self.native;
+                if is_native_style && !self.has(Extension::RawHtml) {
+                    self.capture_style_tokens(attr_range, style_pos + 1, end);
                 }
                 if let Some(raw) = self.skip_raw_escaped(end, tag == Tag::Textarea) {
+                    if is_native_style {
+                        self.record_raw_style_anchor(style_pos, &raw);
+                    }
                     out.push(Block::raw_block(Format::new("html"), raw));
                 }
                 Ok(())
@@ -439,12 +444,15 @@ impl<'a> Parser<'a> {
         };
         let id = text_from(attribute(&self.clean_attrs(attr_range), "id").unwrap_or_default());
         let refs_before = self.note_refs;
+        let styles_before = self.head_styles.len();
         let content = self.blocks_in()?;
+        let styles_after = self.head_styles.len();
         let has_refs = self.note_refs > refs_before;
         self.notes.push(Note {
             id,
             content,
             has_refs,
+            style_range: styles_before..styles_after,
         });
         Ok(())
     }
@@ -507,13 +515,16 @@ impl<'a> Parser<'a> {
                         parser.in_note_list = true;
                         let id = parser.item_id(attr_range);
                         let refs_before = parser.note_refs;
+                        let styles_before = parser.head_styles.len();
                         let content = parser.blocks_in()?;
+                        let styles_after = parser.head_styles.len();
                         if !id.is_empty() {
                             let has_refs = parser.note_refs > refs_before;
                             parser.notes.push(Note {
                                 id,
                                 content,
                                 has_refs,
+                                style_range: styles_before..styles_after,
                             });
                         }
                         continue;
@@ -749,6 +760,13 @@ impl<'a> Parser<'a> {
         }
         drop(clean);
         self.head_styles = head_styles;
+    }
+
+    #[inline(never)]
+    pub(super) fn record_raw_style_anchor(&mut self, style_pos: usize, raw: &str) {
+        let inert = self.is_in_template(style_pos);
+        self.head_styles
+            .push_raw_anchor(self.top_block_len, raw, inert);
     }
 }
 

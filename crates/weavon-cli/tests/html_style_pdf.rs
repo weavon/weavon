@@ -1959,3 +1959,6 @@ fn convert_bytes_does_not_leak_html_styles_to_unrelated_pdf_writes() {
         );
     }
 }
+
+#[path = "html_style_pdf/order.rs"]
+mod order;

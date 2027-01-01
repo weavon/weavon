@@ -99,6 +99,8 @@ pub use options::{
     LoadedFile, ObfuscationMethod, Password, ReaderOptions, ReferenceLocation, TopLevelDivision,
     TrackChanges, WrapOption, WriterOptions,
 };
+#[doc(hidden)]
+pub use shared::css_media::HtmlRawStyleAnchor;
 pub use sniff::{
     SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
     sniff_zip_entries,

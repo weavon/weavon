@@ -4,9 +4,52 @@ use crate::context::HtmlStyleEntry;
 use crate::shared::{str_to, text_from};
 use weavon_ast::Text;
 
+/// Source-order anchor for a `RawBlock` or `RawInline` `<style>` emitted by
+/// the HTML reader when `raw_html` is enabled.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct HtmlRawStyleAnchor(u64);
+
+impl HtmlRawStyleAnchor {
+    pub const NONE: Self = Self(0);
+
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn is_active(self) -> bool {
+        self.0 & 1 != 0
+    }
+
+    pub const fn hash(self) -> u64 {
+        self.0 >> 1
+    }
+
+    pub const fn inert(self) -> Self {
+        Self(self.0 & !1)
+    }
+
+    pub fn from_raw(raw: &str, inert: bool) -> Self {
+        let bits = html_raw_style_hash(raw) | 2;
+        Self(if inert { bits & !1 } else { bits | 1 })
+    }
+}
+
 pub const MAX_HTML_STYLE_BYTES: usize = 1 << 20;
 pub const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
 pub const MAX_UNSUPPORTED_PREVIEW_BYTES: usize = 192;
+
+#[doc(hidden)]
+#[inline(never)]
+pub fn html_raw_style_hash(raw: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &byte in raw.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
 
 /// Truncates `text` to at most `max_bytes` UTF-8 bytes on a char boundary.
 #[inline(never)]
@@ -209,6 +252,7 @@ impl HtmlStyleCollector {
                         media: media.map(text_from),
                         css: Text::new(css),
                         bytes: 0,
+                        raw_anchor: HtmlRawStyleAnchor::NONE,
                     });
                 }
             }
@@ -245,14 +289,57 @@ impl HtmlStyleCollector {
                         media: media.map(text_from),
                         css,
                         bytes: consumed,
+                        raw_anchor: HtmlRawStyleAnchor::NONE,
                     });
                 }
             }
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.styles.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.styles.is_empty()
+    }
+
+    fn push_anchor(&mut self, before_block: usize, raw_anchor: HtmlRawStyleAnchor) {
+        self.styles.push(HtmlStyleEntry {
+            before_block,
+            media: None,
+            css: Text::default(),
+            bytes: 0,
+            raw_anchor,
+        });
+    }
+
+    #[inline(never)]
+    pub fn push_raw_anchor(&mut self, before_block: usize, raw: &str, inert: bool) {
+        self.push_anchor(before_block, HtmlRawStyleAnchor::from_raw(raw, inert));
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub fn suppress_raw_anchors_in(&mut self, range: std::ops::Range<usize>) {
+        for idx in range {
+            if let Some(anchor) = self.styles.get(idx).map(|entry| entry.raw_anchor)
+                && anchor.is_active()
+            {
+                self.push_anchor(0, anchor.inert());
+            }
+        }
+    }
+
     #[inline(never)]
     pub fn push_entry(&mut self, entry: &HtmlStyleEntry, block_offset: usize) {
+        if !entry.raw_anchor.is_none() {
+            self.push_anchor(
+                entry.before_block.saturating_add(block_offset),
+                entry.raw_anchor,
+            );
+            return;
+        }
         self.push_chunks(
             entry.before_block.saturating_add(block_offset),
             entry.media.as_deref(),
