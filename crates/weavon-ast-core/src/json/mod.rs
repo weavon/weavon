@@ -18,7 +18,7 @@ pub mod unescape;
 pub mod validate;
 
 pub use haskell::{show_char, show_double, show_string};
-pub use validate::is_canonical_pandoc_json;
+pub use validate::{is_canonical_pandoc_json, rewrite_canonical_pandoc_json};
 
 use crate::{Block, Pandoc};
 

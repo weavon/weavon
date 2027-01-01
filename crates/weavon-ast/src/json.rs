@@ -33,8 +33,8 @@ pub use parse::{
     Value as JsonValue,
 };
 pub use weavon_ast_core::json::{
-    ToJson, is_canonical_pandoc_json, show_char, show_double, show_string, to_json, to_json_writer,
-    value_to_json, write_json,
+    ToJson, is_canonical_pandoc_json, rewrite_canonical_pandoc_json, show_char, show_double,
+    show_string, to_json, to_json_writer, value_to_json, write_json,
 };
 pub use writer::{JsonWriter, write_escaped_str};
 
