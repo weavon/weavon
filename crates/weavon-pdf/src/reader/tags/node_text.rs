@@ -1,3 +1,5 @@
+use super::super::content::PageRule;
+use super::super::text::assemble_with_rules;
 use super::*;
 use weavon_archive::gather::{Gather as _, Keep as _};
 
@@ -55,6 +57,7 @@ pub(super) fn is_definition_term(label: &str) -> bool {
 /// pieces, for the space at the start.
 pub(super) fn render<'r>(
     pieces: &[Piece<'r>],
+    rules: &[PageRule],
     ignore: Ignore,
     previous: &mut Option<&'r TextRun>,
 ) -> Vec<Inline> {
@@ -65,7 +68,7 @@ pub(super) fn render<'r>(
                  previous: &mut Option<&'r TextRun>| {
         if let Some(last) = group.last() {
             *previous = Some(*last);
-            out.extend(assemble(group, ignore));
+            out.extend(assemble_with_rules(group, rules, ignore));
             group.clear();
         }
     };
@@ -95,7 +98,7 @@ pub(super) fn render<'r>(
                     Wrap::Plain | Wrap::Link(_) => {}
                 }
                 let mut inner_previous = None;
-                let content = clean(render(inner, inner_ignore, &mut inner_previous));
+                let content = clean(render(inner, rules, inner_ignore, &mut inner_previous));
                 if let Some(last) = inner_previous {
                     *previous = Some(last);
                 }

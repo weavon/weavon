@@ -280,7 +280,9 @@ fn detect_ruled_grids(
             continue;
         }
         if r.horizontal {
-            h_raw.push(r);
+            if r.x1 - r.x0 >= 10.0 {
+                h_raw.push(r);
+            }
         } else {
             v_raw.push(r);
         }
@@ -796,6 +798,10 @@ fn has_h_rule_between(rules: &[PageRule], y_above: f64, y_below: f64, x0: f64, x
     let lo = y_below.min(y_above) - 2.0;
     let hi = y_below.max(y_above) + 2.0;
     rules.iter().any(|r| {
-        r.horizontal && r.y0 >= lo && r.y0 <= hi && overlap_fraction(r.x0, r.x1, x0, x1) >= 0.45
+        r.horizontal
+            && r.x1 - r.x0 >= 10.0
+            && r.y0 >= lo
+            && r.y0 <= hi
+            && overlap_fraction(r.x0, r.x1, x0, x1) >= 0.45
     })
 }

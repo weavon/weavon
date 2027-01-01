@@ -796,3 +796,453 @@ fn tracked_changes_and_comments_match_role_author_date_tuples() {
         "{swapped_report}"
     );
 }
+
+#[cfg(feature = "lua")]
+#[test]
+fn revisions_and_comments_detect_swapped_authors_and_dates_across_targets() {
+    let work = Work::new("annotation-owner-swap");
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>
+</Relationships>"#;
+    let document = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:commentRangeStart w:id="1"/><w:r><w:t>First clause</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>
+      <w:r><w:t> and </w:t></w:r>
+      <w:ins w:id="10" w:author="Alice" w:date="2020-01-02T00:00:00Z"><w:r><w:t>Approved</w:t></w:r></w:ins>
+      <w:r><w:t> vs </w:t></w:r>
+      <w:ins w:id="11" w:author="Bob" w:date="2020-01-02T00:00:00Z"><w:r><w:t>Denied</w:t></w:r></w:ins>
+      <w:r><w:t> and </w:t></w:r>
+      <w:commentRangeStart w:id="2"/><w:r><w:t>Second clause</w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+    let comments = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="1" w:author="Alice" w:date="2020-01-02T00:00:00Z"><w:p><w:r><w:t>Review</w:t></w:r></w:p></w:comment>
+  <w:comment w:id="2" w:author="Bob" w:date="2020-01-02T00:00:00Z"><w:p><w:r><w:t>Review</w:t></w:r></w:p></w:comment>
+</w:comments>"#;
+    write_zip(
+        &work,
+        "swap_authors.docx",
+        &[
+            ("[Content_Types].xml", DOCX_CONTENT_TYPES),
+            ("_rels/.rels", DOCX_ROOT_RELS),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/document.xml", document),
+            ("word/comments.xml", comments),
+        ],
+    );
+
+    let dates_document = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:commentRangeStart w:id="1"/><w:r><w:t>Alpha</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>
+      <w:r><w:t> and </w:t></w:r>
+      <w:ins w:id="10" w:author="Alice" w:date="2020-01-02T00:00:00Z"><w:r><w:t>Approved</w:t></w:r></w:ins>
+      <w:r><w:t> vs </w:t></w:r>
+      <w:ins w:id="11" w:author="Alice" w:date="2021-05-06T00:00:00Z"><w:r><w:t>Denied</w:t></w:r></w:ins>
+      <w:r><w:t> and </w:t></w:r>
+      <w:commentRangeStart w:id="2"/><w:r><w:t>Beta</w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+    let dates_comments = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="1" w:author="Alice" w:date="2020-01-02T00:00:00Z"><w:p><w:r><w:t>Note one</w:t></w:r></w:p></w:comment>
+  <w:comment w:id="2" w:author="Alice" w:date="2021-05-06T00:00:00Z"><w:p><w:r><w:t>Note two</w:t></w:r></w:p></w:comment>
+</w:comments>"#;
+    write_zip(
+        &work,
+        "swap_dates.docx",
+        &[
+            ("[Content_Types].xml", DOCX_CONTENT_TYPES),
+            ("_rels/.rels", DOCX_ROOT_RELS),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/document.xml", dates_document),
+            ("word/comments.xml", dates_comments),
+        ],
+    );
+
+    for fmt in ["html", "markdown", "docx"] {
+        for docx in ["swap_authors.docx", "swap_dates.docx"] {
+            let intact = work.run(&[
+                docx,
+                "--track-changes=all",
+                "-t",
+                fmt,
+                "--loss-report=json",
+                "--fail-on",
+                "any",
+            ]);
+            assert_eq!(
+                intact.status.code(),
+                Some(0),
+                "intact {docx}/{fmt}: {}",
+                text(&intact.stderr)
+            );
+        }
+    }
+
+    work.write(
+        "swap_ins_author.lua",
+        "local i=0\nfunction Span(s) if s.classes:includes('insertion') then i=i+1 s.attributes.author=(i==1 and 'Bob' or 'Alice') end return s end\n",
+    );
+    work.write(
+        "swap_comm_author.lua",
+        "local i=0\nfunction Span(s) if s.classes:includes('comment-start') then i=i+1 s.attributes.author=(i==1 and 'Bob' or 'Alice') end return s end\n",
+    );
+    work.write(
+        "swap_ins_date.lua",
+        "local i=0\nfunction Span(s) if s.classes:includes('insertion') then i=i+1 s.attributes.date=(i==1 and '2021-05-06T00:00:00Z' or '2020-01-02T00:00:00Z') end return s end\n",
+    );
+    work.write(
+        "swap_comm_date.lua",
+        "local i=0\nfunction Span(s) if s.classes:includes('comment-start') then i=i+1 s.attributes.date=(i==1 and '2021-05-06T00:00:00Z' or '2020-01-02T00:00:00Z') end return s end\n",
+    );
+
+    for (docx, lua, kind, fmts) in [
+        (
+            "swap_authors.docx",
+            "swap_ins_author.lua",
+            "tracked-changes",
+            &["html", "markdown", "docx"][..],
+        ),
+        (
+            "swap_authors.docx",
+            "swap_comm_author.lua",
+            "comments",
+            &["html", "markdown"][..],
+        ),
+        (
+            "swap_dates.docx",
+            "swap_ins_date.lua",
+            "tracked-changes",
+            &["html", "markdown", "docx"][..],
+        ),
+        (
+            "swap_dates.docx",
+            "swap_comm_date.lua",
+            "comments",
+            &["html", "markdown"][..],
+        ),
+    ] {
+        for &fmt in fmts {
+            let out = work.run(&[
+                docx,
+                "--track-changes=all",
+                "-t",
+                fmt,
+                "--lua-filter",
+                lua,
+                "--loss-report=json",
+                "--fail-on",
+                "dropped",
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{docx}/{lua}/{fmt} should fail: {}",
+                text(&out.stderr)
+            );
+            let report = json(&out.stderr);
+            assert_eq!(
+                find_inventory(&report, kind, None).expect(kind)["state"],
+                "lost",
+                "{docx}/{lua}/{fmt}: {report}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn url_matching_rejects_remote_ext_rewrite_and_preserves_delimited_punctuation() {
+    let work = Work::new("url-strict-delimited");
+
+    work.write("remote_md.md", "[Terms](https://a.example/x.md)\n");
+    work.write(
+        "rewrite_html.lua",
+        "function Writer(d,o) return 'Terms https://a.example/x.html' end\n",
+    );
+    let rewritten = work.run(&[
+        "remote_md.md",
+        "-t",
+        "./rewrite_html.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        rewritten.status.code(),
+        Some(1),
+        "{}",
+        text(&rewritten.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&rewritten.stderr), "links", None).expect("links")["state"],
+        "lost"
+    );
+
+    for (name, url, out_line) in [
+        (
+            "bang",
+            "https://a.example/x!",
+            "Terms <https://a.example/x!>",
+        ),
+        (
+            "dot",
+            "https://a.example/x.",
+            "Terms <https://a.example/x.>",
+        ),
+        (
+            "comma",
+            "https://a.example/x?a=1,",
+            "Terms <https://a.example/x?a=1,>",
+        ),
+    ] {
+        let md = format!("{name}.md");
+        let lua = format!("{name}.lua");
+        work.write(&md, &format!("[Terms]({url})\n"));
+        work.write(
+            &lua,
+            &format!("function Writer(d,o) return '{out_line}' end\n"),
+        );
+        let out = work.run(&[
+            &md,
+            "-t",
+            &format!("./{lua}"),
+            "--loss-report=json",
+            "--fail-on",
+            "dropped",
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
+        assert_eq!(
+            find_inventory(&json(&out.stderr), "links", None).expect("links")["state"],
+            "kept",
+            "{name}"
+        );
+    }
+
+    work.write("base.md", "[Terms](https://a.example/x)\n");
+    work.write(
+        "apos.lua",
+        "function Writer(d,o) return \"Terms https://a.example/x's\" end\n",
+    );
+    let apos = work.run(&[
+        "base.md",
+        "-t",
+        "./apos.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "dropped",
+    ]);
+    assert_eq!(apos.status.code(), Some(1), "{}", text(&apos.stderr));
+    assert_eq!(
+        find_inventory(&json(&apos.stderr), "links", None).expect("links")["state"],
+        "lost"
+    );
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn compound_signs_currency_and_block_scoped_punctuation_catch_moves_and_drops() {
+    let work = Work::new("compound-signs-and-punct-blocks");
+
+    work.write("punct_two.md", "Keep?!\n\n?!\n");
+    work.write(
+        "drop_b2.lua",
+        "function Pandoc(d) d.blocks:remove(2) return d end\n",
+    );
+    let dropped_md_punct = work.run(&[
+        "punct_two.md",
+        "-t",
+        "html",
+        "--lua-filter",
+        "drop_b2.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        dropped_md_punct.status.code(),
+        Some(1),
+        "{}",
+        text(&dropped_md_punct.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&dropped_md_punct.stderr), "body", None).expect("body")["state"],
+        "lost"
+    );
+    let intact_md_punct = work.run(&[
+        "punct_two.md",
+        "-t",
+        "html",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        intact_md_punct.status.code(),
+        Some(0),
+        "{}",
+        text(&intact_md_punct.stderr)
+    );
+
+    work.write("punct_src.html", "<p>Keep</p><p>?!</p>\n");
+    work.write(
+        "only_keep.lua",
+        "function Writer(d,o) return '<p>Keep</p>' end\n",
+    );
+    let dropped_html_punct = work.run(&[
+        "punct_src.html",
+        "-f",
+        "html",
+        "-t",
+        "./only_keep.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        dropped_html_punct.status.code(),
+        Some(1),
+        "{}",
+        text(&dropped_html_punct.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&dropped_html_punct.stderr), "body", None).expect("body")["state"],
+        "lost"
+    );
+    let intact_html_punct = work.run(&[
+        "punct_src.html",
+        "-f",
+        "html",
+        "-t",
+        "html",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        intact_html_punct.status.code(),
+        Some(0),
+        "{}",
+        text(&intact_html_punct.stderr)
+    );
+
+    work.write("move_sign.md", "One -500 and two 600\n");
+    work.write(
+        "move_sign.lua",
+        "function Str(s) if s.text=='-500' then s.text='500' elseif s.text=='600' then s.text='-600' end return s end\n",
+    );
+    let moved_sign = work.run(&[
+        "move_sign.md",
+        "-t",
+        "html",
+        "--lua-filter",
+        "move_sign.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        moved_sign.status.code(),
+        Some(1),
+        "{}",
+        text(&moved_sign.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&moved_sign.stderr), "body", None).expect("body")["state"],
+        "lost"
+    );
+
+    work.write("move_curr.md", "Price $500 and 300\n");
+    work.write(
+        "move_curr.lua",
+        "function Str(s) if s.text=='$500' then s.text='500' elseif s.text=='300' then s.text='$300' end return s end\n",
+    );
+    let moved_curr = work.run(&[
+        "move_curr.md",
+        "-t",
+        "html",
+        "--lua-filter",
+        "move_curr.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        moved_curr.status.code(),
+        Some(1),
+        "{}",
+        text(&moved_curr.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&moved_curr.stderr), "body", None).expect("body")["state"],
+        "lost"
+    );
+
+    work.write("spaced_sign.md", "Balance: - 500\n");
+    work.write(
+        "drop_spaced_sign.lua",
+        "function Str(s) if s.text=='-' then return {} end return s end\n",
+    );
+    let dropped_spaced_sign = work.run(&[
+        "spaced_sign.md",
+        "-t",
+        "html",
+        "--lua-filter",
+        "drop_spaced_sign.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        dropped_spaced_sign.status.code(),
+        Some(1),
+        "{}",
+        text(&dropped_spaced_sign.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&dropped_spaced_sign.stderr), "body", None).expect("body")["state"],
+        "lost"
+    );
+    let intact_spaced_sign = work.run(&[
+        "spaced_sign.md",
+        "-t",
+        "html",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(
+        intact_spaced_sign.status.code(),
+        Some(0),
+        "{}",
+        text(&intact_spaced_sign.stderr)
+    );
+
+    work.write("bullet_num.md", "- 500\n");
+    let bullet_plain = work.run(&[
+        "bullet_num.md",
+        "-t",
+        "plain",
+        "--loss-report=json",
+        "--fail-on",
+        "dropped",
+    ]);
+    assert_eq!(
+        bullet_plain.status.code(),
+        Some(0),
+        "{}",
+        text(&bullet_plain.stderr)
+    );
+    assert_eq!(
+        find_inventory(&json(&bullet_plain.stderr), "body", None).expect("body")["state"],
+        "kept"
+    );
+}

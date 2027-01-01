@@ -1,18 +1,24 @@
-//! Single-pass HTML, MathML, and Office XML scanner for source inventory.
+//! Single-pass HTML, MathML, SVG, and Office XML scanner for source inventory.
 
 use weavon_core::{Context, Result};
 
 use super::super::xml_ns::{
     Ancestor, Check, NsKind, StartTag, XmlEvent, decode_xml_text, lookup_packed_char, walk_xml,
 };
+use super::math::{canonicalize_tex, push_math_tex};
 use super::scan::{
     ANN_COMMENT, ANN_DEL, ANN_INS, META_ALT_BIT, META_TITLE, MetaSlots, TextScan,
-    encode_annotation, push_math_operands,
+    append_range_text, encode_annotation, pop_range_entry, push_punct_block, set_annotation_anchor,
+};
+use super::xml_math::{
+    MATH_MML, MATH_OMML, MATH_SVG, MF_SPAN_CLOSE, ROLE_IGNORE, ROLE_MATH_TEX, XmlMathState,
+    pack_frame,
 };
 
 #[derive(Default)]
 pub(super) struct XmlScan {
     pub(super) text: String,
+    pub(super) punct_blocks: Vec<String>,
     pub(super) meta: MetaSlots,
     #[cfg(feature = "format-office")]
     pub(super) notes: usize,
@@ -21,12 +27,22 @@ pub(super) struct XmlScan {
     #[cfg(feature = "format-office")]
     pub(super) hidden_slide: bool,
     pub(super) math_count: usize,
-    pub(super) math_text: String,
+    pub(super) math_exprs: Vec<String>,
     pub(super) table_count: usize,
     pub(super) image_count: usize,
     pub(super) links: Vec<String>,
     pub(super) revisions: Vec<String>,
     pub(super) comments: Vec<String>,
+    #[cfg_attr(
+        not(any(feature = "format-office", feature = "format-html")),
+        allow(dead_code, reason = "used by ZIP archive comment range matching")
+    )]
+    pub(super) comment_ids: Vec<String>,
+    #[cfg_attr(
+        not(any(feature = "format-office", feature = "format-html")),
+        allow(dead_code, reason = "used by ZIP archive comment range matching")
+    )]
+    pub(super) comment_ranges: Vec<String>,
 }
 
 pub(super) const MODE_ALL: u8 = 0;
@@ -40,21 +56,21 @@ pub(super) const MODE_META_PART: u8 = 7;
 pub(super) const MODE_ZIP_BODY: u8 = 8;
 pub(super) const MODE_EPUB_TITLE: u8 = 9;
 
-const ROLE_IGNORE: u8 = 1;
 const ROLE_TITLE_BLOCK: u8 = 2;
 const ROLE_META_BASE: u8 = 3;
-const ROLE_MATH_TEX: u8 = 9;
 const ROLE_MATH_SPAN: u8 = 10;
 
-/// Packs `(depth, role)` into one `usize` so `roles` reuses `Vec<usize>`.
 #[derive(Default)]
 struct ScanState {
+    is_output: bool,
     roles: Vec<usize>,
-    math_depth: Option<usize>,
-    cur_math_mml: String,
-    cur_math_tex: String,
+    math: XmlMathState,
     docx_p_depth: Option<usize>,
     docx_p_role: Option<u8>,
+    block_depth: Option<usize>,
+    block_start: usize,
+    open_anns: Vec<String>,
+    open_ranges: Vec<String>,
 }
 
 impl ScanState {
@@ -70,37 +86,149 @@ impl ScanState {
         self.roles.iter().any(|&v| (v & 0xf) as u8 == target)
     }
 
-    fn count_math(&self, out: &mut XmlScan) {
-        out.math_count += usize::from(!self.has_role(ROLE_MATH_SPAN));
+    fn count_math(&mut self, out: &mut XmlScan) {
+        if self.has_role(ROLE_MATH_SPAN) {
+            self.math.span_had_child = true;
+        } else {
+            out.math_count += 1;
+        }
+    }
+
+    fn flush_block(&mut self, out: &mut XmlScan) {
+        if self.block_depth.take().is_some() {
+            push_punct_block(&out.text[self.block_start..], &mut out.punct_blocks);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_ann_frame(
+        &mut self,
+        depth: usize,
+        kind: char,
+        id: &str,
+        role: u8,
+        author: &str,
+        date: &str,
+    ) {
+        let mut s = String::with_capacity(id.len() + author.len() + date.len() + 16);
+        weavon_data::push_usize(&mut s, depth);
+        s.push('\x1e');
+        s.push(kind);
+        s.push('\x1e');
+        s.push_str(id);
+        s.push('\x1e');
+        s.push(role as char);
+        s.push('\x1e');
+        s.push_str(author);
+        s.push('\x1e');
+        s.push_str(date);
+        s.push('\x1e');
+        self.open_anns.push(s);
+    }
+
+    fn in_comment_body(&self) -> bool {
+        self.open_anns.iter().any(|entry| {
+            entry
+                .split('\x1e')
+                .nth(1)
+                .is_some_and(|k| k == "C" || k == "H")
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn append_ann_and_range_text(&mut self, decoded: &str) {
+        append_range_text(&mut self.open_anns, decoded);
+        if !self.in_comment_body() {
+            append_range_text(&mut self.open_ranges, decoded);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unwind_anns(&mut self, depth: usize, out: &mut XmlScan) {
+        while let Some(last) = self.open_anns.last() {
+            let d = last
+                .split_once('\x1e')
+                .and_then(|(ds, _)| weavon_data::parse_usize(ds))
+                .unwrap_or(usize::MAX);
+            if d < depth {
+                break;
+            }
+            let entry = self.open_anns.pop().unwrap_or_default();
+            let mut parts = entry.splitn(7, '\x1e');
+            let _d = parts.next();
+            let kind = parts.next().unwrap_or("");
+            let id = parts.next().unwrap_or("");
+            let role = parts
+                .next()
+                .and_then(|s| s.as_bytes().first().copied())
+                .unwrap_or(ANN_INS);
+            let author = parts.next().unwrap_or("");
+            let date = parts.next().unwrap_or("");
+            let text = parts.next().unwrap_or("");
+            let encoded = encode_annotation(role, author, date, text, "");
+            if kind == "C" || kind == "H" {
+                let idx = out.comments.len();
+                out.comments.push(encoded);
+                out.comment_ids.push(id.to_owned());
+                if kind == "H" {
+                    let mut r = String::new();
+                    r.push_str(id);
+                    r.push('\x1e');
+                    weavon_data::push_usize(&mut r, idx);
+                    r.push('\x1e');
+                    self.open_ranges.push(r);
+                }
+            } else {
+                out.revisions.push(encoded);
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn close_range(&mut self, id: &str, is_html: bool, out: &mut XmlScan) {
+        let Some(entry) = pop_range_entry(&mut self.open_ranges, id) else {
+            return;
+        };
+        if let Some((eid, rest)) = entry.split_once('\x1e')
+            && let Some((idx_str, anchor)) = rest.split_once('\x1e')
+        {
+            if is_html {
+                if let Some(idx) = weavon_data::parse_usize(idx_str)
+                    && let Some(slot) = out.comments.get_mut(idx)
+                {
+                    set_annotation_anchor(slot, anchor);
+                }
+            } else {
+                out.comment_ranges
+                    .push(weavon_data::concat3(eid, "\x1e", anchor));
+            }
+        }
     }
 
     #[cold]
     #[inline(never)]
     fn unwind(&mut self, depth: usize, out: &mut XmlScan) {
-        while self.roles.last().is_some_and(|&v| (v >> 4) >= depth) {
+        self.math.unwind(depth, self.is_output, &mut out.math_exprs);
+        while let Some(&v) = self.roles.last() {
+            if (v >> 4) < depth {
+                break;
+            }
             self.roles.pop();
+            if (v & 0xf) as u8 == ROLE_MATH_SPAN {
+                self.math.finish_span(self.is_output, &mut out.math_exprs);
+            }
         }
-        if self.math_depth.is_some_and(|d| depth <= d) {
-            self.flush_math(out);
+        if self.block_depth.is_some_and(|d| depth <= d) {
+            self.flush_block(out);
         }
+        self.unwind_anns(depth, out);
         if self.docx_p_depth.is_some_and(|d| depth <= d) {
             self.docx_p_depth = None;
             self.docx_p_role = None;
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn flush_math(&mut self, out: &mut XmlScan) {
-        if self.math_depth.take().is_some() {
-            if !self.cur_math_tex.is_empty() {
-                push_math_operands(&self.cur_math_tex, &mut out.math_text);
-            } else if !self.cur_math_mml.is_empty() {
-                out.math_text.push_str(&self.cur_math_mml);
-                out.math_text.push(' ');
-            }
-            self.cur_math_tex.clear();
-            self.cur_math_mml.clear();
         }
     }
 }
@@ -113,14 +241,6 @@ fn lower_buf<'a>(s: &str, buf: &'a mut [u8; 20]) -> &'a str {
         *dst = src.to_ascii_lowercase();
     }
     std::str::from_utf8(&buf[..n]).unwrap_or("")
-}
-
-#[cold]
-#[inline(never)]
-fn contains_ci(hay: &str, needle: &[u8]) -> bool {
-    hay.as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 #[cold]
@@ -151,22 +271,6 @@ fn decode_into_meta(meta: &mut MetaSlots, slot: u8, raw: &str, pad: bool) {
     meta.push(slot, &buf, pad);
 }
 
-#[cold]
-#[inline(never)]
-fn html_annotation(role: u8, tag: &StartTag<'_, '_>) -> String {
-    let author = decode_opt(tag.attr_ci("data-author").or_else(|| tag.attr_ci("author")));
-    let date = decode_opt(tag.attr_ci("data-date").or_else(|| tag.attr_ci("date")));
-    encode_annotation(role, &author, &date)
-}
-
-#[cold]
-#[inline(never)]
-fn word_annotation(role: u8, tag: &StartTag<'_, '_>) -> String {
-    let author = decode_opt(tag.attr_or_unqualified(NsKind::Word, "author"));
-    let date = decode_opt(tag.attr_or_unqualified(NsKind::Word, "date"));
-    encode_annotation(role, &author, &date)
-}
-
 fn has_word(class: Option<&str>, target: &str) -> bool {
     class.is_some_and(|c| c.split_ascii_whitespace().any(|w| w == target))
 }
@@ -182,29 +286,86 @@ fn meta_role_from_name(name: &str) -> Option<u8> {
     .map(|c| c as u8)
 }
 
+fn is_html_leaf_block(low: &str) -> bool {
+    matches!(
+        low,
+        "p" | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "li"
+            | "dt"
+            | "dd"
+            | "td"
+            | "th"
+            | "pre"
+            | "figcaption"
+            | "caption"
+    )
+}
+
 #[cold]
 #[inline(never)]
-pub(super) fn scan_html_text(html: &str, context: &Context) -> Result<TextScan> {
+pub(super) fn scan_html_text(html: &str, is_output: bool, context: &Context) -> Result<TextScan> {
     #[cfg(not(test))]
     let check = context;
     #[cfg(test)]
     let check_fn = || context.check_deadline();
     #[cfg(test)]
     let check: Check<'_> = &check_fn;
-    let mut x = scan_xml(html, MODE_ALL, check)?;
+    let mut x = scan_xml(html, MODE_ALL, is_output, check)?;
     let mut annotations = x.revisions;
     annotations.append(&mut x.comments);
     Ok(TextScan {
         body_text: x.text,
-        fallback_punct: String::new(),
+        punct_blocks: x.punct_blocks,
         meta: x.meta,
         links: x.links,
         image_count: x.image_count,
         math_count: x.math_count,
-        math_text: x.math_text,
+        math_exprs: x.math_exprs,
+        flat_math: Vec::new(),
         table_count: x.table_count,
         annotations,
     })
+}
+
+fn start_html_ann(
+    kind: char,
+    role: u8,
+    tag: &StartTag<'_, '_>,
+    st: &mut ScanState,
+    out: &mut XmlScan,
+) {
+    let author = decode_opt(tag.attr_ci("data-author").or_else(|| tag.attr_ci("author")));
+    let date = decode_opt(tag.attr_ci("data-date").or_else(|| tag.attr_ci("date")));
+    let cid = decode_opt(
+        tag.attr_ci("data-comment-id")
+            .or_else(|| tag.attr_ci("comment-id"))
+            .or_else(|| tag.attr_ci("id")),
+    );
+    st.push_ann_frame(tag.depth, kind, &cid, role, &author, &date);
+    if tag.self_closing {
+        st.unwind_anns(tag.depth, out);
+    }
+}
+
+fn start_word_ann(
+    kind: char,
+    role: u8,
+    tag: &StartTag<'_, '_>,
+    st: &mut ScanState,
+    out: &mut XmlScan,
+) {
+    let author = decode_opt(tag.attr_or_unqualified(NsKind::Word, "author"));
+    let date = decode_opt(tag.attr_or_unqualified(NsKind::Word, "date"));
+    let cid = decode_opt(tag.attr_or_unqualified(NsKind::Word, "id"));
+    st.push_ann_frame(tag.depth, kind, &cid, role, &author, &date);
+    if tag.self_closing {
+        st.unwind_anns(tag.depth, out);
+    }
 }
 
 #[cold]
@@ -219,8 +380,16 @@ fn handle_html_start(
 ) {
     if in_math_span {
         match low {
-            "sup" => out.math_text.push_str(" ^ "),
-            "sub" => out.math_text.push_str(" _ "),
+            "sup" | "sub" => {
+                st.math
+                    .cur_span
+                    .push_str(if low == "sup" { " #^{ " } else { " #_{ " });
+                if !tag.self_closing {
+                    st.math.frames.push(pack_frame(tag.depth, MF_SPAN_CLOSE, 0));
+                } else {
+                    st.math.cur_span.push_str(" #} ");
+                }
+            }
             _ => {}
         }
         return;
@@ -257,14 +426,17 @@ fn handle_html_start(
             out.meta.push(r - ROLE_META_BASE, " ", false);
         }
     }
+    if !in_title && !tag.self_closing && is_html_leaf_block(low) {
+        st.flush_block(out);
+        st.block_depth = Some(tag.depth);
+        st.block_start = out.text.len();
+    }
     match low {
         "img" => {
             if has_word(class, "math") {
                 st.count_math(out);
                 let tex = decode_opt(tag.attr_ci("alt").or_else(|| tag.attr_ci("title")));
-                if !tex.is_empty() {
-                    push_math_operands(&tex, &mut out.math_text);
-                }
+                push_math_tex(st.is_output, canonicalize_tex(&tex), &mut out.math_exprs);
             } else {
                 out.image_count += 1;
                 if !in_title && let Some(alt) = tag.attr_ci("alt") {
@@ -274,19 +446,18 @@ fn handle_html_start(
                 }
             }
         }
-        "svg" => {
-            out.image_count += 1;
-        }
+        "svg" => out.image_count += 1,
         "eq" if tag.attr_ci("env").is_some() => {
             st.count_math(out);
             if !tag.self_closing {
                 st.push_role(tag.depth, ROLE_MATH_SPAN);
+                st.math.span_had_child = false;
             }
         }
         "a" => push_decoded_attr(tag.attr_ci("href"), &mut out.links),
         "table" => out.table_count += 1,
-        "ins" => out.revisions.push(html_annotation(ANN_INS, tag)),
-        "del" => out.revisions.push(html_annotation(ANN_DEL, tag)),
+        "ins" => start_html_ann('R', ANN_INS, tag, st, out),
+        "del" => start_html_ann('R', ANN_DEL, tag, st, out),
         "meta" => {
             if let Some(r) = tag.attr_ci("name").and_then(meta_role_from_name)
                 && r >= ROLE_META_BASE
@@ -303,11 +474,20 @@ fn handle_html_start(
                             out.math_count += 1;
                             if !tag.self_closing {
                                 st.push_role(tag.depth, ROLE_MATH_SPAN);
+                                st.math.span_had_child = false;
                             }
                         }
-                        "insertion" => out.revisions.push(html_annotation(ANN_INS, tag)),
-                        "deletion" => out.revisions.push(html_annotation(ANN_DEL, tag)),
-                        "comment-start" => out.comments.push(html_annotation(ANN_COMMENT, tag)),
+                        "insertion" => start_html_ann('R', ANN_INS, tag, st, out),
+                        "deletion" => start_html_ann('R', ANN_DEL, tag, st, out),
+                        "comment-start" => start_html_ann('H', ANN_COMMENT, tag, st, out),
+                        "comment-end" => {
+                            let cid = decode_opt(
+                                tag.attr_ci("data-comment-id")
+                                    .or_else(|| tag.attr_ci("comment-id"))
+                                    .or_else(|| tag.attr_ci("id")),
+                            );
+                            st.close_range(&cid, true, out);
+                        }
                         _ => {}
                     }
                 }
@@ -376,36 +556,16 @@ fn handle_start(
     }
     let mut lbuf = [0u8; 20];
     let low = lower_buf(tag.local, &mut lbuf);
-    if st.math_depth.is_some() {
-        match low {
-            "annotation" if !tag.self_closing => {
-                let is_tex = tag
-                    .attr_ci("encoding")
-                    .is_some_and(|e| contains_ci(e, b"tex"));
-                st.push_role(tag.depth, if is_tex { ROLE_MATH_TEX } else { ROLE_IGNORE });
-            }
-            "title" if !tag.self_closing => {
-                let role = if st.cur_math_tex.is_empty() {
-                    ROLE_MATH_TEX
-                } else {
-                    ROLE_IGNORE
-                };
-                st.push_role(tag.depth, role);
-            }
-            "annotation-xml" | "defs" | "desc" if !tag.self_closing => {
-                st.push_role(tag.depth, ROLE_IGNORE);
-            }
-            "msup" => st.cur_math_mml.push_str(" ^ "),
-            "msub" => st.cur_math_mml.push_str(" _ "),
-            "msubsup" => st.cur_math_mml.push_str(" _ ^ "),
-            _ => {}
-        }
+    if st.math.depth.is_some() {
+        st.math.handle_start(tag, low, &mut st.roles);
         return;
     }
     if low == "math" {
         st.count_math(out);
-        if !tag.self_closing {
-            st.math_depth = Some(tag.depth);
+        st.math.mode = MATH_MML;
+        st.math.depth = Some(tag.depth);
+        if tag.self_closing {
+            st.math.flush(st.is_output, &mut out.math_exprs);
         }
         return;
     }
@@ -414,12 +574,23 @@ fn handle_start(
         && has_word(tag.attr_ci("class"), "math")
     {
         st.count_math(out);
+        st.math.mode = MATH_SVG;
+        st.math.svg_base_size = 10_000;
         if let Some(label) = tag.attr_ci("aria-label") {
-            decode_xml_text(label, &mut st.cur_math_tex);
+            decode_xml_text(label, &mut st.math.cur_tex);
         }
-        st.math_depth = Some(tag.depth);
+        st.math.depth = Some(tag.depth);
         if tag.self_closing {
-            st.flush_math(out);
+            st.math.flush(st.is_output, &mut out.math_exprs);
+        }
+        return;
+    }
+    if tag.ns == NsKind::Math && tag.local == "oMath" {
+        out.math_count += 1;
+        st.math.mode = MATH_OMML;
+        st.math.depth = Some(tag.depth);
+        if tag.self_closing {
+            st.math.flush(st.is_output, &mut out.math_exprs);
         }
         return;
     }
@@ -438,24 +609,48 @@ fn handle_start(
     {
         out.text.push(' ');
     }
+    if !in_meta_or_ignore
+        && !in_math_span
+        && !tag.self_closing
+        && ((tag.ns == NsKind::Word && tag.local == "p")
+            || (tag.ns == NsKind::OdfText && matches!(tag.local, "p" | "h")))
+    {
+        st.flush_block(out);
+        st.block_depth = Some(tag.depth);
+        st.block_start = out.text.len();
+    }
     match (tag.ns, tag.local) {
         (NsKind::Word, l) if weavon_ast::is_name!(l, "ins" | "moveTo") => {
-            out.revisions.push(word_annotation(ANN_INS, tag));
+            start_word_ann('R', ANN_INS, tag, st, out);
         }
         (NsKind::Word, l) if weavon_ast::is_name!(l, "del" | "moveFrom") => {
-            out.revisions.push(word_annotation(ANN_DEL, tag));
+            start_word_ann('R', ANN_DEL, tag, st, out);
         }
-        (NsKind::Word, "comment") => out.comments.push(word_annotation(ANN_COMMENT, tag)),
+        (NsKind::Word, "comment") => start_word_ann('C', ANN_COMMENT, tag, st, out),
+        (NsKind::Word, "commentRangeStart") => {
+            let cid = decode_opt(tag.attr_or_unqualified(NsKind::Word, "id"));
+            if !cid.is_empty() {
+                st.open_ranges.push(weavon_data::concat2(&cid, "\x1e\x1e"));
+            }
+        }
+        (NsKind::Word, "commentRangeEnd") => {
+            let cid = decode_opt(tag.attr_or_unqualified(NsKind::Word, "id"));
+            if !cid.is_empty() {
+                st.close_range(&cid, false, out);
+            }
+        }
         (NsKind::Presentation, "cm") | (NsKind::OdfOffice, "annotation") => {
-            out.comments.push(encode_annotation(ANN_COMMENT, "", ""));
+            st.push_ann_frame(tag.depth, 'C', "", ANN_COMMENT, "", "");
+            if tag.self_closing {
+                st.unwind_anns(tag.depth, out);
+            }
         }
         (NsKind::OdfText, "changed-region") => {
-            out.revisions.push(encode_annotation(ANN_INS, "", ""));
+            st.push_ann_frame(tag.depth, 'R', "", ANN_INS, "", "");
+            if tag.self_closing {
+                st.unwind_anns(tag.depth, out);
+            }
         }
-        (NsKind::Math, "oMath") => out.math_count += 1,
-        (NsKind::Math, "sSup") => out.math_text.push_str(" ^ "),
-        (NsKind::Math, "sSub") => out.math_text.push_str(" _ "),
-        (NsKind::Math, "sSubSup") => out.math_text.push_str(" _ ^ "),
         (NsKind::Word, "tbl") | (NsKind::OdfTable, "table") | (NsKind::Drawing, "tbl") => {
             out.table_count += 1;
         }
@@ -562,31 +757,17 @@ fn handle_text(
         }
         return;
     }
-    if st.math_depth.is_some() {
-        let mut lbuf = [0u8; 20];
-        match st.top_role() {
-            Some(ROLE_MATH_TEX) => decode_xml_text(text, &mut st.cur_math_tex),
-            Some(ROLE_IGNORE) => {}
-            _ if matches!(
-                lower_buf(local, &mut lbuf),
-                "mi" | "mn" | "mo" | "mtext" | "text" | "tspan"
-            ) =>
-            {
-                st.cur_math_mml.push(' ');
-                decode_xml_text(text, &mut st.cur_math_mml);
-                st.cur_math_mml.push(' ');
-            }
-            _ => {}
-        }
+    if st.math.depth.is_some() {
+        st.math.handle_text(st.top_role(), ns, local, text);
         return;
     }
     if let Some(role) = st.top_role() {
         match role {
             ROLE_IGNORE | ROLE_TITLE_BLOCK => return,
             ROLE_MATH_SPAN => {
-                let mut decoded = String::new();
-                decode_xml_text(text, &mut decoded);
-                push_math_operands(&decoded, &mut out.math_text);
+                st.math.cur_span.push(' ');
+                decode_xml_text(text, &mut st.math.cur_span);
+                st.math.cur_span.push(' ');
                 return;
             }
             r if (ROLE_META_BASE..ROLE_MATH_TEX).contains(&r) => {
@@ -611,12 +792,6 @@ fn handle_text(
         }
         return;
     }
-    if ns == NsKind::Math && local == "t" {
-        out.math_text.push(' ');
-        decode_xml_text(text, &mut out.math_text);
-        out.math_text.push(' ');
-        return;
-    }
     let keep = match ns {
         NsKind::Word => matches!(local, "t" | "delText"),
         NsKind::Drawing => local == "t",
@@ -626,7 +801,10 @@ fn handle_text(
         _ => false,
     };
     if keep {
+        let before = out.text.len();
         decode_xml_text(text, &mut out.text);
+        let decoded_slice = out.text[before..].to_owned();
+        st.append_ann_and_range_text(&decoded_slice);
         if matches!(ns, NsKind::Xhtml | NsKind::None) {
             out.text.push(' ');
         }
@@ -635,20 +813,23 @@ fn handle_text(
 
 #[cold]
 #[inline(never)]
-pub(super) fn scan_xml(xml: &str, mode: u8, check: Check<'_>) -> Result<XmlScan> {
+pub(super) fn scan_xml(xml: &str, mode: u8, is_output: bool, check: Check<'_>) -> Result<XmlScan> {
     let mut out = XmlScan::default();
     let note_local = match mode {
         MODE_WORD_FOOTNOTES => Some("footnote"),
         MODE_WORD_ENDNOTES => Some("endnote"),
         _ => None,
     };
-    let mut st = ScanState::default();
+    let mut st = ScanState {
+        is_output,
+        ..ScanState::default()
+    };
     walk_xml(xml, check, &mut |event| match event {
         XmlEvent::Start(tag) => handle_start(&tag, mode, note_local, &mut st, &mut out),
         XmlEvent::Text(ancestors, text) => {
             handle_text(ancestors, text, mode, note_local, &mut st, &mut out);
         }
     })?;
-    st.flush_math(&mut out);
+    st.unwind(0, &mut out);
     Ok(out)
 }

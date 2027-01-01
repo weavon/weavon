@@ -513,7 +513,6 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
-    // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
         .loss_report

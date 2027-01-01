@@ -3,12 +3,12 @@
 
 use weavon_archive::gather::{Gather as _, Put as _, exact, one};
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
-use weavon_ast::{Attr, Inline};
+use weavon_ast::{Attr, Inline, MathType};
 use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::words_to_inlines as words;
 use weavon_cos::BaseEncoding;
 
-use super::content::TextRun;
+use super::content::{PageRule, TextRun};
 
 /// Decodes a PDF text string: UTF-16BE or UTF-8 with a byte order mark,
 /// or `PDFDocEncoding`.
@@ -139,30 +139,188 @@ struct Style {
     script: Script,
 }
 
-fn same_script_line(a: &TextRun, b: &TextRun) -> bool {
-    let size = a.font_size.max(b.font_size).max(0.1);
-    let dy = (a.y - b.y).abs();
-    dy <= 0.4 * size || (a.font_size.min(b.font_size) <= 0.85 * size && dy <= 0.9 * size)
+fn same_script_line(anchor: &TextRun, run: &TextRun) -> bool {
+    let size = anchor.font_size.max(run.font_size).max(0.1);
+    let dy = (anchor.y - run.y).abs();
+    dy <= 0.4 * size || (anchor.font_size.min(run.font_size) <= 0.85 * size && dy <= 0.9 * size)
 }
 
 /// Joins runs in reading order into inlines. Bold runs become `Strong`,
 /// italic runs `Emph` and monospace runs `Code`.
 pub(crate) fn assemble(runs: &[&TextRun], ignore: Ignore) -> Vec<Inline> {
     let mut tagged = Vec::with_capacity(runs.len());
-    for line in runs.chunk_by(|a, b| {
-        same_script_line(a, b) && (a.end_x - b.x).abs() <= 0.5 * a.font_size.max(b.font_size)
-    }) {
-        let mut anchor = line[0];
-        for &run in line {
+    let mut start = 0;
+    while start < runs.len() {
+        let mut anchor = runs[start];
+        let mut max_end_x = anchor.end_x;
+        let mut end = start + 1;
+        while end < runs.len() {
+            let prev = runs[end - 1];
+            let run = runs[end];
+            let size = anchor.font_size.max(run.font_size).max(0.1);
+            let stacked_script = run.font_size <= 0.85 * anchor.font_size
+                && prev.font_size <= 0.85 * anchor.font_size
+                && run.x >= anchor.x
+                && run.x <= max_end_x + 0.5 * size;
+            let adjacent = (prev.end_x - run.x).abs() <= 0.5 * size;
+            if !same_script_line(anchor, run) || !(adjacent || stacked_script) {
+                break;
+            }
             if run.font_size > anchor.font_size {
                 anchor = run;
             }
+            max_end_x = max_end_x.max(run.end_x);
+            end += 1;
         }
-        for &run in line {
+        for &run in &runs[start..end] {
             tagged.push((run, script(run, anchor.font_size, anchor.y)));
         }
+        start = end;
     }
     assemble_with_scripts(&tagged, ignore)
+}
+
+#[cold]
+#[inline(never)]
+fn push_inlines_as_tex(inlines: &[Inline], out: &mut String) {
+    for inline in inlines {
+        match inline {
+            Inline::Str(s) => out.push_str(s),
+            Inline::Code(b) => out.push_str(&b.1),
+            Inline::Math(_, tex) => out.push_str(tex),
+            Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
+            Inline::Superscript(xs) => {
+                out.push_str("^{");
+                push_inlines_as_tex(xs, out);
+                out.push('}');
+            }
+            Inline::Subscript(xs) => {
+                out.push_str("_{");
+                push_inlines_as_tex(xs, out);
+                out.push('}');
+            }
+            Inline::Emph(xs)
+            | Inline::Strong(xs)
+            | Inline::Underline(xs)
+            | Inline::Strikeout(xs)
+            | Inline::SmallCaps(xs)
+            | Inline::Quoted(_, xs) => push_inlines_as_tex(xs, out),
+            Inline::Span(b) => push_inlines_as_tex(&b.1, out),
+            Inline::Link(b) => push_inlines_as_tex(&b.1, out),
+            _ => {}
+        }
+    }
+}
+
+fn in_frac_zone(r: &TextRun, rule: &PageRule, above: bool) -> bool {
+    let p = (r.font_size * 0.4).max(2.0);
+    if r.x < rule.x0 - p || r.end_x > rule.x1 + p {
+        return false;
+    }
+    if above {
+        r.y > rule.y0 && r.y - rule.y0 <= 1.5 * r.font_size
+    } else {
+        r.y < rule.y0 && rule.y0 - r.y <= 1.8 * r.font_size
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn match_fraction_at(
+    runs: &[&TextRun],
+    rules: &[PageRule],
+    start: usize,
+) -> Option<(usize, usize, f64)> {
+    let first = runs[start];
+    for rule in rules {
+        let bar_w = rule.x1 - rule.x0;
+        if !rule.horizontal || bar_w < 2.0 || !in_frac_zone(first, rule, true) {
+            continue;
+        }
+        let mut mid = start + 1;
+        while mid < runs.len() && in_frac_zone(runs[mid], rule, true) {
+            mid += 1;
+        }
+        let mut end = mid;
+        while end < runs.len() && in_frac_zone(runs[end], rule, false) {
+            end += 1;
+        }
+        if end == mid {
+            continue;
+        }
+        let (mut min_x, mut max_end_x, mut max_size) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
+        for &r in &runs[start..end] {
+            min_x = min_x.min(r.x);
+            max_end_x = max_end_x.max(r.end_x.max(r.x));
+            max_size = max_size.max(r.font_size);
+        }
+        let span_w = max_end_x - min_x;
+        if bar_w <= span_w + 1.5 * max_size && span_w <= bar_w + 0.8 * max_size {
+            return Some((mid, end, rule.x1));
+        }
+    }
+    None
+}
+
+#[cold]
+#[inline(never)]
+fn assemble_with_fractions(runs: &[&TextRun], rules: &[PageRule], ignore: Ignore) -> Vec<Inline> {
+    let mut out = Vec::new();
+    let mut plain_start = 0;
+    let mut i = 0;
+    while i < runs.len() {
+        if let Some((mid, end, bar_x1)) = match_fraction_at(runs, rules, i) {
+            if plain_start < i {
+                out.extend(assemble(&runs[plain_start..i], ignore));
+                let before = runs[i - 1];
+                if before.text.ends_with(char::is_whitespace)
+                    || separator(before, runs[i]) == Separator::Space
+                {
+                    out.push(Inline::Space);
+                }
+            }
+            let mut tex = String::from("\\frac{");
+            push_inlines_as_tex(&assemble(&runs[i..mid], ignore), &mut tex);
+            tex.push_str("}{");
+            push_inlines_as_tex(&assemble(&runs[mid..end], ignore), &mut tex);
+            tex.push('}');
+            out.push(Inline::Math(MathType::InlineMath, tex.into()));
+            if let Some(&next) = runs.get(end)
+                && (next.text.starts_with(char::is_whitespace)
+                    || (next.x > bar_x1 + 0.12 * next.font_size
+                        && !matches!(
+                            next.text.as_bytes().first(),
+                            Some(b'.' | b',' | b';' | b':' | b')' | b']')
+                        )))
+            {
+                out.push(Inline::Space);
+            }
+            i = end;
+            plain_start = end;
+        } else {
+            i += 1;
+        }
+    }
+    if plain_start == 0 {
+        return assemble(runs, ignore);
+    }
+    if plain_start < runs.len() {
+        out.extend(assemble(&runs[plain_start..], ignore));
+    }
+    out
+}
+
+#[inline(never)]
+pub(crate) fn assemble_with_rules(
+    runs: &[&TextRun],
+    rules: &[PageRule],
+    ignore: Ignore,
+) -> Vec<Inline> {
+    if rules.is_empty() || runs.len() < 2 {
+        assemble(runs, ignore)
+    } else {
+        assemble_with_fractions(runs, rules, ignore)
+    }
 }
 
 pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, Script)], ignore: Ignore) -> Vec<Inline> {
@@ -229,6 +387,14 @@ fn script_separator(
 ) -> Separator {
     if first_script != second_script {
         let size = first.font_size.max(second.font_size).max(0.1);
+        if first_script != Script::Normal
+            && second_script != Script::Normal
+            && (first.y - second.y).abs() <= 1.35 * size
+            && second.x <= first.end_x + 0.35 * size
+            && second.end_x >= first.x - 0.35 * size
+        {
+            return Separator::None;
+        }
         if (first.y - second.y).abs() <= 0.9 * size {
             let boundary_space = first.text.ends_with(char::is_whitespace)
                 || second.text.starts_with(char::is_whitespace);

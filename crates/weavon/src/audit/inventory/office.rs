@@ -10,10 +10,12 @@ use super::super::xml_ns::{
     REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_MAIN, rel_part,
     resolve_docx_rels,
 };
-#[cfg(any(feature = "format-office", feature = "format-html"))]
+#[cfg(feature = "format-office")]
 use super::super::{InventoryState, LossCategory};
 use super::InspectCtx;
 use super::scan::MetaSlots;
+#[cfg(any(feature = "format-office", feature = "format-html"))]
+use super::scan::set_annotation_anchor;
 #[cfg(any(feature = "format-office", feature = "format-html"))]
 use super::xml::{
     MODE_ALL, MODE_EPUB_TITLE, MODE_META_PART, MODE_ZIP_BODY, XmlScan, push_decoded_attr, scan_xml,
@@ -29,13 +31,31 @@ use super::{DETAIL_EXCLUDED, DETAIL_NOT_VERIFIED, DETAIL_VERIFIED, cap_u32, deta
 #[derive(Default)]
 pub(super) struct ZipOutput {
     pub(super) text: String,
+    pub(super) punct_blocks: Vec<String>,
     pub(super) meta: MetaSlots,
     pub(super) links: Vec<String>,
     pub(super) image_count: usize,
     pub(super) math_count: usize,
-    pub(super) math_text: String,
+    pub(super) math_exprs: Vec<String>,
     pub(super) table_count: usize,
     pub(super) annotations: Vec<String>,
+}
+
+#[cfg(any(feature = "format-office", feature = "format-html"))]
+#[cold]
+#[inline(never)]
+fn attach_comment_anchors(comments: &mut [String], ids: &[String], ranges: &[String]) {
+    for (comment, cid) in comments.iter_mut().zip(ids) {
+        if cid.is_empty() {
+            continue;
+        }
+        if let Some(anchor) = ranges.iter().find_map(|entry| {
+            let (rid, text) = entry.split_once('\x1e')?;
+            (rid == cid).then_some(text)
+        }) {
+            set_annotation_anchor(comment, anchor);
+        }
+    }
 }
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
@@ -143,12 +163,13 @@ fn read_scan(
     archive: &mut weavon_archive::zip::Archive<'_>,
     name: &str,
     mode: u8,
+    is_output: bool,
     check: Check<'_>,
 ) -> Result<Option<XmlScan>> {
     let Some(xml) = read_utf8(archive, name) else {
         return Ok(None);
     };
-    scan_xml(&xml, mode, check).map(Some)
+    scan_xml(&xml, mode, is_output, check).map(Some)
 }
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
@@ -198,6 +219,9 @@ pub(super) fn extract_zip_output(
     #[cfg(test)]
     let check: Check<'_> = &check_fn;
 
+    let mut pending_comments = Vec::new();
+    let mut pending_comment_ids = Vec::new();
+    let mut comment_ranges = Vec::new();
     for name in &names {
         if !name.ends_with('/')
             && (name.starts_with("word/media/")
@@ -228,22 +252,24 @@ pub(super) fn extract_zip_output(
         } else {
             MODE_ZIP_BODY
         };
-        if let Some(mut scan) = read_scan(&mut archive, name, mode, check)? {
+        if let Some(mut scan) = read_scan(&mut archive, name, mode, true, check)? {
             out.text.push_str(&scan.text);
             out.text.push(' ');
+            out.punct_blocks.append(&mut scan.punct_blocks);
             out.meta.extend_from(&scan.meta);
             out.links.extend(scan.links);
             out.image_count += scan.image_count;
             out.math_count += scan.math_count;
-            if !scan.math_text.is_empty() {
-                out.math_text.push_str(&scan.math_text);
-                out.math_text.push(' ');
-            }
+            out.math_exprs.append(&mut scan.math_exprs);
             out.table_count += scan.table_count;
             out.annotations.append(&mut scan.revisions);
-            out.annotations.append(&mut scan.comments);
+            pending_comments.append(&mut scan.comments);
+            pending_comment_ids.append(&mut scan.comment_ids);
+            comment_ranges.append(&mut scan.comment_ranges);
         }
     }
+    attach_comment_anchors(&mut pending_comments, &pending_comment_ids, &comment_ranges);
+    out.annotations.append(&mut pending_comments);
     Ok(out)
 }
 
@@ -300,7 +326,7 @@ pub(super) fn inspect_archive(
             let mut text = String::new();
             for name in &names {
                 if is_html_ext(name)
-                    && let Some(scan) = read_scan(&mut archive, name, MODE_ALL, check)?
+                    && let Some(scan) = read_scan(&mut archive, name, MODE_ALL, false, check)?
                 {
                     chapters += 1;
                     text.push_str(&scan.text);
@@ -357,7 +383,10 @@ fn record_docx_annotation(
     let markers_ok = ctx.view.consume_annotations(markers);
     if text_ok && markers_ok {
         ctx.record_checked(kind, Some(part), count, true, None);
-    } else if text_ok && ctx.has_event("attributes-flattened") {
+    } else if text_ok
+        && ctx.has_event("attributes-flattened")
+        && ctx.view.format != Some(FormatId::Docx)
+    {
         ctx.push_item(
             kind,
             Some(part),
@@ -388,11 +417,19 @@ fn inspect_docx(
         weavon_core::TrackChanges::RejectChanges => MODE_SKIP_INS,
         weavon_core::TrackChanges::AllChanges => MODE_ALL,
     };
-    if let Some(scan) = read_scan(archive, main, main_mode, check)? {
+    let mut doc_comment_ranges = Vec::new();
+    if let Some(scan) = read_scan(archive, main, main_mode, false, check)? {
         let body_kept = ctx.record_text_part("body", Some(main), 1, &scan.text, "source-body-lost");
         if scan.math_count > 0 {
-            ctx.record_math(Some(main), scan.math_count, &scan.math_text);
+            ctx.record_math(
+                Some(main),
+                scan.math_count,
+                &scan.math_exprs,
+                &scan.text,
+                &[],
+            );
         }
+        doc_comment_ranges = scan.comment_ranges;
         if !scan.revisions.is_empty() {
             let count = cap_u32(scan.revisions.len());
             if ctx.replayed {
@@ -422,7 +459,7 @@ fn inspect_docx(
         if !is_header && !is_footer {
             continue;
         }
-        let Some(scan) = read_scan(archive, name, MODE_ALL, check)? else {
+        let Some(scan) = read_scan(archive, name, MODE_ALL, false, check)? else {
             continue;
         };
         if scan.text.trim().is_empty() && !scan.has_media {
@@ -454,9 +491,10 @@ fn inspect_docx(
     }
 
     let comments = rel_part(&rels, REL_COMMENTS, "word/comments.xml");
-    if let Some(scan) = read_scan(archive, comments, MODE_ALL, check)?
+    if let Some(mut scan) = read_scan(archive, comments, MODE_ALL, false, check)?
         && !scan.comments.is_empty()
     {
+        attach_comment_anchors(&mut scan.comments, &scan.comment_ids, &doc_comment_ranges);
         let count = cap_u32(scan.comments.len());
         if ctx.replayed && ctx.view.has_zip_entry(comments) {
             ctx.record_checked("comments", Some(comments), count, true, None);
@@ -520,7 +558,7 @@ fn inspect_docx_notes(
 ) -> Result<()> {
     let (tag, default, mode, kind) = note;
     let part_name = rel_part(rels, tag, default);
-    let Some(scan) = read_scan(archive, part_name, mode, check)? else {
+    let Some(scan) = read_scan(archive, part_name, mode, false, check)? else {
         return Ok(());
     };
     if scan.notes == 0 {
@@ -601,7 +639,7 @@ fn inspect_pptx(
         if !slide && !notes && !comm {
             continue;
         }
-        let Some(scan) = read_scan(archive, name, MODE_ALL, check)? else {
+        let Some(scan) = read_scan(archive, name, MODE_ALL, false, check)? else {
             continue;
         };
         if comm {
@@ -656,7 +694,7 @@ fn inspect_odt(
     check: Check<'_>,
     ctx: &mut InspectCtx<'_>,
 ) -> Result<()> {
-    if let Some(scan) = read_scan(archive, "content.xml", MODE_ALL, check)? {
+    if let Some(scan) = read_scan(archive, "content.xml", MODE_ALL, false, check)? {
         ctx.record_text_part(
             "body",
             Some("content.xml"),
@@ -672,7 +710,7 @@ fn inspect_odt(
             } else {
                 ("footer", "office-footer-lost")
             };
-            let text = scan_xml(&xml, mode, check)?.text;
+            let text = scan_xml(&xml, mode, false, check)?.text;
             if !text.trim().is_empty() {
                 ctx.record_text_part(kind, Some("styles.xml"), 1, &text, code);
             }

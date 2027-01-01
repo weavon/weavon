@@ -25,7 +25,7 @@ use super::budget::Budget;
 use super::content::{PageContent, TextRun};
 use super::document::Document;
 use super::parser::{Dict, Object};
-use super::text::{self, Ignore, Separator, assemble, clean, separator, words};
+use super::text::{self, Ignore, Separator, clean, separator, words};
 
 mod anchors;
 mod builder;

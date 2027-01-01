@@ -1,9 +1,8 @@
-//! Token multisets for body, math, and punctuation-only inventory checks.
+//! Token multisets, compound amount tokens, and punctuation keys.
 
 use weavon_ast::SortCold as _;
 
 pub(super) const BAG_TEXT: u8 = 0;
-pub(super) const BAG_MATH: u8 = 1;
 pub(super) const BAG_PUNCT: u8 = 2;
 
 #[derive(Default)]
@@ -42,18 +41,9 @@ fn is_meaningful_symbol(ch: char) -> bool {
         )
 }
 
-fn starts_with_number_or_currency_number(rest: &str) -> bool {
-    let mut chars = rest.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_digit() => true,
-        Some(c) if is_currency_char(c) => chars.next().is_some_and(|d| d.is_ascii_digit()),
-        _ => false,
-    }
-}
-
 #[cold]
 #[inline(never)]
-fn push_char_tok(out: &mut Vec<String>, ch: char) {
+pub(super) fn push_char_tok(out: &mut Vec<String>, ch: char) {
     let mut s = String::new();
     s.push(ch);
     out.push(s);
@@ -69,10 +59,89 @@ fn push_lower(s: &mut String, ch: char) {
 
 #[cold]
 #[inline(never)]
-fn flush_tok(buf: &mut String, out: &mut Vec<String>) {
+pub(super) fn flush_tok(buf: &mut String, out: &mut Vec<String>) {
     if !buf.is_empty() {
         out.push(std::mem::take(buf));
     }
+}
+
+fn skip_one_space(s: &str) -> &str {
+    if let Some(rest) = s.strip_prefix(' ') {
+        rest
+    } else if let Some(rest) = s.strip_prefix('\u{00A0}') {
+        rest
+    } else {
+        s
+    }
+}
+
+fn consume_alnum_run(s: &str, buf: &mut String) -> usize {
+    let mut n = 0;
+    for ch in s.chars() {
+        if ch.is_alphanumeric() && !is_cjk_or_kana(ch) {
+            push_lower(buf, ch);
+            n += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    n
+}
+
+#[cold]
+#[inline(never)]
+fn try_compound_amount(
+    slice: &str,
+    prev_alnum: bool,
+    at_line_start: bool,
+) -> Option<(String, usize)> {
+    let mut rest = slice;
+    let first = rest.chars().next()?;
+    let mut sign = None;
+    let mut currency = None;
+
+    if matches!(first, '-' | '\u{2212}' | '+') {
+        if prev_alnum && first != '\u{2212}' {
+            return None;
+        }
+        sign = Some(if first == '\u{2212}' { '-' } else { first });
+        let after_sign = &rest[first.len_utf8()..];
+        rest = skip_one_space(after_sign);
+        if first == '-' && at_line_start && rest.len() != after_sign.len() {
+            return None;
+        }
+        if let Some(c) = rest.chars().next()
+            && is_currency_char(c)
+        {
+            currency = Some(c);
+            rest = skip_one_space(&rest[c.len_utf8()..]);
+        }
+    } else if is_currency_char(first) {
+        currency = Some(first);
+        rest = skip_one_space(&rest[first.len_utf8()..]);
+        if let Some(s) = rest.chars().next()
+            && matches!(s, '-' | '\u{2212}' | '+')
+        {
+            sign = Some(if s == '\u{2212}' { '-' } else { s });
+            rest = skip_one_space(&rest[s.len_utf8()..]);
+        }
+    } else {
+        return None;
+    }
+
+    if !rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut tok = String::new();
+    if let Some(s) = sign {
+        tok.push(s);
+    }
+    if let Some(c) = currency {
+        tok.push(c);
+    }
+    let num_bytes = consume_alnum_run(rest, &mut tok);
+    let consumed = slice.len() - rest.len() + num_bytes;
+    Some((tok, consumed))
 }
 
 #[cold]
@@ -80,150 +149,79 @@ fn flush_tok(buf: &mut String, out: &mut Vec<String>) {
 fn push_tokens(text: &str, out: &mut Vec<String>) {
     let mut current = String::new();
     let mut prev_alnum = false;
-    for (idx, ch) in text.char_indices() {
+    let mut at_line_start = true;
+    let mut i = 0;
+    while i < text.len() {
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
         if is_cjk_or_kana(ch) {
             flush_tok(&mut current, out);
             push_char_tok(out, ch);
             prev_alnum = true;
+            at_line_start = false;
+            i += ch.len_utf8();
         } else if ch.is_alphanumeric() {
             push_lower(&mut current, ch);
             prev_alnum = true;
+            at_line_start = false;
+            i += ch.len_utf8();
         } else {
             flush_tok(&mut current, out);
+            if let Some((tok, consumed)) =
+                try_compound_amount(&text[i..], prev_alnum, at_line_start)
+            {
+                out.push(tok);
+                prev_alnum = true;
+                at_line_start = false;
+                i += consumed;
+                continue;
+            }
             if ch == '\u{2212}' {
                 push_char_tok(out, '-');
-            } else if (matches!(ch, '-' | '+')
-                && !prev_alnum
-                && starts_with_number_or_currency_number(&text[idx + ch.len_utf8()..]))
-                || is_meaningful_symbol(ch)
-            {
+            } else if is_meaningful_symbol(ch) {
                 push_char_tok(out, ch);
             }
             prev_alnum = false;
+            if matches!(ch, '\n' | '\r') {
+                at_line_start = true;
+            } else if !matches!(ch, ' ' | '\t') {
+                at_line_start = false;
+            }
+            i += ch.len_utf8();
         }
     }
     flush_tok(&mut current, out);
 }
 
-fn canonical_math_op(ch: char) -> Option<char> {
-    match ch {
-        '+' | '*' | '/' | '=' | '<' | '>' | '^' | '_' | '!' | '%' => Some(ch),
-        '-' | '\u{2212}' => Some('-'),
-        '\u{00D7}' | '\u{00F7}' | '\u{00B1}' | '\u{2260}' | '\u{2264}' | '\u{2265}'
-        | '\u{2248}' | '\u{221E}' => Some(ch),
-        _ => None,
-    }
-}
-
-fn decode_superscript(ch: char) -> Option<char> {
-    match ch {
-        '\u{2070}' => Some('0'),
-        '\u{00B9}' => Some('1'),
-        '\u{00B2}' => Some('2'),
-        '\u{00B3}' => Some('3'),
-        '\u{2074}'..='\u{2079}' => Some((b'4' + (ch as u32 - 0x2074) as u8) as char),
-        '\u{207A}' => Some('+'),
-        '\u{207B}' => Some('-'),
-        '\u{207C}' => Some('='),
-        '\u{2071}' => Some('i'),
-        '\u{207F}' => Some('n'),
-        _ => None,
-    }
-}
-
-fn decode_subscript(ch: char) -> Option<char> {
-    match ch {
-        '\u{2080}'..='\u{2089}' => Some((b'0' + (ch as u32 - 0x2080) as u8) as char),
-        '\u{208A}' => Some('+'),
-        '\u{208B}' => Some('-'),
-        '\u{208C}' => Some('='),
-        _ => None,
-    }
-}
-
-fn push_script_char(ch: char, digits: &mut String, out: &mut Vec<String>) {
-    if ch.is_ascii_digit() {
-        digits.push(ch);
-        return;
-    }
-    flush_tok(digits, out);
-    push_char_tok(out, ch);
+#[cold]
+#[inline(never)]
+pub(super) fn norm_text_key(text: &str) -> String {
+    let mut toks = Vec::new();
+    push_tokens(text, &mut toks);
+    toks.join(" ")
 }
 
 #[cold]
 #[inline(never)]
-fn push_math_tokens(text: &str, out: &mut Vec<String>) {
-    let mut digits = String::new();
-    let mut script = 0u8;
-    let mut alpha_run = 0usize;
-    let mut prev_ok_for_sup = false;
-    for ch in text.chars() {
-        if let Some(base) = decode_superscript(ch) {
-            if script == 0 {
-                flush_tok(&mut digits, out);
-                if prev_ok_for_sup {
-                    script = 1;
-                    push_char_tok(out, '^');
-                } else {
-                    script = 2;
-                }
-            }
-            if script == 1 {
-                push_script_char(base, &mut digits, out);
-            }
-            alpha_run = 0;
-            prev_ok_for_sup = false;
-            continue;
-        }
-        if let Some(base) = decode_subscript(ch) {
-            if script != 3 {
-                flush_tok(&mut digits, out);
-                script = 3;
-                push_char_tok(out, '_');
-            }
-            push_script_char(base, &mut digits, out);
-            alpha_run = 0;
-            prev_ok_for_sup = false;
-            continue;
-        }
-        if script != 0 {
-            flush_tok(&mut digits, out);
-            script = 0;
-        }
-        if ch.is_ascii_digit() {
-            digits.push(ch);
-            alpha_run = 0;
-            prev_ok_for_sup = true;
-            continue;
-        }
-        flush_tok(&mut digits, out);
-        if ch.is_alphabetic() {
-            let mut s = String::new();
-            push_lower(&mut s, ch);
-            out.push(s);
-            alpha_run += 1;
-            prev_ok_for_sup = alpha_run <= 4;
-        } else {
-            if let Some(op) = canonical_math_op(ch) {
-                push_char_tok(out, op);
-            }
-            alpha_run = 0;
-            prev_ok_for_sup = matches!(ch, ')' | '|' | '}');
-        }
-    }
-    flush_tok(&mut digits, out);
-}
-
-#[cold]
-#[inline(never)]
-fn push_punct_tokens(text: &str, out: &mut Vec<String>) {
+pub(super) fn punct_key(text: &str) -> String {
+    let mut out = String::new();
     for ch in text.chars() {
         if !ch.is_whitespace()
             && !ch.is_alphanumeric()
             && !matches!(ch, '\u{FE00}'..='\u{FE0F}' | '\u{200D}')
         {
-            push_char_tok(out, ch);
+            out.push(ch);
         }
+    }
+    out
+}
+
+#[cold]
+#[inline(never)]
+fn push_punct_tokens(text: &str, out: &mut Vec<String>) {
+    for ch in punct_key(text).chars() {
+        push_char_tok(out, ch);
     }
 }
 
@@ -232,10 +230,10 @@ impl TokenBag {
     #[inline(never)]
     pub(super) fn build(text: &str, mode: u8) -> Self {
         let mut tokens = Vec::new();
-        match mode {
-            BAG_MATH => push_math_tokens(text, &mut tokens),
-            BAG_PUNCT => push_punct_tokens(text, &mut tokens),
-            _ => push_tokens(text, &mut tokens),
+        if mode == BAG_PUNCT {
+            push_punct_tokens(text, &mut tokens);
+        } else {
+            push_tokens(text, &mut tokens);
         }
         tokens.sort_cold();
         Self { tokens }

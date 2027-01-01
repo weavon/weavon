@@ -1,11 +1,13 @@
 //! Independent source inventory and written-output verification.
 
+mod math;
 mod office;
 mod scan;
 mod tokens;
 #[cfg(feature = "format-office")]
 mod xlsx;
 mod xml;
+mod xml_math;
 
 #[cfg(feature = "format-office")]
 pub(super) use office::{open_zip_sorted, read_utf8};
@@ -16,14 +18,19 @@ use super::{
     InventoryItem, InventoryState, LossCategory, LossEvent, LossOrigin, LossSeverity,
     OutputArtifact, SourceInput, cold_word,
 };
+use math::{
+    MATH_KEPT, MATH_LOST, MATH_UNCHECKED, match_flat_math, match_structured_math,
+    normalize_script_order, push_flat_math_tokens,
+};
 #[cfg(feature = "format-office")]
 use scan::decode_annotation;
 use scan::{
     META_ABSTRACT, META_ALL, META_ALT_BIT, META_AUTHOR, META_COUNT, META_DATE, META_SUBTITLE,
-    META_TITLE, MetaSlots, TextScan, is_html_format, parse_text_doc, parsed_meta_roles,
-    scan_pandoc_doc, scan_plain_output,
+    META_TITLE, MetaSlots, TextScan, count_bytes, extract_pdf_uris, extract_plain_punct_blocks,
+    find_bytes, is_html_format, parse_text_doc, parsed_meta_roles, scan_pandoc_doc,
+    scan_plain_output,
 };
-use tokens::{BAG_MATH, BAG_PUNCT, BAG_TEXT, TokenBag};
+use tokens::{BAG_PUNCT, BAG_TEXT, TokenBag};
 
 pub(super) fn detail_text(idx: usize) -> &'static str {
     cold_word(38, idx)
@@ -169,13 +176,23 @@ impl InspectCtx<'_> {
 
     #[cold]
     #[inline(never)]
-    pub(super) fn record_math(&mut self, source: Option<&str>, expected: usize, math_text: &str) {
+    pub(super) fn record_math(
+        &mut self,
+        source: Option<&str>,
+        expected: usize,
+        math_exprs: &[String],
+        prose_text: &str,
+        prose_flat: &[String],
+    ) {
         let count = cap_u32(expected);
         let degraded = self.has_event("math-degraded") || self.has_event("W_PDF_MATH_FALLBACK");
-        let text_ok = self.replayed || self.view.consume_math_text(math_text);
-        let expects_markup = !self.replayed && self.view.format != Some(FormatId::Pdf);
-        let markup_ok = !expects_markup || self.view.math_count >= expected;
-        if degraded && (text_ok || self.view.non_empty) {
+        let status = if self.replayed {
+            MATH_KEPT
+        } else {
+            self.view
+                .verify_math(expected, math_exprs, prose_text, prose_flat)
+        };
+        if degraded && (status != MATH_LOST || self.view.non_empty) {
             self.push_item(
                 "math",
                 source,
@@ -183,13 +200,20 @@ impl InspectCtx<'_> {
                 count,
                 detail_text(DETAIL_VERIFIED),
             );
+        } else if status == MATH_UNCHECKED {
+            self.push_item(
+                "math",
+                source,
+                InventoryState::NotChecked,
+                count,
+                detail_text(DETAIL_NOT_VERIFIED),
+            );
         } else {
-            let kept = text_ok && markup_ok;
             self.record_checked(
                 "math",
                 source,
                 count,
-                kept,
+                status == MATH_KEPT,
                 Some(("source-math-lost", LossCategory::Math)),
             );
         }
@@ -336,13 +360,15 @@ fn parse_format(format: &str) -> Option<FormatId> {
 pub(super) struct OutputView {
     tokens: TokenBag,
     punct_tokens: TokenBag,
-    math_tokens: TokenBag,
+    punct_blocks: Vec<String>,
+    math_exprs: Vec<String>,
+    flat_math: Vec<String>,
     math_from_body: bool,
     meta: MetaSlots,
     meta_roles_supported: u8,
     zip_entries: Vec<String>,
     non_empty: bool,
-    format: Option<FormatId>,
+    pub(super) format: Option<FormatId>,
     links: Vec<String>,
     pub(super) image_count: usize,
     pub(super) math_count: usize,
@@ -365,8 +391,10 @@ impl OutputView {
         let mut zip_entries = Vec::new();
         let mut links = Vec::new();
         let mut annotations = Vec::new();
+        let punct_blocks;
+        let mut math_exprs = Vec::new();
+        let mut flat_math = Vec::new();
         let mut meta = MetaSlots::default();
-        let math_text;
         let mut math_fallback_from_body = false;
         let image_count;
         let mut math_count = 0usize;
@@ -379,7 +407,8 @@ impl OutputView {
                 links = z.links;
                 image_count = z.image_count;
                 math_count = z.math_count;
-                math_text = z.math_text;
+                math_exprs = z.math_exprs;
+                punct_blocks = z.punct_blocks;
                 table_count = z.table_count;
                 annotations = z.annotations;
                 meta = z.meta;
@@ -402,18 +431,20 @@ impl OutputView {
                 extract_pdf_uris(output.bytes, &mut links);
                 meta_roles_supported = 0;
                 math_fallback_from_body = true;
-                let (body, pdf_math) = extract_pdf_parts(output.bytes, context).unwrap_or_default();
-                math_text = pdf_math;
+                let (body, pdf_flat, pdf_punct) =
+                    extract_pdf_parts(output.bytes, context).unwrap_or_default();
+                flat_math = pdf_flat;
+                punct_blocks = pdf_punct;
                 body
             }
             _ => {
                 let s = String::from_utf8_lossy(output.bytes);
                 let scan = if is_html_format(fmt) || s.trim_start().starts_with('<') {
                     meta_roles_supported = META_ALL;
-                    xml::scan_html_text(&s, context)?
+                    xml::scan_html_text(&s, true, context)?
                 } else if let Some(doc) = parse_text_doc(output.format, &s, context) {
                     meta_roles_supported = parsed_meta_roles(fmt);
-                    scan_pandoc_doc(&doc, true, false)
+                    scan_pandoc_doc(&doc, true, false, false, true)
                 } else {
                     meta_roles_supported = 0;
                     math_fallback_from_body = true;
@@ -422,7 +453,9 @@ impl OutputView {
                 links = scan.links;
                 image_count = scan.image_count;
                 math_count = scan.math_count;
-                math_text = scan.math_text;
+                math_exprs = scan.math_exprs;
+                flat_math = scan.flat_math;
+                punct_blocks = scan.punct_blocks;
                 table_count = scan.table_count;
                 annotations = scan.annotations;
                 meta = scan.meta;
@@ -431,20 +464,18 @@ impl OutputView {
         };
         let tokens = TokenBag::build(&body_text, BAG_TEXT);
         let punct_tokens = TokenBag::build(&body_text, BAG_PUNCT);
-        let math_tokens = if math_text.is_empty() && math_fallback_from_body {
-            TokenBag::build(&body_text, BAG_MATH)
-        } else {
-            TokenBag::build(&math_text, BAG_MATH)
-        };
         let non_empty = !tokens.is_empty()
             || !punct_tokens.is_empty()
-            || !math_tokens.is_empty()
+            || !math_exprs.is_empty()
+            || !flat_math.is_empty()
             || !zip_entries.is_empty()
             || image_count > 0;
         Ok(Self {
             tokens,
             punct_tokens,
-            math_tokens,
+            punct_blocks,
+            math_exprs,
+            flat_math,
             math_from_body: math_fallback_from_body,
             meta,
             meta_roles_supported,
@@ -462,12 +493,6 @@ impl OutputView {
     #[cold]
     #[inline(never)]
     pub(super) fn consume_source_text(&mut self, source_text: &str) -> bool {
-        if self.math_from_body {
-            let body_math = TokenBag::build(source_text, BAG_MATH);
-            if !body_math.is_empty() {
-                let _ = self.math_tokens.consume(&body_math);
-            }
-        }
         let needed = TokenBag::build(source_text, BAG_TEXT);
         if needed.is_empty() {
             if source_text.trim().is_empty() {
@@ -490,12 +515,40 @@ impl OutputView {
 
     #[cold]
     #[inline(never)]
-    pub(super) fn consume_math_text(&mut self, source_math: &str) -> bool {
-        let needed = TokenBag::build(source_math, BAG_MATH);
-        if needed.is_empty() {
-            return source_math.trim().is_empty();
+    pub(super) fn consume_punct_blocks(&mut self, needed: &[String]) -> bool {
+        let mut ok = true;
+        for req in needed {
+            if let Some(pos) = self.punct_blocks.iter().position(|cand| cand == req) {
+                self.punct_blocks.swap_remove(pos);
+            } else {
+                ok = false;
+            }
         }
-        self.math_tokens.consume(&needed)
+        ok
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_math(
+        &self,
+        expected: usize,
+        src_exprs: &[String],
+        prose_text: &str,
+        prose_flat: &[String],
+    ) -> u8 {
+        if self.math_from_body {
+            if prose_flat.is_empty() && !prose_text.is_empty() {
+                let mut prose = Vec::new();
+                push_flat_math_tokens(prose_text, &mut prose);
+                normalize_script_order(&mut prose, true);
+                return match_flat_math(src_exprs, &prose, &self.flat_math);
+            }
+            return match_flat_math(src_exprs, prose_flat, &self.flat_math);
+        }
+        if self.math_count < expected {
+            return MATH_LOST;
+        }
+        match_structured_math(src_exprs, &self.math_exprs)
     }
 
     #[cold]
@@ -525,11 +578,7 @@ impl OutputView {
     #[cold]
     #[inline(never)]
     pub(super) fn consume_link(&mut self, url: &str) -> bool {
-        if let Some(pos) = self.links.iter().position(|candidate| {
-            candidate == url
-                || (url.ends_with(".md")
-                    && candidate.strip_suffix(".html") == url.strip_suffix(".md"))
-        }) {
+        if let Some(pos) = self.links.iter().position(|candidate| candidate == url) {
             self.links.swap_remove(pos);
             return true;
         }
@@ -547,15 +596,20 @@ impl OutputView {
                 .iter()
                 .position(|cand| cand == req)
                 .or_else(|| {
-                    let (r_role, r_author, r_date) = decode_annotation(req);
-                    (r_author.is_empty() || r_date.is_empty()).then(|| {
-                        self.annotations.iter().position(|cand| {
-                            let (c_role, c_author, c_date) = decode_annotation(cand);
-                            c_role == r_role
-                                && (r_author.is_empty() || c_author == r_author)
-                                && (r_date.is_empty() || c_date == r_date)
-                        })
-                    })?
+                    let (r_role, r_author, r_date, r_text, r_anchor) = decode_annotation(req);
+                    (r_author.is_empty() || r_date.is_empty() || r_anchor.is_empty()).then(
+                        || {
+                            self.annotations.iter().position(|cand| {
+                                let (c_role, c_author, c_date, c_text, c_anchor) =
+                                    decode_annotation(cand);
+                                c_role == r_role
+                                    && (r_author.is_empty() || c_author == r_author)
+                                    && (r_date.is_empty() || c_date == r_date)
+                                    && (r_text.is_empty() || c_text == r_text)
+                                    && (r_anchor.is_empty() || c_anchor == r_anchor)
+                            })
+                        },
+                    )?
                 });
             if let Some(idx) = pos {
                 self.annotations.swap_remove(idx);
@@ -575,83 +629,29 @@ impl OutputView {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-#[cold]
-#[inline(never)]
-fn count_bytes(mut hay: &[u8], needle: &[u8]) -> usize {
-    let mut count = 0;
-    while let Some(pos) = find_bytes(hay, needle) {
-        count += 1;
-        hay = &hay[pos + needle.len()..];
-    }
-    count
-}
-
-#[cold]
-#[inline(never)]
-fn extract_pdf_uris(bytes: &[u8], out: &mut Vec<String>) {
-    let mut i = 0;
-    while let Some(rel) = find_bytes(&bytes[i..], b"/URI") {
-        let mut p = i + rel + 4;
-        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
-            p += 1;
-        }
-        if bytes.get(p) == Some(&b'(') {
-            p += 1;
-            let mut uri = Vec::new();
-            let mut depth = 1usize;
-            while p < bytes.len() && depth > 0 {
-                let c = bytes[p];
-                if c == b'\\' && p + 1 < bytes.len() {
-                    uri.push(bytes[p + 1]);
-                    p += 2;
-                    continue;
-                }
-                depth = match c {
-                    b'(' => depth + 1,
-                    b')' => depth - 1,
-                    _ => depth,
-                };
-                if depth > 0 {
-                    uri.push(c);
-                }
-                p += 1;
-            }
-            if let Ok(s) = String::from_utf8(uri)
-                && !s.is_empty()
-            {
-                out.push(s);
-            }
-        }
-        i = p.max(i + rel + 4);
-    }
-}
-
 #[cfg(feature = "reader-pdf")]
 #[cold]
 #[inline(never)]
-fn extract_pdf_parts(bytes: &[u8], context: &Context) -> Option<(String, String)> {
+fn extract_pdf_parts(
+    bytes: &[u8],
+    context: &Context,
+) -> Option<(String, Vec<String>, Vec<String>)> {
     let mut scratch = Context::pure();
     scratch.limits = context.limits;
     let doc = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut scratch).ok()?;
-    let scan = scan_pandoc_doc(&doc, false, true);
-    Some((scan.body_text, scan.math_text))
+    let scan = scan_pandoc_doc(&doc, false, true, true, true);
+    Some((scan.body_text, scan.flat_math, scan.punct_blocks))
 }
 
 #[cfg(not(feature = "reader-pdf"))]
-fn extract_pdf_parts(_: &[u8], _: &Context) -> Option<(String, String)> {
+fn extract_pdf_parts(_: &[u8], _: &Context) -> Option<(String, Vec<String>, Vec<String>)> {
     None
 }
 
 #[cold]
 #[inline(never)]
 fn extract_pdf_text(bytes: &[u8], context: &Context) -> Option<String> {
-    extract_pdf_parts(bytes, context).map(|(body, _)| body)
+    extract_pdf_parts(bytes, context).map(|(body, _, _)| body)
 }
 
 #[cold]
@@ -770,14 +770,17 @@ fn inspect_text_source(
 ) -> Result<()> {
     let raw = String::from_utf8_lossy(source.bytes);
     let scan = if is_html_format(src_fmt) {
-        xml::scan_html_text(&raw, ctx.context)?
+        xml::scan_html_text(&raw, false, ctx.context)?
     } else if src_fmt != Some(FormatId::Plain)
         && let Some(doc) = parse_text_doc(source.format, &raw, ctx.context)
     {
-        scan_pandoc_doc(&doc, true, false)
+        scan_pandoc_doc(&doc, true, false, ctx.view.math_from_body, false)
     } else {
+        let mut punct_blocks = Vec::new();
+        extract_plain_punct_blocks(&raw, &mut punct_blocks);
         TextScan {
             body_text: raw.into_owned(),
+            punct_blocks,
             ..TextScan::default()
         }
     };
@@ -793,10 +796,14 @@ fn inspect_text_source(
         let kept = if !has_body_content {
             true
         } else if !has_body_tokens {
-            ctx.view.consume_punct(&scan.body_text)
+            if !scan.punct_blocks.is_empty() {
+                ctx.view.consume_punct_blocks(&scan.punct_blocks)
+            } else {
+                ctx.view.consume_punct(&scan.body_text)
+            }
         } else {
             ctx.view.consume_source_text(&scan.body_text)
-                && (scan.fallback_punct.is_empty() || ctx.view.consume_punct(&scan.fallback_punct))
+                && ctx.view.consume_punct_blocks(&scan.punct_blocks)
         };
         ctx.record_checked(
             "body",
@@ -868,7 +875,13 @@ fn inspect_text_source(
     }
 
     if scan.math_count > 0 {
-        ctx.record_math(label, scan.math_count, &scan.math_text);
+        ctx.record_math(
+            label,
+            scan.math_count,
+            &scan.math_exprs,
+            &scan.body_text,
+            &scan.flat_math,
+        );
     }
 
     if scan.table_count > 0 && expects_table_markup(ctx.view.format) {

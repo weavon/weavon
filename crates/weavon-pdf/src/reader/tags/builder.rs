@@ -29,6 +29,7 @@ pub(super) enum Piece<'r> {
 
 pub(super) struct Builder<'r> {
     context: &'r Context,
+    pub(super) contents: &'r [PageContent],
     pub(super) runs: Vec<((usize, i64), Vec<&'r TextRun>)>,
     pub(super) used_pages: Vec<usize>,
     pub(super) cells_left: usize,
@@ -88,6 +89,7 @@ pub(crate) fn build(
     });
     let mut builder = Builder {
         context,
+        contents,
         runs,
         used_pages: Vec::new(),
         cells_left: max_cells,
@@ -334,19 +336,34 @@ impl<'r> Builder<'r> {
     }
 
     pub(super) fn inlines(&mut self, nodes: &[&Node], ignore: Ignore) -> Vec<Inline> {
+        let rules = nodes
+            .iter()
+            .find_map(|n| first_page(n))
+            .and_then(|p| self.contents.get(p))
+            .map_or(&[][..], |c| c.rules.as_slice());
         let pieces = self.pieces(nodes);
         let mut previous = None;
-        clean(render(&pieces, ignore, &mut previous))
+        clean(render(&pieces, rules, ignore, &mut previous))
     }
 
     /// Returns the inlines of nodes without the styles that each run has,
     /// for example the bold of a heading.
     pub(super) fn uniform_inlines(&mut self, nodes: &[&Node]) -> Vec<Inline> {
+        let rules = nodes
+            .iter()
+            .find_map(|n| first_page(n))
+            .and_then(|p| self.contents.get(p))
+            .map_or(&[][..], |c| c.rules.as_slice());
         let pieces = self.pieces(nodes);
         let mut runs = Vec::new();
         collect_runs(&pieces, &mut runs);
         let mut previous = None;
-        clean(render(&pieces, Ignore::uniform(&runs), &mut previous))
+        clean(render(
+            &pieces,
+            rules,
+            Ignore::uniform(&runs),
+            &mut previous,
+        ))
     }
 
     pub(super) fn pieces(&mut self, nodes: &[&Node]) -> Vec<Piece<'r>> {

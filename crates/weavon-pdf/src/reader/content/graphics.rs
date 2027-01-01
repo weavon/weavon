@@ -113,7 +113,7 @@ impl Interpreter<'_, '_> {
                 let all_axis_aligned = edges
                     .iter()
                     .all(|&(a, b)| (b.0 - a.0).abs() <= EDGE_EPS || (b.1 - a.1).abs() <= EDGE_EPS);
-                if all_axis_aligned && h <= 4.0 && w >= 10.0 {
+                if all_axis_aligned && ((h <= 4.0 && w >= 10.0) || (h <= 2.0 && w >= 2.0)) {
                     let ym = (y0 + y1) * 0.5;
                     self.push_rule(x0, ym, x1, ym, true);
                 } else if all_axis_aligned && w <= 4.0 && h >= 8.0 {
