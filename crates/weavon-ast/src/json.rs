@@ -32,6 +32,8 @@ pub use parse::{
     Entries as JsonEntries, Items as JsonItems, Kind as JsonKind, Tape as JsonTape,
     Value as JsonValue,
 };
+#[doc(hidden)]
+pub use weavon_ast_core::json::encode::{TAIL, encode_blocks, encode_head};
 pub use weavon_ast_core::json::{
     ToJson, is_canonical_pandoc_json, rewrite_canonical_pandoc_json, show_char, show_double,
     show_string, to_json, to_json_writer, value_to_json, write_json,

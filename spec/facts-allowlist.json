@@ -949,12 +949,6 @@
       "reason": "fixed sample SLA table in the weavon init report template, not a Weavon measurement"
     },
     {
-      "path": "crates/weavon-cli/src/convert/output.rs",
-      "text": "/// Streams Pandoc JSON directly into a 64 KiB buffered writer without",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-cli/src/convert/pipeline.rs",
       "text": "// Stream built-in `-t json` directly into a 64 KiB BufWriter so peak RSS",
       "class": "not-a-fact",
