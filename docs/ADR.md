@@ -1908,3 +1908,17 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   program does not have. So an old list makes the program slower, but it does
   not stop a build or change an output. Record the list again after a large
   change of the hot code.
+
+## ADR 50: The program for Apple silicon has no unwind tables (2027-01-01)
+
+- **Context.** The `dist` profile stops the program on a panic, and an error of
+  Lua returns with `longjmp`. So nothing in the program unwinds a stack. But
+  the functions that Lua can call still have DWARF unwind tables and tables of
+  cleanup code. The Linux recipe already leaves its tables out.
+- **Decision.** `lazy_link.py` gives the linker a copy of each object file
+  without `__eh_frame` and `__compact_unwind`. The linker then also removes the
+  cleanup code that only the tables name.
+- **Consequences.** The program has less code and data. A debugger and a crash
+  report follow the frame pointers, which each function of the platform keeps.
+  A build with `CARGO_PROFILE_DIST_DEBUG=true` keeps its tables, because its
+  debug information names the object files.

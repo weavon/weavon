@@ -564,7 +564,9 @@ records this decision. The same step puts the functions of
 `tools/measure/function_order.txt` at the start of the code, so a conversion
 loads fewer pages.
 [ADR 49](ADR.md#adr-49-the-code-of-a-conversion-is-at-the-start-of-the-program-for-apple-silicon-2027-01-01)
-records this decision.
+records this decision. The step also leaves out the unwind tables, as
+[ADR 50](ADR.md#adr-50-the-program-for-apple-silicon-has-no-unwind-tables-2027-01-01)
+records.
 
 ## Licence boundary
 

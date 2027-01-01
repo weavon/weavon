@@ -8,6 +8,9 @@ them, so `weavon` gets a stub that finds the function at its first call.
 
 The kernel loads a page of code at its first use. So the functions that
 `function_order.txt` names are next to each other at the start of the code.
+
+The program has no unwind tables. A panic stops it, and an error of Lua returns
+with `longjmp`.
 """
 
 from __future__ import annotations
@@ -175,6 +178,22 @@ def link(arguments: list[str], functions: dict[str, str], order: Iterable[str] =
         return subprocess.run(["cc", *arguments, f"-Wl,-order_file,{listed}", *sources]).returncode
 
 
+def without_unwind_tables(arguments: list[str], folder: Path) -> list[str]:
+    """The arguments with a copy in `folder` of each object file. A build with debug information keeps its objects."""
+    linker = next((flag.removeprefix("-fuse-ld=") for flag in arguments if flag.startswith("-fuse-ld=")), None)
+    if linker is None or os.environ.get("CARGO_PROFILE_DIST_DEBUG") == "true":
+        return arguments
+    command = [str(Path(linker).parents[1] / "rust-objcopy"), "-R", "__TEXT,__eh_frame", "-R", "__LD,__compact_unwind"]
+    result = []
+    for argument in arguments:
+        if argument.endswith(".o") and Path(argument).is_file():
+            copy = folder / Path(argument).name
+            subprocess.run([*command, argument, str(copy)], check=True)
+            argument = str(copy)
+        result.append(argument)
+    return result
+
+
 def linker_command(arguments: list[str]) -> list[str]:
     """The linker command of `cc`, which reads response files and uses the last `-o`."""
     plan = subprocess.run(["cc", "-###", *arguments], capture_output=True, text=True).stderr
@@ -199,7 +218,7 @@ def main(arguments: list[str]) -> int:
     # The linker writes the file name into the signature, so only the folder is temporary.
     with tempfile.TemporaryDirectory(prefix=".weavon-lazy-", dir=program.parent) as folder:
         linked = Path(folder) / program.name
-        output = [*arguments, "-o", str(linked)]
+        output = [*without_unwind_tables(arguments, Path(folder)), "-o", str(linked)]
         code = link(output, {}) or link(
             output, deferred_functions(strong_imports(linked)), ordered_symbols(linked, ORDER.read_text().split())
         )

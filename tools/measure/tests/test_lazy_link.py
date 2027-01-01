@@ -122,6 +122,13 @@ CODE int second(int value) { return shared(value) + 2; }
 CODE int first(int value) { return value - 5; }
 int main(int argc, char **argv) { return argc > 7 ? unused(argc) : first(second(argc)) + 9; }
 """
+# A compact entry cannot describe this frame, so the linker needs its DWARF table.
+DWARF_FRAME = HEADERS + r"""
+int nine(void);
+__asm__(".p2align 2\n_nine:\n.cfi_startproc\nsub sp, sp, #32\n.cfi_def_cfa_offset 32\nstr x30, [sp, #8]\n"
+        ".cfi_offset x30, -24\nmov w0, #9\nadd sp, sp, #32\nret\n.cfi_endproc");
+int main(void) { return nine(); }
+"""
 LIBRARY = "/usr/lib/system/lib%s.dylib"
 # A signal handler or the child of a fork can call these functions, and `dlopen` is not safe there.
 STAY_IMPORTS = """
@@ -294,6 +301,22 @@ class LazyLink(unittest.TestCase):
         listed = ["__RNvCs8cY7AoTXvTw_6weavon6second.12", "_OUTLINED_FUNCTION_7", "_first"]
         self.assertEqual([name for name in names if name in {*listed, "_unused", "_main"}], [*listed, "_unused", "_main"])
         self.assertEqual(self.run_program().returncode, 9)
+
+    def test_an_object_file_brings_no_unwind_table_into_the_program(self) -> None:
+        *arguments, source, _, program = self.arguments(DWARF_FRAME)
+        unit = self.folder / "unit.o"
+        subprocess.run(["cc", "-c", source, "-o", str(unit)], check=True)
+        before = unit.read_bytes()
+
+        def tables(**environment: str) -> int:
+            with mock.patch.dict(lazy_link.os.environ, environment):
+                self.assertEqual(lazy_link.main([*arguments, str(unit), "-o", program]), 0)
+            self.assertEqual(self.run_program().returncode, 9)
+            command = ["xcrun", "dwarfdump", "--eh-frame", program]
+            return subprocess.run(command, check=True, capture_output=True, text=True).stdout.count(" FDE ")
+
+        self.assertLess(tables(CARGO_PROFILE_DIST_DEBUG=""), tables(CARGO_PROFILE_DIST_DEBUG="true"))
+        self.assertEqual(unit.read_bytes(), before)
 
     def test_a_name_in_the_list_has_no_part_that_changes_from_build_to_build(self) -> None:
         drop = "__RINvNtCs9f9OP0tojmh_4core3ptr9drop_glueNtNtCsabc_6weavon4main5ThingE"
