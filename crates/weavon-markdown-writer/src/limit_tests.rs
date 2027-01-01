@@ -71,7 +71,7 @@ fn the_writer_stops_at_the_first_table_cells_over_the_output_limit() {
     let table = Block::Table(Box::new(weavon_ast::Table {
         attr: Default::default(),
         caption: Default::default(),
-        col_specs: vec![Default::default()],
+        col_specs: vec![Default::default()].into(),
         head: Default::default(),
         bodies: vec![weavon_ast::TableBody {
             attr: Default::default(),

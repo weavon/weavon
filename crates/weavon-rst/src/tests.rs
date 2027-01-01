@@ -1331,7 +1331,7 @@ fn rst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() {
     );
     let make_table = |head_inlines: Vec<Inline>| {
         vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             head: weavon_ast::TableHead {
                 rows: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {

@@ -14,6 +14,8 @@ pub(in crate::layout) struct TableRow {
 pub(in crate::layout) struct Repeat<'a> {
     pub(super) head: &'a [TableRow],
     pub(super) foot: &'a [TableRow],
+    /// The height of `head`.
+    pub(super) head_reserve: f64,
     /// The height of `foot`.
     pub(super) reserve: f64,
 }
@@ -22,6 +24,7 @@ impl Repeat<'_> {
     pub(super) const NONE: Self = Self {
         head: &[],
         foot: &[],
+        head_reserve: 0.0,
         reserve: 0.0,
     };
 }
@@ -52,19 +55,26 @@ impl Layout<'_, '_> {
     /// Draws one table row. A row that does not fit goes to the next page or
     /// splits between pages, as its rule tells. A row taller than a page
     /// always splits. After each page break, the rows in `repeat` draw again.
+    #[inline(never)]
     pub(super) fn table_row(
         &mut self,
         row: &TableRow,
         geometry: &TableGeometry<'_>,
         repeat: &Repeat<'_>,
     ) -> Result<()> {
-        let page = self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad() - repeat.reserve;
+        let full_page =
+            (self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad()).max(geometry.lh);
+        let page = (full_page - repeat.head_reserve - repeat.reserve).max(geometry.lh);
+        let mut row_geometry = TableGeometry {
+            max_height: page,
+            ..*geometry
+        };
         let mut start = vec![0; row.cells.cells.len()];
-        let fits_page = is_whole(row, &self.part(row, geometry, &start, page));
+        let fits_page = is_whole(row, &self.part(row, &row_geometry, &start, page));
         let fits_page = fits_page && row.rule.least <= page;
-        let line = geometry.lh + geometry.pad.y();
+        let line = geometry.lh + geometry.pad.clamp_y(page, geometry.lh).y();
         let kept = if fits_page && !row.rule.splits {
-            self.row_height(row, geometry).max(row.rule.least)
+            self.row_height(row, &row_geometry).max(row.rule.least)
         } else {
             line
         };
@@ -74,14 +84,15 @@ impl Layout<'_, '_> {
         let mut fresh = false;
         loop {
             let room = self.y - self.content_bottom() - repeat.reserve;
-            let mut part = self.part(row, geometry, &start, room);
+            let mut part = self.part(row, &row_geometry, &start, room);
             let whole = is_whole(row, &part);
             let stuck = is_stuck(row, &part, first);
             let least_fits = row.rule.least <= room + 0.01;
             let stays = if whole { least_fits } else { row.rule.splits };
             let moves = stuck || (first && fits_page && !stays);
             if moves && !fresh && !self.at_fresh_top() {
-                self.table_break(geometry, repeat, if first { kept } else { line })?;
+                row_geometry.max_height =
+                    self.table_break(geometry, repeat, if first { kept } else { line })?;
                 fresh = true;
                 continue;
             }
@@ -90,24 +101,47 @@ impl Layout<'_, '_> {
                     part.end = part.end.max(part.start + 1).min(cell.lines.len());
                 }
             }
-            let Some(part) = self.admit_row_notes(row, geometry, part, repeat.reserve, fresh)?
+            let Some(part) =
+                self.admit_row_notes(row, &row_geometry, part, repeat.reserve, fresh)?
             else {
-                self.table_break(geometry, repeat, if first { kept } else { line })?;
+                row_geometry.max_height =
+                    self.table_break(geometry, repeat, if first { kept } else { line })?;
                 fresh = true;
                 continue;
             };
-            self.table_segment(row, geometry, &part)?;
+            self.table_segment(row, &row_geometry, &part)?;
             if is_whole(row, &part) {
                 return Ok(());
             }
             start = part.into_iter().map(|part| part.end).collect();
             first = false;
-            self.table_break(geometry, repeat, line)?;
+            row_geometry.max_height = self.table_break(geometry, repeat, line)?;
             fresh = true;
         }
     }
 
+    #[inline(never)]
+    fn cell_pad_for(&self, cell: &CellLayout, geometry: &TableGeometry<'_>, row: &TableRow) -> Pad {
+        let pad = cell.pad.unwrap_or(geometry.pad);
+        if !geometry.word || pad.y() <= 0.0 {
+            return pad;
+        }
+        let max_line_h = (0..cell.lines.len())
+            .map(|k| {
+                let (above, below) = self.line_space(cell, k, geometry);
+                above + below
+            })
+            .fold(geometry.lh, f64::max);
+        let height_limit = if row.rule.exact {
+            geometry.max_height.min(row.rule.least.max(0.0))
+        } else {
+            geometry.max_height
+        };
+        pad.clamp_y(height_limit, max_line_h)
+    }
+
     /// The lines from `start` of each cell that fit in the height `room`.
+    #[inline(never)]
     fn part(
         &self,
         row: &TableRow,
@@ -119,19 +153,20 @@ impl Layout<'_, '_> {
         if row.rule.exact {
             return cells.map(|(cell, &from)| from..cell.lines.len()).collect();
         }
-        let room = room - geometry.pad.y();
         if !geometry.word {
+            let room = room - geometry.pad.y();
             let count = (room / geometry.lh).floor().max(0.0) as usize;
             let end = |cell: &CellLayout, from: usize| (from + count).min(cell.lines.len());
             return cells.map(|(cell, &from)| from..end(cell, from)).collect();
         }
         cells
             .map(|(cell, &from)| {
+                let cell_room = room - self.cell_pad_for(cell, geometry, row).y();
                 let mut used = 0.0;
                 let lines = (from..cell.lines.len()).take_while(|&k| {
                     let (above, below) = self.line_space(cell, k, geometry);
                     used += above + below;
-                    used <= room + 0.01
+                    used <= cell_room + 0.01
                 });
                 let end = from + lines.count();
                 let last = (from..end).last().and_then(|k| cell.boxes.get(k));
@@ -145,9 +180,8 @@ impl Layout<'_, '_> {
     /// top edge to the next line.
     fn line_space(&self, cell: &CellLayout, k: usize, geometry: &TableGeometry<'_>) -> (f64, f64) {
         let line = cell.line_box(k, geometry.size, geometry.lh);
-        let (above, below) = cell.lines.get(k).map_or((0.0, 0.0), |text| {
-            text.line_vertical_extra(line.size, line.lh, &self.ts)
-        });
+        let (above, below) =
+            Line::vertical_extra_at(&cell.lines, k, false, line.size, line.lh, &self.ts);
         let below = if line.label {
             0.0
         } else {
@@ -160,6 +194,7 @@ impl Layout<'_, '_> {
     /// notes that it calls, or `None` when the row must go to the next page.
     /// With `force`, the lines stay unless an earlier note continues on the
     /// next pages.
+    #[inline(never)]
     fn admit_row_notes(
         &mut self,
         row: &TableRow,
@@ -203,12 +238,13 @@ impl Layout<'_, '_> {
     /// Draws the foot rows, starts a new page and draws the header rows. The
     /// repeated rows are artifact content, as one copy of them is the document
     /// content. A column that is too short for them and `least` stays empty.
+    #[inline(never)]
     fn table_break(
         &mut self,
         geometry: &TableGeometry<'_>,
         repeat: &Repeat<'_>,
         least: f64,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         self.repeated_rows(repeat.foot, geometry)?;
         self.new_page()?;
         if self.at_short_top() {
@@ -216,9 +252,11 @@ impl Layout<'_, '_> {
             let head: f64 = rows.map(|row| self.row_height(row, geometry)).sum();
             self.ensure(head + least + repeat.reserve)?;
         }
-        self.repeated_rows(repeat.head, geometry)
+        self.repeated_rows(repeat.head, geometry)?;
+        Ok((self.y - self.content_bottom() - repeat.reserve).max(geometry.lh))
     }
 
+    #[inline(never)]
     pub(super) fn row_height(&self, row: &TableRow, geometry: &TableGeometry<'_>) -> f64 {
         let part: Part = row.cells.cells.iter().map(|c| 0..c.lines.len()).collect();
         self.segment_metrics(row, geometry, &part).1
@@ -226,6 +264,7 @@ impl Layout<'_, '_> {
 
     /// Draws the lines `part` of the cells of a row, with their fills and
     /// borders.
+    #[inline(never)]
     fn table_segment(
         &mut self,
         row: &TableRow,
@@ -237,7 +276,6 @@ impl Layout<'_, '_> {
             widths,
             size,
             lh,
-            pad,
             ..
         } = *geometry;
         let top = self.y;
@@ -256,12 +294,13 @@ impl Layout<'_, '_> {
                 let [x, y, w, h] = rect;
                 fill(&mut fills, color, x, y, w, h);
             }
+            let cell_pad = self.cell_pad_for(cell, geometry, row);
             let from = part.get(index).map_or(0, |part| part.start);
             let lines = lines_of(cell, part.get(index));
             let used = (lines.len().checked_sub(1))
                 .and_then(|last| Some((tops.get(last)?, cell.line_box(from + last, size, lh))))
-                .map_or(pad.top, |(offset, line)| offset + line.lh + line.after);
-            let free = height - pad.bottom - used;
+                .map_or(cell_pad.top, |(offset, line)| offset + line.lh + line.after);
+            let free = height - cell_pad.bottom - used;
             let clip = row.rule.exact && free < -0.01;
             if clip {
                 self.clip(Some(rect));
@@ -274,12 +313,14 @@ impl Layout<'_, '_> {
             for (offset, line) in lines.iter().enumerate() {
                 let line_top = tops
                     .get(offset)
-                    .map_or(top - pad.top - offset as f64 * lh, |offset| top - offset);
+                    .map_or(top - cell_pad.top - offset as f64 * lh, |offset| {
+                        top - offset
+                    });
                 let line_box = cell.line_box(from + offset, size, lh);
                 self.draw_line(
                     line,
-                    cell_x + pad.start + line_box.start,
-                    cell_w - pad.x() - line_box.start - line_box.end,
+                    cell_x + cell_pad.start + line_box.start,
+                    (cell_w - cell_pad.x() - line_box.start - line_box.end).max(0.0),
                     line_top - drop,
                     line_box.lh,
                     line_box.size,
@@ -336,6 +377,7 @@ impl Layout<'_, '_> {
         });
     }
 
+    #[inline(never)]
     fn segment_metrics(
         &self,
         row: &TableRow,
@@ -345,10 +387,15 @@ impl Layout<'_, '_> {
         let TableGeometry { size, lh, pad, .. } = *geometry;
         let cells = || row.cells.cells.iter().zip(part);
         if geometry.word {
-            let mut height = pad.y();
+            let mut height = if row.cells.cells.is_empty() {
+                pad.clamp_y(geometry.max_height, lh).y()
+            } else {
+                0.0
+            };
             let tops = cells()
                 .map(|(cell, part)| {
-                    let mut cursor = pad.top;
+                    let cell_pad = self.cell_pad_for(cell, geometry, row);
+                    let mut cursor = cell_pad.top;
                     let tops = part.clone().map(|k| {
                         let (above, below) = self.line_space(cell, k, geometry);
                         let top = cursor + above;
@@ -356,7 +403,7 @@ impl Layout<'_, '_> {
                         top
                     });
                     let tops = tops.collect();
-                    height = height.max(cursor + pad.bottom);
+                    height = height.max(cursor + cell_pad.bottom);
                     tops
                 })
                 .collect();
@@ -372,8 +419,10 @@ impl Layout<'_, '_> {
         let mut line_above = vec![0.0f64; line_count];
         let mut line_below = vec![0.0f64; line_count];
         for (cell, part) in cells() {
-            for (offset, line) in lines_of(cell, Some(part)).iter().enumerate() {
-                let (above, below) = line.line_vertical_extra(size, lh, &self.ts);
+            let cell_lines = lines_of(cell, Some(part));
+            for offset in 0..cell_lines.len() {
+                let (above, below) =
+                    Line::vertical_extra_at(cell_lines, offset, false, size, lh, &self.ts);
                 if let Some(slot) = line_above.get_mut(offset) {
                     *slot = slot.max(above.max(0.0));
                 }
@@ -393,6 +442,7 @@ impl Layout<'_, '_> {
         (LineTops::Shared(line_offsets), height)
     }
 
+    #[inline(never)]
     fn repeated_rows(&mut self, rows: &[TableRow], geometry: &TableGeometry<'_>) -> Result<()> {
         self.tags.begin_artifact(Artifact::Layout);
         let result = rows.iter().try_for_each(|row| {

@@ -245,6 +245,7 @@ impl<'d> Layout<'d, '_> {
     /// Reconstructs remaining wrapped lines back into inline pieces so a
     /// paragraph breaking onto a page with a different width (`@page :first`,
     /// `:left`, `:right`) can re-wrap cleanly without overflowing `/MediaBox`.
+    #[inline(never)]
     pub(super) fn lines_to_pieces(&self, lines: &[Line]) -> Vec<Piece> {
         let mut out = Vec::new();
         let mut join_prev_word = false;
@@ -378,7 +379,8 @@ impl<'d> Layout<'d, '_> {
             if idx.is_multiple_of(32) {
                 self.ctx.check_deadline()?;
             }
-            let (above, below) = cur_line.line_vertical_extra(base, lh, &self.ts);
+            let (above, below) =
+                Line::vertical_extra_at(&lines, idx, self.s.vertical, base, lh, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             let page_before = self.page;
             self.ensure(lh + above + below)?;

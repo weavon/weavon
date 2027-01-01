@@ -534,21 +534,23 @@ impl Layout<'_, '_> {
         let mut cells = Vec::with_capacity(table.cells.len());
         let mut heights: Vec<f64> = table.rows.iter().map(|row| row.least).collect();
         for cell in &table.cells {
+            let cell_pad = cell.format.pad.unwrap_or(pad);
             let start: f64 = columns.iter().take(cell.col).sum();
             let inner = Column {
-                x: left + start + pad.start,
-                w: (cell.width(&columns) - pad.x()).max(MIN_COLUMN),
+                x: left + start + cell_pad.start,
+                w: (cell.width(&columns) - cell_pad.x()).max(MIN_COLUMN),
             };
             let laid = self.lay_story(&cell.story, inner, page)?;
             cells.push((cell, left + start, laid));
         }
         cells.sort_cold_by_key(|(cell, ..)| cell.row + cell.rows);
         for (cell, _, laid) in &cells {
+            let cell_pad = cell.format.pad.unwrap_or(pad);
             let last = cell.row + cell.rows.max(1) - 1;
             let above: f64 = rows_height(&heights, cell.row, last);
             let exact = table.rows.get(last).is_some_and(|row| row.exact);
             if let Some(height) = heights.get_mut(last).filter(|_| !exact) {
-                *height = height.max(laid.height + pad.y() - above);
+                *height = height.max(laid.height + cell_pad.y() - above);
             }
         }
         let top = out.height;
@@ -556,6 +558,7 @@ impl Layout<'_, '_> {
             let StoryCell {
                 row, rows, format, ..
             } = cell;
+            let cell_pad = format.pad.unwrap_or(pad);
             let cell_top = top + rows_height(&heights, 0, *row);
             let height = rows_height(&heights, *row, row + rows);
             let rect = |shape| Item {
@@ -568,8 +571,8 @@ impl Layout<'_, '_> {
             };
             out.items
                 .extend(format.fill.map(|color| rect(Shape::Fill(color))));
-            let free = (height - pad.y() - laid.height).max(0.0);
-            out.add(laid, cell_top + pad.top + format.valign * free, false);
+            let free = (height - cell_pad.y() - laid.height).max(0.0);
+            out.add(laid, cell_top + cell_pad.top + format.valign * free, false);
             out.items.push(rect(Shape::Edges(format.edges)));
         }
         out.height = top + heights.iter().sum::<f64>();

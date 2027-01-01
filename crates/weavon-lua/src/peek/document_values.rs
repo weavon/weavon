@@ -1,5 +1,5 @@
 use mlua::{Table, Value};
-use weavon_ast::{ColSpec, ColWidth, Format, Meta, MetaValue, Pandoc, Text};
+use weavon_ast::{ColSpec, ColSpecs, ColWidth, Format, Meta, MetaValue, Pandoc, Text};
 use weavon_core::shared::IntoText;
 
 use super::{
@@ -24,7 +24,7 @@ impl Cx<'_> {
             b'n' => Field::Int(self.integral(value)?),
             b'p' => Field::Pairs(self.attribute_list(value)?),
             b'r' => Field::Format(Format(self.text(value)?)),
-            b's' => Field::ColSpecs(self.list(value, Cx::col_spec)?),
+            b's' => Field::ColSpecs(ColSpecs::new(self.list(value, Cx::col_spec)?)),
             b't' => Field::Text(self.text(value)?),
             b'x' => Field::Texts(self.list(value, Cx::text)?),
             b'B' => Field::Blocks(self.sblocks_fuzzy(value)?),

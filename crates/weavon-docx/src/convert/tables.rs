@@ -169,7 +169,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let table = Box::new(Table {
             attr,
             caption: Caption::default(),
-            col_specs,
+            col_specs: col_specs.into(),
             head,
             bodies,
             foot: TableFoot::default(),

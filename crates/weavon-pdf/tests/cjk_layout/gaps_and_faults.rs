@@ -342,7 +342,8 @@ fn gap4_and_gap5_portrait_wide_merged_tables_and_knuth_plass_cjk_cells_have_zero
                 width: ColWidth::ColWidthDefault,
             };
             10
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![head_row_1, head_row_2],
@@ -383,7 +384,8 @@ fn gap4_and_gap5_portrait_wide_merged_tables_and_knuth_plass_cjk_cells_have_zero
                 width: ColWidth::ColWidthDefault,
             };
             16
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![banner, groups],
@@ -1145,4 +1147,307 @@ fn fault4_shared_cjk_dashes_ellipses_and_quotes_use_cjk_font() {
             g.width_pt
         );
     }
+}
+
+fn build_ruby_clearance_ttf(chars: &str) -> Vec<u8> {
+    let mut uniq: Vec<char> = chars.chars().collect();
+    uniq.sort_unstable();
+    uniq.dedup();
+    let n = u16::try_from(1 + uniq.len()).unwrap_or(1);
+
+    let make_rect = |x0: i16, y0: i16, x1: i16, y1: i16| -> Vec<u8> {
+        let pts = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)];
+        let mut g = Vec::new();
+        g.extend(1i16.to_be_bytes());
+        for v in [x0, y0, x1, y1] {
+            g.extend(v.to_be_bytes());
+        }
+        g.extend(3u16.to_be_bytes());
+        g.extend(0u16.to_be_bytes());
+        g.extend([1u8; 4]);
+        let mut px = 0i16;
+        for &(x, _) in &pts {
+            g.extend((x - px).to_be_bytes());
+            px = x;
+        }
+        let mut py = 0i16;
+        for &(_, y) in &pts {
+            g.extend((y - py).to_be_bytes());
+            py = y;
+        }
+        g
+    };
+
+    let mut glyf = Vec::new();
+    let mut loca = Vec::new();
+    let mut hmtx = Vec::new();
+    let mut push = |adv: u16, x0: i16, y0: i16, x1: i16, y1: i16| {
+        loca.extend(u32::try_from(glyf.len()).unwrap_or(0).to_be_bytes());
+        glyf.extend(make_rect(x0, y0, x1, y1));
+        while !glyf.len().is_multiple_of(4) {
+            glyf.push(0);
+        }
+        hmtx.extend(adv.to_be_bytes());
+        hmtx.extend(x0.to_be_bytes());
+    };
+    push(500, 50, 0, 450, 700);
+    for &c in &uniq {
+        let (adv, x0, y0, x1, y1) = match c {
+            ' ' => (278, 0, 0, 0, 0),
+            'g' | 'y' | 'p' => (556, 40, -250, 516, 550),
+            'W' | 'h' | 'i' | 's' => (556, 40, 0, 516, 750),
+            'ね' | 'こ' => (1000, 80, -60, 920, 780),
+            _ => (1000, 50, -80, 950, 880),
+        };
+        push(adv, x0, y0, x1, y1);
+    }
+    loca.extend(u32::try_from(glyf.len()).unwrap_or(0).to_be_bytes());
+
+    let mut sub = Vec::new();
+    sub.extend(12u16.to_be_bytes());
+    sub.extend(0u16.to_be_bytes());
+    sub.extend(
+        u32::try_from(16 + uniq.len() * 12)
+            .unwrap_or(16)
+            .to_be_bytes(),
+    );
+    sub.extend(0u32.to_be_bytes());
+    sub.extend(u32::try_from(uniq.len()).unwrap_or(0).to_be_bytes());
+    for (i, &c) in uniq.iter().enumerate() {
+        sub.extend(u32::from(c).to_be_bytes());
+        sub.extend(u32::from(c).to_be_bytes());
+        sub.extend(u32::try_from(i + 1).unwrap_or(1).to_be_bytes());
+    }
+    let mut cmap = Vec::new();
+    for v in [0u16, 1, 3, 10] {
+        cmap.extend(v.to_be_bytes());
+    }
+    cmap.extend(12u32.to_be_bytes());
+    cmap.extend(sub);
+
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[38..40].copy_from_slice(&(-250i16).to_be_bytes());
+    head[40..42].copy_from_slice(&1000i16.to_be_bytes());
+    head[42..44].copy_from_slice(&880i16.to_be_bytes());
+    head[50..52].copy_from_slice(&1u16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&880i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-250i16).to_be_bytes());
+    hhea[34..36].copy_from_slice(&n.to_be_bytes());
+
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&n.to_be_bytes());
+
+    let mut os2 = vec![0u8; 96];
+    os2[0..2].copy_from_slice(&4u16.to_be_bytes());
+    os2[4..6].copy_from_slice(&400u16.to_be_bytes());
+    os2[6..8].copy_from_slice(&5u16.to_be_bytes());
+    os2[68..70].copy_from_slice(&880i16.to_be_bytes());
+    os2[70..72].copy_from_slice(&(-250i16).to_be_bytes());
+    os2[74..76].copy_from_slice(&880u16.to_be_bytes());
+    os2[76..78].copy_from_slice(&250u16.to_be_bytes());
+
+    let mut name = Vec::new();
+    let label = b"RubyClearance";
+    let utf16: Vec<u8> = label.iter().flat_map(|&b| [0u8, b]).collect();
+    name.extend(0u16.to_be_bytes());
+    name.extend(2u16.to_be_bytes());
+    name.extend((6u16 + 24).to_be_bytes());
+    for (nid, bytes) in [(1u16, &utf16), (6u16, &utf16)] {
+        name.extend(3u16.to_be_bytes());
+        name.extend(1u16.to_be_bytes());
+        name.extend(0x0409u16.to_be_bytes());
+        name.extend(nid.to_be_bytes());
+        name.extend(u16::try_from(bytes.len()).unwrap_or(0).to_be_bytes());
+        name.extend(0u16.to_be_bytes());
+    }
+    name.extend_from_slice(&utf16);
+
+    let mut post = vec![0u8; 32];
+    post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes());
+
+    let tables: &[(&[u8; 4], Vec<u8>)] = &[
+        (b"OS/2", os2),
+        (b"cmap", cmap),
+        (b"glyf", glyf),
+        (b"head", head),
+        (b"hhea", hhea),
+        (b"hmtx", hmtx),
+        (b"loca", loca),
+        (b"maxp", maxp),
+        (b"name", name),
+        (b"post", post),
+    ];
+    let num = tables.len() as u16;
+    let mut out = Vec::new();
+    out.extend(0x0001_0000u32.to_be_bytes());
+    out.extend(num.to_be_bytes());
+    out.extend(128u16.to_be_bytes());
+    out.extend(3u16.to_be_bytes());
+    out.extend((num * 16 - 128).to_be_bytes());
+    let mut offset = 12 + usize::from(num) * 16;
+    for (tag, data) in tables {
+        out.extend(*tag);
+        out.extend(0u32.to_be_bytes());
+        out.extend(u32::try_from(offset).unwrap_or(0).to_be_bytes());
+        out.extend(u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in tables {
+        out.extend(data);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+    }
+    out
+}
+
+#[test]
+fn ruby_annotation_clears_base_glyph_and_preceding_line_descenders() {
+    let font_bytes = build_ruby_clearance_ttf("gypsy田WWW高high吾輩は猫ねこである。 ");
+    let render = |fontsize_pt: f64, blocks: Vec<Block>| {
+        let mut host = PureHost::default();
+        host.files
+            .insert("/fonts/ruby.ttf".into(), font_bytes.clone());
+        let mut meta = Meta::default();
+        meta.0
+            .insert("lang".into(), MetaValue::MetaString("ja-JP".into()));
+        meta.0
+            .insert("linestretch".into(), MetaValue::MetaString("1.4".into()));
+        meta.0.insert(
+            "mainfont".into(),
+            MetaValue::MetaString("/fonts/ruby.ttf".into()),
+        );
+        meta.0.insert(
+            "CJKmainfont".into(),
+            MetaValue::MetaString("/fonts/ruby.ttf".into()),
+        );
+        let doc = Pandoc { meta, blocks };
+        let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+        ctx.set_source_date_epoch(Some(1_700_000_000));
+        let opts = EmbeddedPdfOptions {
+            font_size_pt: fontsize_pt,
+            ..EmbeddedPdfOptions::default()
+        };
+        let pdf = write_embedded_pdf(&doc, &opts, &mut ctx).unwrap();
+        inspect_pdf_pages(&pdf)[0].0.clone()
+    };
+
+    let simple_lines = render(
+        22.0,
+        vec![Block::Para(vec![
+            Inline::Str("gypsy".into()),
+            Inline::LineBreak,
+            html_inline("<ruby>"),
+            Inline::Str("田".into()),
+            html_inline("<rt>"),
+            Inline::Str("WWW".into()),
+            html_inline("</rt>"),
+            html_inline("</ruby>"),
+        ])],
+    );
+    let g_prev = simple_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "g")
+        .expect("preceding line g");
+    let base_tian = simple_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "田")
+        .expect("base 田");
+    let rt_w = simple_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "W")
+        .expect("ruby W");
+    let prev_ink_bottom = g_prev.y - 0.25 * g_prev.font_size;
+    let rt_ink_top = rt_w.y + 0.75 * rt_w.font_size;
+    let rt_ink_bottom = rt_w.y;
+    let base_ink_top = base_tian.y + 0.88 * base_tian.font_size;
+    assert!(
+        prev_ink_bottom > rt_ink_top + 0.5,
+        "ruby top ({rt_ink_top:.2}) collided with preceding descender bottom ({prev_ink_bottom:.2})"
+    );
+    assert!(
+        rt_ink_bottom > base_ink_top + 0.5,
+        "ruby bottom ({rt_ink_bottom:.2}) collided with base top ({base_ink_top:.2})"
+    );
+
+    let solo_lines = render(
+        22.0,
+        vec![Block::Para(vec![
+            html_inline("<ruby>"),
+            Inline::Str("高".into()),
+            html_inline("<rt>"),
+            Inline::Str("high".into()),
+            html_inline("</rt>"),
+            html_inline("</ruby>"),
+        ])],
+    );
+    let base_tall = solo_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "高")
+        .expect("base 高");
+    let rt_g = solo_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "g")
+        .expect("ruby g");
+    assert!(
+        rt_g.y - 0.25 * rt_g.font_size > base_tall.y + 0.88 * base_tall.font_size + 0.5,
+        "ruby descender g ({:.2}) collided with base 高 top ({:.2})",
+        rt_g.y - 0.25 * rt_g.font_size,
+        base_tall.y + 0.88 * base_tall.font_size
+    );
+
+    let neko_lines = render(
+        11.0,
+        vec![Block::Para(vec![
+            Inline::Str("吾輩は".into()),
+            Inline::LineBreak,
+            html_inline("<ruby>"),
+            Inline::Str("猫".into()),
+            html_inline("<rt>"),
+            Inline::Str("ねこ".into()),
+            html_inline("</rt>"),
+            html_inline("</ruby>"),
+            Inline::Str("である。".into()),
+        ])],
+    );
+    let prev_cjk = neko_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "吾")
+        .expect("line 0 吾");
+    let base_neko = neko_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "猫")
+        .expect("base 猫");
+    let rt_ne = neko_lines
+        .iter()
+        .flat_map(|l| l.glyphs.iter())
+        .find(|g| g.text == "ね")
+        .expect("ruby ね");
+    assert!(
+        (prev_cjk.y - base_neko.y - 15.4).abs() < 0.05,
+        "11pt CJK ruby pitch drifted from 15.4pt: {:.3}pt",
+        prev_cjk.y - base_neko.y
+    );
+    assert!(
+        prev_cjk.y - 0.08 * prev_cjk.font_size > rt_ne.y + 0.78 * rt_ne.font_size + 0.25,
+        "11pt CJK ruby collided with previous line"
+    );
+    assert!(
+        rt_ne.y - 0.06 * rt_ne.font_size > base_neko.y + 0.88 * base_neko.font_size + 0.25,
+        "11pt CJK ruby collided with base 猫"
+    );
 }

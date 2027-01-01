@@ -8,14 +8,14 @@ pub(super) fn write_image(
     id: u32,
     alpha_id: Option<u32>,
 ) -> Result<()> {
-    let size = join_text!(
-        " /Type /XObject /Subtype /Image /Width ",
+    let size = say!(
+        " /Type /XObject /Subtype /Image /Width {} /Height {}",
         image.width,
-        " /Height ",
         image.height
     );
-    let mut entries = format!(
-        "{size} /ColorSpace /{} /BitsPerComponent 8",
+    let mut entries = say!(
+        "{} /ColorSpace /{} /BitsPerComponent 8",
+        size,
         image.color.name()
     );
     entries.push_str(match image.filter {
@@ -23,16 +23,20 @@ pub(super) fn write_image(
         Filter::Flate => " /Filter /FlateDecode",
     });
     if image.inverted {
-        entries.push_str(" /Decode [1 0 1 0 1 0 1 0]");
+        entries.push_str(cold!(" /Decode [1 0 1 0 1 0 1 0]"));
     }
     if let Some(alpha_id) = alpha_id {
-        let _ = write!(entries, " /SMask {alpha_id} 0 R");
+        entries.push_str(" /SMask");
+        push_ref(&mut entries, alpha_id);
     }
     file.stream(id, &entries, &image.data)?;
     if let (Some(alpha_id), Some(alpha)) = (alpha_id, &image.alpha) {
-        file.stream_fmt(
+        file.stream(
             alpha_id,
-            format_args!("{size} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode"),
+            &say!(
+                "{} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+                size
+            ),
             alpha,
         )?;
     }
@@ -62,23 +66,25 @@ pub(super) fn write_form(
             } else {
                 write_vector_resources(file, vector, font_entries, maps)?
             };
-            file.flate_stream_fmt(
+            file.flate_stream(
                 id,
-                format_args!(
-                    " /Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Matrix [{} 0 0 {} 0 0] /Resources {res_id} 0 R",
+                &say!(
+                    " /Type /XObject /Subtype /Form /BBox [0 0 {} {}] /Matrix [{} 0 0 {} 0 0] /Resources {} 0 R",
                     Num(w),
                     Num(h),
                     Real(1.0 / w),
-                    Real(1.0 / h)
+                    Real(1.0 / h),
+                    res_id
                 ),
                 &remap_glyphs(ops, maps),
             )
         }
         Form::Page(page) => write_page_form(file, page, id),
-        Form::Svg { .. } => file.flate_stream_fmt(
+        Form::Svg { .. } => file.flate_stream(
             id,
-            format_args!(
-                " /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources {resources} 0 R"
+            &say!(
+                " /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources {} 0 R",
+                resources
             ),
             b"",
         ),
@@ -98,21 +104,21 @@ fn write_vector_resources(
     let xobject_ids = file.alloc_many(vector.xobjects.len());
     let mut dict = join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
     for gs in &vector.gstates {
-        let _ = write!(
-            dict,
+        dict.push_str(&say!(
             " /{} << /Type /ExtGState /ca {} /CA {} >>",
             gs.name,
             Real(f64::from(gs.fill_alpha)),
             Real(f64::from(gs.stroke_alpha))
-        );
+        ));
     }
     for mask in &vector.soft_masks {
         if let Some(group) = xobject_ids.get(mask.group) {
-            let _ = write!(
-                dict,
-                " /{} << /Type /ExtGState /SMask << /Type /Mask /S /{} /G {group} 0 R >> >>",
-                mask.name, mask.subtype
-            );
+            dict.push_str(&say!(
+                " /{} << /Type /ExtGState /SMask << /Type /Mask /S /{} /G {} 0 R >> >>",
+                mask.name,
+                mask.subtype,
+                group
+            ));
         }
     }
     dict.push_str(" >> /Shading <<");
@@ -121,33 +127,37 @@ fn write_vector_resources(
     push_direct(&mut dict, &vector.shading_patterns);
     for pattern in &vector.patterns {
         let pattern_id = file.alloc();
-        let _ = write!(dict, " /{} {pattern_id} 0 R", pattern.name);
-        file.flate_stream_fmt(
+        push_parts(&mut dict, &[" /", &pattern.name]);
+        push_ref(&mut dict, pattern_id);
+        file.flate_stream(
             pattern_id,
-            format_args!("{} /Resources {id} 0 R", pattern.entries),
+            &join_text!(pattern.entries, " /Resources ", id, " 0 R"),
             &remap_glyphs(&pattern.content, maps),
         )?;
     }
     dict.push_str(" >> /XObject <<");
     for (xobject, &xobject_id) in vector.xobjects.iter().zip(&xobject_ids) {
-        let _ = write!(dict, " /{} {xobject_id} 0 R", xobject.name);
+        push_parts(&mut dict, &[" /", &xobject.name]);
+        push_ref(&mut dict, xobject_id);
         let mut entries = xobject.entries.clone();
         match &xobject.data {
             PdfXObjectData::Form(content) => {
-                let _ = write!(entries, " /Resources {id} 0 R");
+                entries.push_str(" /Resources");
+                push_ref(&mut entries, id);
                 let content = remap_glyphs(content, maps);
                 file.flate_stream(xobject_id, &entries, &content)?;
             }
             PdfXObjectData::Image(samples) => {
                 entries.push_str(" /Filter /FlateDecode");
-                if let Some(alpha) = xobject.soft_mask.and_then(|index| xobject_ids.get(index)) {
-                    let _ = write!(entries, " /SMask {alpha} 0 R");
+                if let Some(&alpha) = xobject.soft_mask.and_then(|index| xobject_ids.get(index)) {
+                    entries.push_str(" /SMask");
+                    push_ref(&mut entries, alpha);
                 }
                 file.stream(xobject_id, &entries, samples)?;
             }
         }
     }
-    dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
+    dict.push_str(cold!(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>"));
     file.object(id, &dict)?;
     Ok(id)
 }
@@ -214,9 +224,10 @@ pub(super) fn write_imported_documents(
                 };
                 file.flate_stream(
                     form_id,
-                    &format!(
-                        " /Type /XObject /Subtype /Form /BBox {} /Resources {imported_resources}",
+                    &say!(
+                        " /Type /XObject /Subtype /Form /BBox {} /Resources {}",
                         rect_text([bx1, by1, bx2, by2]),
+                        imported_resources
                     ),
                     &page.content,
                 )?;
@@ -228,8 +239,11 @@ pub(super) fn write_imported_documents(
                 let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
                     join_text!(" /ExtGState << /", WATERMARK_GS_NAME, " ", gs_id, " 0 R >>")
                 });
-                format!(
-                    "<< /XObject << /WvnImpPage {form_id} 0 R >> /Font <<{font_entries} >>{gs_entry} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>"
+                say!(
+                    "<< /XObject << /WvnImpPage {} 0 R >> /Font <<{} >>{} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>",
+                    form_id,
+                    font_entries,
+                    gs_entry
                 )
             } else {
                 file.flate_stream(content_id, "", &page.content)?;
@@ -260,12 +274,21 @@ pub(super) fn write_imported_documents(
             let user_unit = page
                 .user_unit
                 .map_or(String::new(), |u| join_text!(" /UserUnit ", Real(u)));
-            file.object_fmt(
-            page_id,
-            format_args!(
-                "<< /Type /Page /Parent {pages_parent} 0 R /MediaBox {media_box}{crop_box}{rotate}{user_unit}{group}{annots} /Resources {resources_str} /Contents {content_id} 0 R >>"
-            ),
-        )?;
+            file.object(
+                page_id,
+                &say!(
+                    "<< /Type /Page /Parent {} 0 R /MediaBox {}{}{}{}{}{} /Resources {} /Contents {} 0 R >>",
+                    pages_parent,
+                    media_box,
+                    crop_box,
+                    rotate,
+                    user_unit,
+                    group,
+                    annots,
+                    resources_str,
+                    content_id
+                ),
+            )?;
         }
     }
     Ok(())
@@ -286,7 +309,7 @@ pub(super) fn write_page_form(file: &mut PdfFile, page: &ImportedPage, id: u32) 
     let (w, h) = ((x2 - x1).max(0.01), (y2 - y1).max(0.01));
     file.flate_stream(
         id,
-        &format!(
+        &say!(
             " /Type /XObject /Subtype /Form /BBox {} /Matrix [{} 0 0 {} {} {}] /Resources {}",
             rect_text(page.bbox),
             Real(1.0 / w),

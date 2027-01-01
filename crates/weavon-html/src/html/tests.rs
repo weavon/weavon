@@ -400,7 +400,7 @@ fn a_huge_heading_level_is_an_output_limit_error() {
 fn a_row_of_100000_cells_is_written() {
     let count = 100_000;
     let table = weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); count],
+        col_specs: vec![weavon_ast::ColSpec::default(); count].into(),
         bodies: vec![weavon_ast::TableBody {
             body: vec![weavon_ast::Row {
                 cells: vec![weavon_ast::Cell::default(); count],
@@ -492,7 +492,7 @@ fn nested(kind: &str, levels: usize) -> Vec<Block> {
             "deflist" => Block::DefinitionList(vec![(text(), vec![vec![inner]])]),
             "figure" => Block::figure(Attr::default(), Caption::default(), vec![inner]),
             "table" => Block::Table(Box::new(weavon_ast::Table {
-                col_specs: vec![weavon_ast::ColSpec::default()],
+                col_specs: vec![weavon_ast::ColSpec::default()].into(),
                 bodies: vec![weavon_ast::TableBody {
                     body: vec![weavon_ast::Row {
                         cells: vec![weavon_ast::Cell {
@@ -849,7 +849,7 @@ fn native_html_keeps_explicit_scope_on_table_headers() {
         ..Default::default()
     };
     let table = Block::Table(Box::new(weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); 3],
+        col_specs: vec![weavon_ast::ColSpec::default(); 3].into(),
         bodies: vec![weavon_ast::TableBody {
             body: vec![weavon_ast::Row {
                 cells: vec![

@@ -284,7 +284,7 @@ fn rich_document() -> Pandoc {
     let table = Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default(); 2],
+        col_specs: vec![ColSpec::default(); 2].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row(&["Name", "Value"])],

@@ -5,7 +5,6 @@
 //! so hostile or malformed PDFs cannot cause unbounded memory or CPU use.
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::rc::Rc;
 use weavon_archive::gather::Put as _;
 
@@ -145,22 +144,26 @@ pub struct ComplianceReport {
 impl ComplianceReport {
     /// Formats the report as human-readable text.
     pub fn format_human(&self) -> String {
-        let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
         let passed_count = self.checks.iter().filter(|c| c.passed).count();
-        let _ = writeln!(
-            out,
-            "PDF compliance check ({}): {status} ({passed_count}/{} checks passed)",
+        let mut out = say!(
+            "PDF compliance check ({}): {} ({}/{} checks passed)
+",
             self.standard.as_str(),
+            status,
+            passed_count,
             self.checks.len()
         );
         for check in &self.checks {
             let mark = if check.passed { "PASS" } else { "FAIL" };
-            let _ = writeln!(
-                out,
-                "  [{mark}] {} ({}): {}",
-                check.id, check.standard, check.message
-            );
+            out.push_str(&say!(
+                "  [{}] {} ({}): {}
+",
+                mark,
+                check.id,
+                check.standard,
+                check.message
+            ));
         }
         out
     }

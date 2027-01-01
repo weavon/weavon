@@ -45,7 +45,7 @@ mod pdf;
 mod render;
 mod rules;
 mod sink;
-mod tables;
+pub(crate) mod tables;
 mod unicode;
 
 #[cfg(test)]

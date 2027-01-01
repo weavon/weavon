@@ -12,7 +12,7 @@ fn table_and_code() -> Pandoc {
         blocks: vec![
             header(1, "Table"),
             Block::Table(Box::new(weavon_ast::Table {
-                col_specs: vec![weavon_ast::ColSpec::default()],
+                col_specs: vec![weavon_ast::ColSpec::default()].into(),
                 head: weavon_ast::TableHead {
                     rows: vec![row("Head")],
                     ..weavon_ast::TableHead::default()

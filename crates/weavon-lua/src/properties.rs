@@ -84,7 +84,13 @@ pub(crate) fn get_property(lua: &Lua, node: &Node, key: &str) -> Peek<Value> {
 /// A key that is not a property that a script can write leaves the object
 /// as it is. A value of the wrong form gives a Lua error, and so does a
 /// property that only another element has.
-pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Peek<Node> {
+pub(crate) fn set_property(
+    cx: &Cx,
+    node: Node,
+    key: &str,
+    value: &Value,
+    colspecs_assigned: bool,
+) -> Peek<Node> {
     let kind = node.kind();
     let own = kind.position(key);
     let Some(spec) = own
@@ -112,6 +118,16 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
     };
     if is_content {
         field = content_as(cx, kind, spec.letter, field)?;
+    }
+    if kind == Kind::Table
+        && key == "colspecs"
+        && !colspecs_assigned
+        && let Some(Field::ColSpecs(existing)) = node.fields().get(index)
+        && existing.is_automatic()
+        && let Field::ColSpecs(incoming) = &field
+        && existing == incoming
+    {
+        field = Field::ColSpecs(existing.clone());
     }
     node.with_field(cx, index, field)
 }

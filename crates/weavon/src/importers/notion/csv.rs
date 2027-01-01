@@ -55,7 +55,7 @@ pub(super) fn parse_notion_csv(text: &str, title: &str, context: &Context) -> Re
                 vec![weavon_core::shared::text_from("notion-database")],
                 Vec::new(),
             ),
-            col_specs: vec![ColSpec::default(); width],
+            col_specs: vec![ColSpec::default(); width].into(),
             head: TableHead {
                 rows: vec![first],
                 ..TableHead::default()

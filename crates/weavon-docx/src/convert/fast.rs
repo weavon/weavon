@@ -361,7 +361,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let table = Box::new(Table {
             attr: Attr::default(),
             caption: weavon_ast::Caption::default(),
-            col_specs,
+            col_specs: col_specs.into(),
             head: weavon_ast::TableHead {
                 attr: Attr::default(),
                 rows: head_rows,
@@ -392,7 +392,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let ok = self.styles.with_para_style(sid, |cached| match cached {
                 Some((p, names, _)) => {
-                    !p.drop_cap
+                    !p.is_drop_cap()
                         && p.num_pr.is_none()
                         && p.indent_left.is_none()
                         && !is_caption_style(names)
@@ -538,7 +538,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Option<(bool, ParaRoute)> {
         self.styles.with_para_style(style_id, |cached| {
             if let Some((p, names, style_left)) = cached {
-                if p.drop_cap || is_caption_style(names) {
+                if p.is_drop_cap() || is_caption_style(names) {
                     return None;
                 }
                 let is_code = is_source_code_style(names);

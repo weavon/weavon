@@ -63,7 +63,8 @@ pub(crate) fn table(rows: &[&str]) -> Block {
                 width: ColWidth::ColWidthDefault,
             };
             columns
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: head,

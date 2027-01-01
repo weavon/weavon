@@ -24,12 +24,14 @@ pub(crate) mod cold_tables {
 
     include!(concat!(env!("OUT_DIR"), "/cold_tables.rs"));
 
-    const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold_tables.zlib"));
+    const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold_tables.lzma"));
 
     #[inline(never)]
     pub(crate) fn bytes(range: Range<usize>) -> &'static [u8] {
         static RAW: OnceLock<Vec<u8>> = OnceLock::new();
-        let raw = RAW.get_or_init(|| weavon_data::inflate_zlib(BLOB).unwrap_or_default());
+        let raw = RAW.get_or_init(|| {
+            weavon_data::lzma_decompress_prefix(BLOB, usize::MAX).unwrap_or_default()
+        });
         raw.get(range).unwrap_or_default()
     }
 

@@ -142,7 +142,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.position = pos;
         self.expansion_call = None;
         blocks.push(Block::Table(Box::new(Table {
-            col_specs,
+            col_specs: col_specs.into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: head,

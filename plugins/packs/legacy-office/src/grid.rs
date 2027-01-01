@@ -122,7 +122,7 @@ pub(crate) fn table(
         push(part, row)?;
     }
     Ok(Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default(); size.columns],
+        col_specs: vec![ColSpec::default(); size.columns].into(),
         head: TableHead {
             rows: Kept::into_inner(head),
             ..TableHead::default()

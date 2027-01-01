@@ -34,6 +34,7 @@ struct SourcePara {
     /// The paragraph has a drawing, or text that is not only ASCII white space.
     /// Without `empty_paragraphs`, the reader gives no block to other paragraphs.
     has_content: bool,
+    drop_cap: bool,
 }
 
 struct SourceCell {
@@ -450,6 +451,7 @@ impl SceneFill {
                 para,
                 runs: count,
                 has_content,
+                drop_cap: para_props.drop_cap.unwrap_or(false),
             }),
             Err(_) => {
                 self.failed = true;
@@ -817,6 +819,8 @@ impl SceneFill {
     /// One leaf can come from many paragraphs. When there are many leaves and the
     /// counts are not equal, no leaf gets a source.
     fn attach_leaves(&mut self, leaves: Vec<TreePath>, paras: &[SourcePara]) {
+        let body: Vec<_> = paras.iter().filter(|p| !p.drop_cap).copied().collect();
+        let paras = if body.is_empty() { paras } else { &body };
         let with_content: Vec<_> = paras.iter().filter(|p| p.has_content).copied().collect();
         let equal = [paras, &with_content]
             .into_iter()

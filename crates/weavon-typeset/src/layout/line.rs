@@ -727,11 +727,44 @@ impl Line {
     /// `lh` leaves enough clearance; extra room is added only when `lh` is too
     /// tight to hold the annotation without touching an adjacent line.
     pub(super) fn line_vertical_extra(&self, base: f64, lh: f64, ts: &Typeset) -> (f64, f64) {
+        self.line_vertical_extra_after(None, base, lh, ts)
+    }
+
+    #[inline(never)]
+    pub(super) fn vertical_extra_at(
+        lines: &[Line],
+        idx: usize,
+        vertical: bool,
+        base: f64,
+        lh: f64,
+        ts: &Typeset,
+    ) -> (f64, f64) {
+        let Some(cur) = lines.get(idx) else {
+            return (0.0, 0.0);
+        };
+        let prev = (!vertical)
+            .then(|| idx.checked_sub(1).and_then(|i| lines.get(i)))
+            .flatten();
+        cur.line_vertical_extra_after(prev, base, lh, ts)
+    }
+
+    #[inline(never)]
+    pub(super) fn line_vertical_extra_after(
+        &self,
+        prev: Option<&Line>,
+        base: f64,
+        lh: f64,
+        ts: &Typeset,
+    ) -> (f64, f64) {
         let mut extra = self.inline_box_extra(base, lh);
         let interline_gap = (lh - base * 0.98).max(0.0);
+        let mut prev_desc = None;
         for seg in &self.segs {
             if let Some(SegBox::Ruby(ruby)) = &seg.boxed {
-                extra.0 = extra.0.max((ruby.room - interline_gap).max(0.0));
+                let desc = *prev_desc
+                    .get_or_insert_with(|| prev.map_or(0.0, |line| line.ink_descent(base, ts)));
+                let avail = (lh - desc).max(0.0);
+                extra.0 = extra.0.max((ruby.room - avail).max(0.0));
             }
             if let Some(em) = ts.style(seg.style).emphasis {
                 let room = em.room() * ts.style(seg.style).font_size() - interline_gap;
@@ -744,6 +777,52 @@ impl Line {
         extra
     }
 
+    #[inline(never)]
+    pub(super) fn ink_descent(&self, base: f64, ts: &Typeset) -> f64 {
+        let mut desc = 0.0f64;
+        for seg in &self.segs {
+            let style = ts.style(seg.style);
+            let size = style.font_size();
+            let text = match &seg.boxed {
+                Some(SegBox::Math(piece)) => {
+                    desc = desc.max(piece.descent);
+                    continue;
+                }
+                Some(SegBox::Ruby(ruby)) => ruby.base.as_str(),
+                None => seg.text.as_str(),
+                Some(SegBox::Image(_)) | Some(SegBox::Checkbox(_)) => continue,
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let d = ts
+                .fonts
+                .ink_bounds(text, style.font(), seg.prefer_cjk_font)
+                .map_or_else(|| fallback_ink_descent(text), |(_, d)| d.max(0.0));
+            desc = desc.max(d * size - style.rise * style.size);
+        }
+        desc.max(0.0).min(base * 2.0)
+    }
+}
+
+#[inline(never)]
+pub(super) fn fallback_ink_descent(text: &str) -> f64 {
+    let mut desc = 0.04f64;
+    for &b in text.as_bytes() {
+        if matches!(
+            b,
+            b'g' | b'j' | b'p' | b'q' | b'y' | b'Q' | b',' | b';' | b'_'
+        ) {
+            return 0.24;
+        }
+        if b >= 0x80 {
+            desc = 0.10;
+        }
+    }
+    desc
+}
+
+impl Line {
     pub(super) fn inline_box_extra(&self, base: f64, line_height: f64) -> (f64, f64) {
         let mut extra = (0.0f64, 0.0f64);
         let mut is_display = false;

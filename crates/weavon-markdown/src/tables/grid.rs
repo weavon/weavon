@@ -574,7 +574,7 @@ pub(super) fn grid_table<L: AsRef<str>>(
         }
     }
     let parts = Parts {
-        col_specs,
+        col_specs: col_specs.into(),
         head,
         body,
         foot,

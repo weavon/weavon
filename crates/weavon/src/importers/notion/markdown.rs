@@ -226,7 +226,8 @@ fn build_properties_table(properties: &[(String, String)]) -> Block {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head,
         bodies: vec![TableBody {
             attr: Attr::default(),

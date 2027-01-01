@@ -482,7 +482,7 @@ fn xml_writers_drop_disallowed_characters() {
 
 fn one_cell(blocks: Vec<Block>) -> Block {
     Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {

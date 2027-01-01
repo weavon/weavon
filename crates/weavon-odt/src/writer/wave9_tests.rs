@@ -55,7 +55,7 @@ fn row(cells: Vec<Cell>) -> Row {
 #[test]
 fn table_head_spans_keep_the_cell_style_and_omit_covered_cells() -> Result<()> {
     let mut table = Table {
-        col_specs: vec![ColSpec::default(); 3],
+        col_specs: vec![ColSpec::default(); 3].into(),
         ..Table::default()
     };
     table.head.rows = vec![
@@ -74,7 +74,7 @@ fn table_head_spans_keep_the_cell_style_and_omit_covered_cells() -> Result<()> {
 #[test]
 fn table_body_spans_keep_regular_cell_markup_for_body_headers() -> Result<()> {
     let table = Table {
-        col_specs: vec![ColSpec::default(); 4],
+        col_specs: vec![ColSpec::default(); 4].into(),
         bodies: vec![TableBody {
             row_head_columns: 1,
             head: vec![row(vec![cell("Group", 1, 4)])],

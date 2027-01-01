@@ -388,7 +388,7 @@ fn ansi_charges_table_padding_without_charging_existing_cells() {
     };
     let table = |cells| {
         let table = Table {
-            col_specs: vec![ColSpec::default(); 2],
+            col_specs: vec![ColSpec::default(); 2].into(),
             bodies: vec![TableBody {
                 body: vec![Row {
                     attr: Attr::default(),
@@ -902,7 +902,7 @@ fn writers_render_mixed_trees_on_two_mib_stacks() {
                     Attr::default(),
                     Caption::default(),
                     vec![Block::Table(Box::new(Table {
-                        col_specs: vec![ColSpec::default()],
+                        col_specs: vec![ColSpec::default()].into(),
                         bodies: vec![TableBody {
                             body: vec![Row {
                                 cells: vec![Cell {
@@ -1091,7 +1091,8 @@ fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![Row {

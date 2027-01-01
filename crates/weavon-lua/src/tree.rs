@@ -19,7 +19,7 @@ use std::mem::size_of;
 use std::rc::Rc;
 
 use mlua::{Lua, Value, WeakLua};
-use weavon_ast::{ColSpec, Format, OrderedMap, Text};
+use weavon_ast::{ColSpecs, Format, OrderedMap, Text};
 
 use crate::peek::{Cx, Peek, PeekError};
 use crate::runtime::RuntimeLimits;
@@ -248,7 +248,7 @@ pub(crate) enum Field {
     Definitions(Vec<Definition>),
     Texts(Vec<Text>),
     Pairs(Vec<(Text, Text)>),
-    ColSpecs(Vec<ColSpec>),
+    ColSpecs(ColSpecs),
     /// The parts of a version.
     Parts(Vec<i64>),
     /// A list of metadata values.

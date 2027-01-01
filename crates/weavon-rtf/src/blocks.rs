@@ -336,7 +336,7 @@ impl OpenTable {
             row.cells.resize_with(self.columns, Cell::default);
         }
         let block = Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); self.columns],
+            col_specs: vec![ColSpec::default(); self.columns].into(),
             bodies: vec![TableBody {
                 body: self.rows,
                 ..TableBody::default()

@@ -721,7 +721,8 @@ fn metadata_rendering_reports_messages() -> weavon_core::Result<()> {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             bodies: vec![TableBody {
                 body: vec![Row {
                     cells: vec![Cell {
@@ -897,7 +898,8 @@ fn table_width_floors_and_example_list_omits_arabic() -> weavon_core::Result<()>
                 align: Alignment::AlignLeft,
                 width: ColWidth::ColWidth(0.361_111_111_111_111_1),
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

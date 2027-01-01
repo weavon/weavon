@@ -9,8 +9,8 @@ use std::slice::from_ref;
 
 use super::haskell::show_double;
 use crate::{
-    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
-    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColSpecs, ColWidth,
+    Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
     OrderedMap, PANDOC_API_VERSION, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead,
     Target, Text,
 };
@@ -329,6 +329,12 @@ impl Encode for ColWidth {
 impl Encode for ColSpec {
     fn write_to(&self, out: &mut Out<'_>) {
         array!(out, self.align, self.width);
+    }
+}
+
+impl Encode for ColSpecs {
+    fn write_to(&self, out: &mut Out<'_>) {
+        self.as_slice().write_to(out);
     }
 }
 
@@ -689,7 +695,7 @@ mod tests {
             blocks: vec![Block::Table(Box::new(Table {
                 attr: big_attr(),
                 caption: Caption::default(),
-                col_specs: vec![],
+                col_specs: ColSpecs::default(),
                 head: TableHead {
                     attr: big_attr(),
                     rows: vec![Row {
@@ -744,7 +750,7 @@ mod tests {
                     block = Block::Table(Box::new(Table {
                         attr: Attr::default(),
                         caption: Caption::default(),
-                        col_specs: vec![],
+                        col_specs: ColSpecs::default(),
                         head: TableHead::default(),
                         bodies: vec![TableBody {
                             attr: Attr::default(),

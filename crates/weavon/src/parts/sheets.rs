@@ -252,7 +252,7 @@ impl Sheet {
             }
         });
         blocks.push(Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); columns.len()],
+            col_specs: vec![ColSpec::default(); columns.len()].into(),
             head: TableHead {
                 rows: rows.next().into_iter().collect(),
                 ..TableHead::default()

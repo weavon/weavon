@@ -119,7 +119,7 @@ fn simple_table_width_includes_final_spaces() {
             ..Cell::default()
         };
         let table = Table {
-            col_specs: vec![Default::default()],
+            col_specs: vec![Default::default()].into(),
             bodies: vec![TableBody {
                 body: vec![Row {
                     cells: vec![cell],
@@ -421,7 +421,7 @@ fn a_period_after_nine_digits_is_escaped_at_the_start_of_a_line() {
 fn table_forms_keep_headers_with_empty_text() {
     let empty_cell = table_cell(vec![Block::Plain(vec![text("")])]);
     let table = Table {
-        col_specs: vec![ColSpec::default(); 2],
+        col_specs: vec![ColSpec::default(); 2].into(),
         head: TableHead {
             rows: vec![table_row(vec![empty_cell.clone(); 2])],
             ..TableHead::default()
@@ -439,7 +439,8 @@ fn table_forms_keep_headers_with_empty_text() {
         col_specs: vec![ColSpec {
             width: ColWidth::ColWidth(0.999),
             ..ColSpec::default()
-        }],
+        }]
+        .into(),
         head: TableHead {
             rows: vec![table_row(vec![table_cell(vec![Block::Plain(vec![text(
                 "header",
@@ -493,7 +494,7 @@ fn grid_widths_share_unused_space_and_keep_indivisible_text() {
                 rows.push(table_row(vec![table_cell(vec![para("second")])]));
             }
             let table = Table {
-                col_specs: vec![ColSpec::default(); 2],
+                col_specs: vec![ColSpec::default(); 2].into(),
                 bodies: vec![TableBody {
                     body: rows,
                     ..TableBody::default()
@@ -1055,7 +1056,7 @@ fn a_wide_markua_pipe_table_uses_fixed_separator_widths() {
         })
         .to_vec();
     let blocks = vec![Block::Table(Box::new(Table {
-        col_specs,
+        col_specs: col_specs.into(),
         head: TableHead {
             rows: vec![Row {
                 cells,

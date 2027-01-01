@@ -63,101 +63,41 @@ pub fn analyze_document(
     events
 }
 
-static LINK: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Element,
-    "link-destination-dropped\0the \0 writer drops the link destination \0 and keeps only its text",
-);
-static RAW_BLOCK_PARTIAL: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::RawContent,
-    "raw-block-degraded\0the \0 writer shows only a part of a raw \0 block: \0",
-);
-static RAW_INLINE_PARTIAL: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::RawContent,
-    "raw-inline-degraded\0the \0 writer shows only a part of raw \0 text: \0",
-);
-static RAW_BLOCK: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::RawContent,
-    "raw-block-dropped\0the \0 writer drops a raw \0 block: \0",
-);
-static RAW_INLINE: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::RawContent,
-    "raw-inline-dropped\0the \0 writer drops raw \0 text: \0",
-);
-static METADATA: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Element,
-    "metadata-dropped\0the \0 writer drops the metadata field '\0'",
-);
-static CODE_BLOCK: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Formatting,
-    "formatting-flattened\0the \0 writer flattens a code block to plain text",
-);
-static DEFINITION_LIST: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::Element,
-    "definition-list-degraded\0the \0 writer has no definition lists: terms and definitions degrade to plain blocks",
-);
-static FIGURE: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Figure,
-    "figure-flattened\0the \0 writer has no figures: the caption becomes plain text and the figure attributes go",
-);
-static MATH: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::Math,
-    "math-degraded\0the \0 writer writes the TeX math \0 as text",
-);
-static NOTE: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Note,
-    "note-flattened\0the \0 writer has no footnotes: the note becomes text",
-);
-static CITATION: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Citation,
-    "citation-flattened\0 as its source text in \0 (use --citeproc to format it)",
-);
-static IMAGE: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Image,
-    "image-dropped\0the \0 writer drops the image \0 and keeps only its alternative text",
-);
-static STYLE: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Formatting,
-    "formatting-flattened\0the \0 writer has no \0 style: the text stays plain",
-);
-static ATTRIBUTES: Rule = Rule::new(
-    LossSeverity::Flattened,
-    LossCategory::Attributes,
-    "attributes-flattened\0the \0 writer drops the attributes {\0} of a \0; its content stays",
-);
-static TABLE: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::Table,
-    "table-degraded\0the \0 writer has only simple tables, so the table structure degrades: \0",
-);
-static NESTED_TABLE: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Table,
-    "nested-table-dropped\0the \0 writer drops the nested table and its contents",
-);
-static MEDIA_DROPPED: Rule = Rule::new(
-    LossSeverity::Dropped,
-    LossCategory::Media,
-    "media-missing\0the image file \0 is missing, so the output cannot show the image",
-);
-static MEDIA_NOT_FOUND: Rule = Rule::new(
-    LossSeverity::Degraded,
-    LossCategory::Media,
-    "media-missing\0the local image file \0 was not found, though the \0 output keeps the image reference",
-);
+#[derive(Clone, Copy)]
+struct TargetRule(LossSeverity, LossCategory, u8);
+
+impl TargetRule {
+    fn event(self, origin: LossOrigin, values: &[&str]) -> LossEvent {
+        Rule::new(
+            self.0,
+            self.1,
+            crate::shield::tables::audit_target_rule(self.2 as usize),
+        )
+        .event(origin, values)
+    }
+}
+
+const LINK: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::Element, 0);
+const RAW_BLOCK_PARTIAL: TargetRule =
+    TargetRule(LossSeverity::Degraded, LossCategory::RawContent, 1);
+const RAW_INLINE_PARTIAL: TargetRule =
+    TargetRule(LossSeverity::Degraded, LossCategory::RawContent, 2);
+const RAW_BLOCK: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::RawContent, 3);
+const RAW_INLINE: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::RawContent, 4);
+const METADATA: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::Element, 5);
+const CODE_BLOCK: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Formatting, 6);
+const DEFINITION_LIST: TargetRule = TargetRule(LossSeverity::Degraded, LossCategory::Element, 7);
+const FIGURE: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Figure, 8);
+const MATH: TargetRule = TargetRule(LossSeverity::Degraded, LossCategory::Math, 9);
+const NOTE: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Note, 10);
+const CITATION: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Citation, 11);
+const IMAGE: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::Image, 12);
+const STYLE: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Formatting, 13);
+const ATTRIBUTES: TargetRule = TargetRule(LossSeverity::Flattened, LossCategory::Attributes, 14);
+const TABLE: TargetRule = TargetRule(LossSeverity::Degraded, LossCategory::Table, 15);
+const NESTED_TABLE: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::Table, 16);
+const MEDIA_DROPPED: TargetRule = TargetRule(LossSeverity::Dropped, LossCategory::Media, 17);
+const MEDIA_NOT_FOUND: TargetRule = TargetRule(LossSeverity::Degraded, LossCategory::Media, 18);
 
 /// What the embedded PDF engine shows of one raw HTML node.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -275,7 +215,7 @@ impl Walker<'_> {
         &mut self,
         path: &NodePath,
         kind: NodeKind,
-        rule: &Rule,
+        rule: TargetRule,
         values: [&str; 2],
         subject: Option<&str>,
         needle: Option<&str>,
@@ -315,16 +255,16 @@ impl Walker<'_> {
             }
             for url in urls {
                 let url = url.as_str();
-                self.emit(path, kind, &LINK, [url, ""], Some(url), Some(url));
+                self.emit(path, kind, LINK, [url, ""], Some(url), Some(url));
             }
         }
         let preview = preview(text);
         let rule = match (shown, block) {
             (HtmlShown::Complete, _) => return,
-            (HtmlShown::Partial, true) => &RAW_BLOCK_PARTIAL,
-            (HtmlShown::Partial, false) => &RAW_INLINE_PARTIAL,
-            (_, true) => &RAW_BLOCK,
-            (_, false) => &RAW_INLINE,
+            (HtmlShown::Partial, true) => RAW_BLOCK_PARTIAL,
+            (HtmlShown::Partial, false) => RAW_INLINE_PARTIAL,
+            (_, true) => RAW_BLOCK,
+            (_, false) => RAW_INLINE,
         };
         let values = [format, preview.as_str()];
         self.emit(path, kind, rule, values, Some(format), Some(text));
@@ -358,7 +298,7 @@ impl Walker<'_> {
         {
             let in_caption = relative.first() == Some(&0);
             if !in_caption {
-                self.emit(path, kind, &NESTED_TABLE, ["", ""], None, None);
+                self.emit(path, kind, NESTED_TABLE, ["", ""], None, None);
             }
             return in_caption;
         }
@@ -385,11 +325,11 @@ impl Walker<'_> {
                     self.attributes(path, kind, &code.0, "CodeBlock");
                     if self.profile.flattens_code_blocks {
                         let subject = Some("code block");
-                        self.emit(path, kind, &CODE_BLOCK, ["", ""], subject, None);
+                        self.emit(path, kind, CODE_BLOCK, ["", ""], subject, None);
                     }
                 }
                 Block::DefinitionList(_) if self.profile.flattens_definition_lists => {
-                    self.emit(path, kind, &DEFINITION_LIST, ["", ""], None, None);
+                    self.emit(path, kind, DEFINITION_LIST, ["", ""], None, None);
                 }
                 Block::Div(div) => self.attributes(path, kind, &div.0, "Div"),
                 Block::Table(table) => {
@@ -402,7 +342,7 @@ impl Walker<'_> {
                 Block::Figure(figure) if self.profile.flattens_figures => {
                     let attr = &figure.0;
                     if !figure.1.long.is_empty() || !attr_is_empty(attr) {
-                        self.emit(path, kind, &FIGURE, ["", ""], None, None);
+                        self.emit(path, kind, FIGURE, ["", ""], None, None);
                     }
                 }
                 _ => {}
@@ -421,7 +361,7 @@ impl Walker<'_> {
                 self.attributes(path, kind, &link.0, "Link");
                 if self.profile.drops_links && !link.2.url.is_empty() {
                     let url = link.2.url.as_str();
-                    self.emit(path, kind, &LINK, [url, ""], Some(url), Some(url));
+                    self.emit(path, kind, LINK, [url, ""], Some(url), Some(url));
                 }
             }
             Inline::Code(code) => {
@@ -430,10 +370,10 @@ impl Walker<'_> {
             }
             Inline::Math(_, tex) if self.profile.math_as_text => {
                 let tex = tex.as_str();
-                self.emit(path, kind, &MATH, [&preview(tex), ""], Some(tex), None);
+                self.emit(path, kind, MATH, [&preview(tex), ""], Some(tex), None);
             }
             Inline::Note(_) if self.profile.flattens_notes => {
-                self.emit(path, kind, &NOTE, ["", ""], None, None);
+                self.emit(path, kind, NOTE, ["", ""], None, None);
             }
             Inline::Cite(cite) if !self.citations_processed && !self.profile.keeps_citations => {
                 let keys: Vec<String> = cite
@@ -442,7 +382,7 @@ impl Walker<'_> {
                     .map(|c| weavon_ast::join_text!("@", c.id))
                     .collect();
                 let subject = keys.join(";");
-                self.emit(path, kind, &CITATION, ["", ""], Some(&subject), None);
+                self.emit(path, kind, CITATION, ["", ""], Some(&subject), None);
                 if let Some(event) = self.events.last_mut() {
                     let cited = weavon_ast::join_text!("the citation ", keys.join("; "), " stays");
                     event.message = cited + &event.message;
@@ -451,7 +391,7 @@ impl Walker<'_> {
             Inline::Image(image) => {
                 let url = image.2.url.to_string();
                 if self.profile.drops_images {
-                    self.emit(path, kind, &IMAGE, [&url, ""], Some(&url), None);
+                    self.emit(path, kind, IMAGE, [&url, ""], Some(&url), None);
                 } else {
                     self.attributes(path, kind, &image.0, "Image");
                 }
@@ -476,7 +416,7 @@ impl Walker<'_> {
     fn style(&mut self, path: &NodePath, kind: NodeKind) {
         if self.profile.plain_styles.contains(&kind) {
             let name = style_name(kind);
-            self.emit(path, kind, &STYLE, [name, ""], Some(name), None);
+            self.emit(path, kind, STYLE, [name, ""], Some(name), None);
         }
     }
 
@@ -505,7 +445,7 @@ impl Walker<'_> {
         );
         parts.extend(lost_keys.iter().map(|key| weavon_ast::join_text!(key, "=")));
         let parts = parts.join(" ");
-        self.emit(path, kind, &ATTRIBUTES, [&parts, name], Some(&parts), None);
+        self.emit(path, kind, ATTRIBUTES, [&parts, name], Some(&parts), None);
     }
 
     fn table(&mut self, path: &NodePath, kind: NodeKind, table: &Table) {
@@ -557,7 +497,7 @@ impl Walker<'_> {
         if problems.is_empty() {
             return;
         }
-        self.emit(path, kind, &TABLE, [&problems.join(", "), ""], None, None);
+        self.emit(path, kind, TABLE, [&problems.join(", "), ""], None, None);
     }
 }
 
@@ -604,9 +544,9 @@ fn missing_media(
         }
         if missing {
             let rule = if embeds_local_media {
-                &MEDIA_DROPPED
+                MEDIA_DROPPED
             } else {
-                &MEDIA_NOT_FOUND
+                MEDIA_NOT_FOUND
             };
             let mut event = rule.event(LossOrigin::Reader, &[path, target]);
             event.subject = Some(url.to_owned());

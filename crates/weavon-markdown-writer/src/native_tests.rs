@@ -476,7 +476,7 @@ fn llm_markdown_writes_simple_tables_as_pipe_tables() {
             .collect(),
     };
     let table = Block::Table(Box::new(weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); 2],
+        col_specs: vec![weavon_ast::ColSpec::default(); 2].into(),
         head: weavon_ast::TableHead {
             attr: Attr::default(),
             rows: vec![row(["A", "B"])],

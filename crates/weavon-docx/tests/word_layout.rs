@@ -648,7 +648,7 @@ fn a_table_keeps_its_row_rules_indent_and_cell_margins() -> TestResult {
     .concat();
     let scene = table_docx(&table).scene()?;
     let table = scene.table(first_table(&scene)?);
-    assert_eq!(table.format().indent, SignedLength::twips(-108));
+    assert_eq!(table.format().indent, SignedLength::twips(-216));
     let rows = table.rows().iter();
     let rows: Vec<_> = rows
         .map(|row| (row.height, row.header, row.cant_split, row.hidden))
@@ -670,6 +670,7 @@ fn a_table_keeps_its_row_rules_indent_and_cell_margins() -> TestResult {
     );
     let mut margins = Insets::default();
     margins.top = Length::twips(20);
+    margins.end = Length::twips(108);
     assert_eq!(table.cells()[0].format.margins, Some(margins));
     assert_eq!(table.cells()[1].format.margins, None);
     Ok(())
@@ -864,5 +865,90 @@ fn a_list_uses_the_levels_that_replace_the_levels_of_its_definition() -> TestRes
         .map(|mark| mark.text.to_string())
         .collect();
     assert_eq!(labels, ["1.", "C)", "D)", "2."]);
+    Ok(())
+}
+
+#[test]
+fn a_drop_cap_frame_does_not_give_its_font_size_to_the_merged_body_paragraph() -> TestResult {
+    let direct = concat!(
+        r#"<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="3"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:sz w:val="116"/></w:rPr><w:t>O</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>nce upon a time.</w:t></w:r></w:p>"#,
+    );
+    let styled = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="DropCap"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:sz w:val="116"/></w:rPr><w:t>T</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>his styled drop cap merges too.</w:t></w:r></w:p>"#,
+    );
+    let canceled = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="DropCap"/><w:framePr w:dropCap="none"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:sz w:val="116"/></w:rPr><w:t>C</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>anceled drop cap stays separate.</w:t></w:r></w:p>"#,
+    );
+    let mut docx = Docx::body(format!("{direct}{styled}{canceled}"));
+    docx.styles = concat!(
+        r#"<w:style w:type="paragraph" w:styleId="DropCap">"#,
+        r#"<w:pPr><w:framePr w:dropCap="margin" w:lines="2"/></w:pPr>"#,
+        r#"</w:style>"#,
+    )
+    .to_owned();
+    let scene = docx.scene()?;
+    for (block_idx, expected_text, expected_hp) in [
+        (0, "nce upon a time.", 22),
+        (1, "his styled drop cap merges too.", 22),
+        (2, "C", 116),
+        (3, "anceled drop cap stays separate.", 22),
+    ] {
+        let node = scene.node(scene.node_ix(block_idx).ok_or("missing block")?);
+        let attach = node.attach.as_ref().ok_or("missing attach")?;
+        let para_id = scene.attach_paras(attach).next().ok_or("missing para")?;
+        let para = scene.para(para_id);
+        let text = page_text(&scene, para_id);
+        assert_eq!(
+            text, expected_text,
+            "block {block_idx} attached wrong paragraph"
+        );
+        let first_run = para.runs.first().ok_or("missing run")?;
+        assert_eq!(
+            scene.run_format(first_run.format).size.get(),
+            Length::half_points(expected_hp),
+            "block {block_idx} got unexpected run size"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_word_table_applies_default_cell_margins_nil_clear_and_row_exceptions() -> TestResult {
+    let bare = concat!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:p><w:r><w:t>Bare</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let scene = table_docx(bare).scene()?;
+    let margins = scene.table(first_table(&scene)?).format().cell_margins;
+    assert_eq!(
+        [margins.top, margins.start, margins.bottom, margins.end],
+        [0, 108, 0, 108].map(Length::twips),
+        "omitted tblCellMar must inherit Word TableNormal 108 dxa start/end"
+    );
+
+    let cleared = concat!(
+        r#"<w:tbl><w:tblPr><w:tblCellMar>"#,
+        r#"<w:left w:w="200" w:type="dxa"/><w:right w:w="200" w:type="dxa"/>"#,
+        r#"</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>"#,
+        r#"<w:tr><w:tblPrEx><w:tblCellMar><w:top w:w="120" w:type="dxa"/></w:tblCellMar></w:tblPrEx>"#,
+        r#"<w:tc><w:tcPr><w:tcMar><w:left w:type="nil"/></w:tcMar></w:tcPr>"#,
+        r#"<w:p><w:r><w:t>Cleared</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let scene = table_docx(cleared).scene()?;
+    let cell_mar = scene.table(first_table(&scene)?).cells()[0]
+        .format
+        .margins
+        .ok_or("missing cell margins")?;
+    assert_eq!(
+        [cell_mar.top, cell_mar.start, cell_mar.bottom, cell_mar.end],
+        [120, 0, 0, 200].map(Length::twips),
+        "tcMar nil must clear inherited left margin and inherit tblPrEx top"
+    );
     Ok(())
 }

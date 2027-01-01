@@ -304,7 +304,8 @@ mod tests {
                     align: Alignment::AlignDefault,
                     width: ColWidth::ColWidthDefault,
                 },
-            ],
+            ]
+            .into(),
             bodies: vec![TableBody {
                 body: vec![
                     Row {

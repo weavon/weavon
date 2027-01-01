@@ -144,7 +144,7 @@ impl Converter<'_, '_> {
             }
         }
         let mut table = Table {
-            col_specs: vec![ColSpec::default(); area.cols.len()],
+            col_specs: vec![ColSpec::default(); area.cols.len()].into(),
             bodies: one(TableBody {
                 body: out,
                 ..TableBody::default()

@@ -26,7 +26,8 @@ fn table() -> Block {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {

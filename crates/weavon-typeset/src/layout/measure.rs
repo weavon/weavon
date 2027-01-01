@@ -308,11 +308,19 @@ impl<'d> Layout<'d, '_> {
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let mut h = 0.0f64;
         let measured = self.measure_lines(inlines, &style, w, size, align, &mut |layout, lines| {
-            let height = |line: &Line| {
-                let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
-                lh + a.max(0.0) + b.max(0.0)
-            };
-            h = lines.iter().map(height).sum();
+            h = (0..lines.len())
+                .map(|idx| {
+                    let (a, b) = Line::vertical_extra_at(
+                        lines,
+                        idx,
+                        layout.s.vertical,
+                        size,
+                        lh,
+                        &layout.ts,
+                    );
+                    lh + a.max(0.0) + b.max(0.0)
+                })
+                .sum();
         });
         self.inline_block = prev_inline_block;
         measured?;

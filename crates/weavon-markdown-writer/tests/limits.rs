@@ -44,7 +44,7 @@ fn table(blocks: Vec<Block>) -> Block {
     Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         head: Default::default(),
         bodies: vec![TableBody {
             attr: Attr::default(),
@@ -525,7 +525,7 @@ fn wide_table(columns: usize, rows: usize, span: usize) -> Pandoc {
     let Block::Table(mut t) = table(vec![Block::Plain(vec![Inline::Str("c".into())])]) else {
         unreachable!()
     };
-    t.col_specs = vec![spec; columns];
+    t.col_specs = vec![spec; columns].into();
     t.bodies[0].body[0].cells[0].col_span = i64::try_from(span).unwrap();
     let row = t.bodies[0].body[0].clone();
     t.bodies[0].body = vec![row; rows];

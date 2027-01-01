@@ -635,7 +635,8 @@ impl Parser {
                         ..ColSpec::default()
                     };
                     raw.len()
-                ];
+                ]
+                .into();
             }
             let width = table.col_specs.len();
             let mut row = Row::default();

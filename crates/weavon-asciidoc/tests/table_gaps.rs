@@ -52,7 +52,7 @@ fn doc_with_table(aligns: &[Alignment], head: Vec<Row>, body: Vec<Row>, foot: Ve
         blocks: vec![Block::Table(Box::new(Table {
             attr: Attr::default(),
             caption: Caption::default(),
-            col_specs: col_specs(aligns),
+            col_specs: col_specs(aligns).into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: head,

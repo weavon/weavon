@@ -627,7 +627,8 @@ mod tests {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead::default(),
             bodies: vec![TableBody {
                 body: vec![Row {

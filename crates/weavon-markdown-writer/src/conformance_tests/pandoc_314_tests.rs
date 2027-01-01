@@ -1484,7 +1484,8 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![
@@ -1508,7 +1509,8 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {
@@ -1535,7 +1537,8 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidth(0.2),
             },
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![
@@ -1636,7 +1639,8 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidth(0.1),
             },
-        ],
+        ]
+        .into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {

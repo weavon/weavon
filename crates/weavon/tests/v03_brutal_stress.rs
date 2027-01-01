@@ -488,7 +488,8 @@ fn merged_header_table_with_footnotes_roundtrips_html_and_docx() {
                 align: Alignment::AlignRight,
                 width: ColWidth::ColWidth(0.25),
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![

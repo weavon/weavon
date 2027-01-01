@@ -16,9 +16,6 @@ use weavon_typeset::display::DisplayList;
 use weavon_typeset::font::{Font, Fonts, Rgb};
 use weavon_typeset::layout::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
 
-const PLACEHOLDER: &str =
-    "q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q\n";
-
 #[inline(never)]
 pub(super) fn write_content_streams(
     images: &mut [Image],
@@ -66,7 +63,10 @@ pub(super) fn write_content_streams(
                     )
                     .with_help(cold!("Simplify the SVG image, or convert it to PNG.")),
                 );
-                ops.push_str(PLACEHOLDER);
+                ops.push_str(cold!(
+                    "q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q
+"
+                ));
                 (1.0, 1.0, PdfResources::default())
             }
         };

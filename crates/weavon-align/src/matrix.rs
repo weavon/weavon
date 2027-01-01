@@ -438,7 +438,7 @@ impl ClauseMatrix {
             head.cells.push(cell(document));
         }
         Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); self.documents.len() + 1],
+            col_specs: vec![ColSpec::default(); self.documents.len() + 1].into(),
             bodies: vec![TableBody {
                 body: rows,
                 ..TableBody::default()

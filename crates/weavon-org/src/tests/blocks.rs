@@ -69,7 +69,8 @@ fn table_caption_footnote_numbers_before_table_cell_footnotes() -> Result<()> {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {
@@ -188,7 +189,8 @@ fn org_table_with_empty_header_row_omits_header_and_rule() -> weavon_core::Resul
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

@@ -17,6 +17,8 @@
 //! files are never trusted: they are treated cleanly as cache misses and
 //! replaced atomically via a sibling temporary file and rename.
 
+mod codec;
+
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,21 +27,25 @@ use weavon_ast::slicing::SliceExt as _;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use weavon_ast::json::{JsonTape, JsonWriter, from_json_with_limit, to_json};
+use weavon_ast::json::{JsonTape, JsonWriter};
 use weavon_ast::{Pandoc, SortCold as _};
 use weavon_core::shared::sha256_hex;
 
 use crate::WEAVON_VERSION;
 use crate::crossref::{CrossrefEntry, CrossrefIndex, CrossrefKind};
+use codec::{
+    decode_ast_payload, decode_deps, decode_diagram_payload, encode_ast_parts, encode_deps,
+    encode_diagram_payload,
+};
 
 /// The default persistent cache folder name inside a project or build root.
 pub const DEFAULT_CACHE_DIR: &str = ".weavon-cache";
 
 /// The binary envelope schema version for `.wvc` cache entries.
-pub const CACHE_SCHEMA_VERSION: u32 = 1;
+pub const CACHE_SCHEMA_VERSION: u32 = 2;
 
 /// String version tag folded into every cache key.
-pub const CACHE_SCHEMA_TAG: &str = "weavon-cache-v1";
+pub const CACHE_SCHEMA_TAG: &str = "weavon-cache-v2";
 
 /// Magic bytes at the start of every `.wvc` cache entry.
 const MAGIC: &[u8; 4] = b"WVC1";
@@ -774,100 +780,6 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     Ok(())
 }
 
-fn encode_deps(writer: &mut JsonWriter, deps: &[DepDigest]) {
-    writer.array(|w| {
-        for dep in deps {
-            w.item(|w| {
-                w.object(|w| {
-                    w.field_str("path", &dep.path)
-                        .field_str("sha256", &dep.sha256);
-                });
-            });
-        }
-    });
-}
-
-fn decode_deps(value: weavon_ast::json::JsonValue<'_>) -> Option<Vec<DepDigest>> {
-    if !value.is_array() {
-        return None;
-    }
-    let mut deps = Vec::new();
-    for item in value.items() {
-        let path = item.lookup("path")?.as_str()?.to_owned();
-        let sha256 = item.lookup("sha256")?.as_str()?.to_owned();
-        if !is_valid_hex_key(&sha256) {
-            return None;
-        }
-        deps.push(DepDigest { path, sha256 });
-    }
-    Some(deps)
-}
-
-fn encode_ast_parts(document: &Pandoc, included_files: &[String], deps: &[DepDigest]) -> String {
-    let doc_json = to_json(document);
-    let mut writer = JsonWriter::new();
-    writer.object(|w| {
-        w.field_u64("v", u64::from(CACHE_SCHEMA_VERSION))
-            .field("included_files", |w| {
-                w.array(|w| {
-                    for file in included_files {
-                        w.item_str(file);
-                    }
-                });
-            })
-            .field("deps", |w| encode_deps(w, deps))
-            .field_raw("doc", &doc_json);
-    });
-    writer.into_string()
-}
-
-fn decode_ast_payload(payload: &[u8]) -> Option<CachedAst> {
-    let tape = JsonTape::parse_with_max_values(payload, MAX_CACHE_JSON_VALUES).ok()?;
-    let root = tape.root();
-    if root.lookup("v")?.as_u64()? != u64::from(CACHE_SCHEMA_VERSION) {
-        return None;
-    }
-    let included_val = root.lookup("included_files")?;
-    if !included_val.is_array() {
-        return None;
-    }
-    let mut included_files = Vec::new();
-    for item in included_val.items() {
-        included_files.push(item.as_str()?.to_owned());
-    }
-    let deps = decode_deps(root.lookup("deps")?)?;
-    let doc_val = root.lookup("doc")?;
-    let doc_json = doc_val.to_compact_json();
-    let document = from_json_with_limit(&doc_json, MAX_AST_JSON_DEPTH).ok()?;
-    Some(CachedAst {
-        document,
-        included_files,
-        deps,
-    })
-}
-
-fn encode_diagram_payload(ids: &str, svg: &str) -> String {
-    let mut writer = JsonWriter::new();
-    writer.object(|w| {
-        w.field_u64("v", u64::from(CACHE_SCHEMA_VERSION))
-            .field_str("ids", ids)
-            .field_str("svg", svg);
-    });
-    writer.into_string()
-}
-
-fn decode_diagram_payload(payload: &[u8], expected_ids: &str) -> Option<String> {
-    let tape = JsonTape::parse_with_max_values(payload, MAX_CACHE_JSON_VALUES).ok()?;
-    let root = tape.root();
-    if root.lookup("v")?.as_u64()? != u64::from(CACHE_SCHEMA_VERSION) {
-        return None;
-    }
-    if root.lookup("ids")?.as_str()? != expected_ids {
-        return None;
-    }
-    Some(root.lookup("svg")?.as_str()?.to_owned())
-}
-
 fn encode_crossref_payload(index: &CrossrefIndex, deps: &[DepDigest]) -> String {
     let mut writer = JsonWriter::new();
     writer.object(|w| {
@@ -943,7 +855,9 @@ fn decode_crossref_payload(payload: &[u8]) -> Option<(CrossrefIndex, Vec<DepDige
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weavon_ast::{Block, Inline};
+    use weavon_ast::json::to_json;
+    use weavon_ast::walk::query_blocks;
+    use weavon_ast::{Block, ColSpecs, Inline};
 
     struct TempDir(PathBuf);
 
@@ -1045,6 +959,84 @@ mod tests {
         std::fs::write(&dep_file, "included v2\n").unwrap();
         assert!(cache2.get_ast(&key).is_none());
         assert_eq!(cache2.stats().ast_misses, 1);
+    }
+
+    #[test]
+    fn ast_cache_preserves_automatic_col_specs_and_rejects_corrupt_ordinals() {
+        use weavon_ast::{Alignment, Cell, ColSpec, ColWidth, Row, Table, TableBody};
+
+        let make_specs = |auto: bool| {
+            let specs = vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidth(0.5),
+                },
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidth(0.5),
+                },
+            ];
+            if auto {
+                ColSpecs::automatic(specs)
+            } else {
+                ColSpecs::new(specs)
+            }
+        };
+        let nested_auto = Block::Table(Box::new(Table {
+            col_specs: make_specs(true),
+            ..Table::default()
+        }));
+        let outer_explicit = Block::Table(Box::new(Table {
+            col_specs: make_specs(false),
+            bodies: vec![TableBody {
+                body: vec![Row {
+                    cells: vec![Cell {
+                        content: vec![nested_auto],
+                        ..Cell::default()
+                    }],
+                    ..Row::default()
+                }],
+                ..TableBody::default()
+            }],
+            ..Table::default()
+        }));
+        let trailing_auto = Block::Table(Box::new(Table {
+            col_specs: make_specs(true),
+            ..Table::default()
+        }));
+        let doc = Pandoc {
+            blocks: vec![outer_explicit, trailing_auto],
+            ..Pandoc::default()
+        };
+
+        let temp = TempDir::new("ast-auto-tables");
+        let cache = PersistentCache::open(temp.0.join(DEFAULT_CACHE_DIR)).unwrap();
+        let key = CacheKeyBuilder::new("ast")
+            .field_str("src", "auto-tables")
+            .finish();
+        cache.put_ast_borrowed(&key, &doc, &[], &[]).unwrap();
+
+        let loaded = cache.get_ast(&key).unwrap();
+        assert_eq!(loaded.document, doc);
+        let mut flags = Vec::new();
+        query_blocks(&loaded.document, |block| {
+            if let Block::Table(table) = block {
+                flags.push(table.col_specs.is_automatic());
+            }
+        });
+        assert_eq!(flags, vec![false, true, true]);
+
+        let doc_json = to_json(&doc);
+        for bad_field in ["[1,0]", "[0,0]", "[0,9]", "1"] {
+            let payload = format!(
+                "{{\"v\":{},\"included_files\":[],\"deps\":[],\"auto_tables\":{bad_field},\"doc\":{doc_json}}}",
+                CACHE_SCHEMA_VERSION
+            );
+            assert!(
+                decode_ast_payload(payload.as_bytes()).is_none(),
+                "corrupt auto_tables={bad_field} must be rejected"
+            );
+        }
     }
 
     #[test]

@@ -436,7 +436,8 @@ mod tests {
                         align: Alignment::AlignDefault,
                         width: ColWidth::ColWidth(0.15),
                     },
-                ],
+                ]
+                .into(),
                 head: TableHead::default(),
                 bodies: vec![TableBody::default()],
                 foot: TableFoot::default(),

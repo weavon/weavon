@@ -3,10 +3,6 @@ use weavon_cos::{CosLimits, Xmp};
 
 use super::*;
 
-const DC: &str = "http://purl.org/dc/elements/1.1/";
-const PDFA_ID: &str = "http://www.aiim.org/pdfa/ns/id/";
-const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
-
 pub(super) type Packet = std::result::Result<Xmp, String>;
 
 const PACKET_KEYS: [(&str, &str); 2] = [("Type", "Metadata"), ("Subtype", "XML")];
@@ -63,7 +59,14 @@ pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> Verdict {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
-    let claims = |local, value: &str| xmp.is_exact(PDFA_ID, "pdfaid", local, value);
+    let claims = |local, value: &str| {
+        xmp.is_exact(
+            cold!("http://www.aiim.org/pdfa/ns/id/"),
+            "pdfaid",
+            local,
+            value,
+        )
+    };
     if !claims("part", "2") {
         return (false, say!("XMP metadata is missing pdfaid:part=2."));
     }
@@ -100,7 +103,12 @@ pub(super) fn check_pdfua_xmp(xmp: &Packet) -> Verdict {
         let message = say!("The XMP metadata is not valid: {}.", defect);
         return (false, message);
     }
-    if !xmp.is_exact(PDFUA_ID, "pdfuaid", "part", "1") {
+    if !xmp.is_exact(
+        cold!("http://www.aiim.org/pdfua/ns/id/"),
+        "pdfuaid",
+        "part",
+        "1",
+    ) {
         return (false, say!("XMP metadata is missing pdfuaid:part=1."));
     }
     (true, say!("XMP metadata declares pdfuaid:part=1."))
@@ -111,7 +119,7 @@ pub(super) fn check_xmp_title(xmp: &Packet) -> Verdict {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
     };
-    match xmp.get(DC, "title") {
+    match xmp.get(cold!("http://purl.org/dc/elements/1.1/"), "title") {
         None => (false, say!("XMP metadata is missing <dc:title>.")),
         Some("") => (false, say!("XMP <dc:title> is empty.")),
         Some(_) if !xmp.has_language_title() => {

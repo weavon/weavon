@@ -38,7 +38,7 @@ fn table_without_rows() -> Block {
     Block::Table(Box::new(Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![Default::default()],
+        col_specs: vec![Default::default()].into(),
         head: TableHead::default(),
         bodies: vec![TableBody::default()],
         foot: TableFoot::default(),

@@ -676,3 +676,8 @@ migrate = "Handle XNotes and XHidden in exhaustive matches."
 change = "weavon: changed weavon::audit::LossSummary [61b673e4effe]"
 reason = "Event counts cannot measure the share of content that a conversion preserved."
 migrate = "Read status and the event counts instead of fidelity_score."
+
+[[break]]
+change = "weavon-ast-core: changed weavon_ast_core::Table [004950f76b98]"
+reason = "Column specifications carry automatic pipe-table width provenance with the table value."
+migrate = "Convert Vec<ColSpec> with .into() or ColSpecs::new when constructing Table. Reads and mutations still work through Deref and DerefMut."

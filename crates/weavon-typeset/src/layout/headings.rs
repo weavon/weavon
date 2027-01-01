@@ -586,7 +586,8 @@ impl<'d> Layout<'d, '_> {
         let mut idx = 0;
         while let Some(cur_line) = lines.get(idx) {
             let page_before = self.page;
-            let (above, below) = cur_line.line_vertical_extra(size, lh, &self.ts);
+            let (above, below) =
+                Line::vertical_extra_at(&lines, idx, self.s.vertical, size, lh, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             self.ensure(lh + above + below)?;
             let admitted = self.admit_notes(cur_line, lh + above + below)?;

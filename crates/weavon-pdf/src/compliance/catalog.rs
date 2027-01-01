@@ -1,10 +1,6 @@
 use super::structure::Rulebook;
 use super::*;
 
-/// Prohibited PDF/A-2 action `/S` subtypes per ISO 19005-2 §6.6.1.
-pub(super) const PROHIBITED_PDFA_ACTIONS: &str =
-    "Launch Sound Movie ResetForm ImportData JavaScript SetOCGState Rendition Trans GoTo3DView";
-
 const MAX_LOCATION: usize = 256;
 
 pub(super) fn check_no_forbidden_actions(
@@ -70,14 +66,20 @@ pub(super) fn check_no_forbidden_actions(
         match doc.value(&obj) {
             Object::Dict(dict) => {
                 if let Some(s) = dict.get("S").and_then(Object::as_name)
-                    && PROHIBITED_PDFA_ACTIONS.split(' ').any(|a| a == s)
+                    && cold!(
+                        "Launch Sound Movie ResetForm ImportData JavaScript SetOCGState Rendition Trans GoTo3DView"
+                    )
+                    .split(' ')
+                    .any(|a| a == s)
                 {
                     list(&mut found, weavon_ast::join_text!(loc, " (/S /", s, ")"));
                 }
                 if dict.contains_key("JS") {
                     list(&mut found, weavon_ast::join_text!(loc, " (/JS)"));
                 }
-                for key in "A AA Next First Kids O C D U E X K F V Fo Bl PO PC PV PI".split(' ') {
+                for key in
+                    cold!("A AA Next First Kids O C D U E X K F V Fo Bl PO PC PV PI").split(' ')
+                {
                     if let Some(child) = dict.get(key) {
                         let loc = if loc.len() < MAX_LOCATION {
                             weavon_ast::join_text!(loc, "/", key)
@@ -167,16 +169,18 @@ fn check_each_annotation(
     (false, say!("Annotation(s) not permitted: {}.", bad))
 }
 
-/// The annotation types that PDF/A-2 permits (ISO 19005-2, 6.3.1).
-const ANNOTATION_TYPES: &str = "Text Link FreeText Line Square Circle Polygon PolyLine Highlight \
-    Underline Squiggly StrikeOut Stamp Caret Ink Popup FileAttachment Widget PrinterMark TrapNet \
-    Watermark Redact";
-
 /// Checks the types, the flags and the appearances of the annotations (ISO
 /// 19005-2, 6.3.1 to 6.3.3).
 pub(super) fn check_annotations(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
-        if !ANNOTATION_TYPES.split(' ').any(|known| known == subtype) {
+        if !cold!(
+            "Text Link FreeText Line Square Circle Polygon PolyLine Highlight \
+            Underline Squiggly StrikeOut Stamp Caret Ink Popup FileAttachment Widget PrinterMark TrapNet \
+            Watermark Redact"
+        )
+        .split(' ')
+        .any(|known| known == subtype)
+        {
             return cold!("has a type that PDF/A-2 does not permit");
         }
         let flags = doc.entry(annot, "F").as_i64();
@@ -265,13 +269,13 @@ pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> Verdict
     let Some(dict) = mi.as_dict() else {
         return (
             false,
-            "Catalog is missing /MarkInfo << /Marked true >>.".to_owned(),
+            say!("Catalog is missing /MarkInfo << /Marked true >>."),
         );
     };
     if doc.is_true(dict, "Suspects") {
         (false, say!("Catalog /MarkInfo sets /Suspects true."))
     } else if doc.is_true(dict, "Marked") {
-        (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
+        (true, say!("Catalog has /MarkInfo << /Marked true >>."))
     } else {
         (false, say!("Catalog /MarkInfo does not set /Marked true."))
     }
@@ -286,7 +290,7 @@ pub(super) fn check_archive_mark_info(
 ) -> Verdict {
     let mark_info = doc.entry_dict(catalog, "MarkInfo").unwrap_or_default();
     if doc.is_true(&mark_info, "Marked") {
-        (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
+        (true, say!("Catalog has /MarkInfo << /Marked true >>."))
     } else {
         (false, say!("Catalog /MarkInfo does not set /Marked true."))
     }
@@ -302,13 +306,13 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
     let Some(dict) = vp.as_dict() else {
         return (
             false,
-            "Catalog is missing /ViewerPreferences << /DisplayDocTitle true >>.".to_owned(),
+            say!("Catalog is missing /ViewerPreferences << /DisplayDocTitle true >>."),
         );
     };
     if doc.is_true(dict, "DisplayDocTitle") {
         (
             true,
-            "Catalog has /ViewerPreferences << /DisplayDocTitle true >>.".to_owned(),
+            say!("Catalog has /ViewerPreferences << /DisplayDocTitle true >>."),
         )
     } else {
         (

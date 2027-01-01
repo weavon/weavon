@@ -698,7 +698,8 @@ fn table_with_notes(rows: usize) -> Block {
                 width: ColWidth::ColWidthDefault,
             };
             2
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row(vec![cell(head), cell(words("Other"))])],

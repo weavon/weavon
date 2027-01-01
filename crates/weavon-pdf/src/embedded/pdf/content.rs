@@ -72,9 +72,18 @@ fn write_op(drawn: &mut Drawn, op: &DrawOp, mode: WritingMode) {
         }
         DrawOp::BeginArtifact(kind) => out.push_str(match kind {
             Artifact::Layout => "/Artifact BMC\n",
-            Artifact::Header => "/Artifact <</Type /Pagination /Subtype /Header>> BDC\n",
-            Artifact::Footer => "/Artifact <</Type /Pagination /Subtype /Footer>> BDC\n",
-            Artifact::Background => "/Artifact <</Type /Background>> BDC\n",
+            Artifact::Header => cold!(
+                "/Artifact <</Type /Pagination /Subtype /Header>> BDC
+"
+            ),
+            Artifact::Footer => cold!(
+                "/Artifact <</Type /Pagination /Subtype /Footer>> BDC
+"
+            ),
+            Artifact::Background => cold!(
+                "/Artifact <</Type /Background>> BDC
+"
+            ),
         }),
         DrawOp::BeginActual(text) => begin_actual(out, text),
         DrawOp::End => out.push_str("EMC\n"),

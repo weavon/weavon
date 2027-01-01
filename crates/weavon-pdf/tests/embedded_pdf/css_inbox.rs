@@ -456,7 +456,8 @@ fn table_row_head_columns_match_th_selectors_in_css_tree() {
                 align: Alignment::AlignDefault,
                 width: ColWidth::ColWidthDefault,
             },
-        ],
+        ]
+        .into(),
         head: TableHead::default(),
         bodies: vec![TableBody {
             attr: Attr::default(),

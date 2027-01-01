@@ -624,7 +624,8 @@ fn man_and_ms_tables_support_bold_headers_spans_multiple_header_rows_and_t_close
                     align: Alignment::AlignLeft,
                     width: ColWidth::ColWidth(4.0 / 72.0),
                 },
-            ],
+            ]
+            .into(),
             head: TableHead::default(),
             bodies: vec![TableBody {
                 body: vec![
@@ -679,7 +680,8 @@ fn man_and_ms_tables_support_bold_headers_spans_multiple_header_rows_and_t_close
                     align: Alignment::AlignLeft,
                     width: ColWidth::ColWidthDefault,
                 },
-            ],
+            ]
+            .into(),
             head: TableHead {
                 rows: vec![
                     plain_row(vec![text_cell("a"), text_cell("b")]),
@@ -723,7 +725,7 @@ fn man_and_ms_tables_support_bold_headers_spans_multiple_header_rows_and_t_close
         blocks: vec![Block::Table(Box::new(Table {
             attr: Attr::default(),
             caption: Caption::default(),
-            col_specs: vec![ColSpec::default(), ColSpec::default()],
+            col_specs: vec![ColSpec::default(), ColSpec::default()].into(),
             head: TableHead::default(),
             bodies: vec![TableBody {
                 body: vec![plain_row(vec![

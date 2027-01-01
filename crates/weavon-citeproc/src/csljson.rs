@@ -909,7 +909,7 @@ mod tests {
                 short: None,
                 long: vec![plain("cap")],
             },
-            col_specs: Vec::new(),
+            col_specs: Vec::new().into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![row("h1", "h2")],

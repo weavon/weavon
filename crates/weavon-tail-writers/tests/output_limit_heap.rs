@@ -84,7 +84,8 @@ fn table(count: usize, attr: Attr) -> Block {
         col_specs: vec![ColSpec {
             align: Alignment::AlignDefault,
             width: ColWidth::ColWidthDefault,
-        }],
+        }]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: Vec::new(),

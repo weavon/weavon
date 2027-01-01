@@ -111,7 +111,7 @@ pub(crate) fn table(
             long: caption,
             ..Caption::default()
         },
-        col_specs: vec![ColSpec::default(); size.columns],
+        col_specs: vec![ColSpec::default(); size.columns].into(),
         head: TableHead {
             rows,
             ..TableHead::default()

@@ -363,7 +363,7 @@ fn writer_limits_indented_blocks_and_cells() {
     );
     check_limit(
         vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {
@@ -683,7 +683,7 @@ fn light_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
     );
     let make_table = |body_block: Block| {
         vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             head: weavon_ast::TableHead {
                 rows: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {

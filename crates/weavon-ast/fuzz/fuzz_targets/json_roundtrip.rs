@@ -165,7 +165,8 @@ fn block(u: &mut Unstructured, level: u32) -> Result<Block> {
                         ColWidth::ColWidthDefault
                     },
                 })
-            })?,
+            })?
+            .into(),
             head: TableHead { attr: attr(u)?, rows: rows(u, l)? },
             bodies: list(u, |u| {
                 Ok(TableBody {

@@ -37,7 +37,7 @@ fn rows(specs: &[&[Spec]]) -> Vec<Row> {
 fn table(columns: usize, head: Vec<Row>, body: Vec<Row>, foot: Vec<Row>) -> Pandoc {
     Pandoc {
         blocks: vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); columns],
+            col_specs: vec![ColSpec::default(); columns].into(),
             head: TableHead {
                 rows: head,
                 ..TableHead::default()

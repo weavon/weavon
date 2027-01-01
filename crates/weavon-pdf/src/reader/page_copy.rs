@@ -76,17 +76,28 @@ fn copy_page(
     file.out.extend_from_slice(version(bytes));
     file.out.extend_from_slice(b"\n%\xE2\xE3\xCF\xD3\n");
     file.begin();
-    let _ = write!(
-        file.out,
-        "<</Type/Catalog/Pages {PAGE_TREE} 0 R>>\nendobj\n"
+    file.out.extend_from_slice(
+        say!(
+            "<</Type/Catalog/Pages {} 0 R>>
+endobj
+",
+            PAGE_TREE
+        )
+        .as_bytes(),
     );
     file.begin();
-    let _ = write!(
-        file.out,
-        "<</Type/Pages/Kids[{PAGE} 0 R]/Count 1>>\nendobj\n"
+    file.out.extend_from_slice(
+        say!(
+            "<</Type/Pages/Kids[{} 0 R]/Count 1>>
+endobj
+",
+            PAGE
+        )
+        .as_bytes(),
     );
     file.begin();
-    let _ = write!(file.out, "<</Type/Page/Parent {PAGE_TREE} 0 R");
+    file.out
+        .extend_from_slice(say!("<</Type/Page/Parent {} 0 R", PAGE_TREE).as_bytes());
     file.rectangle("MediaBox", page.media_box);
     if let Some(crop_box) = page.crop_box {
         file.rectangle("CropBox", crop_box);
@@ -161,9 +172,19 @@ fn copy_page(
     for offset in &file.offsets {
         let _ = writeln!(file.out, "{offset:010} 00000 n ");
     }
-    let _ = write!(
-        file.out,
-        "trailer\n<</Size {size}/Root {CATALOG} 0 R>>\nstartxref\n{start}\n%%EOF\n"
+    file.out.extend_from_slice(
+        say!(
+            "trailer
+<</Size {}/Root {} 0 R>>
+startxref
+{}
+%%EOF
+",
+            size,
+            CATALOG,
+            start
+        )
+        .as_bytes(),
     );
     Ok(file.out)
 }

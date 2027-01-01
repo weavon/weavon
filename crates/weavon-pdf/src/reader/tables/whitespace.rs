@@ -135,7 +135,7 @@ pub(crate) fn scan_whitespace_table(
     let table = Table {
         attr: Attr::default(),
         caption: Caption::default(),
-        col_specs: vec![ColSpec::default(); k],
+        col_specs: vec![ColSpec::default(); k].into(),
         head: TableHead {
             attr: Attr::default(),
             rows: head,

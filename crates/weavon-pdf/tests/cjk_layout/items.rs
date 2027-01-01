@@ -181,7 +181,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
             Block::Table(Box::new(Table {
                 attr: Attr::default(),
                 caption: Caption::default(),
-                col_specs: vec![ColSpec { align: Alignment::AlignDefault, width: ColWidth::ColWidthDefault }; 10],
+                col_specs: vec![ColSpec { align: Alignment::AlignDefault, width: ColWidth::ColWidthDefault }; 10].into(),
                 head: TableHead {
                     attr: Attr::default(),
                     rows: vec![
@@ -370,7 +370,7 @@ fn gap6_complex_cjk_documents_zh_cn_zh_tw_ja_jp_ko_kr_real_and_synthetic() {
                         width: ColWidth::ColWidthDefault,
                     };
                     16
-                ],
+                ].into(),
                 head: TableHead {
                     attr: Attr::default(),
                     rows: vec![
@@ -715,7 +715,8 @@ fn non_cjk_latin_documents_are_byte_identical_and_100k_cjk_is_bounded() {
                         align: Alignment::AlignRight,
                         width: ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 head: TableHead {
                     attr: Attr::default(),
                     rows: vec![Row {
@@ -1128,7 +1129,8 @@ fn item12_narrow_table_cells_do_not_break_numbers() {
                 align: Alignment::AlignLeft,
                 width: ColWidth::ColWidth(0.125),
             },
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![Row {

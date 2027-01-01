@@ -52,6 +52,7 @@ pub(super) fn estimate_table_columns(table: &Table, sections: &[Vec<(&Row, RowHe
 /// Distributes `col_span > 1` cell natural and minimum widths across their
 /// spanned columns (CSS Tables Level 3 §4.2), ascending by span length so
 /// narrower column groups settle before wider banner spans.
+#[inline(never)]
 pub(super) fn distribute_spanned_widths(
     spanned: &[(usize, usize, f64, f64)],
     natural: &mut [f64],
@@ -228,8 +229,9 @@ pub(super) fn column_widths(
     minimum: &[f64],
     available: f64,
     padding: f64,
+    redistribute: bool,
 ) -> Vec<f64> {
-    let widths = shared_widths(table, natural, minimum, available, padding);
+    let widths = shared_widths(table, natural, minimum, available, padding, redistribute);
     if widths
         .iter()
         .all(|width| width.is_finite() && *width >= 0.0)
@@ -296,12 +298,14 @@ pub(super) fn shared_widths_slice(
     }
 }
 
+#[inline(never)]
 pub(super) fn shared_widths(
     table: &Table,
     natural: &[f64],
     minimum: &[f64],
     available: f64,
     padding: f64,
+    redistribute: bool,
 ) -> Vec<f64> {
     let columns = natural.len();
     // Relative widths apply only when each column has a valid one, so a
@@ -331,40 +335,19 @@ pub(super) fn shared_widths(
         let alloc_total: f64 = out.iter().sum();
         let min_req: Vec<f64> = minimum.iter().map(|m| m + padding).collect();
         let min_req_total: f64 = min_req.iter().sum();
-        if min_req_total <= alloc_total + 0.5 {
-            let deficit: f64 = out
-                .iter()
-                .zip(&min_req)
-                .map(|(w, m)| (m - w).max(0.0))
-                .sum();
-            let surplus: f64 = out
-                .iter()
-                .zip(&min_req)
-                .map(|(w, m)| (w - m).max(0.0))
-                .sum();
-            if deficit > 0.5 && surplus >= deficit {
-                let take_ratio = deficit / surplus;
-                for (w, &m) in out.iter_mut().zip(&min_req) {
-                    if *w < m {
-                        *w = m;
-                    } else if *w > m {
-                        *w -= (*w - m) * take_ratio;
-                    }
-                }
-            }
+        let cap = if min_req_total <= alloc_total + 0.5 {
+            Some(alloc_total)
         } else if min_req_total <= available + 0.5 {
-            // Explicit relative widths summing below 1.0 (e.g. Pandoc grid
-            // tables inside a narrow two-column layout) can leave columns
-            // narrower than their unbreakable numeric tokens even when the
-            // available width fits every column's minimum comfortably.
+            Some(available)
+        } else {
+            None
+        };
+        if let Some(cap) = cap {
             for (w, &m) in out.iter_mut().zip(&min_req) {
-                if *w < m {
-                    *w = m;
-                }
+                *w = w.max(m);
             }
-            let new_total: f64 = out.iter().sum();
-            if new_total > available + 0.5 {
-                let excess = new_total - available;
+            let excess = out.iter().sum::<f64>() - cap;
+            if excess > 0.5 {
                 let surplus: f64 = out
                     .iter()
                     .zip(&min_req)
@@ -380,40 +363,32 @@ pub(super) fn shared_widths(
                 }
             }
         }
+        if redistribute {
+            let nat_req = |i: usize| (natural[i] + padding).max(min_req[i]);
+            let (mut surplus, mut deficit) = (0.0f64, 0.0f64);
+            for (i, &w) in out.iter().enumerate() {
+                let n = nat_req(i);
+                if w > n {
+                    surplus += w - n;
+                } else {
+                    deficit += n - w;
+                }
+            }
+            if surplus > 0.5 && deficit > 0.5 {
+                let transfer = surplus.min(deficit);
+                let take_ratio = transfer / surplus;
+                let give_ratio = transfer / deficit;
+                for (i, w) in out.iter_mut().enumerate() {
+                    let n = nat_req(i);
+                    if *w > n {
+                        *w -= (*w - n) * take_ratio;
+                    } else if *w < n {
+                        *w += (n - *w) * give_ratio;
+                    }
+                }
+            }
+        }
         return out;
     }
-    let natural: Vec<f64> = natural.iter().map(|width| width + padding).collect();
-    let minimum: Vec<f64> = minimum
-        .iter()
-        .zip(&natural)
-        .map(|(width, limit)| (width + padding).min(*limit))
-        .collect();
-    let natural_total: f64 = natural.iter().sum();
-    let minimum_total: f64 = minimum.iter().sum();
-    if natural_total <= available {
-        let extra = available - natural_total;
-        return natural
-            .iter()
-            .map(|width| width + extra * width / natural_total)
-            .collect();
-    }
-    if minimum_total <= available {
-        let extra = available - minimum_total;
-        let spread: f64 = natural.iter().zip(&minimum).map(|(n, m)| n - m).sum();
-        return natural
-            .iter()
-            .zip(&minimum)
-            .map(|(n, m)| {
-                if spread > 0.0 {
-                    m + extra * (n - m) / spread
-                } else {
-                    m + extra / columns as f64
-                }
-            })
-            .collect();
-    }
-    minimum
-        .iter()
-        .map(|width| available * width / minimum_total)
-        .collect()
+    shared_widths_slice(natural, minimum, available, padding)
 }

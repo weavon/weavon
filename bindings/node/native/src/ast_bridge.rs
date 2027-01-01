@@ -1831,7 +1831,7 @@ fn js_to_block(val: Unknown<'_>, depth: usize, budget: &mut BridgeBudget) -> Res
             Ok(Block::Table(Box::new(Table {
                 attr,
                 caption,
-                col_specs,
+                col_specs: col_specs.into(),
                 head,
                 bodies,
                 foot,

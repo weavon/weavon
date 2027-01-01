@@ -1744,7 +1744,7 @@ fn py_to_block(obj: &Bound<'_, PyAny>, depth: usize, budget: &mut BridgeBudget) 
             Ok(Block::Table(Box::new(Table {
                 attr,
                 caption,
-                col_specs,
+                col_specs: col_specs.into(),
                 head,
                 bodies,
                 foot,

@@ -26,6 +26,13 @@ pub(super) const END: usize = 3;
 pub(super) const INSIDE_H: usize = 4;
 pub(super) const INSIDE_V: usize = 5;
 
+const CELL_MARGINS: [Length; 4] = [
+    Length::twips(0),
+    Length::twips(108),
+    Length::twips(0),
+    Length::twips(108),
+];
+
 fn side(local: &str) -> Option<usize> {
     Some(weavon_ast::match_name! { local,
         "top" => TOP,
@@ -94,14 +101,18 @@ fn margins(ns: &DocxNs, el: ElemRef<'_>) -> Margins {
     let mut out = Margins::default();
     for child in el.elements().filter(|c| ns.in_w(*c)) {
         if let Some(slot) = side(child.local()).and_then(|i| out.get_mut(i)) {
-            *slot = child.attr_w(ns.w_uri, "w").and_then(twips).map(length);
+            *slot = if child.attr_w(ns.w_uri, "type") == Some("nil") {
+                Some(Length::ZERO)
+            } else {
+                child.attr_w(ns.w_uri, "w").and_then(twips).map(length)
+            };
         }
     }
     out
 }
 
 fn insets(margins: &Margins) -> Insets {
-    let margin = |side: usize| margins[side].unwrap_or_default();
+    let margin = |side: usize| margins[side].unwrap_or(CELL_MARGINS[side]);
     let mut out = Insets::default();
     (out.top, out.start) = (margin(TOP), margin(START));
     (out.bottom, out.end) = (margin(BOTTOM), margin(END));
@@ -158,6 +169,10 @@ pub(super) fn read(
     for (r, tr) in trs.into_iter().enumerate() {
         let r = u32::try_from(r).ok()?;
         let tr_pr = ns.w_child(tr, "trPr");
+        let row_mar = ns
+            .w_child(tr, "tblPrEx")
+            .and_then(|ex| ns.w_child(ex, "tblCellMar"))
+            .map(|mar| margins(ns, mar));
         let row_prop = |name| tr_pr.and_then(|pr| ns.w_child(pr, name));
         let is_on = |name| row_prop(name).is_some_and(|el| on(ns, el));
         let mut row = Row::default();
@@ -194,11 +209,19 @@ pub(super) fn read(
                 let mut cell = Cell::new(r, col);
                 cell.cols = cols;
                 cell.format = cell_format(ns, tc_pr);
-                cell.format.margins = prop("tcMar").map(|mar| {
-                    let mut sides = props.margins;
-                    over_margins(&mut sides, &margins(ns, mar));
-                    insets(&sides)
-                });
+                cell.format.margins = match (row_mar, prop("tcMar")) {
+                    (None, None) => None,
+                    (row_mar, tc_mar) => {
+                        let mut sides = props.margins;
+                        if let Some(row_mar) = row_mar {
+                            over_margins(&mut sides, &row_mar);
+                        }
+                        if let Some(mar) = tc_mar {
+                            over_margins(&mut sides, &margins(ns, mar));
+                        }
+                        Some(insets(&sides))
+                    }
+                };
                 let borders = prop("tcBorders").map(|borders| sides(ns, borders));
                 direct.push((borders.unwrap_or_default(), prop("shd").is_some()));
                 if let Some(top) = top_cell_by_column.get_mut(col as usize) {
@@ -599,12 +622,24 @@ mod tests {
     }
 
     #[test]
-    fn a_table_with_no_cell_margins_in_the_file_has_none() {
+    fn a_table_with_no_cell_margins_in_the_file_gets_word_defaults() {
         let body = format!(
             r#"<w:tbl><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr>{}</w:tr></w:tbl>"#,
             cell("A", ""),
         );
         let (_, scene) = read_scene(&package(&body, &format!(r#"<w:styles xmlns:w="{W}"/>"#)));
+        let margins = scene_table(&scene, 0).1.format().cell_margins;
+        let sides = [margins.top, margins.start, margins.bottom, margins.end];
+        assert_eq!(sides, [0, 108, 0, 108].map(Length::twips));
+
+        let zero_body = format!(
+            r#"<w:tbl><w:tblPr><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:type="nil"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr>{}</w:tr></w:tbl>"#,
+            cell("A", ""),
+        );
+        let (_, scene) = read_scene(&package(
+            &zero_body,
+            &format!(r#"<w:styles xmlns:w="{W}"/>"#),
+        ));
         let margins = scene_table(&scene, 0).1.format().cell_margins;
         let sides = [margins.top, margins.start, margins.bottom, margins.end];
         assert_eq!(sides, [Length::ZERO; 4]);

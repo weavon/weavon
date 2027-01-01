@@ -2,8 +2,8 @@
 
 use mlua::Lua;
 use weavon_ast::{
-    Attr, Block, Caption, Cell, Citation, ColSpec, Format, Inline, ListAttributes, Meta, MetaValue,
-    OrderedMap, Pandoc, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Attr, Block, Caption, Cell, Citation, ColSpecs, Format, Inline, ListAttributes, Meta,
+    MetaValue, OrderedMap, Pandoc, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 
 use super::{Constructor, Definition, Field, Kind, Map, Node};
@@ -302,7 +302,7 @@ read_field! {
     Format: Field::Format(format) => format.clone();
     Vec<Text>: Field::Texts(texts) => texts.clone();
     Vec<(Text, Text)>: Field::Pairs(pairs) => pairs.clone();
-    Vec<ColSpec>: Field::ColSpecs(specs) => specs.clone();
+    ColSpecs: Field::ColSpecs(specs) => specs.clone();
     Attr: Field::Attr(Some(node)) => node.into();
     ListAttributes: Field::Node(node) => node.into();
     Caption: Field::Node(node) => node.into();

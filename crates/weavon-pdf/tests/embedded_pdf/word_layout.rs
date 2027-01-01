@@ -1126,3 +1126,343 @@ fn a_word_paragraph_with_keep_lines_goes_whole_to_the_next_page() {
     );
     assert!(pages[1].contains("First") && pages[1].contains("Last"));
 }
+
+#[test]
+fn a_word_table_cell_keeps_its_own_cell_margins() {
+    let table = table_of(
+        vec![vec![para("TablePad")], vec![para("CellPad")]],
+        vec![vec![vec![para("NextRow")], vec![para("NextCol")]]],
+    );
+    let reader_doc = doc(&[], vec![table]);
+    let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+    let body = b.body();
+    let mut cells = Vec::new();
+    for (row, col) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut cell = scene::Cell::new(row, col);
+        if (row, col) == (0, 1) {
+            let mut m = scene::Insets::default();
+            m.top = Length::twips(240);
+            m.bottom = Length::twips(240);
+            m.start = Length::twips(360);
+            m.end = Length::twips(360);
+            cell.format.margins = Some(m);
+        }
+        cells.push(cell);
+    }
+    let grid = vec![Length::twips(3600), Length::twips(3600)];
+    let rows = vec![scene::Row::default(), scene::Row::default()];
+    let mut format = scene::TableFormat::default();
+    format.cell_margins.start = Length::twips(108);
+    format.cell_margins.end = Length::twips(108);
+    let scene_tbl = scene::Table::new(grid, rows, cells, format).unwrap();
+    let (tbl_id, _) = b.table(body, scene_tbl).unwrap();
+    b.attach(TreePath::top(0), Attach::Table { table: tbl_id })
+        .unwrap();
+    for word in 0..4 {
+        b.attach_cell(TreePath::top(0), PandocCell::new(word / 2, word % 2), word)
+            .unwrap();
+    }
+    let pdf = render_word(&reader_doc, Some(b.finish(&reader_doc).scene));
+    check_structure(&pdf);
+
+    let page = &content_streams(&pdf)[0];
+    let (x0, y0) = origin_of(page, "TablePad");
+    let (x1, y1) = origin_of(page, "CellPad");
+    let (_, y_next) = origin_of(page, "NextRow");
+    assert_near([x0], [72.0 + 5.4]);
+    assert_near([x1], [72.0 + 180.0 + 18.0]);
+    assert!(
+        (y0 - y1 - 12.0).abs() < 0.2,
+        "cell top margin 12pt must push CellPad below TablePad: y0={y0:.2}, y1={y1:.2}"
+    );
+    assert!(
+        y0 - y_next >= 24.0 + 11.0,
+        "cell top+bottom 24pt margin must expand row height: y0={y0:.2}, y_next={y_next:.2}"
+    );
+}
+
+#[test]
+fn word_table_extreme_cell_margins_stay_inside_cell_and_page_bounds() {
+    let build =
+        |col_twips: u32, first_label: &str, cell0_mar: [u32; 4], cell1_mar: Option<[u32; 4]>| {
+            let table = table_of(
+                vec![vec![para(first_label)], vec![para("B")]],
+                vec![vec![vec![para("Left")], vec![para("Right")]]],
+            );
+            let reader_doc = doc(&[], vec![table]);
+            let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+            let body = b.body();
+            let mut cells = Vec::new();
+            for (row, col) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let mut cell = scene::Cell::new(row, col);
+                let mar = match (row, col) {
+                    (0, 0) => Some(cell0_mar),
+                    (0, 1) => cell1_mar,
+                    _ => None,
+                };
+                if let Some([top, start, bottom, end]) = mar {
+                    let mut m = scene::Insets::default();
+                    m.top = Length::twips(top);
+                    m.start = Length::twips(start);
+                    m.bottom = Length::twips(bottom);
+                    m.end = Length::twips(end);
+                    cell.format.margins = Some(m);
+                }
+                cells.push(cell);
+            }
+            let grid = vec![Length::twips(col_twips), Length::twips(col_twips)];
+            let rows = vec![scene::Row::default(), scene::Row::default()];
+            let mut format = scene::TableFormat::default();
+            format.cell_margins.start = Length::twips(108);
+            format.cell_margins.end = Length::twips(108);
+            let scene_tbl = scene::Table::new(grid, rows, cells, format).unwrap();
+            let (tbl_id, _) = b.table(body, scene_tbl).unwrap();
+            b.attach(TreePath::top(0), Attach::Table { table: tbl_id })
+                .unwrap();
+            for word in 0..4 {
+                b.attach_cell(TreePath::top(0), PandocCell::new(word / 2, word % 2), word)
+                    .unwrap();
+            }
+            render_word(&reader_doc, Some(b.finish(&reader_doc).scene))
+        };
+
+    for (label, left_twips) in [("collision", 1908), ("huge", 30_000)] {
+        let pdf = build(1800, "A", [0, left_twips, 0, 108], None);
+        check_structure(&pdf);
+        let page = &content_streams(&pdf)[0];
+        let (ax, ay) = origin_of(page, "A");
+        let (bx, _) = origin_of(page, "B");
+        assert!(
+            (72.0..162.0 - 7.0).contains(&ax) && ax + 7.0 < bx,
+            "{label}: A ({ax:.2}, {ay:.2}) crossed into B ({bx:.2}) or off-page"
+        );
+    }
+
+    let high_pdf = build(1800, "A", [30_000, 108, 0, 108], None);
+    check_structure(&high_pdf);
+    let pages = content_streams(&high_pdf);
+    let (ax, ay) = origin_of(&pages[0], "A");
+    assert!(
+        (72.0..=720.0).contains(&ay) && (72.0..162.0).contains(&ax),
+        "high: A ({ax:.2}, {ay:.2}) moved outside the page content box"
+    );
+    let surface = weavon_pdf::extract_pdf_audit_surface(&high_pdf).unwrap();
+    assert!(surface.page_texts[0].1.contains('A'));
+    assert!(surface.page_texts.iter().any(|(_, t)| t.contains("Left")));
+
+    let narrow_pdf = build(300, "W", [0, 200, 0, 108], Some([0, 0, 0, 108]));
+    check_structure(&narrow_pdf);
+    let narrow_page = &content_streams(&narrow_pdf)[0];
+    let (wx, _) = origin_of(narrow_page, "W");
+    let (bx, _) = origin_of(narrow_page, "B");
+    assert!(
+        bx - wx >= 10.0,
+        "narrow 300 dxa W ({wx:.2}) overlapped B ({bx:.2})"
+    );
+}
+
+#[test]
+fn word_table_cell_padding_respects_repeated_headers_footers_and_exact_row_height() {
+    let build_with_rows = |lead_paras: usize,
+                           with_header: bool,
+                           with_footer: bool,
+                           body_row_exact: Option<u32>,
+                           cell_a_mar: [u32; 4]| {
+        let head_rows = if with_header {
+            vec![Row {
+                attr: Attr::default(),
+                cells: vec![
+                    Cell {
+                        content: vec![para("Head1")],
+                        ..Cell::default()
+                    },
+                    Cell {
+                        content: vec![para("Head2")],
+                        ..Cell::default()
+                    },
+                ],
+            }]
+        } else {
+            Vec::new()
+        };
+        let foot_rows = if with_footer {
+            vec![Row {
+                attr: Attr::default(),
+                cells: vec![
+                    Cell {
+                        content: vec![para("Foot1")],
+                        ..Cell::default()
+                    },
+                    Cell {
+                        content: vec![para("Foot2")],
+                        ..Cell::default()
+                    },
+                ],
+            }]
+        } else {
+            Vec::new()
+        };
+        let table = Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![ColSpec::default(); 2].into(),
+            head: TableHead {
+                attr: Attr::default(),
+                rows: head_rows,
+            },
+            bodies: vec![TableBody {
+                body: vec![
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![
+                            Cell {
+                                content: vec![para("A")],
+                                ..Cell::default()
+                            },
+                            Cell {
+                                content: vec![para("B")],
+                                ..Cell::default()
+                            },
+                        ],
+                    },
+                    Row {
+                        attr: Attr::default(),
+                        cells: vec![
+                            Cell {
+                                content: vec![para("Left")],
+                                ..Cell::default()
+                            },
+                            Cell {
+                                content: vec![para("Right")],
+                                ..Cell::default()
+                            },
+                        ],
+                    },
+                ],
+                ..TableBody::default()
+            }],
+            foot: TableFoot {
+                attr: Attr::default(),
+                rows: foot_rows,
+            },
+        }));
+        let mut blocks: Vec<Block> = (0..lead_paras)
+            .map(|i| para(&format!("Lead paragraph {i}")))
+            .collect();
+        let table_index = blocks.len();
+        blocks.push(table);
+        let reader_doc = doc(&[], blocks);
+
+        let mut b = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 24);
+        let body = b.body();
+        let total_rows = usize::from(with_header) + 2 + usize::from(with_footer);
+        let mut rows = Vec::with_capacity(total_rows);
+        if with_header {
+            let mut hr = scene::Row::default();
+            hr.header = true;
+            hr.height = scene::RowHeight::AtLeast {
+                length: Length::twips(1800),
+            };
+            rows.push(hr);
+        }
+        let mut row_a = scene::Row::default();
+        if let Some(exact_dxa) = body_row_exact {
+            row_a.height = scene::RowHeight::Exact {
+                length: Length::twips(exact_dxa),
+            };
+        }
+        rows.push(row_a);
+        rows.push(scene::Row::default());
+        if with_footer {
+            let mut fr = scene::Row::default();
+            fr.height = scene::RowHeight::AtLeast {
+                length: Length::twips(1200),
+            };
+            rows.push(fr);
+        }
+
+        let row_a_idx = u32::from(with_header);
+        let mut cells = Vec::new();
+        for r in 0..total_rows as u32 {
+            for c in 0..2u32 {
+                let mut cell = scene::Cell::new(r, c);
+                if r == row_a_idx && c == 0 {
+                    let [top, start, bottom, end] = cell_a_mar;
+                    let mut m = scene::Insets::default();
+                    m.top = Length::twips(top);
+                    m.start = Length::twips(start);
+                    m.bottom = Length::twips(bottom);
+                    m.end = Length::twips(end);
+                    cell.format.margins = Some(m);
+                }
+                cells.push(cell);
+            }
+        }
+        let grid = vec![Length::twips(1800), Length::twips(1800)];
+        let mut format = scene::TableFormat::default();
+        format.cell_margins.start = Length::twips(108);
+        format.cell_margins.end = Length::twips(108);
+        let scene_tbl = scene::Table::new(grid, rows, cells, format).unwrap();
+        let (tbl_id, _) = b.table(body, scene_tbl).unwrap();
+        let path = TreePath::top(table_index as u32);
+        b.attach(path.clone(), Attach::Table { table: tbl_id })
+            .unwrap();
+        for word in 0..(total_rows as u32 * 2) {
+            b.attach_cell(path.clone(), PandocCell::new(word / 2, word % 2), word)
+                .unwrap();
+        }
+        render_word(&reader_doc, Some(b.finish(&reader_doc).scene))
+    };
+
+    for (label, lead) in [("header-page1", 0usize), ("header-cont-page", 10usize)] {
+        let pdf = build_with_rows(lead, true, false, None, [30_000, 108, 0, 108]);
+        check_structure(&pdf);
+        let pages = content_streams(&pdf);
+        let page_with_a = pages
+            .iter()
+            .find(|p| p.contains("(A) Tj"))
+            .unwrap_or_else(|| panic!("{label}: cell A missing from content streams"));
+        let (ax, ay) = origin_of(page_with_a, "A");
+        assert!(
+            (72.0..162.0).contains(&ax) && (72.0..=630.0).contains(&ay),
+            "{label}: A ({ax:.2}, {ay:.2}) fell outside visible body area under repeated header"
+        );
+        let surface = weavon_pdf::extract_pdf_audit_surface(&pdf).unwrap();
+        assert!(
+            surface.page_texts.iter().any(|(_, t)| t.contains('A')),
+            "{label}: extracted text missing A"
+        );
+    }
+
+    let hf_pdf = build_with_rows(0, true, true, None, [30_000, 108, 0, 108]);
+    check_structure(&hf_pdf);
+    let hf_pages = content_streams(&hf_pdf);
+    let hf_page_a = hf_pages
+        .iter()
+        .find(|p| p.contains("(A) Tj"))
+        .expect("header+footer: cell A missing");
+    let (ax, ay) = origin_of(hf_page_a, "A");
+    assert!(
+        (72.0..162.0).contains(&ax) && (132.0..=630.0).contains(&ay),
+        "header+footer: A ({ax:.2}, {ay:.2}) intruded into repeated footer or header"
+    );
+
+    for (label, mar) in [
+        ("exact-high-top", [30_000, 108, 0, 108]),
+        ("exact-high-both", [30_000, 108, 30_000, 108]),
+        ("exact-normal-top", [120, 108, 0, 108]),
+    ] {
+        let exact_pdf = build_with_rows(0, false, false, Some(600), mar);
+        check_structure(&exact_pdf);
+        let page = &content_streams(&exact_pdf)[0];
+        let (ax, ay) = origin_of(page, "A");
+        assert!(
+            (72.0..162.0).contains(&ax) && (690.5..=719.0).contains(&ay),
+            "{label}: A ({ax:.2}, {ay:.2}) fell outside exact 30pt row box [690, 720]"
+        );
+        assert!(
+            !page.contains("re W n"),
+            "{label}: single-line cell A should not clip inside exact 30pt row"
+        );
+    }
+}

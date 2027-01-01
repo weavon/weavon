@@ -505,7 +505,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .styles
             .with_para_style(style_id, |cached| match cached {
                 Some((p, names, _)) => {
-                    !p.drop_cap
+                    !p.is_drop_cap()
                         && !super::blocks::is_caption_style(names)
                         && !super::blocks::is_source_code_style(names)
                         && p.indent_left.is_none()

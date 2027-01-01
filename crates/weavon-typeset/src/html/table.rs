@@ -135,7 +135,8 @@ impl Converter<'_> {
                     width: ColWidth::ColWidthDefault,
                 };
                 columns
-            ],
+            ]
+            .into(),
             head,
             bodies,
             foot,

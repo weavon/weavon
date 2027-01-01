@@ -80,6 +80,7 @@ impl<'d> Layout<'d, '_> {
 
     /// Draws one line with its top at `top`. The line does not move the
     /// flow position.
+    #[inline(never)]
     #[expect(clippy::too_many_arguments, reason = "one line box needs each value")]
     pub(super) fn draw_line(
         &mut self,

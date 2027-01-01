@@ -93,7 +93,7 @@ impl Parser<'_> {
         Ok(Block::Table(Box::new(Table {
             attr: affiliated.attr(),
             caption: self.caption(affiliated, depth)?,
-            col_specs,
+            col_specs: col_specs.into(),
             head: TableHead {
                 rows: headers,
                 ..TableHead::default()

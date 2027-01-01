@@ -145,7 +145,7 @@ impl State<'_> {
             return Ok(None);
         }
         let mut table = Table {
-            col_specs: cols,
+            col_specs: cols.into(),
             ..Default::default()
         };
         table.caption.long.extend(caption);

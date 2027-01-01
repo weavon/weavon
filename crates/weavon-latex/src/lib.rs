@@ -873,7 +873,8 @@ mod tests {
                     align: Alignment::AlignLeft,
                     width: ColWidth::ColWidthDefault,
                 },
-            ],
+            ]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![],
@@ -927,7 +928,8 @@ mod tests {
             col_specs: vec![ColSpec {
                 align: Alignment::AlignLeft,
                 width: ColWidth::ColWidthDefault,
-            }],
+            }]
+            .into(),
             head: TableHead {
                 attr: Attr::default(),
                 rows: vec![],

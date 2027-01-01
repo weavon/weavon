@@ -717,41 +717,21 @@ fn simple_encoding(
     if builtin {
         let family = name.trim_end_matches(|c: char| c.is_ascii_digit());
         let slots = match family {
-            "cmex" | "txexs" => concat!(
-                "()[]⌊⌋⌈⌉{}⟨⟩∣∥/\\",
-                "()()[]⌊⌋⌈⌉{}⟨⟩/\\",
-                "()[]⌊⌋⌈⌉{}⟨⟩/\\/\\",
-                "⎛⎞⎡⎤⎣⎦⎢⎥⎧⎫⎩⎭⎨⎬⎪⏐",
-                "⎝⎠⎜⎟⟨⟩⨆⨆∮∮⨀⨀⨁⨁⨂⨂",
-                "∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁",
-                "∐∐ˆˆˆ˜˜˜[]⌊⌋⌈⌉{}",
-                "√√√√⎷⏐┌‖↑↓╭╮╰╯⇑⇓",
-            ),
-            "cmsy" => concat!(
-                "−·×∗÷⋄±∓⊕⊖⊗⊘⊙◯∘∙",
-                "≍≡⊆⊇≤≥≼≽∼≈⊂⊃≪≫≺≻",
-                "←→↑↓↔↗↘≃⇐⇒⇑⇓⇔↖↙∝",
-                "′∞∈∋△▽̸↦∀∃¬∅ℜℑ⊤⊥",
-                "ℵABCDEFGHIJKLMNOPQRSTUVWXYZ∪∩⊎∧∨",
-                "⊢⊣⌊⌋⌈⌉{}⟨⟩∣∥↕⇕∖≀",
-                "√∐∇∫⊔⊓⊑⊒§†‡¶♣♢♡♠",
-            ),
-            "cmmi" => concat!(
-                "ΓΔΘΛΞΠΣΥΦΨΩαβγδϵ",
-                "ζηθικλμνξπρστυϕχ",
-                "ψωεϑϖϱςφ↼↽⇀⇁↩↪▷◁",
-                "0123456789.,</>⋆",
-                "∂ABCDEFGHIJKLMNOPQRSTUVWXYZ♭♮♯⌣⌢",
-                "ℓabcdefghijklmnopqrstuvwxyzıȷ℘⃗⁀",
-            ),
+            "cmex" | "txexs" => crate::cold_tables::text(crate::cold_tables::CMEX_SLOTS),
+            "cmsy" => crate::cold_tables::text(crate::cold_tables::CMSY_SLOTS),
+            "cmmi" => crate::cold_tables::text(crate::cold_tables::CMMI_SLOTS),
             _ => "",
         };
         for (slot, c) in table.iter_mut().zip(slots.chars()) {
             *slot = Some(c.into());
         }
         if name == "txexs" {
-            for (slot, c) in table[205..].iter_mut().zip("∑∏∫⋃⋂⨄⋀⋁∑∏∫⋃⋂⨄⋀⋁".chars())
-            {
+            for (slot, c) in table[205..].iter_mut().zip(
+                crate::cold_tables::text(crate::cold_tables::CMEX_SLOTS)
+                    .chars()
+                    .skip(80)
+                    .take(16),
+            ) {
                 *slot = Some(c.into());
             }
         } else if name == "txsyc" {
@@ -770,37 +750,13 @@ fn math_glyph(name: &str) -> Option<String> {
         .iter()
         .find_map(|suffix| base.strip_suffix(suffix))
         .unwrap_or(base);
-    Some(
-        match stem {
-            "parenleft" => "(",
-            "parenright" => ")",
-            "bracketleft" => "[",
-            "bracketright" => "]",
-            "braceleft" => "{",
-            "braceright" => "}",
-            "angbracketleft" => "⟨",
-            "angbracketright" => "⟩",
-            "floorleft" => "⌊",
-            "floorright" => "⌋",
-            "ceilingleft" => "⌈",
-            "ceilingright" => "⌉",
-            "vextendsingle" | "barex" => "∣",
-            "vextenddouble" => "∥",
-            "summation" => "∑",
-            "product" => "∏",
-            "integral" => "∫",
-            "union" => "⋃",
-            "intersection" => "⋂",
-            "radical" => "√",
-            "asteriskmath" => "∗",
-            "circledot" => "⊙",
-            "simequal" => "≃",
-            "suppress" => "̷",
-            "planckover2pi1" => "ℏ",
-            _ => return None,
+    let mut parts = crate::cold_tables::text(crate::cold_tables::MATH_GLYPHS).split(' ');
+    while let (Some(key), Some(val)) = (parts.next(), parts.next()) {
+        if key == stem {
+            return Some(val.to_owned());
         }
-        .into(),
-    )
+    }
+    None
 }
 
 /// Reads a `/Differences` array: a code followed by glyph names for the

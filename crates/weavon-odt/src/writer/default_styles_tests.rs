@@ -85,7 +85,7 @@ fn each_block() -> Pandoc {
                 long: vec![Block::Plain(text("caption"))],
                 ..Caption::default()
             },
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             head: weavon_ast::TableHead {
                 rows: vec![row("head")],
                 ..weavon_ast::TableHead::default()

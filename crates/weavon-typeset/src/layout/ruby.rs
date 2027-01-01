@@ -34,11 +34,28 @@ impl<'d> Layout<'d, '_> {
         };
         let ruby_size = (size * 0.42).max(4.0);
         let ruby_width = self.ts.fonts.measure(&annotation, acc.base_style.font()) * ruby_size;
-        // A glyph fills its full cell on the side of a vertical line.
         let (rise, room) = if self.s.vertical {
-            (size * 0.94, size * 0.13 + ruby_size * 0.88)
+            (size * 0.94, size * 1.11 + ruby_size * 0.88)
         } else {
-            (size * 0.84, ruby_size * 0.85)
+            let font = acc.base_style.font();
+            let base_asc = self
+                .ts
+                .fonts
+                .ink_bounds(&base, font, false)
+                .map_or(0.86, |(asc, _)| asc.max(0.0))
+                * size;
+            let (rt_asc, rt_desc) = self
+                .ts
+                .fonts
+                .ink_bounds(&annotation, font, false)
+                .map_or_else(
+                    || (0.80, fallback_ink_descent(&annotation)),
+                    |(asc, desc)| (asc.max(0.0), desc.max(0.0)),
+                );
+            let gap = (size * 0.035).max(0.35);
+            let rise = (base_asc + rt_desc * ruby_size + gap).max(size * 0.88);
+            let ruby_top = rise + rt_asc * ruby_size + gap;
+            (rise, ruby_top)
         };
         out.push(Piece::Ruby(Box::new(RubyPiece {
             base,

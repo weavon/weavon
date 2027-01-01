@@ -147,7 +147,7 @@ fn writer_limits_multiline_table_projection() -> Result<()> {
         Block::Para(vec![Inline::Str("Second.".into())]),
     ];
     let table = Table {
-        col_specs: vec![ColSpec::default()],
+        col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
             body: vec![Row {
                 cells: vec![Cell {

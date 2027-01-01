@@ -792,7 +792,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 | (TrackChanges::AcceptChanges, ParaMarkChange::Deleted(_))
         );
         let native = self.context.compat_mode().is_native();
-        if props.drop_cap || (mark_removed && native) {
+        if props.is_drop_cap() || (mark_removed && native) {
             self.has_mergeable_para = true;
         }
 
@@ -905,7 +905,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             Some(Box::new(extra))
         };
         if self.context.capture_scene()
-            && !props.drop_cap
+            && props.drop_cap.is_none()
             && p_pr_el.is_some_and(|p_pr| ns.w_child_tag(p_pr, KnownTag::FramePr).is_some())
         {
             self.layout_unsupported(

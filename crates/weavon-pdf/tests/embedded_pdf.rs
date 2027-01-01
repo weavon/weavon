@@ -398,7 +398,8 @@ fn rich_document() -> Pandoc {
                 width: ColWidth::ColWidthDefault,
             };
             3
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row(["Engine", "Speed", "Needs TeX"])],
@@ -744,7 +745,8 @@ fn table_of(head: Vec<Vec<Block>>, body: Vec<Vec<Vec<Block>>>) -> Block {
                 width: ColWidth::ColWidthDefault,
             };
             columns
-        ],
+        ]
+        .into(),
         head: TableHead {
             attr: Attr::default(),
             rows: vec![row(head)],

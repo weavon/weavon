@@ -313,7 +313,7 @@ pub(crate) fn table(columns: usize, rows: impl IntoIterator<Item = Row>) -> Bloc
 #[inline(never)]
 fn table_dyn(columns: usize, rows: &mut dyn Iterator<Item = Row>) -> Block {
     Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default(); columns],
+        col_specs: vec![ColSpec::default(); columns].into(),
         head: TableHead {
             rows: rows.next().into_iter().collect(),
             ..TableHead::default()

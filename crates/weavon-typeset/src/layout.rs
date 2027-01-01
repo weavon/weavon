@@ -127,11 +127,11 @@ use divs::{callout_for_attr, is_column_div, parse_non_negative_points};
 use headings::{heading_order, heading_plain_text, init_section_numbers};
 use inline_tex::node_key;
 pub use line::Align;
-use line::Formula;
 pub(crate) use line::{
     Checkbox, CodeBox, ImageAlt, ImagePiece, Line, MathPiece, Piece, RubyPiece, RunStyle, Seg,
     SegBox, SegImage, StopSignal, StyleId, Typeset,
 };
+use line::{Formula, fallback_ink_descent};
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
@@ -613,6 +613,8 @@ struct CellFlow {
     /// The [`SourceCell::valign`](super::source::SourceCell::valign) of a
     /// Word cell, else 0.
     valign: f64,
+    pad: Option<Pad>,
+    min_width: f64,
     pieces: Vec<Piece>,
     paras: Vec<table::WordPara>,
 }
@@ -660,6 +662,7 @@ struct CellLayout {
     fill: Option<Rgb>,
     edges: Edges,
     valign: f64,
+    pad: Option<Pad>,
     lines: Vec<Line>,
     boxes: Vec<table::LineBox>,
     /// The `/TH` or `/TD` structure element of the cell.

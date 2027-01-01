@@ -28,7 +28,7 @@ pub(super) fn write_picture_font(
     for (code, (glyph, _)) in face.pictures.from(first).enumerate() {
         context.check_deadline()?;
         let width = data.advance(*glyph);
-        let mut content = format!("{width} 0 d0\n");
+        let mut content = weavon_ast::join_text!(width, " 0 d0\n");
         match picture(&face.data, *glyph, Color::BLACK) {
             Some(Picture::Layers(ops)) => {
                 let other = match picture(&face.data, *glyph, Color::WHITE) {
@@ -38,14 +38,15 @@ pub(super) fn write_picture_font(
                 painter.paint(&mut content, &tree(&ops, &other))?;
             }
             Some(Picture::Image(image)) => {
-                let url = format!("data:image/png;base64,{}", base64_encode(image.png));
+                let url =
+                    weavon_ast::join_text!("data:image/png;base64,", base64_encode(image.png));
                 if let Some(graphic) = images.image(context, &url, "")? {
                     while image_ids.len() <= graphic.index {
                         image_ids.put((painter.file.alloc(), None));
                     }
                     if let Some(&(id, _)) = image_ids.get(graphic.index) {
                         push_matrix(&mut content, &image.placement);
-                        let _ = write!(content, "/{} Do", painter.xobject(id));
+                        push_parts(&mut content, &["/", &painter.xobject(id), " Do"]);
                     }
                 }
             }
@@ -53,22 +54,29 @@ pub(super) fn write_picture_font(
         }
         let id = painter.file.alloc();
         painter.file.flate_stream(id, "", content.as_bytes())?;
-        let _ = write!(names, " /g{code}");
-        let _ = write!(procs, " /g{code} {id} 0 R");
-        let _ = write!(widths, " {width}");
+        names.push_str(" /g");
+        push_u64(&mut names, code as u64);
+        procs.push_str(" /g");
+        push_u64(&mut procs, code as u64);
+        procs.push(' ');
+        push_u64(&mut procs, u64::from(id));
+        procs.push_str(" 0 R");
+        widths.push(' ');
+        push_u64(&mut widths, u64::from(width));
     }
     let mut count = face.pictures.from(first).count();
     if count < PICTURES_PER_FONT {
-        // Poppler guesses the size of a `Type3` font from the width of a glyph
-        // with the name `m`, and it uses the size to keep a line together.
         let width = u32::from(data.units_per_em()) * 3 / 5;
         let id = painter.file.alloc();
         painter
             .file
-            .flate_stream(id, "", format!("{width} 0 d0").as_bytes())?;
+            .flate_stream(id, "", weavon_ast::join_text!(width, " 0 d0").as_bytes())?;
         names.push_str(" /m");
-        let _ = write!(procs, " /m {id} 0 R");
-        let _ = write!(widths, " {width}");
+        procs.push_str(" /m ");
+        push_u64(&mut procs, u64::from(id));
+        procs.push_str(" 0 R");
+        widths.push(' ');
+        push_u64(&mut widths, u64::from(width));
         count += 1;
     }
     let resources = painter.finish()?;
@@ -81,16 +89,27 @@ pub(super) fn write_picture_font(
     let (font, descriptor, to_unicode) = (file.alloc(), file.alloc(), file.alloc());
     file.flate_stream(to_unicode, "", &cmap)?;
     let name = base_name(&face.data);
-    file.object_fmt(
+    file.object(
         descriptor,
-        format_args!("<< /Type /FontDescriptor /FontName /{name} /Flags 4 /ItalicAngle 0 >>"),
+        &say!(
+            "<< /Type /FontDescriptor /FontName /{} /Flags 4 /ItalicAngle 0 >>",
+            name
+        ),
     )?;
     let scale = 1.0 / f64::from(data.units_per_em().max(1));
-    file.object_fmt(
+    file.object(
         font,
-        format_args!(
-            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [{scale} 0 0 {scale} 0 0] /FirstChar 0 /LastChar {} /Widths [{widths} ] /Encoding << /Type /Encoding /Differences [0{names}] >> /CharProcs <<{procs} >> /Resources {resources} 0 R /FontDescriptor {descriptor} 0 R /ToUnicode {to_unicode} 0 R >>",
-            count.saturating_sub(1)
+        &say!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [{} 0 0 {} 0 0] /FirstChar 0 /LastChar {} /Widths [{} ] /Encoding << /Type /Encoding /Differences [0{}] >> /CharProcs <<{} >> /Resources {} 0 R /FontDescriptor {} 0 R /ToUnicode {} 0 R >>",
+            scale,
+            scale,
+            count.saturating_sub(1),
+            widths,
+            names,
+            procs,
+            resources,
+            descriptor,
+            to_unicode
         ),
     )?;
     Ok(font)
@@ -100,7 +119,8 @@ pub(super) fn push_matrix(out: &mut String, matrix: &Affine) {
     for value in [
         matrix.xx, matrix.yx, matrix.xy, matrix.yy, matrix.dx, matrix.dy,
     ] {
-        let _ = write!(out, "{} ", Real(f64::from(value)));
+        push_real(out, f64::from(value));
+        out.push(' ');
     }
     out.push_str("cm ");
 }

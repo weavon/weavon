@@ -48,7 +48,7 @@ fn writer_alternates_bullet_markers_like_pandoc() {
     };
     let table = |cells: Vec<Vec<Block>>| {
         Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![Default::default(); cells.len()],
+            col_specs: vec![Default::default(); cells.len()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row {
                     cells: cells.into_iter().map(cell).collect(),
@@ -670,7 +670,7 @@ fn writer_drops_a_lone_space_at_the_end_of_a_line_like_pandoc() {
             ..weavon_ast::Row::default()
         };
         Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()],
+            col_specs: vec![weavon_ast::ColSpec::default()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![row],
                 ..weavon_ast::TableBody::default()
@@ -1137,10 +1137,10 @@ fn writer_writes_empty_tables_like_pandoc() {
         }))
     };
     let cases = [
-        (vec![table(vec![])], "|--|\n"),
-        (vec![table(vec![Default::default()])], "|--|\n"),
+        (vec![table(vec![].into())], "|--|\n"),
+        (vec![table(vec![Default::default()].into())], "|--|\n"),
         (
-            vec![Block::BulletList(vec![vec![table(vec![])]])],
+            vec![Block::BulletList(vec![vec![table(vec![].into())]])],
             "- |--|\n",
         ),
     ];
@@ -1171,7 +1171,7 @@ fn writer_writes_raw_djot_inlines_and_blocks_verbatim() {
                 short: None,
                 long: caption,
             },
-            col_specs: vec![Default::default()],
+            col_specs: vec![Default::default()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row {
                     cells: vec![cell(cell_nodes)],
@@ -1247,7 +1247,8 @@ fn writer_writes_raw_djot_inlines_and_blocks_verbatim() {
                         align: weavon_ast::Alignment::AlignRight,
                         width: weavon_ast::ColWidth::ColWidthDefault,
                     },
-                ],
+                ]
+                .into(),
                 head: weavon_ast::TableHead {
                     rows: vec![weavon_ast::Row {
                         cells: vec![cell(vec![plain("h1")]), cell(vec![plain("h2")])],
@@ -1288,7 +1289,7 @@ fn writer_writes_table_captions_as_inline_text() {
                 short: None,
                 long: caption,
             },
-            col_specs: vec![Default::default()],
+            col_specs: vec![Default::default()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {
@@ -1364,7 +1365,7 @@ fn writer_keeps_soft_break_before_line_block_break_in_caption() {
                 short: None,
                 long: caption,
             },
-            col_specs: vec![Default::default()],
+            col_specs: vec![Default::default()].into(),
             bodies: vec![weavon_ast::TableBody {
                 body: vec![weavon_ast::Row {
                     cells: vec![weavon_ast::Cell {
