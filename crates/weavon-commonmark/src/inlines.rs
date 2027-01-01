@@ -160,7 +160,9 @@ pub(crate) fn parse_inlines(
     }
     let last = parser.tape.events.len();
     let (count, _) = parser.tape.measure(0, last);
-    parser.emit(0, last, count)
+    let inlines = parser.emit(0, last, count);
+    parser.tape.exhausted = parser.exhausted;
+    inlines
 }
 
 impl<'a> Parser<'a, '_> {

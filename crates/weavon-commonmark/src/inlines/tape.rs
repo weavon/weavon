@@ -62,6 +62,8 @@ pub(crate) struct Tape {
     pub(super) attrs: Vec<Pairs>,
     pub(super) brackets: Vec<Bracket>,
     pub(super) openers: Vec<super::emphasis::Opener>,
+    /// The nesting limit changed the inlines of the last text.
+    pub(crate) exhausted: bool,
 }
 
 impl Tape {
@@ -71,6 +73,7 @@ impl Tape {
         self.delims.clear();
         self.attrs.clear();
         self.brackets.clear();
+        self.exhausted = false;
     }
 
     pub(super) fn push_made(&mut self, piece: Piece, depth: usize, source: Range<usize>) {
