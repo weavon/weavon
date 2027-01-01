@@ -1,6 +1,7 @@
 use std::fmt::Debug;
 use std::os::unix::fs::PermissionsExt;
 
+use super::super::NativeHost;
 use super::tests::{scratch, text};
 use super::*;
 

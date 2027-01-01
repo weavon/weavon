@@ -1,3 +1,4 @@
+use super::super::NativeHost;
 use super::tests::{during_swaps, exchange, scratch, text};
 use super::*;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ enum Side {
     Refused,
 }
 
-type Attempt = fn(&mut PolicyHost<NativeHost>, &Path) -> Side;
+type Attempt = fn(&mut dyn Host, &Path) -> Side;
 
 struct Folders {
     dir: PathBuf,
@@ -40,13 +41,13 @@ impl Folders {
         self.dir.join("above/root")
     }
 
-    fn host(&self) -> PolicyHost<NativeHost> {
+    fn host<H: Host>(&self, inner: H) -> PolicyHost<H> {
         let policy = CapabilityPolicy::deny_all()
             .allow_read_root(text(&self.root()))
             .allow_write_root(text(&self.root()))
             .allow_read_root(text(&self.dir.join("copies")))
             .allow_write_root(text(&self.dir.join("copies")));
-        PolicyHost::new(NativeHost, policy)
+        PolicyHost::new(inner, policy)
     }
 
     fn outside(&self) -> Vec<(PathBuf, String)> {
@@ -209,7 +210,7 @@ fn an_access_during_a_swap_above_the_root_touches_nothing_outside_the_root() {
             let folders = Folders::new("each-access");
             let (above, other_path) = (folders.dir.join("above"), folders.dir.join(other));
             let before = folders.outside();
-            let mut host = folders.host();
+            let mut host = folders.host(NativeHost.boxed());
             let root = folders.root();
             let mut sides = Vec::new();
             during_swaps(
@@ -240,13 +241,21 @@ fn an_access_during_a_swap_above_the_root_touches_nothing_outside_the_root() {
 
 #[test]
 fn each_access_refuses_a_folder_that_took_the_place_of_the_folder_above_the_root() {
+    type NewHost = fn(&Folders) -> Box<dyn Host>;
+    let hosts: [NewHost; 2] = [
+        |folders| Box::new(folders.host(NativeHost)),
+        |folders| Box::new(folders.host(NativeHost.boxed())),
+    ];
     let mut failures = Vec::new();
     for (name, attempt) in READS.iter().chain(WRITES) {
-        for other in ["link", "other"] {
+        for (other, host) in ["link", "other"]
+            .into_iter()
+            .flat_map(|other| hosts.map(|host| (other, host)))
+        {
             let folders = Folders::new("each-refusal");
             let (above, other_path) = (folders.dir.join("above"), folders.dir.join(other));
             let before = folders.outside();
-            let mut host = folders.host();
+            let mut host = host(&folders);
             let root = folders.root();
             assert_eq!(attempt(&mut host, &root), Side::Inside, "{name}");
             exchange(&above, &other_path);

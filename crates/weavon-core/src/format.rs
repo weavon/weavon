@@ -231,8 +231,179 @@ where
     }
 }
 
+/// The function type of a text reader without captured state.
+pub type TextReaderFn = fn(&Sources, &ReaderOptions, &mut Context) -> Result<Pandoc>;
+
+/// The function type of a binary reader without captured state.
+pub type BinaryReaderFn = fn(&[u8], &ReaderOptions, &mut Context) -> Result<Pandoc>;
+
+/// The function type of a byte-source binary reader without captured state.
+#[doc(hidden)]
+pub type BinarySourceReaderFn = fn(&dyn ByteSource, &ReaderOptions, &mut Context) -> Result<Pandoc>;
+
+/// The function type of a tagged text reader.
+#[doc(hidden)]
+pub type TaggedTextReaderFn = fn(u8, &Sources, &ReaderOptions, &mut Context) -> Result<Pandoc>;
+
 /// The function type of a text writer without captured state.
 pub type TextWriterFn = fn(&Pandoc, &WriterOptions, &mut Context) -> Result<Text>;
+
+/// The function type of a tagged text writer.
+#[doc(hidden)]
+pub type TaggedTextWriterFn = fn(u8, &Pandoc, &WriterOptions, &mut Context) -> Result<Text>;
+
+/// The function type of a binary writer without captured state.
+pub type BinaryWriterFn = fn(&Pandoc, &WriterOptions, &mut Context) -> Result<Vec<u8>>;
+
+struct TaggedTextReader {
+    tag: u8,
+    read: TaggedTextReaderFn,
+}
+
+impl TextReader for TaggedTextReader {
+    fn read(
+        &self,
+        sources: &Sources,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        (self.read)(self.tag, sources, options, context)
+    }
+}
+
+struct FnBinaryReader {
+    read: BinaryReaderFn,
+    read_source: Option<BinarySourceReaderFn>,
+}
+
+impl BinaryReader for FnBinaryReader {
+    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+        (self.read)(bytes, options, context)
+    }
+
+    fn read_source(
+        &self,
+        source: &dyn ByteSource,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        match self.read_source {
+            Some(read_source) => read_source(source, options, context),
+            None => {
+                let bytes = collect_source(source, context)?;
+                (self.read)(&bytes, options, context)
+            }
+        }
+    }
+}
+
+struct TaggedTextWriter {
+    tag: u8,
+    renders_template: bool,
+    write: TaggedTextWriterFn,
+}
+
+impl TextWriter for TaggedTextWriter {
+    fn renders_template(&self) -> bool {
+        self.renders_template
+    }
+
+    fn write(&self, doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
+        (self.write)(self.tag, doc, options, context)
+    }
+}
+
+struct FnBinaryWriter {
+    renders_template: bool,
+    write: BinaryWriterFn,
+}
+
+impl BinaryWriter for FnBinaryWriter {
+    fn renders_template(&self) -> bool {
+        self.renders_template
+    }
+
+    fn write(
+        &self,
+        doc: &Pandoc,
+        options: &WriterOptions,
+        context: &mut Context,
+    ) -> Result<Vec<u8>> {
+        (self.write)(doc, options, context)
+    }
+}
+
+impl Reader {
+    /// Returns a stateless function pointer as a text [`Reader`].
+    #[inline(never)]
+    pub fn text_fn(read: TextReaderFn) -> Self {
+        Reader::Text(Arc::new(read))
+    }
+
+    /// Returns a stateless function pointer as a binary [`Reader`].
+    #[inline(never)]
+    pub fn binary_fn(read: BinaryReaderFn) -> Self {
+        Reader::Binary(Arc::new(FnBinaryReader {
+            read,
+            read_source: None,
+        }))
+    }
+
+    /// Returns a binary [`Reader`] with both slice and [`ByteSource`] entry points.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn binary_source_fn(read: BinaryReaderFn, read_source: BinarySourceReaderFn) -> Self {
+        Reader::Binary(Arc::new(FnBinaryReader {
+            read,
+            read_source: Some(read_source),
+        }))
+    }
+
+    /// Returns a tagged text [`Reader`] sharing one method table across dialects.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn text_tagged(tag: u8, read: TaggedTextReaderFn) -> Self {
+        Reader::Text(Arc::new(TaggedTextReader { tag, read }))
+    }
+}
+
+impl Writer {
+    /// Returns a stateless fragment writer function as a text [`Writer`].
+    #[inline(never)]
+    pub fn text_fn(write: TextWriterFn) -> Self {
+        Writer::Text(Arc::new(write))
+    }
+
+    /// Returns a stateless fragment writer function as a binary [`Writer`].
+    #[inline(never)]
+    pub fn binary_fn(write: BinaryWriterFn) -> Self {
+        Writer::Binary(Arc::new(FnBinaryWriter {
+            renders_template: false,
+            write,
+        }))
+    }
+
+    /// Returns a stateless template-capable writer function as a binary [`Writer`].
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn binary_template_fn(write: BinaryWriterFn) -> Self {
+        Writer::Binary(Arc::new(FnBinaryWriter {
+            renders_template: true,
+            write,
+        }))
+    }
+
+    /// Returns a tagged text [`Writer`] sharing one method table across dialects.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn text_tagged(tag: u8, renders_template: bool, write: TaggedTextWriterFn) -> Self {
+        Writer::Text(Arc::new(TaggedTextWriter {
+            tag,
+            renders_template,
+            write,
+        }))
+    }
+}
 
 /// A text writer function that renders `WriterOptions::template`: its
 /// `renders_template` returns true. A writer crate wraps its registration in
@@ -447,6 +618,114 @@ mod tests {
                 )
                 .unwrap(),
             Output::Binary(vec![1])
+        );
+    }
+
+    #[test]
+    fn fn_and_tagged_constructors_dispatch_and_report_template_capability() {
+        use crate::byte_source::SliceSource;
+        fn read_text(s: &Sources, _: &ReaderOptions, _: &mut Context) -> Result<Pandoc> {
+            Ok(Pandoc {
+                meta: Default::default(),
+                blocks: vec![Block::Plain(vec![Inline::Str(s.concat())])],
+            })
+        }
+        fn read_tagged(tag: u8, _: &Sources, _: &ReaderOptions, _: &mut Context) -> Result<Pandoc> {
+            Ok(Pandoc {
+                meta: Default::default(),
+                blocks: vec![Block::Plain(vec![Inline::Str(tag.to_string().into())])],
+            })
+        }
+        fn read_bin(bytes: &[u8], _: &ReaderOptions, _: &mut Context) -> Result<Pandoc> {
+            Ok(Pandoc {
+                meta: Default::default(),
+                blocks: vec![Block::Plain(vec![Inline::Str(
+                    bytes.len().to_string().into(),
+                )])],
+            })
+        }
+        fn read_src(src: &dyn ByteSource, _: &ReaderOptions, _: &mut Context) -> Result<Pandoc> {
+            Ok(Pandoc {
+                meta: Default::default(),
+                blocks: vec![Block::Plain(vec![Inline::Str(
+                    (src.len() + 100).to_string().into(),
+                )])],
+            })
+        }
+        fn write_text(_: &Pandoc, _: &WriterOptions, _: &mut Context) -> Result<Text> {
+            Ok("plain".into())
+        }
+        fn write_tagged(tag: u8, _: &Pandoc, _: &WriterOptions, _: &mut Context) -> Result<Text> {
+            Ok(format!("tag:{tag}").into())
+        }
+        fn write_bin(_: &Pandoc, _: &WriterOptions, _: &mut Context) -> Result<Vec<u8>> {
+            Ok(vec![42])
+        }
+
+        let mut ctx = Context::pure();
+        let ro = ReaderOptions::default();
+        let wo = WriterOptions::default();
+
+        let Reader::Text(r) = Reader::text_fn(read_text) else {
+            panic!("expected text reader")
+        };
+        assert_eq!(
+            r.read(&Sources::from_text("ok"), &ro, &mut ctx)
+                .unwrap()
+                .blocks
+                .len(),
+            1
+        );
+
+        let Reader::Text(rt) = Reader::text_tagged(7, read_tagged) else {
+            panic!("expected tagged text reader")
+        };
+        assert_eq!(
+            rt.read(&Sources::default(), &ro, &mut ctx).unwrap().blocks,
+            vec![Block::Plain(vec![Inline::Str("7".into())])]
+        );
+
+        let Reader::Binary(rb) = Reader::binary_fn(read_bin) else {
+            panic!("expected binary reader")
+        };
+        assert_eq!(
+            rb.read_source(&SliceSource(b"abc"), &ro, &mut ctx)
+                .unwrap()
+                .blocks,
+            vec![Block::Plain(vec![Inline::Str("3".into())])]
+        );
+
+        let Reader::Binary(rbs) = Reader::binary_source_fn(read_bin, read_src) else {
+            panic!("expected source binary reader")
+        };
+        assert_eq!(
+            rbs.read_source(&SliceSource(b"abc"), &ro, &mut ctx)
+                .unwrap()
+                .blocks,
+            vec![Block::Plain(vec![Inline::Str("103".into())])]
+        );
+
+        let wt = Writer::text_fn(write_text);
+        assert!(!wt.renders_template());
+        assert_eq!(
+            wt.write(&Pandoc::default(), &wo, &mut ctx).unwrap(),
+            Output::Text("plain".into())
+        );
+
+        let wtag = Writer::text_tagged(9, true, write_tagged);
+        assert!(wtag.renders_template());
+        assert_eq!(
+            wtag.write(&Pandoc::default(), &wo, &mut ctx).unwrap(),
+            Output::Text("tag:9".into())
+        );
+
+        let wb = Writer::binary_fn(write_bin);
+        assert!(!wb.renders_template());
+        let wbt = Writer::binary_template_fn(write_bin);
+        assert!(wbt.renders_template());
+        assert_eq!(
+            wbt.write(&Pandoc::default(), &wo, &mut ctx).unwrap(),
+            Output::Binary(vec![42])
         );
     }
 }

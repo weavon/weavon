@@ -217,6 +217,10 @@ impl Host for NativeHost {
         self
     }
 
+    fn uses_real_files(&self) -> bool {
+        true
+    }
+
     /// Returns `count` bytes from the random number generator of the
     /// operating system.
     ///
@@ -601,13 +605,13 @@ fn run_process_inner(
         if cancel.is_some_and(crate::CancelToken::is_cancelled) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "The conversion was cancelled.",
+                cold!("The conversion was cancelled."),
             ));
         }
         if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "The child process exceeded the deadline.",
+                cold!("The child process exceeded the deadline."),
             ));
         }
         if !stdout_done && let Some(idle) = idle_timeout {
@@ -687,7 +691,7 @@ fn run_process_inner(
             PipeRecv::Disconnected => {
                 return stop(
                     &mut child,
-                    io::Error::other("process pipe channel disconnected"),
+                    io::Error::other(cold!("process pipe channel disconnected")),
                 );
             }
         }
@@ -842,6 +846,10 @@ macro_rules! configured_native_host {
             #[inline(never)]
             fn as_dyn(&mut self) -> &mut dyn Host {
                 self
+            }
+
+            fn uses_real_files(&self) -> bool {
+                true
             }
 
             fn supports_single_hop_fetch(&self) -> bool {

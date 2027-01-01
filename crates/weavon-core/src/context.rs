@@ -731,6 +731,7 @@ impl Context {
     }
 
     /// Returns the host, for system access.
+    #[inline(never)]
     pub fn host(&mut self) -> &mut dyn Host {
         &mut self.inner.host
     }

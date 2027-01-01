@@ -96,10 +96,11 @@ impl DependencyLog {
         self.lock().messages.get_or_insert_default();
         super::Context::new(host).with_host_layer(
             |inner| {
-                Box::new(RecordingHost {
-                    inner,
+                RecordingHost {
+                    inner: inner.boxed(),
                     log: self.clone(),
-                })
+                }
+                .boxed()
             },
             |ctx| ctx.replace_host(super::PureHost::default().boxed()),
         )

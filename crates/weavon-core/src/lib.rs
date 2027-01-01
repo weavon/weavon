@@ -30,6 +30,8 @@ mod extensions;
 mod extensions_data;
 mod format;
 mod format_id;
+#[doc(hidden)]
+pub mod gather;
 mod json;
 pub mod locator;
 mod logging;
@@ -86,9 +88,11 @@ pub use extensions::{
 };
 pub use extensions_data::{ALL_EXTENSIONS, FORMAT_EXTENSIONS, FormatExtensions};
 pub use format::{
-    BinaryReader, BinaryWriter, Output, Reader, Source, Sources, TemplateWriter, TextReader,
-    TextWriter, TextWriterFn, Writer,
+    BinaryReader, BinaryReaderFn, BinaryWriter, BinaryWriterFn, Output, Reader, Source, Sources,
+    TemplateWriter, TextReader, TextReaderFn, TextWriter, TextWriterFn, Writer,
 };
+#[doc(hidden)]
+pub use format::{BinarySourceReaderFn, TaggedTextReaderFn, TaggedTextWriterFn};
 pub use format_id::{FormatId, ParseFormatIdError};
 pub use logging::{LogMessage, SourcePos, Verbosity};
 pub use office_shadow::{
@@ -107,6 +111,8 @@ pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, RecorderMark,
     SourceMap, SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
+#[doc(hidden)]
+pub use weavon_ast::SortColdFn;
 pub use weavon_ast::{SortCold, Text};
 #[doc(hidden)]
 pub use weavon_data::{inflate_text, lzma_decompress_prefix};

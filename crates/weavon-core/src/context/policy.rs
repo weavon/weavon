@@ -26,9 +26,8 @@ use {crate::error::Error, resolve::url_host, std::path::PathBuf};
 
 use super::files::{is_plain_file_name, not_found, read_open_file};
 use super::{
-    Accounts, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost,
-    Host, NativeHost, PathKind, PathTimes, ProcessOutput, ProcessRequest, ScopedNativeHost,
-    StandardStream, Timestamp,
+    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
+    ProcessRequest, StandardStream, Timestamp,
 };
 
 /// The system access that a [`PolicyHost`] permits.
@@ -148,19 +147,24 @@ impl CapabilityPolicy {
 /// Another process can put a link or a different folder in the place of a
 /// folder during an access. With [`NativeHost`], [`ConfiguredNativeHost`],
 /// [`GuardedNativeHost`] or [`ScopedNativeHost`] as the inner host on Unix,
-/// [`PolicyHost::new`] records the device and the inode number of the folder
-/// of each root and each permitted file. Each access opens that folder again,
-/// checks the numbers, opens each folder below it without a link, and then
-/// uses the open folder and not a path. So no access reads, lists or changes
-/// an entry outside the roots. A method that acts on a link itself, such as
-/// [`Host::remove_file`], needs the link and its target in a root.
-/// [`Host::entry_access`] reads the access control list of the open entry on
-/// Linux. On macOS, one call in the open folder gives the list and the inode
+/// in a box or not, [`PolicyHost::new`] records the device and the inode
+/// number of the folder of each root and each permitted file. Each access opens
+/// that folder again, checks the numbers, opens each folder below it without a
+/// link, and then uses the open folder and not a path. So no access reads,
+/// lists or changes an entry outside the roots. A method that acts on a link
+/// itself, such as [`Host::remove_file`], needs the link and its target in a
+/// root. [`Host::entry_access`] reads the access control list of the open entry
+/// on Linux. On macOS, one call in the open folder gives the list and the inode
 /// number of the entry, and the host refuses the list of a different entry.
 ///
 /// On Windows, a read refuses a link that takes the place of the file. The
 /// host cannot prevent this race for another access on Windows, on other
 /// systems, or for a different inner host.
+///
+/// [`NativeHost`]: super::NativeHost
+/// [`ConfiguredNativeHost`]: super::ConfiguredNativeHost
+/// [`GuardedNativeHost`]: super::GuardedNativeHost
+/// [`ScopedNativeHost`]: super::ScopedNativeHost
 #[derive(Debug)]
 pub struct PolicyHost<H> {
     inner: H,
@@ -189,8 +193,8 @@ impl<H: Host> PolicyHost<H> {
     /// Makes a host that applies `policy` to `inner`. The inner host
     /// resolves the roots of the policy one time, here.
     pub fn new(mut inner: H, policy: CapabilityPolicy) -> Self {
-        let (read_rules, write_rules) =
-            build_policy_rules(inner.as_dyn(), &policy, uses_real_files::<H>());
+        let real_files = inner.uses_real_files();
+        let (read_rules, write_rules) = build_policy_rules(inner.as_dyn(), &policy, real_files);
         PolicyHost {
             read_rules,
             write_rules,
@@ -232,11 +236,11 @@ impl<H: Host> PolicyHost<H> {
 
     fn core(&mut self) -> PolicyCore<'_> {
         PolicyCore {
+            real_files: self.inner.uses_real_files(),
             inner: self.inner.as_dyn(),
             policy: &self.policy,
             read_rules: &self.read_rules,
             write_rules: &self.write_rules,
-            real_files: uses_real_files::<H>(),
         }
     }
 }
@@ -559,17 +563,6 @@ impl PolicyCore<'_> {
             Err(denied(program, "process"))
         }
     }
-}
-
-fn uses_real_files<H>() -> bool {
-    use std::any::type_name;
-    [
-        type_name::<NativeHost>(),
-        type_name::<ConfiguredNativeHost>(),
-        type_name::<GuardedNativeHost>(),
-        type_name::<ScopedNativeHost>(),
-    ]
-    .contains(&type_name::<H>())
 }
 
 #[cfg(any(unix, windows))]
@@ -904,6 +897,7 @@ impl<H: Host> Host for PolicyHost<H> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::NativeHost;
     use super::*;
     use crate::context::PureHost;
 
@@ -1176,7 +1170,7 @@ mod tests {
         let swap_folder = || exchange(&folder, &root.join("folder-link"));
         let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
         let mut native = PolicyHost::new(NativeHost, policy());
-        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let mut scoped = PolicyHost::new(crate::ScopedNativeHost::default(), policy());
         let in_folder = folder.join("a.md");
         let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&in_folder));
         let mut one_file = PolicyHost::new(NativeHost, one_file);
@@ -1220,7 +1214,7 @@ mod tests {
         let file = root.join("sub/a.md");
         let policy = || CapabilityPolicy::deny_all().allow_read_root(text(&root));
         let mut native = PolicyHost::new(NativeHost, policy());
-        let mut scoped = PolicyHost::new(ScopedNativeHost::default(), policy());
+        let mut scoped = PolicyHost::new(crate::ScopedNativeHost::default(), policy());
         let one_file = CapabilityPolicy::deny_all().allow_read_file(text(&file));
         let mut one_file = PolicyHost::new(NativeHost, one_file);
         let results = [

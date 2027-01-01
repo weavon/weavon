@@ -1,6 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
+use super::super::NativeHost;
 use super::super::Principal;
 use super::tests::{during_swaps, exchange, scratch, text};
 use super::*;
