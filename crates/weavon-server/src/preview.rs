@@ -81,11 +81,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pipeline::{PipelineOptions, convert_bytes};
-use weavon::{
-    CompatMode, ConfiguredNativeHost, Context, Host, NetworkPolicy, Output, RecordingHost,
-};
+use weavon::{CompatMode, Context, Host, Output, RecordingHost};
 use weavon_core::shared::{Quotes, escape_html, normalize_line_endings};
-use weavon_core::{CapabilityPolicy, FormatId, PinnedRoot, PolicyHost};
+use weavon_core::{FormatId, PinnedRoot};
 
 use crate::sse::{self, ServeHandle};
 use crate::ws;
@@ -93,12 +91,14 @@ use crate::ws;
 mod annotate;
 mod client;
 mod connection;
+mod host;
 mod incremental;
 mod latex;
 mod page;
 mod typst;
 
 use client::{Channel, Clients, event, frame};
+use host::{preview_host, preview_pdf_host};
 use incremental::{Change, Converted, Edit};
 use page::{Page, Part, Rendered};
 
@@ -381,18 +381,6 @@ fn pin_parent(path: &Path) -> Option<PinnedRoot> {
 }
 
 #[inline(never)]
-fn preview_host(root: Option<&PinnedRoot>) -> PolicyHost<ConfiguredNativeHost> {
-    let host = PolicyHost::new(
-        ConfiguredNativeHost::new(NetworkPolicy::Disabled),
-        CapabilityPolicy::deny_all(),
-    );
-    match root {
-        Some(pinned) => host.allow_pinned_read_root(pinned),
-        None => host,
-    }
-}
-
-#[inline(never)]
 fn filter_deps(paths: Vec<String>, root: Option<&PinnedRoot>) -> Vec<PathBuf> {
     let Some(root) = root else {
         return Vec::new();
@@ -605,27 +593,31 @@ impl State {
         let mut options = self.options(name, root.as_ref());
         let result = match self.config.format {
             PreviewFormat::Pdf => {
-                let host = Box::new(preview_host(root.as_ref()));
-                crate::mcp::pdf(bytes, name, &options, &mut context(host)).map(|(pdf, files)| {
-                    Page {
+                let host = Box::new(preview_pdf_host(root.as_ref()));
+                crate::mcp::pdf(bytes, name, &options, &mut context(host, root.as_ref())).map(
+                    |(pdf, files)| Page {
                         pdf,
                         known_deps: Some(filter_deps(files, root.as_ref())),
                         ..Page::default()
-                    }
-                })
+                    },
+                )
             }
             PreviewFormat::Slides => {
                 let host = Box::new(preview_host(root.as_ref()));
-                crate::mcp::standalone(&mut options.writer_options, "revealjs", &mut context(host))
-                    .and_then(|()| convert(name, bytes, &options, root.as_ref()))
-                    .map(|conversion| {
-                        let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
-                        Page {
-                            parts: vec![Part::whole(rendered)],
-                            known_deps: Some(conversion.deps),
-                            ..Page::default()
-                        }
-                    })
+                crate::mcp::standalone(
+                    &mut options.writer_options,
+                    "revealjs",
+                    &mut context(host, root.as_ref()),
+                )
+                .and_then(|()| convert(name, bytes, &options, root.as_ref()))
+                .map(|conversion| {
+                    let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
+                    Page {
+                        parts: vec![Part::whole(rendered)],
+                        known_deps: Some(conversion.deps),
+                        ..Page::default()
+                    }
+                })
             }
             PreviewFormat::Html => {
                 convert(name, bytes, &options, root.as_ref()).map(|conversion| {
@@ -919,11 +911,14 @@ fn error_page(message: &str) -> Page {
     }
 }
 
-fn context(host: Box<dyn Host>) -> Context {
+fn context(host: Box<dyn Host>, root: Option<&PinnedRoot>) -> Context {
     let mut cx = Context::new(host);
     cx.set_compat_mode(CompatMode::Native);
     cx.set_track_source_spans(true);
     cx.set_deadline(Instant::now().checked_add(Duration::from_secs(20)));
+    if let Some(pinned) = root {
+        cx.state.resource_path = vec![pinned.path().to_string_lossy().into_owned().into()];
+    }
     cx
 }
 
@@ -933,7 +928,7 @@ fn convert(
     options: &PipelineOptions,
     root: Option<&PinnedRoot>,
 ) -> weavon::Result<Conversion> {
-    let mut cx = context(Box::new(preview_host(root)));
+    let mut cx = context(Box::new(preview_host(root)), root);
     let mut log = None;
     let result = cx.with_host_layer(
         |lent| {
@@ -1982,5 +1977,344 @@ mod tests {
         );
         handle.shutdown();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn preview_allows_in_folder_includes_and_blocks_escapes_across_all_formats() {
+        let base = std::env::temp_dir().join(format!(
+            "weavon-preview-includes-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let docs = base.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let secret = base.join("secret.txt");
+        std::fs::write(&secret, "OUTSIDESECRETTOKEN\n").unwrap();
+        let secret_csv = base.join("secret.csv");
+        std::fs::write(&secret_csv, "col1,col2\nOUTSIDESECRETTOKEN,val\n").unwrap();
+        std::fs::write(docs.join("in.txt"), "INSIDEOKTOKEN\n").unwrap();
+        std::fs::write(docs.join("in.typ"), "INSIDEOKTOKEN\n").unwrap();
+        std::fs::write(docs.join("in.csv"), "col1,col2\nINSIDEOKTOKEN,val\n").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, docs.join("link.txt")).unwrap();
+            std::os::unix::fs::symlink(&secret_csv, docs.join("link.csv")).unwrap();
+            std::os::unix::fs::symlink(&secret, docs.join("link.typ")).unwrap();
+        }
+
+        let abs_in = std::fs::canonicalize(docs.join("in.txt")).unwrap();
+        let ok_tex_body = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\input{{{}}}\n\\end{{document}}\n",
+            abs_in.display()
+        );
+        let positive_cases: &[(&str, &str, &str, &[PreviewFormat])] = &[
+            (
+                "ok.rst",
+                "rst",
+                "Title\n=====\n\n.. include:: in.txt\n",
+                &[
+                    PreviewFormat::Html,
+                    PreviewFormat::Slides,
+                    PreviewFormat::Pdf,
+                ],
+            ),
+            (
+                "ok_csv.rst",
+                "rst",
+                "Title\n=====\n\n.. csv-table::\n   :file: in.csv\n",
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+            (
+                "ok.org",
+                "org",
+                "* Title\n\n#+INCLUDE: \"in.txt\"\n",
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+            (
+                "ok.typ",
+                "typst",
+                "= Title\n\n#include \"in.typ\"\n",
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+            (
+                "ok.adoc",
+                "asciidoc",
+                "= Title\n\ninclude::in.txt[]\n",
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+            (
+                "ok.tex",
+                "latex",
+                &ok_tex_body,
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+            (
+                "ok.md",
+                "markdown+x_include",
+                "# Title\n\n!include in.txt\n",
+                &[PreviewFormat::Html, PreviewFormat::Pdf],
+            ),
+        ];
+
+        for (name, from, body, formats) in positive_cases {
+            let doc = docs.join(name);
+            std::fs::write(&doc, body).unwrap();
+            for &format in *formats {
+                let handle = start_preview(PreviewConfig {
+                    input: Some(doc.clone()),
+                    from: Some((*from).to_owned()),
+                    format,
+                    addr: "127.0.0.1:0".into(),
+                })
+                .unwrap();
+                let req = match format {
+                    PreviewFormat::Pdf => "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    _ => "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                };
+                let resp = request_raw(handle.local_addr(), req);
+                assert!(
+                    resp.starts_with("HTTP/1.1 200"),
+                    "{name} ({format:?}) failed: {resp:.300}"
+                );
+                if format == PreviewFormat::Pdf {
+                    assert!(
+                        resp.contains("%PDF"),
+                        "{name} (Pdf) did not produce PDF: {resp:.300}"
+                    );
+                } else {
+                    assert!(
+                        resp.contains("INSIDEOKTOKEN"),
+                        "{name} ({format:?}) dropped in-folder include: {resp:.400}"
+                    );
+                }
+                handle.shutdown();
+            }
+        }
+
+        let abs_secret = std::fs::canonicalize(&secret).unwrap();
+        let abs_csv = std::fs::canonicalize(&secret_csv).unwrap();
+        let mut negative_cases: Vec<(&str, &str, String)> = vec![
+            (
+                "rel.rst",
+                "rst",
+                "Title\n=====\n\n.. include:: ../secret.txt\n".to_owned(),
+            ),
+            (
+                "abs.rst",
+                "rst",
+                format!("Title\n=====\n\n.. include:: {}\n", abs_secret.display()),
+            ),
+            (
+                "rel_csv.rst",
+                "rst",
+                "Title\n=====\n\n.. csv-table::\n   :file: ../secret.csv\n".to_owned(),
+            ),
+            (
+                "abs_csv.rst",
+                "rst",
+                format!(
+                    "Title\n=====\n\n.. csv-table::\n   :file: {}\n",
+                    abs_csv.display()
+                ),
+            ),
+            (
+                "rel.org",
+                "org",
+                "* Title\n\n#+INCLUDE: \"../secret.txt\"\n".to_owned(),
+            ),
+            (
+                "abs.org",
+                "org",
+                format!("* Title\n\n#+INCLUDE: \"{}\"\n", abs_secret.display()),
+            ),
+            (
+                "rel.typ",
+                "typst",
+                "= Title\n\n#include \"../secret.txt\"\n".to_owned(),
+            ),
+            (
+                "abs.typ",
+                "typst",
+                format!("= Title\n\n#include \"{}\"\n", abs_secret.display()),
+            ),
+            (
+                "rel.adoc",
+                "asciidoc",
+                "= Title\n\ninclude::../secret.txt[]\n".to_owned(),
+            ),
+            (
+                "abs.adoc",
+                "asciidoc",
+                format!("= Title\n\ninclude::{}[]\n", abs_secret.display()),
+            ),
+            (
+                "rel.tex",
+                "latex",
+                "\\documentclass{article}\n\\begin{document}\n\\input{../secret.txt}\n\\end{document}\n"
+                    .to_owned(),
+            ),
+            (
+                "abs.tex",
+                "latex",
+                format!(
+                    "\\documentclass{{article}}\n\\begin{{document}}\n\\input{{{}}}\n\\end{{document}}\n",
+                    abs_secret.display()
+                ),
+            ),
+            (
+                "rel.md",
+                "markdown+x_include",
+                "# Title\n\n!include ../secret.txt\n".to_owned(),
+            ),
+            (
+                "abs.md",
+                "markdown+x_include",
+                format!("# Title\n\n!include {}\n", abs_secret.display()),
+            ),
+        ];
+        #[cfg(unix)]
+        negative_cases.extend([
+            (
+                "sym.rst",
+                "rst",
+                "Title\n=====\n\n.. include:: link.txt\n".to_owned(),
+            ),
+            (
+                "sym_csv.rst",
+                "rst",
+                "Title\n=====\n\n.. csv-table::\n   :file: link.csv\n".to_owned(),
+            ),
+            (
+                "sym.org",
+                "org",
+                "* Title\n\n#+INCLUDE: \"link.txt\"\n".to_owned(),
+            ),
+            (
+                "sym.typ",
+                "typst",
+                "= Title\n\n#include \"link.typ\"\n".to_owned(),
+            ),
+            (
+                "sym.adoc",
+                "asciidoc",
+                "= Title\n\ninclude::link.txt[]\n".to_owned(),
+            ),
+            (
+                "sym.tex",
+                "latex",
+                "\\documentclass{article}\n\\begin{document}\n\\input{link.txt}\n\\end{document}\n"
+                    .to_owned(),
+            ),
+            (
+                "sym.md",
+                "markdown+x_include",
+                "# Title\n\n!include link.txt\n".to_owned(),
+            ),
+        ]);
+
+        for (name, from, body) in &negative_cases {
+            let doc = docs.join(name);
+            std::fs::write(&doc, body).unwrap();
+            for format in [PreviewFormat::Html, PreviewFormat::Pdf] {
+                let handle = start_preview(PreviewConfig {
+                    input: Some(doc.clone()),
+                    from: Some((*from).to_owned()),
+                    format,
+                    addr: "127.0.0.1:0".into(),
+                })
+                .unwrap();
+                let req = match format {
+                    PreviewFormat::Pdf => "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    _ => "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                };
+                let resp = request_raw(handle.local_addr(), req);
+                assert!(
+                    !resp.contains("OUTSIDESECRETTOKEN"),
+                    "{name} ({format:?}) leaked secret: {resp:.300}"
+                );
+                handle.shutdown();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn preview_pdf_renders_system_font_scripts_without_opening_read_file_to_fonts() {
+        let samples = [
+            ("ja", "# Title\n\n日本語の文書\n"),
+            ("zh", "# Title\n\n中文文档\n"),
+            ("ko", "# Title\n\n한국어 문서\n"),
+            ("ar", "# Title\n\nوثيقة عربية\n"),
+            ("hi", "# Title\n\nहिन्दी दस्तावेज़\n"),
+            ("th", "# Title\n\nเอกสารภาษาไทย\n"),
+            ("emoji", "# Title\n\n🚀 🎉\n"),
+            ("symbols", "# Title\n\n✓ → ∑\n"),
+        ];
+
+        for (label, text) in samples {
+            let native_ok = {
+                let mut cx = context(
+                    Box::new(weavon::ConfiguredNativeHost::new(
+                        weavon::NetworkPolicy::Disabled,
+                    )),
+                    None,
+                );
+                let options = PipelineOptions::new(CompatMode::Native, "html");
+                crate::mcp::pdf(text.as_bytes(), "", &options, &mut cx).is_ok()
+            };
+            if cfg!(target_os = "macos")
+                && !std::env::var_os("WEAVON_NO_SYSTEM_FONTS")
+                    .is_some_and(|v| !v.is_empty() && v != "0")
+            {
+                assert!(native_ok, "expected macOS system font coverage for {label}");
+            }
+            if !native_ok {
+                continue;
+            }
+            let handle = preview(PreviewFormat::Pdf);
+            handle.update("", text);
+            let resp = request_raw(
+                handle.local_addr(),
+                "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            );
+            assert!(
+                resp.starts_with("HTTP/1.1 200") && resp.contains("%PDF"),
+                "{label} preview PDF failed: {}",
+                &resp[..resp.len().min(300)]
+            );
+            handle.shutdown();
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::temp_dir().join(format!(
+                "weavon-preview-font-boundary-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            let doc = base.join("font_include.rst");
+            std::fs::write(
+                &doc,
+                "Title\n=====\n\n.. include:: /System/Library/Fonts/Symbol.ttf\n",
+            )
+            .unwrap();
+            let handle = start_preview(PreviewConfig {
+                input: Some(doc),
+                from: Some("rst".into()),
+                format: PreviewFormat::Pdf,
+                addr: "127.0.0.1:0".into(),
+            })
+            .unwrap();
+            let pinned = PinnedRoot::new(&base).unwrap();
+            let mut host = preview_pdf_host(Some(&pinned));
+            assert!(host.read_file("/System/Library/Fonts/Symbol.ttf").is_err());
+            assert!(host.read_file("/etc/passwd").is_err());
+            assert!(host.read_font("/etc/passwd", 1024).is_err());
+            handle.shutdown();
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 }
