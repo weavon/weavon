@@ -223,6 +223,8 @@ struct Montgomery {
 }
 
 impl Montgomery {
+    #[cold]
+    #[inline(never)]
     fn new(m: Words) -> Self {
         let inverse = (0..6).fold(1u64, |inverse, _| {
             inverse.wrapping_mul(2u64.wrapping_sub(m[0].wrapping_mul(inverse)))
@@ -255,6 +257,8 @@ impl Montgomery {
         add_words(&difference, &back).0
     }
 
+    #[cold]
+    #[inline(never)]
     fn multiply(&self, a: &Words, b: &Words) -> Words {
         let mut sum = ZERO;
         let mut high = 0;
@@ -331,6 +335,8 @@ impl Group {
     /// Adds two points with the complete formulas for `a = -3` of Renes,
     /// Costello and Batina (2015, algorithm 4). They are correct for equal
     /// points and for the point at infinity.
+    #[cold]
+    #[inline(never)]
     fn add(&self, p: &Point, q: &Point) -> Point {
         let f = &self.field;
         let three_times = |value: &Words| f.add(&f.add(value, value), value);
@@ -359,6 +365,8 @@ impl Group {
 
     /// Returns `x` and `y` of `scalar` times the base point. `scalar` is not
     /// 0 and below the order.
+    #[cold]
+    #[inline(never)]
     fn multiply_base(&self, scalar: &Words) -> (Words, Words) {
         let f = &self.field;
         let mut sum = Point {
@@ -404,6 +412,8 @@ impl PrivateKey {
     }
 
     /// Returns the DER form `Ecdsa-Sig-Value` (RFC 3279, 2.2.3).
+    #[cold]
+    #[inline(never)]
     pub(super) fn sign(&self, message: &[u8]) -> Vec<u8> {
         let curve = self.curve;
         let order = Montgomery::new(curve.order);
@@ -446,6 +456,8 @@ impl Curve {
     }
 
     /// HMAC (RFC 2104) of `parts`.
+    #[cold]
+    #[inline(never)]
     fn hmac(&self, key: &Words, parts: &[&[u8]]) -> SecretWords {
         let padded = |pad: u8, parts: &[&[u8]]| {
             let len = parts.iter().map(|part| part.len()).sum::<usize>();

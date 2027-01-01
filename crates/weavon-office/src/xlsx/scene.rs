@@ -117,6 +117,8 @@ impl Source {
 }
 
 impl SceneFill {
+    #[cold]
+    #[inline(never)]
     pub(super) fn new(parts: Parts<'_>, max_bytes: u64) -> Result<Self> {
         let ns = parts.ns;
         let mut b = SceneBuilder::new(Family::Xlsx, DocSettings::default(), max_bytes);
@@ -157,6 +159,8 @@ impl SceneFill {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn sheet(&mut self, sheet: Sheet<'_>) -> Result<()> {
         let mut section = SheetSection::default();
         section.name = text_from(sheet.name);
@@ -191,6 +195,8 @@ impl SceneFill {
         self.b.finish(doc).scene
     }
 
+    #[cold]
+    #[inline(never)]
     fn sizes(&mut self, root: &XmlElement, section: &mut SheetSection) -> Result<()> {
         if let Some(format) = root.child(&self.ns, "sheetFormatPr") {
             section.default_width = width(format, "defaultColWidth")
@@ -268,6 +274,8 @@ impl SceneFill {
         Ok(Breaks::from_source(starts))
     }
 
+    #[cold]
+    #[inline(never)]
     fn grid(&mut self, root: &XmlElement) -> Result<SheetGrid> {
         let mut sources = Vec::new();
         if let Some(data) = root.child(&self.ns, "sheetData") {
@@ -302,6 +310,8 @@ impl SceneFill {
         Ok(SheetGrid::from_source(cells, merges))
     }
 
+    #[cold]
+    #[inline(never)]
     fn source(&mut self, cell: &XmlElement, pos: CellPos) -> Result<Source> {
         self.budget.take(1, size_of::<Source>())?;
         let raw = cell
@@ -349,6 +359,8 @@ impl SceneFill {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn cell(&mut self, source: Source, change: Option<Box<Change>>) -> Result<SheetCell> {
         let mut change = change.map(|change| *change).unwrap_or_default();
         let code = self.styles.code(source.style, &change.formats);
@@ -405,6 +417,8 @@ impl SceneFill {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn runs(
     b: &mut SceneBuilder,
     budget: &mut Budget,
@@ -494,6 +508,8 @@ fn cell_pos(row: usize, col: usize) -> Option<CellPos> {
 }
 
 /// Reads a range such as `A1:C3`, `$A:$C`, `$1:$3` or `B2`.
+#[cold]
+#[inline(never)]
 fn range(text: &str) -> Option<CellRange> {
     let text = text.replace('$', "");
     let (start, end) = text.split_once(':').unwrap_or((&text, &text));

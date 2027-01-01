@@ -45,6 +45,8 @@ fn character_element(elem: &XmlElement) -> &'static str {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn collect_xml_dom(root: &XmlElement, break_on_blocks: bool) -> String {
     enum Step<'a> {
         Enter(&'a XmlElement),
@@ -117,6 +119,8 @@ pub(super) fn extract_xml_comments(mut text: &str) -> Vec<&str> {
     comments
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn decode_markup(text: &str) -> String {
     if !text.contains("<![CDATA[") {
         return decode_html_and_xml_entities(text);
@@ -135,6 +139,8 @@ pub(super) fn decode_markup(text: &str) -> String {
 
 /// Quote-aware, CDATA-aware HTML/XML text + attribute extractor with full
 /// XML & HTML5 character entity decoding.
+#[cold]
+#[inline(never)]
 pub(super) fn extract_markup_text_and_attrs(src: &str) -> String {
     let bytes = src.as_bytes();
     let mut text_out = String::with_capacity(src.len());
@@ -216,6 +222,8 @@ pub(super) fn extract_markup_text_and_attrs(src: &str) -> String {
     text_out
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn decode_html_and_xml_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -244,6 +252,8 @@ pub(super) fn decode_html_and_xml_entities(text: &str) -> String {
     out
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn unescape_markdown_punctuation(text: &str) -> String {
     if !text.contains('\\') {
         return text.to_owned();

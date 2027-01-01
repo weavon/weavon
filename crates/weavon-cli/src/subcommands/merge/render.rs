@@ -26,12 +26,10 @@ pub(super) struct RenderShared<'a> {
     pub(super) cache: &'a Arc<BatchCache>,
 }
 
-/// Sensitive metadata/variable keys that are never auto-populated from untrusted
-/// dataset rows when `--sandbox` is active.
-const SANDBOX_BLOCKED_ROW_KEYS: &str = "bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-image-mib pdf-max-pages reference-doc sansfont";
-
 /// Compiles the custom layout template once for all workers. The template
 /// can use only the partials of the data files.
+#[cold]
+#[inline(never)]
 pub(super) fn compile_layout_template(
     path: &str,
     load_ctx: &mut Context,
@@ -59,6 +57,8 @@ pub(super) fn compile_layout_template(
 
 /// Renders and writes the rows on `--jobs` worker threads. Without
 /// `--keep-going` the first failed row stops the other workers.
+#[cold]
+#[inline(never)]
 pub(super) fn render_rows(
     planned_rows: &[PlannedRow],
     rows: &[MergeRow],
@@ -146,6 +146,8 @@ pub(super) fn render_rows(
     )
 }
 
+#[cold]
+#[inline(never)]
 fn render_and_write_row(
     plan: &RowPlan,
     row: &MergeRow,
@@ -258,6 +260,8 @@ fn render_and_write_row(
     Ok(bytes.len())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn make_worker_context(
     sandbox: bool,
     offline: bool,
@@ -278,6 +282,8 @@ pub(super) fn make_worker_context(
     ctx
 }
 
+#[cold]
+#[inline(never)]
 fn apply_field_metadata_and_variable(
     doc: &mut Pandoc,
     variables: &mut weavon_templates::Context,
@@ -289,7 +295,7 @@ fn apply_field_metadata_and_variable(
         return;
     }
     if sandbox
-        && SANDBOX_BLOCKED_ROW_KEYS
+        && cold!("bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-image-mib pdf-max-pages reference-doc sansfont")
             .split_ascii_whitespace()
             .any(|blocked| key.eq_ignore_ascii_case(blocked))
     {
@@ -314,6 +320,8 @@ fn apply_field_metadata_and_variable(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn apply_row_metadata_and_variables(
     doc: &mut Pandoc,
     variables: &mut weavon_templates::Context,
@@ -333,6 +341,8 @@ fn apply_row_metadata_and_variables(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn write_target_document(
     doc: &Pandoc,
     target_spec: &FormatSpec,
@@ -399,6 +409,8 @@ fn write_target_document(
     Ok(writer.write(doc, &opts, ctx)?.into_bytes())
 }
 
+#[cold]
+#[inline(never)]
 fn write_pdf_document(
     doc: &Pandoc,
     mut row_vars: weavon_templates::Context,
@@ -477,6 +489,8 @@ fn write_pdf_document(
     .map_err(Into::into)
 }
 
+#[cold]
+#[inline(never)]
 fn load_cached_default_template(
     format: &str,
     cache: &Arc<BatchCache>,
@@ -514,6 +528,8 @@ fn load_cached_default_template(
     Ok((*compiled).clone())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn collect_worker_results(
     planned_rows: &[PlannedRow],
     slots: Vec<Mutex<Option<RowResult>>>,

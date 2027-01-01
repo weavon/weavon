@@ -26,6 +26,8 @@ pub(super) struct ExtractedMetadata {
     pub(super) meta_date: Option<String>,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn merge_metadata(doc: &mut Pandoc, extracted: ExtractedMetadata) {
     if let Some(title) = extracted.og_title.or(extracted.ld_title) {
         doc.meta
@@ -90,6 +92,8 @@ fn set_if_empty(slot: &mut Option<String>, value: String) {
 
 /// Scans `<meta>` tags and `<script type="application/ld+json">` elements in
 /// raw HTML without allocating a full DOM tree.
+#[cold]
+#[inline(never)]
 pub(super) fn extract_html_metadata(html: &str) -> ExtractedMetadata {
     let mut out = ExtractedMetadata::default();
     let bytes = html.as_bytes();
@@ -155,6 +159,8 @@ fn find_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
+#[cold]
+#[inline(never)]
 fn find_close_script(html: &str, start: usize) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut pos = start;
@@ -176,6 +182,8 @@ fn find_close_script(html: &str, start: usize) -> Option<usize> {
     None
 }
 
+#[cold]
+#[inline(never)]
 fn parse_attributes(text: &str) -> Vec<(String, String)> {
     let bytes = text.as_bytes();
     let mut attrs = Vec::new();
@@ -231,6 +239,8 @@ fn parse_attributes(text: &str) -> Vec<(String, String)> {
     attrs
 }
 
+#[cold]
+#[inline(never)]
 fn parse_meta_tag(attrs_text: &str, out: &mut ExtractedMetadata) {
     let attrs = parse_attributes(attrs_text);
     let content = attrs
@@ -284,6 +294,8 @@ fn parse_json_ld(script_body: &str, out: &mut ExtractedMetadata) {
     extract_json_ld_value(tape.root(), out, 0);
 }
 
+#[cold]
+#[inline(never)]
 fn extract_json_ld_value(
     value: weavon::ast::json::JsonValue<'_>,
     out: &mut ExtractedMetadata,
@@ -337,6 +349,8 @@ fn extract_json_ld_value(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn extract_json_ld_authors(
     value: weavon::ast::json::JsonValue<'_>,
     authors: &mut Vec<String>,
@@ -366,6 +380,8 @@ fn extract_json_ld_authors(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn decode_html_entities(input: &str) -> String {
     if !input.contains('&') {
         return input.to_owned();

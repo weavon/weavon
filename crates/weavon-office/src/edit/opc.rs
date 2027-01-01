@@ -52,6 +52,8 @@ impl Rels {
         Ok(Rels::parse(owner_of(name), parts.xml(name)?))
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse(owner: String, part: XmlPart) -> Self {
         let tree = &part.tree;
         let list = tree
@@ -96,6 +98,8 @@ impl Rels {
             .find_map(|rel| Some((rel, self.target(rel)?)))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn fresh_id(&self) -> EditResult<String> {
         let next = self
             .list
@@ -105,7 +109,7 @@ impl Rels {
             .and_then(|max| max.checked_add(1))
             .unwrap_or(1);
         (next..=u64::MAX)
-            .map(|number| format!("rId{number}"))
+            .map(|number| weavon_data::prefix_u64("rId", number))
             .find(|id| self.get(id).is_none())
             .ok_or_else(|| {
                 edit_err!(
@@ -128,6 +132,8 @@ impl Rels {
         parts.splice(part, edit(&part.tree))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn append(
         &self,
         parts: &mut Parts<'_>,
@@ -189,7 +195,7 @@ pub(super) fn is_rels_part(name: &str) -> bool {
 
 pub(super) fn owner_of(rels: &str) -> String {
     let (folder, file) = rels.rsplit_once('/').unwrap_or(("", rels));
-    format!("{}{}", without(folder, "_rels"), without(file, ".rels"))
+    weavon_data::concat2(without(folder, "_rels"), without(file, ".rels"))
 }
 
 fn without<'a>(text: &'a str, suffix: &str) -> &'a str {
@@ -206,13 +212,15 @@ fn without<'a>(text: &'a str, suffix: &str) -> &'a str {
 pub(super) fn retarget(target: &str, path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     match target.rsplit_once('/') {
-        Some((dir, _)) => format!("{dir}/{file}"),
+        Some((dir, _)) => weavon_data::concat3(dir, "/", file),
         None => file.to_owned(),
     }
 }
 
 /// OPC finds the relationships of a part at its relationship part name. A
 /// new part must not take a name whose relationship part already exists.
+#[cold]
+#[inline(never)]
 pub(super) fn free_number(
     parts: &Parts<'_>,
     types: &ContentTypes,
@@ -260,7 +268,7 @@ impl ContentTypes {
 
     pub(super) fn override_of(&self, name: &str) -> Option<(usize, String)> {
         let tree = &self.part.tree;
-        let wanted = format!("/{name}");
+        let wanted = weavon_data::concat2("/", name);
         tree.find(Vocab::ContentTypes, "Override")
             .filter(|&node| {
                 tree.attr(node, "PartName")

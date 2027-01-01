@@ -5,6 +5,8 @@ use crate::package::internal_target;
 use super::*;
 
 impl Reference {
+    #[cold]
+    #[inline(never)]
     pub(super) fn import(
         package: &mut Package<'_>,
         context: &mut Context,
@@ -130,6 +132,8 @@ impl Reference {
         Ok(reference)
     }
 
+    #[cold]
+    #[inline(never)]
     fn add_missing_layouts(
         &mut self,
         layouts: &mut Vec<(String, LayoutPart)>,
@@ -160,6 +164,8 @@ impl Reference {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn register_master(&mut self, master: &str, budget: &XmlBudget) -> Result<()> {
         let root = &mut self.main.root;
         let mut ids: HashSet<u32> = HashSet::new();
@@ -220,6 +226,8 @@ impl Reference {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn add_master(
         &mut self,
         master: &str,
@@ -253,7 +261,7 @@ impl Reference {
             let name = layout.name();
             let kind = layout.kind();
             let mut shapes = String::new();
-            for (index, (kind, slot)) in layout.placeholders().iter().copied().enumerate() {
+            for (index, (kind, slot)) in layout.placeholders().enumerate() {
                 let bounds = default_bounds(layout, slot, self.width, self.height, self.native);
                 let body = match (layout, slot) {
                     (Layout::Title | Layout::Section, 0) => r#"<a:bodyPr anchor="b" />"#,
@@ -264,20 +272,15 @@ impl Reference {
             self.add_xml(
                 path.clone(),
                 "presentationml.slideLayout",
-                weavon_data::concat_slices(&[
-                    "<p:sldLayout ",
-                    NAMESPACES,
-                    " type=\"",
+                filled!(
+                    r#"<p:sldLayout {} type="{}" preserve="1"><p:cSld name="{}"><p:spTree>{}{}</p:spTree></p:cSld>{}</p:sldLayout>"#,
+                    namespaces(),
                     kind,
-                    "\" preserve=\"1\"><p:cSld name=\"",
                     name,
-                    "\"><p:spTree>",
-                    TREE,
-                    &shapes,
-                    "</p:spTree></p:cSld>",
-                    COLOR_OVERRIDE,
-                    "</p:sldLayout>",
-                ]),
+                    tree_xml(),
+                    shapes,
+                    color_override()
+                ),
             );
             self.add_rels(
                 &path,
@@ -293,12 +296,11 @@ impl Reference {
                 name: name.to_owned(),
                 body_slots: layout
                     .placeholders()
-                    .iter()
                     .filter(|(kind, slot)| {
                         *slot != 0
                             && weavon_ast::is_name!(*kind, "" | "obj" | "body" | "pic" | "tbl")
                     })
-                    .map(|(_, slot)| *slot)
+                    .map(|(_, slot)| slot)
                     .gather(),
                 slots: Vec::new(),
                 placeholders: Vec::new(),
@@ -308,36 +310,37 @@ impl Reference {
             });
         }
         let mut shapes = String::new();
-        for (slot, kind, body) in [
-            (
-                0,
-                "title",
-                r#"<a:bodyPr anchor="ctr"><a:normAutofit /></a:bodyPr>"#,
-            ),
-            (1, "body", "<a:bodyPr><a:normAutofit /></a:bodyPr>"),
-        ] {
-            let bounds =
-                default_bounds(Layout::Content, slot, self.width, self.height, self.native);
-            push_placeholder(&mut shapes, slot + 2, kind, slot, bounds, body);
-        }
+        let bounds0 = default_bounds(Layout::Content, 0, self.width, self.height, self.native);
+        push_placeholder(
+            &mut shapes,
+            2,
+            "title",
+            0,
+            bounds0,
+            xml!(r#"<a:bodyPr anchor="ctr"><a:normAutofit /></a:bodyPr>"#),
+        );
+        let bounds1 = default_bounds(Layout::Content, 1, self.width, self.height, self.native);
+        push_placeholder(
+            &mut shapes,
+            3,
+            "body",
+            1,
+            bounds1,
+            xml!("<a:bodyPr><a:normAutofit /></a:bodyPr>"),
+        );
         let styles = master_styles();
         self.add_xml(
             master.into(),
             "presentationml.slideMaster",
-            weavon_data::concat_slices(&[
-                "<p:sldMaster ",
-                NAMESPACES,
-                r#"><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1" /></p:bgRef></p:bg><p:spTree>"#,
-                TREE,
-                &shapes,
-                "</p:spTree></p:cSld>",
-                COLORS,
-                "<p:sldLayoutIdLst>",
-                &layout_ids,
-                "</p:sldLayoutIdLst>",
-                styles,
-                "</p:sldMaster>",
-            ]),
+            filled!(
+                r#"<p:sldMaster {}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1" /></p:bgRef></p:bg><p:spTree>{}{}</p:spTree></p:cSld>{}<p:sldLayoutIdLst>{}</p:sldLayoutIdLst>{}</p:sldMaster>"#,
+                namespaces(),
+                tree_xml(),
+                shapes,
+                colors_xml(),
+                layout_ids,
+                styles
+            ),
         );
         self.add_rels(master, &master_rels);
         self.add_xml(theme.into(), "theme", theme_xml(self.native));
@@ -345,6 +348,8 @@ impl Reference {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn push_placeholder(
     shapes: &mut String,
     id: usize,
@@ -353,26 +358,20 @@ fn push_placeholder(
     bounds: Bounds,
     body: &str,
 ) {
-    weavon_data::push_slices(
+    fill!(
         shapes,
-        &[
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"",
-            &weavon_data::usize_str(id),
-            "\" name=\"",
-            kind,
-            "\" /><p:cNvSpPr /><p:nvPr><p:ph type=\"",
-            kind,
-            "\" idx=\"",
-            &weavon_data::usize_str(slot),
-            "\" /></p:nvPr></p:nvSpPr><p:spPr>",
-            &bounds.transform("a"),
-            "</p:spPr><p:txBody>",
-            body,
-            "<a:lstStyle /><a:p /></p:txBody></p:sp>",
-        ],
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="{}" /><p:cNvSpPr /><p:nvPr><p:ph type="{}" idx="{}" /></p:nvPr></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody>{}<a:lstStyle /><a:p /></p:txBody></p:sp>"#,
+        id,
+        kind,
+        kind,
+        slot,
+        bounds.transform("a"),
+        body
     );
 }
 
+#[cold]
+#[inline(never)]
 fn content_types(
     package: &mut Package<'_>,
 ) -> Result<(HashMap<String, String>, HashMap<String, String>)> {
@@ -382,7 +381,7 @@ fn content_types(
     for child in types
         .root
         .elements()
-        .filter(|el| el.name.ns.as_deref() == Some(TYPES))
+        .filter(|el| el.name.ns.as_deref() == Some(types_ns()))
     {
         let Some(mime) = child.attr_unqualified("ContentType") else {
             continue;
@@ -406,6 +405,8 @@ struct PartWalk {
     other_style_mar_l: [Option<i64>; 9],
 }
 
+#[cold]
+#[inline(never)]
 fn collect_parts(
     package: &mut Package<'_>,
     from_shadow: bool,
@@ -426,7 +427,7 @@ fn collect_parts(
             .filter_map(|rel| internal_target(main_path, rel)),
     );
     let mut layouts: Vec<(String, LayoutPart)> = Vec::new();
-    let mut table_style = DEFAULT_TABLE_STYLE.to_owned();
+    let mut table_style = default_table_style().to_owned();
     let mut other_style_mar_l = [None; 9];
     let table_styles_path = main_rels
         .iter()
@@ -517,11 +518,9 @@ fn collect_parts(
 }
 
 const DEFAULT_OTHER_STYLE_MAR_L: i64 = 347_663;
-const LVL_PPR_NAMES: [&str; 9] = [
-    "lvl1pPr", "lvl2pPr", "lvl3pPr", "lvl4pPr", "lvl5pPr", "lvl6pPr", "lvl7pPr", "lvl8pPr",
-    "lvl9pPr",
-];
 
+#[cold]
+#[inline(never)]
 fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     let mut margins = [None; 9];
     let Some(other) = root
@@ -530,8 +529,13 @@ fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     else {
         return margins;
     };
-    for (slot, name) in margins.iter_mut().zip(LVL_PPR_NAMES) {
-        if let Some(level) = other.child(A, name) {
+    let mut name = *b"lvl1pPr";
+    for (idx, slot) in margins.iter_mut().enumerate() {
+        name[3] = b'1' + idx as u8;
+        let Ok(tag) = std::str::from_utf8(&name) else {
+            continue;
+        };
+        if let Some(level) = other.child(A, tag) {
             *slot = Some(
                 level
                     .attr_unqualified("marL")
@@ -543,6 +547,8 @@ fn read_other_style_mar_l(root: &XmlElement) -> [Option<i64>; 9] {
     margins
 }
 
+#[cold]
+#[inline(never)]
 fn unreached_entries(
     package: &mut Package<'_>,
     names: Vec<String>,
@@ -579,24 +585,20 @@ fn unreached_entries(
     Ok(entry_defaults)
 }
 
-/// The entry name patterns of a reference that Pandoc keeps when no
-/// relationship reaches the entry. In each pattern, `*` matches a run of
-/// characters with no `/`, and it does not match a leading `.` at the start
-/// of a name.
-const KEPT_UNREACHED: [(&str, &str); 6] = [
-    ("ppt/theme/theme", ".xml"),
-    ("ppt/theme/_rels/theme", ".xml.rels"),
-    ("ppt/slideLayouts/slideLayout", ".xml"),
-    ("ppt/slideLayouts/_rels/slideLayout", ".xml.rels"),
-    ("ppt/media/image", ""),
-    ("ppt/fonts/", ""),
-];
-
 pub(super) const APP_PART: &str = "docProps/app.xml";
 
+#[cold]
+#[inline(never)]
 fn kept_unreached(name: &str) -> bool {
     name == APP_PART
-        || KEPT_UNREACHED.iter().any(|(prefix, suffix)| {
+        || xml!(
+            "ppt/theme/theme*.xml|ppt/theme/_rels/theme*.xml.rels|ppt/slideLayouts/slideLayout*.xml|ppt/slideLayouts/_rels/slideLayout*.xml.rels|ppt/media/image*|ppt/fonts/*"
+        )
+        .split('|')
+        .any(|pattern| {
+            let Some((prefix, suffix)) = pattern.split_once('*') else {
+                return false;
+            };
             name.strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(suffix))
                 .is_some_and(|star| {
@@ -608,6 +610,8 @@ fn kept_unreached(name: &str) -> bool {
 /// Gives a kept entry the content type that Pandoc gives its name: a theme or
 /// a layout gets its part type, a media file gets the type of its extension,
 /// and a font gets a type only for the extension `fntdata`.
+#[cold]
+#[inline(never)]
 fn add_content_type(
     name: &str,
     overrides: &mut HashMap<String, String>,
@@ -627,7 +631,7 @@ fn add_content_type(
     if let Some(kind) = kind {
         overrides
             .entry(name.to_owned())
-            .or_insert_with(|| weavon_data::concat2(MIME, kind));
+            .or_insert_with(|| weavon_data::concat2(mime_prefix(), kind));
         return;
     }
     let Some((_, extension)) = file.rsplit_once('.') else {

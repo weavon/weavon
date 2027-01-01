@@ -30,26 +30,34 @@ fn cell_at<'c, 'a>(row: &'c [SheetCell<'a>], col: usize) -> Option<&'c SheetCell
         .and_then(|at| row.get(at))
 }
 
+#[cold]
+#[inline(never)]
 fn open_sheet<'a>(
     bytes: &'a [u8],
     sheet: Option<&str>,
     context: &Context,
-) -> Result<Option<(Book<'a>, String)>> {
+) -> Result<Option<(Book<'a>, usize, String, String)>> {
     let book = Book::open(bytes, context)?;
     let sheets = &book.sheets;
     let Some(first) = sheets.first() else {
         return Ok(None);
     };
-    let chosen = match sheet.map(str::trim) {
-        None => first,
+    let (sheet_idx, chosen) = match sheet.map(str::trim) {
+        None => (0, first),
         Some(name) => {
-            if let Some(found) = sheets.iter().find(|sheet| sheet.name == name).or_else(|| {
-                let number = weavon_data::parse_usize(name)?;
-                sheets.get(number.checked_sub(1)?)
-            }) {
+            if let Some(found) = sheets
+                .iter()
+                .enumerate()
+                .find(|(_, sheet)| sheet.name == name)
+                .or_else(|| {
+                    let number = weavon_data::parse_usize(name)?;
+                    let idx = number.checked_sub(1)?;
+                    sheets.get(idx).map(|s| (idx, s))
+                })
+            {
                 found
             } else {
-                let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+                let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).gather();
                 return Err(crate::BoxError::from(Error::App(
                     weavon_core::shared::text_owned(weavon_data::concat5(
                         "sheet `",
@@ -62,8 +70,9 @@ fn open_sheet<'a>(
             }
         }
     };
+    let sheet_name = chosen.name.clone();
     let path = book.sheet_path(Some(chosen.rel_id.as_deref().unwrap_or_default()))?;
-    Ok(Some((book, path)))
+    Ok(Some((book, sheet_idx, sheet_name, path)))
 }
 
 pub(super) fn lookup_shared_string<'a, T>(value: &str, strings: &'a [T]) -> Option<&'a T> {
@@ -96,6 +105,8 @@ fn cap_rows(cells: &mut Vec<SheetCell<'_>>, last_row: usize, strings: &[SharedTe
     truncated
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_window<'a>(
     cells: Option<Vec<SheetCell<'a>>>,
     strings: &[SharedText],
@@ -152,6 +163,8 @@ fn check_width(width: usize, max_cells: usize) -> Result<()> {
     )))
 }
 
+#[cold]
+#[inline(never)]
 fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
     if rows
         .checked_mul(columns)
@@ -171,6 +184,8 @@ fn check_cells(rows: usize, columns: usize, max_cells: usize) -> Result<()> {
     )))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn extract_sheet_rows_inner<F>(
     bytes: &[u8],
     sheet: Option<&str>,
@@ -182,7 +197,7 @@ pub(super) fn extract_sheet_rows_inner<F>(
 where
     F: FnOnce(&[Cell]) -> weavon_core::Result<Vec<usize>>,
 {
-    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
+    let Some((mut book, sheet_idx, sheet_name, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(Vec::new());
     };
     let form = TextForm {
@@ -191,7 +206,17 @@ where
     };
     book.load(true, form)?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book, &part, false)?;
+    let (_, mut cells) = read_sheet(&book, &part, false)?;
+    if book.native
+        && let Some(ref mut occupied) = cells
+    {
+        sort_keep_last(occupied, |cell| cell.place);
+        let mut warnings = Vec::new();
+        book.resolve_sheet_formulas(sheet_idx, &sheet_name, occupied, &mut warnings)?;
+        for warning in warnings {
+            context.emit_diagnostic(warning);
+        }
+    }
     let window = sheet_window(cells, &book.strings, range, max_rows);
     if window.is_empty() {
         return Ok(Vec::new());
@@ -220,7 +245,7 @@ where
         cells: selected
             .iter()
             .map(|&idx| first_row_cells.get(idx).cloned().unwrap_or_default())
-            .collect(),
+            .gather(),
         ..Row::default()
     });
     for row_idx in (window.start_row + 1)..=window.end_row {
@@ -246,6 +271,8 @@ where
     Ok(rows)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn extract_sheet_values_inner(
     bytes: &[u8],
     sheet: Option<&str>,
@@ -258,12 +285,22 @@ pub(super) fn extract_sheet_values_inner(
         rows: Vec::new(),
         truncated: false,
     };
-    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
+    let Some((mut book, sheet_idx, sheet_name, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(table);
     };
     book.load(false, TextForm::default())?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book, &part, false)?;
+    let (_, mut cells) = read_sheet(&book, &part, false)?;
+    if book.native
+        && let Some(ref mut occupied) = cells
+    {
+        sort_keep_last(occupied, |cell| cell.place);
+        let mut warnings = Vec::new();
+        book.resolve_sheet_formulas(sheet_idx, &sheet_name, occupied, &mut warnings)?;
+        for warning in warnings {
+            context.emit_diagnostic(warning);
+        }
+    }
     let window = sheet_window(cells, &book.strings, range, max_rows);
     table.truncated = window.truncated;
     if window.is_empty() {
@@ -319,49 +356,30 @@ pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<SheetValue> {
-    let text = |text: String| {
-        if text.is_empty() {
-            SheetValue::Empty
-        } else {
-            SheetValue::String(text)
+    let decoded = super::inspect::decode_typed_value(book, cell);
+    let bytes = match (&decoded, cell.kind) {
+        (SheetValue::String(s), CellKind::Shared) => Some((s.len() as u64, true)),
+        (SheetValue::String(s) | SheetValue::Number(s) | SheetValue::Error(s), _) => {
+            Some((s.len() as u64, false))
         }
+        _ => None,
     };
-    let value = &*cell.value;
-    Ok(match cell.kind {
-        CellKind::Inline => match &cell.item {
-            Some(item) => {
-                let item = SharedText::from_item(item, TextForm::default());
-                book.charge(item.bytes, "Cell text exceeds the output limit")?;
-                text(item.text)
-            }
-            None => SheetValue::Empty,
-        },
-        CellKind::Bool => match parse_excel_bool(value) {
-            Some(value) => SheetValue::Bool(value),
-            None => text(value.to_owned()),
-        },
-        CellKind::Shared => match lookup_shared_string(value, &book.strings) {
-            Some(shared) => {
-                let (shown, bytes) = (shared.text.clone(), shared.bytes);
-                book.charge(bytes, "Shared strings exceed the output limit")?;
-                text(shown)
-            }
-            None => SheetValue::Empty,
-        },
-        CellKind::Number | CellKind::Formula | CellKind::Error | CellKind::Other => {
-            book.charge(value.len() as u64, "Cell text exceeds the output limit")?;
-            if !matches!(cell.kind, CellKind::Formula | CellKind::Error)
-                && (is_shortest_decimal(value) || read_double(value).is_some())
-            {
-                SheetValue::Number(value.trim().to_owned())
-            } else {
-                text(value.to_owned())
-            }
-        }
-    })
+    if let Some((n, shared)) = bytes {
+        let msg = if shared {
+            "Shared strings exceed the output limit"
+        } else {
+            "Cell text exceeds the output limit"
+        };
+        book.charge(n, msg)?;
+    }
+    Ok(decoded)
 }
 
+#[cold]
+#[inline(never)]
 fn decode_cell(book: &mut Book<'_>, cell: Option<&SheetCell<'_>>) -> Result<Cell> {
     let Some(cell) = cell else {
         return Ok(Cell::default());

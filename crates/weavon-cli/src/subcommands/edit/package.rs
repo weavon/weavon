@@ -24,6 +24,8 @@ pub(super) fn check(before: &[u8], after: &[u8]) -> Result<(), String> {
     ))
 }
 
+#[cold]
+#[inline(never)]
 fn faults(bytes: &[u8]) -> BTreeSet<String> {
     let mut faults = BTreeSet::new();
     let mut archive = match Archive::open(bytes, ArchiveLimits::default()) {

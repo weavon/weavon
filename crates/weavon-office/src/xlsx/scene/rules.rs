@@ -30,6 +30,8 @@ impl Value {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn read(formula: &str, cells: &[Source]) -> Option<Self> {
         let formula = formula.trim();
         if let Some(text) = formula
@@ -61,6 +63,8 @@ struct Rule<'a> {
 }
 
 /// The changes of each cell. The strongest rule gives each property.
+#[cold]
+#[inline(never)]
 pub(super) fn changes(
     root: &XmlElement,
     ns: &str,
@@ -128,6 +132,8 @@ pub(super) fn changes(
     Ok(changes)
 }
 
+#[cold]
+#[inline(never)]
 fn members(ranges: &str, cells: &[Source], budget: &mut Budget) -> Result<Vec<usize>> {
     let mut members = Vec::new();
     for range in ranges.split_ascii_whitespace().filter_map(range) {
@@ -162,6 +168,8 @@ impl Numbers {
         Self(sorted)
     }
 
+    #[cold]
+    #[inline(never)]
     fn limit(&self, element: &XmlElement) -> Option<f64> {
         let (low, high) = (*self.0.first()?, *self.0.last()?);
         let number = attr_f64(element, "val");
@@ -195,6 +203,8 @@ struct Visual<'a> {
 }
 
 impl<'a> Visual<'a> {
+    #[cold]
+    #[inline(never)]
     fn new(rule: &'a XmlElement, ns: &str, numbers: &Numbers, styles: &Styles) -> Option<Self> {
         let element = rule.elements().find(|child| {
             matches!(
@@ -220,6 +230,8 @@ impl<'a> Visual<'a> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn apply(&self, value: f64, change: &mut Change) {
         let percent = |name, default| f64::from(attr_u32(self.element, name).unwrap_or(default));
         // The number of limits after the first one that the value reaches.
@@ -278,6 +290,8 @@ impl<'a> Visual<'a> {
 
 /// The test of a rule that gives a format. `None` for a rule that the reader
 /// does not evaluate.
+#[cold]
+#[inline(never)]
 fn test(
     rule: &XmlElement,
     ns: &str,
@@ -360,6 +374,8 @@ fn on_number(test: impl Fn(f64) -> bool + 'static) -> Test {
     Box::new(move |cell| matches!(cell.value, CellValue::Number { value } if test(value)))
 }
 
+#[cold]
+#[inline(never)]
 fn compare(operator: &str, first: Value, second: Option<Value>) -> Option<Test> {
     let accepts: fn(Ordering) -> bool = weavon_ast::match_name! { operator,
         "lessThan" => Ordering::is_lt,

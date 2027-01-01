@@ -18,6 +18,8 @@ use super::{MAX_BYTES, claims};
 use crate::subcommands::document::note;
 use crate::subcommands::publish::read;
 
+#[cold]
+#[inline(never)]
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
     let mut targets: Vec<RedactTarget> = flags
         .all("--term")
@@ -74,6 +76,8 @@ fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
         .collect_vec()
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn add_hidden_matches(
     input: &[u8],
     rule: &Rule,
@@ -97,6 +101,8 @@ pub(crate) fn add_hidden_matches(
     weavon::pdf_tools::unmatched_terms(&doc, &terms)
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
@@ -146,6 +152,8 @@ pub(crate) fn redact_in_place(
     Ok((out, messages))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(args: &[String]) -> Result<i32> {
     let flags = Flags::parse(args, "verify-redaction")?;
     let [file] = flags.files[..] else {
@@ -201,6 +209,8 @@ fn object_name(r: &ObjRef) -> String {
     weavon::ast::join_text!(r.num, " ", r.generation)
 }
 
+#[cold]
+#[inline(never)]
 fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String {
     let number = |index: usize| {
         let kind = std::mem::discriminant(&targets[index]);

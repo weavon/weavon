@@ -17,6 +17,8 @@ pub(crate) struct RecordedReads {
 /// untrackable, or disagreed across two reads. An included file that was
 /// read through its canonical path, as the include root policy reads it, is
 /// found through the canonical path that `host` gives.
+#[cold]
+#[inline(never)]
 pub(crate) fn finalize_recorded_deps(
     recorded: &RecordedReads,
     included_files: &[String],
@@ -55,6 +57,8 @@ pub(crate) fn finalize_recorded_deps(
 /// all reader-level filesystem dependencies (such as AsciiDoc `include::`,
 /// LaTeX `\input`, RST `.. include::`, and Org `#+INCLUDE:`), restoring the
 /// original host before returning.
+#[cold]
+#[inline(never)]
 pub(crate) fn record_host_reads<T>(
     context: &mut Context,
     f: impl FnOnce(&mut Context) -> T,
@@ -83,6 +87,8 @@ pub(crate) fn record_host_reads<T>(
     clippy::too_many_arguments,
     reason = "AST cache key folds format, reader options, metadata layers, settings, inputs, and build deps"
 )]
+#[cold]
+#[inline(never)]
 fn ast_cache_key(
     from_name: &str,
     reader_options: &ReaderOptions,

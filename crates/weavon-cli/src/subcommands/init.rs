@@ -32,6 +32,8 @@ pub(super) fn starter() -> &'static str {
     crate::cold_text::local(crate::cold_text::LOCAL_INIT_STARTER)
 }
 
+#[cold]
+#[inline(never)]
 fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
     use crate::cold_text as ct;
     let lower = name.trim().to_ascii_lowercase();
@@ -143,6 +145,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Rejects any symlinked descendant (including dangling symlinks), any
 /// non-directory intermediate component, any directory at a leaf path, and
 /// any existing leaf path when `force` is `false`.
+#[cold]
+#[inline(never)]
 fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
     let components: Vec<_> = rel
         .components()
@@ -193,6 +197,8 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
 
 /// Creates missing directories between `base` and `dir`, recording every newly
 /// created directory in `created_dirs` for rollback on failure.
+#[cold]
+#[inline(never)]
 fn create_dirs_tracked(
     base: &Path,
     rel_parent: &Path,
@@ -263,6 +269,8 @@ fn create_dirs_tracked(
 /// symlinks and symlinked descendant directories) before touching disk, rolls
 /// back any newly created files and empty directories on error, and replaces
 /// files atomically under `--force`.
+#[cold]
+#[inline(never)]
 fn write_template_files(base: &Path, files: &[TemplateFile], force: bool) -> Result<()> {
     for file in files {
         preflight_descendant(base, Path::new(file.path), force)?;
@@ -312,6 +320,8 @@ fn write_starter(path: &Path, force: bool) -> Result<()> {
     write_file_checked(path, starter().as_bytes(), force)
 }
 
+#[cold]
+#[inline(never)]
 fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
     let shown = path.to_string_lossy();
     if !force {

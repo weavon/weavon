@@ -31,6 +31,8 @@ impl<'a> Bullets<'a> {
 
     /// Collects the list styles of the shape, of its placeholder on the layout
     /// and on the master, and of the text styles of the master.
+    #[cold]
+    #[inline(never)]
     pub(super) fn inherited(
         shape: &XmlElement,
         body: &'a XmlElement,

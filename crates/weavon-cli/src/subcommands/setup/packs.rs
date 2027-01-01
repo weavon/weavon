@@ -51,6 +51,8 @@ impl Packs {
         matches!(self, Packs::Plugins(spec) if is_list(spec))
     }
 
+    #[cold]
+    #[inline(never)]
     fn select<'i>(
         &self,
         index: &'i PackIndex,
@@ -309,6 +311,8 @@ fn load_settings_note(packs_dir: &Path) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn status(out: &mut String) {
     out.push_str("\nPlugins and OCR\n");
     let (formats, refused) = pack_loader::plugin_formats();
@@ -342,6 +346,8 @@ pub(super) fn status(out: &mut String) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
     let store = FsPackStore::new(packs_dir);
     let io_failed = |error: io::Error| failed(&packs_dir.display(), &error);
@@ -386,6 +392,8 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
 
 /// Lists the plugins in `packs_dir` with no pack index, and writes the
 /// sentence `why` to standard error.
+#[cold]
+#[inline(never)]
 fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
     let mut out = heading(packs, packs_dir);
     let (plugins, refused) = pack_loader::installed_plugin_versions(packs_dir);

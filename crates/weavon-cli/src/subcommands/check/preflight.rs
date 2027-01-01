@@ -26,6 +26,8 @@ struct Finding {
 }
 
 impl Finding {
+    #[cold]
+    #[inline(never)]
     fn new(page: &Page, rect: Rect, address: String, diagnostic: Diagnostic) -> Result<Self> {
         let size = page.boxes.display_size();
         let mut pixels = rect_to_pixels(rect, size, DPI).map_err(|_| limit())?;

@@ -17,6 +17,8 @@ use crate::info::COMMAND_FEATURES;
 const EMBEDDED_STATUS: &str = "built-in (pure Rust)";
 
 /// The external PDF engines that `--pdf-engine` can run, one per line.
+#[cold]
+#[inline(never)]
 fn pdf_engines_text() -> &'static str {
     cold!(
         "\
@@ -77,6 +79,8 @@ impl Pandoc {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn line(&self) -> String {
         match self {
             Pandoc::Missing => {
@@ -125,6 +129,8 @@ pub(super) fn is_this_file(path: &Path) -> bool {
 
 /// Returns whether `path` runs this program: the same file after the links
 /// are resolved, or a copy with the same bytes (a Windows `pandoc.exe`).
+#[cold]
+#[inline(never)]
 pub(super) fn is_this_program(path: &Path) -> bool {
     let Some((candidate, this)) = resolved_with_this(path) else {
         return false;
@@ -167,6 +173,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
 fn collect() -> Report {
     let data_dir = crate::default_user_data_dir();
     let csl = Path::new(&data_dir).join("csl");
@@ -228,6 +236,8 @@ fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
+#[cold]
+#[inline(never)]
 fn report_text(report: &Report) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "weavon {WEAVON_VERSION}");
@@ -275,6 +285,8 @@ fn report_text(report: &Report) -> String {
     weavon::terminal_text(&out).into_owned()
 }
 
+#[cold]
+#[inline(never)]
 fn report_json(report: &Report) -> String {
     let mut engines: Vec<(&str, Option<String>)> = Vec::with_capacity(report.engines.len() + 1);
     engines.push((

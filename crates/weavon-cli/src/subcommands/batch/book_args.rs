@@ -61,6 +61,8 @@ fn parse_key_value_arg(raw: &str) -> (String, String) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scan_build_args(arguments: &[String]) -> Result<BookCli> {
     let mut cli = BookCli::default();
     let mut iter = arguments.iter();
@@ -97,6 +99,8 @@ fn next_val(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn scan_long_option(
     cli: &mut BookCli,
     name: &str,
@@ -239,6 +243,8 @@ fn scan_long_option(
 
 /// A short option can have an attached value, as in `-j4`, `-fgfm` and
 /// `-Mtitle=Draft`.
+#[cold]
+#[inline(never)]
 fn scan_short_option(
     cli: &mut BookCli,
     arg: &str,
@@ -329,6 +335,8 @@ pub(super) fn load_raw_book_config(
         .map_err(Into::into)
 }
 
+#[cold]
+#[inline(never)]
 fn parse_inline_bool(flag: &str, inline: Option<&str>) -> Result<bool> {
     match inline {
         None => Ok(true),
@@ -346,6 +354,8 @@ fn parse_inline_bool(flag: &str, inline: Option<&str>) -> Result<bool> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     let project_dir = config
         .config_path
@@ -365,6 +375,8 @@ pub(super) fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> Result<Applied> {
     let name = loaded.name().to_owned();
     let applied = loaded.apply_trust();
@@ -382,6 +394,8 @@ pub(super) fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> 
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     let ExtendedConfig {
         base,
@@ -469,6 +483,8 @@ pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCli) {
     if let Some(from) = &cli.from {
         config.from = Some(from.clone());
@@ -527,6 +543,8 @@ pub(super) fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCl
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<TargetConfig>> {
     let mut requested: Vec<String> = Vec::new();
     for raw in &cli.targets {

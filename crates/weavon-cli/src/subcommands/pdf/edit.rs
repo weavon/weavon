@@ -210,6 +210,8 @@ fn number(text: &str) -> Result<f64> {
         .ok_or_else(|| opt_err!("{} is not a number.", text))
 }
 
+#[cold]
+#[inline(never)]
 fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
     let text = flags.one("--text").ok_or_else(usage)?;
     let placement = match flags.one("--position").unwrap_or("center") {

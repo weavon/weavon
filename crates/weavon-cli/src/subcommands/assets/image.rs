@@ -30,6 +30,8 @@ pub(crate) struct VerifiedImage {
 ///
 /// Never trusts filename extensions alone so unrecognized/non-image files are
 /// never copied into `<output_dir>/assets/`.
+#[cold]
+#[inline(never)]
 pub(crate) fn detect_verified_image(bytes: &[u8]) -> Option<VerifiedImage> {
     match image_type(bytes) {
         Some(ImageType::Png) => {
@@ -108,6 +110,8 @@ pub(crate) fn detect_verified_image(bytes: &[u8]) -> Option<VerifiedImage> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn optimize_image_bytes(
     original: Cow<'_, [u8]>,
     max_width: u32,
@@ -168,6 +172,8 @@ pub(super) fn optimize_image_bytes(
 }
 
 /// Decodes a non-interlaced PNG image into straight 8-bit RGBA pixels.
+#[cold]
+#[inline(never)]
 pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
     if bytes.len() < 33 || !bytes.starts_with(&PNG_SIGNATURE) {
         return None;
@@ -292,6 +298,8 @@ pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn decode_png_row(
     line: &[u8],
     width: usize,
@@ -397,6 +405,8 @@ fn decode_png_row(
     Some(())
 }
 
+#[cold]
+#[inline(never)]
 fn read_packed_sample(line: &[u8], x: usize, bit_depth: u8) -> Option<u8> {
     match bit_depth {
         8 => line.get(x).copied(),
@@ -423,6 +433,8 @@ fn read_packed_sample(line: &[u8], x: usize, bit_depth: u8) -> Option<u8> {
 }
 
 /// Decodes an uncompressed 24-bit or 32-bit Windows BMP into straight RGBA8.
+#[cold]
+#[inline(never)]
 pub(super) fn decode_bmp_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
     if bytes.len() < 54 || !bytes.starts_with(b"BM") {
         return None;
@@ -502,6 +514,8 @@ pub(super) fn decode_bmp_rgba8(bytes: &[u8]) -> Option<RgbaImage> {
 
 /// Downscales an RGBA image using alpha-premultiplied integer box/area averaging
 /// so transparent edges never bleed dark halos into neighboring colors.
+#[cold]
+#[inline(never)]
 pub(crate) fn downscale_rgba(src: &RgbaImage, dst_w: u32, dst_h: u32) -> RgbaImage {
     let sw = src.width as usize;
     let sh = src.height as usize;

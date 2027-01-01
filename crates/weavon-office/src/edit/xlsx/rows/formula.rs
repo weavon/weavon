@@ -35,6 +35,8 @@ enum End {
     Col,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn shift(
     formula: &str,
     sheet: &str,
@@ -116,6 +118,8 @@ fn span_refused(formula: &str) -> crate::edit::types::EditError {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn reference(tokens: &[Token], at: usize, formula: &str) -> Option<Vec<(usize, End)>> {
     let word = |at: usize| {
         tokens
@@ -138,6 +142,8 @@ fn reference(tokens: &[Token], at: usize, formula: &str) -> Option<Vec<(usize, E
     matches!(first, End::Cell { .. }).then(|| vec![(at, first)])
 }
 
+#[cold]
+#[inline(never)]
 fn end(word: &str) -> Option<End> {
     let body = word.strip_prefix('$').unwrap_or(word);
     let letters = body.bytes().take_while(u8::is_ascii_alphabetic).count();
@@ -175,6 +181,8 @@ fn column(letters: &str) -> Option<u16> {
         .filter(|&number| number <= ColNo::MAX)
 }
 
+#[cold]
+#[inline(never)]
 fn moved_end(word: &str, end: End, edit: RowEdit) -> EditResult<Option<String>> {
     let (End::Cell { row, digits } | End::Row { row, digits }) = end else {
         return Ok(None);
@@ -193,9 +201,9 @@ fn moved_end(word: &str, end: End, edit: RowEdit) -> EditResult<Option<String>> 
     if moved == row {
         return Ok(None);
     }
-    Ok(Some(format!(
-        "{}{moved}",
-        word.get(..digits).unwrap_or_default()
+    Ok(Some(weavon_data::concat2(
+        word.get(..digits).unwrap_or_default(),
+        &weavon_data::usize_str(moved as usize),
     )))
 }
 
@@ -213,6 +221,8 @@ fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '.' | '$' | '\\' | '?')
 }
 
+#[cold]
+#[inline(never)]
 fn tokens(formula: &str) -> Vec<Token> {
     let mut found = Vec::new();
     let mut chars = formula.char_indices().peekable();

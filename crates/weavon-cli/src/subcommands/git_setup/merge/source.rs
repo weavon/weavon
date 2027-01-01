@@ -428,6 +428,8 @@ struct TextConflict {
 }
 
 impl Paragraph {
+    #[cold]
+    #[inline(never)]
     fn new(inlines: &[Inline], by: &Attribution) -> Self {
         let [deletion, insertion] =
             [DELETION_CLASS, INSERTION_CLASS].map(|class| change_attr(class, by));
@@ -562,6 +564,8 @@ struct EditedPackage<'a> {
 }
 
 impl EditedPackage<'_> {
+    #[cold]
+    #[inline(never)]
     fn edit_all<E>(
         &mut self,
         edits: &[E],
@@ -719,6 +723,8 @@ fn is_unique(text: &str, range: &Range<usize>) -> bool {
     !found.is_empty() && text.matches(found).nth(1).is_none()
 }
 
+#[cold]
+#[inline(never)]
 fn widen_to_unique(
     text: &str,
     mut range: Range<usize>,

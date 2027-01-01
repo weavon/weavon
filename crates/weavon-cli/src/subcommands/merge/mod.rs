@@ -410,6 +410,8 @@ fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) ->
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn format_family(name: &str) -> &str {
     match FormatId::from_name(name) {
         Some(

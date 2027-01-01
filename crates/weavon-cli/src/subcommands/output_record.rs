@@ -109,6 +109,8 @@ pub(super) struct OutputRecord {
 
 impl OutputRecord {
     /// Reads the record of `root`. A missing record gives an empty record.
+    #[cold]
+    #[inline(never)]
     pub(super) fn load(root: &Path) -> Self {
         let mut record = Self {
             root: root.to_path_buf(),
@@ -164,6 +166,8 @@ impl OutputRecord {
     }
 
     /// Returns the state of `path`, which must be in the output folder.
+    #[cold]
+    #[inline(never)]
     pub(super) fn state_of(&self, path: &Path) -> Result<Existing> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
@@ -199,6 +203,8 @@ impl OutputRecord {
     /// Weavon did not write or that changed after Weavon wrote it. With
     /// `force`, only a folder or a symbolic link stops the build, because a
     /// write through a link would change the file that the link points to.
+    #[cold]
+    #[inline(never)]
     pub(super) fn check_planned(
         &self,
         planned: &[PathBuf],
@@ -246,6 +252,8 @@ impl OutputRecord {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn refusal(&self, refused: &[(&Path, Existing)]) -> BoxError {
         let mut text = String::from(cold!("weavon build: refusing to overwrite "));
         if let [(path, state)] = refused {
@@ -292,6 +300,8 @@ impl OutputRecord {
     /// that `rule` selects. A file that changed after Weavon wrote it stays,
     /// and the record stops listing it. A folder that the removal empties is
     /// removed.
+    #[cold]
+    #[inline(never)]
     pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> Result<()> {
         let planned: HashSet<String> = planned
             .iter()
@@ -360,6 +370,8 @@ impl OutputRecord {
 
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
+    #[cold]
+    #[inline(never)]
     pub(super) fn begin(&self, planned: &[PathBuf]) -> Result<Journal> {
         let mut body = String::new();
         for path in planned {
@@ -384,6 +396,8 @@ impl OutputRecord {
     /// cannot be written, the pending file stays so the next build can
     /// recover. The planned outputs of an interrupted build that this build
     /// did not write stay in the pending file.
+    #[cold]
+    #[inline(never)]
     pub(super) fn finish(&mut self) {
         let pending = self.root.join(PENDING_FILE);
         if self.dirty {
@@ -455,6 +469,8 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    #[cold]
+    #[inline(never)]
     pub(super) fn write(&self, path: &Path, source: Option<&Path>, bytes: &[u8]) -> Result<()> {
         let staged = stage_output(path, bytes)?;
         let entry = relative_in(&self.root, path).map(|rel| Entry {
@@ -476,6 +492,8 @@ impl Journal {
         self.add(&entry.line(), Some(entry), |_| Ok(()))
     }
 
+    #[cold]
+    #[inline(never)]
     fn add(
         &self,
         line: &str,
@@ -568,6 +586,8 @@ fn read_pending(root: &Path) -> String {
 /// record, so a file that the user changed after the stop is refused as a
 /// changed file. An intent line goes into the record when the output has its
 /// hash. Each other planned output stays in the pending file as interrupted.
+#[cold]
+#[inline(never)]
 pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
     let is_stopped = std::fs::symlink_metadata(root.join(PENDING_FILE)).is_ok();
     remove_temporary_files(root, is_stopped, lock);
@@ -678,6 +698,8 @@ fn hash_output(path: &Path) -> Option<String> {
         .map(|bytes| weavon::shared::sha256_hex(&bytes))
 }
 
+#[cold]
+#[inline(never)]
 fn parse_line(line: &str) -> Option<Entry> {
     let mut fields = line.split('\t');
     let hash = fields.next()?;
@@ -717,6 +739,8 @@ fn lookup_key(path: &str) -> String {
 }
 
 /// Gives the path of `target` from `root`, for example `../docs/a.md`.
+#[cold]
+#[inline(never)]
 pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     let root_parts: Vec<Component<'_>> = root.components().collect_vec();
     let target_parts: Vec<Component<'_>> = target.components().collect_vec();
@@ -753,6 +777,8 @@ fn escape(text: &str) -> String {
     out
 }
 
+#[cold]
+#[inline(never)]
 fn unescape(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

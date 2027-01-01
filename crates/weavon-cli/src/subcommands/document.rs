@@ -160,6 +160,8 @@ pub(crate) fn is_in_current_folder(path: &str) -> bool {
 
 /// A path that leaves the folder and comes back is outside, because the result
 /// would show the names and the links of other folders.
+#[cold]
+#[inline(never)]
 fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<PathBuf>> {
     let folder = std::env::current_dir()?.canonicalize()?;
     let mut links = MAX_LINKS;
@@ -176,6 +178,8 @@ fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<Path
     Ok(CurrentFolder::Inside(below))
 }
 
+#[cold]
+#[inline(never)]
 fn follow_beneath(folder: &Path, below: PathBuf, path: &Path, links: &mut u8) -> Option<PathBuf> {
     let (below, rest) = match path.is_absolute() {
         true => (PathBuf::new(), strip_current_folder(folder, path)?),
@@ -200,6 +204,8 @@ fn follow_beneath(folder: &Path, below: PathBuf, path: &Path, links: &mut u8) ->
 
 /// The shell keeps the name of a folder with its links in `PWD`. A link
 /// directly below the root is a system link, for example `/tmp` on macOS.
+#[cold]
+#[inline(never)]
 fn strip_current_folder<'a>(folder: &Path, path: &'a Path) -> Option<&'a Path> {
     let mut parts = path.components();
     let mut prefix = PathBuf::new();
@@ -233,6 +239,8 @@ fn outside_current_folder(path: &str) -> BoxError {
     .into()
 }
 
+#[cold]
+#[inline(never)]
 fn read_regular(mut file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind};
 
@@ -254,6 +262,8 @@ fn read_regular(mut file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>>
 /// `O_NOFOLLOW` refuses a link only in the last part of a path, and a path can
 /// change after its check.
 #[cfg(unix)]
+#[cold]
+#[inline(never)]
 pub(super) fn open_beneath(
     folder: std::os::fd::BorrowedFd<'_>,
     path: &std::path::Path,
@@ -366,6 +376,8 @@ impl ExtractionCoverage {
         !self.intentional_omissions.is_empty()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn completeness_str(
         &self,
         empty_source: bool,
@@ -575,6 +587,8 @@ pub(crate) fn incomplete(diagnostics: &[weavon::Diagnostic]) -> bool {
 
 /// Reads a document from bytes. `name` is the file name, or empty for
 /// standard input.
+#[cold]
+#[inline(never)]
 pub(super) fn load_bytes(
     bytes: &[u8],
     name: &str,
@@ -681,6 +695,8 @@ fn include_error(error: Error, context: &mut Context) -> BoxError {
 }
 
 /// Reads each sheet of an ODS file as a heading and a table.
+#[cold]
+#[inline(never)]
 fn load_ods(bytes: &[u8], context: &Context) -> Result<Loaded> {
     let mut empty_left = context.limits.max_table_cells;
     let mut doc = Pandoc::default();
@@ -719,6 +735,8 @@ pub(super) struct StagedOutputs {
 }
 
 impl StagedOutputs {
+    #[cold]
+    #[inline(never)]
     pub(super) fn stage(&mut self, path: &str, bytes: &[u8], needs: &str) -> Result<()> {
         use std::io::Write as _;
 
@@ -744,6 +762,8 @@ impl StagedOutputs {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
     let target = Path::new(path);
     let last = path
@@ -769,6 +789,8 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
 
 /// A link directly below the root, as `/tmp` on macOS, belongs to the
 /// system and counts as a folder.
+#[cold]
+#[inline(never)]
 pub(super) fn first_non_folder(
     folder: Option<&std::path::Path>,
 ) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
@@ -815,6 +837,8 @@ pub(super) fn note_diagnostics(context: &Context) {
 }
 
 /// Writes the diagnostics after the first `start` ones.
+#[cold]
+#[inline(never)]
 pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
     let diagnostics: Vec<_> = context
         .diagnostics()

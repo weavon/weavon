@@ -14,7 +14,11 @@ mod package;
 mod pptx;
 mod xlsx;
 
-pub use xlsx::{SheetTable, SheetValue, extract_sheet_rows, extract_sheet_values, sheet_cells};
+pub use xlsx::{
+    SheetTable, SheetValue, XLSX_FORMULA_UNCACHED_CODE, XlsxCellDiff, XlsxCellState,
+    XlsxDefinedNameDiff, XlsxWorkbookDiff, diff_xlsx, diff_xlsx_workbook, extract_sheet_rows,
+    extract_sheet_values, sheet_cells,
+};
 
 use weavon_core::{FormatId, Reader, Writer};
 

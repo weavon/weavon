@@ -28,6 +28,8 @@ impl Step {
         self.keep && self.track == Track::Notes
     }
 
+    #[cold]
+    #[inline(never)]
     fn parse(value: &str) -> Result<Self> {
         let (keep, name) = value
             .strip_prefix('-')
@@ -68,6 +70,8 @@ pub struct OutputFile {
     pub map: Vec<Step>,
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn outputs(parsed: &Parsed) -> Result<(Vec<OutputFile>, Vec<Step>)> {
     let mut outputs = Vec::new();
     for (index, action) in parsed.actions.iter().enumerate() {
@@ -106,6 +110,8 @@ pub(crate) fn outputs(parsed: &Parsed) -> Result<(Vec<OutputFile>, Vec<Step>)> {
     ))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn select(doc: &mut Pandoc, steps: &[Step]) -> Result<()> {
     if steps.is_empty() {
         return Ok(());
@@ -229,6 +235,8 @@ impl Selection<'_> {
         short.max(self.blocks(&mut caption.long, tracks))
     }
 
+    #[cold]
+    #[inline(never)]
     fn block(&mut self, block: &mut Block, parent: &NodeTracks) -> Kept {
         let mut tracks = parent.clone();
         match block {
@@ -279,6 +287,8 @@ impl Selection<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn inline(&mut self, inline: &mut Inline, parent: &NodeTracks) -> Kept {
         let mut tracks = parent.clone();
         match inline {

@@ -115,6 +115,8 @@ impl FailOn {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn fails(self, report: &Report) -> bool {
         let mut kinds = 0;
         if let Some((diagnostics, _)) = &report.diagnostics {
@@ -181,6 +183,8 @@ struct Detail {
     text: String,
 }
 
+#[cold]
+#[inline(never)]
 fn write_with_details(
     details: &[Detail],
     report: &Report,
@@ -454,6 +458,8 @@ pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
     Ok(status)
 }
 
+#[cold]
+#[inline(never)]
 fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
     let Request {
         mut settings,
@@ -641,6 +647,8 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
     write_with_details(&details, &report, format, fail_on, &names, structured)
 }
 
+#[cold]
+#[inline(never)]
 fn enforce_check_sandbox(
     settings: &mut Settings,
     input: &str,
@@ -687,6 +695,8 @@ fn push_value(settings: &mut Settings, name: &str, raw: &str) {
 
 const MAX_STREAM_BYTES: usize = 64 << 20;
 
+#[cold]
+#[inline(never)]
 fn read_stream_snapshot(input: &str, sandbox: bool) -> Result<Vec<u8>> {
     if sandbox || is_stdin(Some(input)) {
         return evidence::snapshot(input, sandbox);
@@ -720,6 +730,8 @@ fn is_stream_input(path: &str) -> bool {
 
 /// The format of `--from` for the injection check. A conversion reports an
 /// unknown name itself.
+#[cold]
+#[inline(never)]
 fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatId>> {
     let Some(raw) = from else {
         return Ok(None);
@@ -739,6 +751,8 @@ fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatI
     Ok(parsed)
 }
 
+#[cold]
+#[inline(never)]
 fn scan_injection(
     bytes: &[u8],
     source: Option<&str>,
@@ -793,6 +807,8 @@ pub(super) struct Conversion {
     pub(super) loss: Option<LossReport>,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn convert(
     mut settings: Settings,
     input: String,

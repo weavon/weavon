@@ -109,6 +109,8 @@ fn shown(path: &str, cwd: &str, host: &mut dyn Host) -> String {
     weavon::terminal_text(&PathStyle::HOST.shown_on(path, cwd, host)).into_owned()
 }
 
+#[cold]
+#[inline(never)]
 fn show_records(store: &Store, cwd: &str, host: &mut dyn Host) -> Result<i32> {
     let mut text = String::new();
     for found in store.all(host) {

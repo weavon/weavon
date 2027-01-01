@@ -19,14 +19,22 @@ use crate::package::{
 };
 
 mod book;
+pub(crate) mod calc;
 mod cells;
 mod format;
+mod inspect;
 mod rich_text;
 mod scene;
 mod stream;
 mod worksheet;
 
 pub use book::sheet_cells;
+pub use calc::XLSX_FORMULA_UNCACHED_CODE;
+pub(crate) use inspect::parse_range_coords;
+pub use inspect::{
+    XlsxCellDiff, XlsxCellState, XlsxDefinedNameDiff, XlsxWorkbookDiff, diff_xlsx,
+    diff_xlsx_workbook,
+};
 
 use book::{Book, SheetRef};
 use cells::{CellKind, SheetCell, StringItem, read_sheet, read_strings};
@@ -53,8 +61,10 @@ pub enum SheetValue {
     Bool(bool),
     /// Numeric cell lexeme (`t="n"` or default numeric cell).
     Number(String),
-    /// Text cell (`t="s"`, `t="inlineStr"`, `t="str"`, `t="e"`, or non-numeric fallback).
+    /// Text cell (`t="s"`, `t="inlineStr"`, `t="str"`, or non-numeric fallback).
     String(String),
+    /// Excel error cell (`t="e"`, for example `"#DIV/0!"`).
+    Error(String),
 }
 
 /// Extracted typed rows from a single `.xlsx` worksheet window.
@@ -161,6 +171,8 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
     read_book(Book::open(bytes, context)?, context, tables)
 }
 
+#[cold]
+#[inline(never)]
 fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let form = TextForm::native(book.native);
     let mut scene = if tables == Tables::Dense && context.capture_scene() {
@@ -171,16 +183,22 @@ fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Resul
     };
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
-    for (index, sheet) in std::mem::take(&mut book.sheets).into_iter().enumerate() {
+    let mut warnings = Vec::new();
+    for index in 0..book.sheets.len() {
         context.check_deadline()?;
-        let SheetRef {
-            name,
-            rel_id,
-            hidden,
-        } = sheet;
+        let name = book.sheets[index].name.clone();
+        let rel_id = book.sheets[index].rel_id.clone();
+        let hidden = book.sheets[index].hidden;
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
-        let (xml, cells) = read_sheet(&book, &part, scene.is_some())?;
+        let (xml, mut cells) = read_sheet(&book, &part, scene.is_some())?;
+        if tables == Tables::Dense
+            && book.native
+            && let Some(ref mut occupied) = cells
+        {
+            sort_keep_last(occupied, |cell| cell.place);
+            book.resolve_sheet_formulas(index, &name, occupied, &mut warnings)?;
+        }
         blocks.push(Block::header(
             2,
             Attr::new(
@@ -275,6 +293,9 @@ fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Resul
             }
         }
     }
+    for warning in warnings {
+        context.emit_diagnostic(warning);
+    }
     let doc = Pandoc {
         blocks,
         ..Pandoc::default()
@@ -285,6 +306,8 @@ fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Resul
 
 /// Adds a block for each chart of the drawing of a sheet, in the order of the
 /// drawing. A chart part that is missing or broken gives no block.
+#[cold]
+#[inline(never)]
 fn sheet_charts(
     book: &mut Book<'_>,
     sheet: &str,
@@ -356,6 +379,8 @@ struct CellLink<'a> {
 }
 
 impl CellLink<'_> {
+    #[cold]
+    #[inline(never)]
     fn target(&self, package: &Package<'_>, remaining_text: &mut u64) -> Result<Target> {
         let bytes = self.url.len().saturating_add(self.title.len());
         let bytes = if self.fragment.is_empty() {
@@ -389,6 +414,8 @@ struct ClippedMerges {
     rects: Vec<MergeRect>,
 }
 
+#[cold]
+#[inline(never)]
 fn parse_clipped_merges(
     root: &XmlElement,
     ns: &str,
@@ -453,15 +480,32 @@ fn index(element: &XmlElement, name: &str) -> Option<usize> {
     weavon_data::parse_usize(element.attr_unqualified(name)?)
 }
 
-fn coordinate(value: &str) -> Option<CellPos> {
+pub(crate) fn coordinate(value: &str) -> Option<CellPos> {
     coordinate_in(value, true)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn parse_ref_coordinate(value: &str) -> Option<CellPos> {
+    let value = value.trim();
+    let value = value.strip_prefix('$').unwrap_or(value);
+    let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
+    let (column, row) = value.split_at(split);
+    let row = row.strip_prefix('$').unwrap_or(row);
+    parse_col_row(column, row, true)
 }
 
 /// Pandoc takes the number of a column letter from its character code, so a
 /// small letter is not the column of its capital letter.
+#[cold]
+#[inline(never)]
 fn coordinate_in(value: &str, native: bool) -> Option<CellPos> {
     let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
     let (column, row) = value.split_at(split);
+    parse_col_row(column, row, native)
+}
+
+fn parse_col_row(column: &str, row: &str, native: bool) -> Option<CellPos> {
     if column.is_empty() || row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -476,7 +520,7 @@ fn coordinate_in(value: &str, native: bool) -> Option<CellPos> {
             .checked_add(usize::from(letter - b'A' + 1))
     })?;
     let row = row.parse().ok()?;
-    (row > 0).then_some((row, col))
+    (row > 0 && (!native || (row <= calc::MAX_ROW && col <= calc::MAX_COL))).then_some((row, col))
 }
 
 fn sort_keep_last<T>(cells: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
@@ -487,6 +531,8 @@ fn sort_keep_last<T>(cells: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_table(
     book: &mut Book<'_>,
     root: &XmlElement,
@@ -657,6 +703,8 @@ fn number_lexeme(mut value: &str) -> (bool, &str) {
         .map_or((false, value), |digits| (true, digits.trim_start()))
 }
 
+#[cold]
+#[inline(never)]
 fn radix_prefix(value: &str) -> (&str, u32) {
     if let Some(digits) = value
         .strip_prefix("0x")
@@ -680,6 +728,8 @@ fn integer_digits(value: &str, radix: u32) -> bool {
 /// Reports whether the shortest decimal form of the number in `value` is
 /// `value`. The form has at most 15 digits, and the number is 0 or has a
 /// magnitude from 1e-8 to 1e11.
+#[cold]
+#[inline(never)]
 fn is_shortest_decimal(value: &str) -> bool {
     let digits = value.strip_prefix('-').unwrap_or(value);
     let (whole, fraction) = match digits.bytes().position(|byte| byte == b'.') {
@@ -701,6 +751,8 @@ fn is_shortest_decimal(value: &str) -> bool {
     is_whole && is_fraction && digits.len() <= 16
 }
 
+#[cold]
+#[inline(never)]
 fn read_double(value: &str) -> Option<f64> {
     let (negative, value) = number_lexeme(value);
     let (digits, radix) = radix_prefix(value);
@@ -799,6 +851,8 @@ impl TextForm {
 }
 
 impl SharedText {
+    #[cold]
+    #[inline(never)]
     fn from_item(item: &StringItem<'_>, form: TextForm) -> Self {
         let mut text = Self::new(item.text(), form.breaks);
         if form.strikes
@@ -856,6 +910,8 @@ pub(crate) fn text_inlines(text: &str) -> Vec<Inline> {
     cell_text_inlines(text, false)
 }
 
+#[cold]
+#[inline(never)]
 fn cell_text_inlines(text: &str, native: bool) -> Vec<Inline> {
     if !text.bytes().any(is_separator) {
         return if text.is_empty() {
@@ -880,6 +936,8 @@ fn is_separator(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
+#[cold]
+#[inline(never)]
 fn split_text<'a>(mut text: &'a str, each_break: bool, mut emit: impl FnMut(TextPart<'a>)) {
     let split = |text: &'a str, at: Option<usize>| text.split_at(at.unwrap_or(text.len()));
     while !text.is_empty() {

@@ -152,6 +152,8 @@ pub fn fill_pptx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
+#[cold]
+#[inline(never)]
 fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
     let mut session = Session::open(bytes, options, target_part(edit))?;
     let deck = Deck::open(&mut session.parts)?;
@@ -258,6 +260,8 @@ pub(super) fn read_deck(bytes: &[u8], context: &mut Context) -> weavon_core::Res
         .map(drop)
 }
 
+#[cold]
+#[inline(never)]
 fn target_part(edit: &PptxEdit) -> Option<&Part> {
     match edit {
         PptxEdit::SetText {
@@ -326,6 +330,8 @@ enum Reach {
     Many,
 }
 
+#[cold]
+#[inline(never)]
 fn resolve(
     session: &mut Session<'_>,
     deck: &Deck,

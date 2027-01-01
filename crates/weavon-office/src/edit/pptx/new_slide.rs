@@ -5,10 +5,11 @@ use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
 use crate::gather::Gather as _;
 use crate::package::{A, P, R};
+use crate::texts::list_has;
 
-const TITLES: &[&str] = &["title", "ctrTitle"];
+const TITLES: &str = "title|ctrTitle";
 /// A placeholder with no type has the type `obj`.
-const BODIES: &[&str] = &["body", "subTitle", "obj"];
+const BODIES: &str = "body|subTitle|obj";
 
 struct TextShape<'a> {
     id: u32,
@@ -30,6 +31,8 @@ struct TextBox<'a> {
     run_props: &'a str,
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn slide_xml(
     layout: &Tree,
     (cx, cy): (u64, u64),
@@ -89,7 +92,9 @@ pub(super) fn slide_xml(
     Ok(out)
 }
 
-fn placeholder(layout: &Tree, kinds: &[&str]) -> Option<String> {
+#[cold]
+#[inline(never)]
+fn placeholder(layout: &Tree, kinds: &str) -> Option<String> {
     layout
         .find(Vocab::Presentation, "ph")
         .filter(|&ph| {
@@ -97,7 +102,7 @@ fn placeholder(layout: &Tree, kinds: &[&str]) -> Option<String> {
                 .ancestors(ph)
                 .any(|node| layout.is(node, Vocab::Presentation, "nvSpPr"))
         })
-        .find(|&ph| kinds.contains(&layout.attr(ph, "type").unwrap_or("obj")))
+        .find(|&ph| list_has(kinds, layout.attr(ph, "type").unwrap_or("obj")))
         .map(|ph| {
             let mut element = String::from("<p:ph");
             for name in ["type", "idx"] {
@@ -110,6 +115,8 @@ fn placeholder(layout: &Tree, kinds: &[&str]) -> Option<String> {
         })
 }
 
+#[cold]
+#[inline(never)]
 fn shape(out: &mut String, text_shape: &TextShape<'_>) {
     let TextShape { id, name, .. } = text_shape;
     fill!(

@@ -93,6 +93,8 @@ pub(crate) fn enabled_words() -> impl Iterator<Item = &'static str> {
         .filter_map(|r| r.words.get(WORDS).split(' ').next())
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn complete_path(prior: &[String]) -> Option<(&'static str, &'static str)> {
     for r in ROUTES {
         let target = r.target.get(WORDS);
@@ -127,6 +129,8 @@ pub(crate) fn topic(name: &str) -> &'static str {
         .unwrap_or_default()
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn takes_value(command: &str, flag: &str) -> bool {
     if !flag.starts_with('-') || flag.contains('=') {
         return false;
@@ -153,6 +157,8 @@ fn is_negative_number(token: &str) -> bool {
         && token.parse::<f64>().is_ok()
 }
 
+#[cold]
+#[inline(never)]
 fn indexed_tokens<'a>(
     command: &'a str,
     args: &'a [String],
@@ -297,6 +303,8 @@ fn finish_unmatched_root(args: &mut Vec<String>, policy: Policy) -> Result<()> {
     Err(crate::opt_err(topic(root)))
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn policy(args: &mut Vec<String>) -> Result<Policy> {
     let mut offline = false;
     let mut watch = false;
@@ -343,6 +351,8 @@ pub(crate) fn policy(args: &mut Vec<String>) -> Result<Policy> {
     })
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) -> Result<()> {
     let Some((root, rest)) = args.split_first() else {
         return Ok(());

@@ -4,7 +4,7 @@ use crate::package::PartXml;
 use weavon_ast::{Attr, Inline, Target};
 use weavon_core::LogMessage;
 
-use super::super::super::reference::TREE;
+use super::super::super::reference::tree_xml;
 use super::flatten::Bullet;
 use super::runs::{length, number_style};
 use super::*;
@@ -23,6 +23,8 @@ fn push_alignment(xml: &mut String, alignment: &str) {
 }
 
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
+    #[cold]
+    #[inline(never)]
     fn code_runs(&mut self, xml: &mut String, attr: &Attr, code: &str) -> Result<()> {
         let base = Style {
             code_font: Some(self.code_font()),
@@ -86,6 +88,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.paragraph_with_prefix(xml, para, alignment, size, "", false)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn paragraph_with_prefix(
         &mut self,
         xml: &mut String,
@@ -121,7 +125,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 push_alignment(xml, alignment);
                 xml.push('>');
                 if imported && para.heading && para.code.is_none() {
-                    xml.push_str(r#"<a:spcBef><a:spcPts val="3000" /></a:spcBef>"#);
+                    xml.push_str(xml!(r#"<a:spcBef><a:spcPts val="3000" /></a:spcBef>"#));
                 }
                 xml.push_str("<a:buNone /></a:pPr>");
             }
@@ -182,6 +186,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn plain_paragraph(
         &mut self,
         xml: &mut String,
@@ -206,6 +212,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         xml.push_str("</a:p>");
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn open_placeholder(
         &mut self,
         xml: &mut String,
@@ -236,6 +244,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn open_text_shape(
         &mut self,
         xml: &mut String,
@@ -245,19 +255,12 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     ) -> OpenShape {
         let start = xml.len();
         let id = self.shape_id();
-        let number = weavon_data::usize_str(id);
         let box_kind = if kind.is_none() { r#" txBox="1""# } else { "" };
-        weavon_data::push_slices(
+        fill!(
             xml,
-            &[
-                "<p:sp><p:nvSpPr><p:cNvPr id=\"",
-                &number,
-                "\" name=\"Text ",
-                &number,
-                "\" /><p:cNvSpPr",
-                box_kind,
-                " /><p:nvPr>",
-            ],
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="Text {0}" /><p:cNvSpPr{} /><p:nvPr>"#,
+            id,
+            box_kind
         );
         if let Some(kind) = kind {
             xml.push_str("<p:ph");
@@ -269,14 +272,16 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             }
             xml.push_str(" />");
         }
-        xml.push_str("</p:nvPr></p:nvSpPr><p:spPr>");
+        xml.push_str(xml!("</p:nvPr></p:nvSpPr><p:spPr>"));
         if let Some(bounds) = bounds {
             xml.push_str(&bounds.transform("a"));
         }
         if kind.is_none() {
-            xml.push_str(r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#);
+            xml.push_str(xml!(
+                r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#
+            ));
         }
-        xml.push_str("</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
+        xml.push_str(xml!("</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />"));
         OpenShape {
             start,
             id,
@@ -299,11 +304,16 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
 
     pub(super) fn wrap_math(&mut self, xml: &mut String, start: usize) {
         if std::mem::take(&mut self.has_math) {
-            xml.insert_str(start, "<mc:AlternateContent><mc:Choice Requires=\"a14\">");
-            xml.push_str("</mc:Choice></mc:AlternateContent>");
+            xml.insert_str(
+                start,
+                xml!(r#"<mc:AlternateContent><mc:Choice Requires="a14">"#),
+            );
+            xml.push_str(xml!("</mc:Choice></mc:AlternateContent>"));
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn picture(
         &mut self,
         xml: &mut String,
@@ -336,37 +346,31 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         area.h = h;
         let position = area.transform("a");
         let placeholder = if self.reference.native {
-            weavon_data::wrap_u64("<p:nvPr><p:ph idx=\"", (slot) as u64, "\" /></p:nvPr>")
+            filled!(r#"<p:nvPr><p:ph idx="{}" /></p:nvPr>"#, slot)
         } else {
             "<p:nvPr />".to_owned()
         };
-        weavon_data::push_slices(
+        fill!(
             xml,
-            &[
-                "<p:pic><p:nvPicPr><p:cNvPr id=\"",
-                &weavon_data::usize_str(id),
-                "\" name=\"",
-                &name,
-                "\" descr=\"",
-                &caption,
-                "\" /><p:cNvPicPr><a:picLocks noChangeAspect=\"1\" /></p:cNvPicPr>",
-                &placeholder,
-                "</p:nvPicPr><p:blipFill><a:blip r:embed=\"rId",
-                &weavon_data::usize_str(rel),
-                "\" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>",
-                &position,
-                "<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom></p:spPr></p:pic>",
-            ],
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="{}" name="{}" descr="{}" /><p:cNvPicPr><a:picLocks noChangeAspect="1" /></p:cNvPicPr>{}</p:nvPicPr><p:blipFill><a:blip r:embed="rId{}" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>{}<a:prstGeom prst="rect"><a:avLst /></a:prstGeom></p:spPr></p:pic>"#,
+            id,
+            name,
+            caption,
+            placeholder,
+            rel,
+            position
         );
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn speaker_notes(&mut self, notes: &Notes<'c>) -> Result<Option<String>> {
         if notes.is_empty() {
             return Ok(None);
         }
         self.suppress_notes = true;
-        let mut xml = weavon_data::concat4("<p:notes ", NAMESPACES, "><p:cSld><p:spTree>", TREE);
+        let mut xml = filled!("<p:notes {}><p:cSld><p:spTree>{}", namespaces(), tree_xml());
         let body = self.open_text_shape(&mut xml, Some("body"), 1, None);
         let mut pending: Vec<_> = notes.iter().rev().copied().gather();
         let max_depth = self.state.context.limits.max_nesting_depth;
@@ -389,12 +393,14 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         weavon_data::push3(
             &mut xml,
             "</p:spTree></p:cSld>",
-            COLOR_OVERRIDE,
+            color_override(),
             "</p:notes>",
         );
         Ok(Some(xml))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn raw(&self, raw: &str) -> Result<()> {
         let budget = XmlBudget::new(XmlLimits::from_conversion_limits(
             &self.state.context.conversion_limits(),
@@ -404,7 +410,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 "PPTX exceeds the output limit",
             )));
         }
-        let input = weavon_data::concat5("<root ", NAMESPACES, ">", raw, "</root>");
+        let input = weavon_data::concat5("<root ", namespaces(), ">", raw, "</root>");
         (PartXml::parse(&input, &budget)
             .map(|_| ())
             .map_err(|error| {

@@ -242,6 +242,8 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn chart_kind(name: &str) -> Found<ChartKind> {
     Ok(match name {
         "bar" | "column" => ChartKind::Column,
@@ -411,6 +413,8 @@ impl<'t> Fields<'t> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn text_target(&self) -> Found<TextTarget> {
         let shape_given = ["slide", "shape", "paragraph", "notes"]
             .iter()
@@ -435,6 +439,8 @@ impl<'t> Fields<'t> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn cell_value(&self) -> Found<CellValue> {
         let value = self.one("value")?.map(|value| value.kind());
         Ok(match (self.text("type")?, value) {
@@ -458,6 +464,8 @@ impl<'t> Fields<'t> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn fill_data(&self, identity: &mut String) -> Found<BTreeMap<String, TemplateValue>> {
         let data = self.one("data")?;
         let mut map = match data {
@@ -494,6 +502,8 @@ impl<'t> Fields<'t> {
 
 /// Reads a JSON object of the fill data. `at` names the object in an error,
 /// for example `tags[0]`, and is empty for the whole data.
+#[cold]
+#[inline(never)]
 fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, TemplateValue>> {
     if !matches!(value.kind(), JsonKind::Object) {
         return Err(if at.is_empty() {

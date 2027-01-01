@@ -117,6 +117,8 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
 
 /// Returns the text fields of the document information dictionary.
 #[cfg(feature = "pdf-edit")]
+#[cold]
+#[inline(never)]
 fn info_fields(bytes: Vec<u8>) -> Vec<(&'static str, String)> {
     use weavon_cos::{CosDoc, Object};
     let source = weavon::byte_source::SliceSource(bytes);

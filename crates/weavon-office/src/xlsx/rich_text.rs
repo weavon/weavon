@@ -3,6 +3,8 @@ use weavon_ast::Inline;
 use super::cells::StringItem;
 use super::text_inlines;
 
+#[cold]
+#[inline(never)]
 pub(super) fn struck_inlines(item: &StringItem<'_>) -> Option<Vec<Inline>> {
     if item.plain.is_some() || !item.runs.iter().any(|run| run.struck) {
         return None;

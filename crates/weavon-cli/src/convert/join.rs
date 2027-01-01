@@ -104,6 +104,8 @@ impl JoinedRead {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn finish(
         self,
         writer: &str,
@@ -178,6 +180,8 @@ impl JoinReader {
         joined.finish(writer, settings, None, context)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn read_parts(
         &mut self,
         format: &str,
@@ -261,6 +265,8 @@ impl JoinReader {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn read_in_own_format(
         &self,
         settings: &Settings,
@@ -330,6 +336,8 @@ fn media_name(path: &str) -> &str {
     path.strip_prefix("./").unwrap_or(path)
 }
 
+#[cold]
+#[inline(never)]
 fn resolve_image_paths(
     part: &mut Part,
     input: &str,
@@ -371,6 +379,8 @@ fn resolve_image_paths(
 /// Joins the parts. An identifier that an earlier part has, and a media path
 /// that an earlier part or an image file has, get a new name in the later
 /// part.
+#[cold]
+#[inline(never)]
 fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut MediaBag) -> Pandoc {
     let mut joined = Pandoc::default();
     let mut all_ids = HashSet::new();

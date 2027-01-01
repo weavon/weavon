@@ -65,6 +65,8 @@ fn read_theme(
     Ok((bytes, theme))
 }
 
+#[cold]
+#[inline(never)]
 fn fetch_media_url(
     url: &str,
     max_bytes: u64,
@@ -184,6 +186,8 @@ enum MediaFetch {
 
 /// Puts the media of one image URL into `context.media` within the media
 /// budget, and adds its size to `fetched_total`.
+#[cold]
+#[inline(never)]
 fn fetch_media_for_url(
     url: String,
     settings: &Settings,
@@ -381,6 +385,8 @@ fn fetch_media_for_url(
 
 /// Rewrites the URL of each extracted image and replaces each missing image
 /// with a placeholder.
+#[cold]
+#[inline(never)]
 fn rewrite_media_urls(
     doc: &mut Pandoc,
     rewrites: &HashMap<String, String>,
@@ -456,6 +462,8 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
         .map_err(|error| utf8_decoding_error(path, error.as_bytes(), error.utf8_error()))
 }
 
+#[cold]
+#[inline(never)]
 fn sandbox_named_files(settings: &Settings) -> impl Iterator<Item = String> + '_ {
     let citation = |name: &String| {
         let mode = settings.native.mode;
@@ -597,6 +605,8 @@ fn read_syntax_definition_files(
     Ok(files)
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn doc_has_classified_code(doc: &Pandoc) -> bool {
     struct HasCode(bool);
     impl weavon::ast::walk::Visitor for HasCode {
@@ -835,6 +845,8 @@ pub(super) fn read_include(
 /// Rejects symlinks, directories, FIFOs, sockets, devices, and oversized files
 /// both with and without `--sandbox`. Only explicit CLI paths are ever passed
 /// here — document YAML frontmatter can never supply paths.
+#[cold]
+#[inline(never)]
 pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> Result<Vec<u8>> {
     #[cfg(unix)]
     let mut file = {

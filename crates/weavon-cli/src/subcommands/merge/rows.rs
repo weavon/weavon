@@ -57,6 +57,8 @@ impl PlannedRow {
 
 /// Renders the template of each row with no folder and no file write, so
 /// `--dry-run` finds each error of the template.
+#[cold]
+#[inline(never)]
 pub(super) fn dry_run_results(
     planned_rows: &[PlannedRow],
     rows: &[MergeRow],
@@ -96,6 +98,8 @@ pub(super) fn dry_run_results(
     Ok(dry_results)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn handle_missing_placeholders(
     row_index: usize,
     missing: &[String],
@@ -127,6 +131,8 @@ pub(super) fn handle_missing_placeholders(
     clippy::too_many_arguments,
     reason = "row planning validates rows, defaults, filename template, root paths, protected inputs, and target options"
 )]
+#[cold]
+#[inline(never)]
 pub(super) fn plan_rows(
     rows: &[MergeRow],
     defaults: Option<&MergeRow>,
@@ -255,6 +261,8 @@ pub(super) fn plan_rows(
     Ok(plans)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn emit_summary(
     results: &[RowResult],
     total_planned: usize,

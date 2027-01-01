@@ -17,6 +17,8 @@ pub(super) type FillPlan = Vec<(SheetRef, Vec<(Cell, CellValue)>)>;
 
 const MAX_TEXT_BYTES: usize = MAX_TEXT_CHARS * char::MAX.len_utf8();
 
+#[cold]
+#[inline(never)]
 pub(super) fn plan(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -71,6 +73,8 @@ pub(super) fn plan(
     Ok(plans)
 }
 
+#[cold]
+#[inline(never)]
 fn filled(
     text: &str,
     tally: &mut Tally<'_, CellValue>,

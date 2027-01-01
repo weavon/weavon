@@ -10,45 +10,9 @@ use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
 use crate::gather::Gather as _;
-use crate::texts::Quoted;
+use crate::texts::{Quoted, list_has, list_pos_ci};
 
 mod formula;
-
-const ROW_BOUND: &[&str] = &[
-    "hyperlinks",
-    "conditionalFormatting",
-    "dataValidations",
-    "tableParts",
-    "autoFilter",
-    "sortState",
-    "drawing",
-    "legacyDrawing",
-    "legacyDrawingHF",
-    "ignoredErrors",
-    "protectedRanges",
-    "scenarios",
-    "rowBreaks",
-    "oleObjects",
-    "controls",
-    "cellWatches",
-    "dataConsolidate",
-    "smartTags",
-    "customSheetViews",
-    "webPublishItems",
-    "extLst",
-];
-
-const ROW_FREE_RELS: &[&str] = &["printerSettings", "image"];
-
-const FORMULAS: &[&str] = &["f", "formula", "formula1", "formula2"];
-
-const CHART_RELS: &[&str] = &["chart", "chartEx", "chartsheet"];
-
-const CHART_TYPES: &[&str] = &[
-    "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
-    "application/vnd.ms-office.chartex+xml",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml",
-];
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RowEdit {
@@ -67,6 +31,8 @@ impl RowEdit {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn area(self, area: Area) -> Option<Area> {
         let (top, bottom) = (area.from().row.get(), area.to().row.get());
         let (top, bottom) = match self {
@@ -107,6 +73,8 @@ impl RowCells {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check(
     output: &[u8],
     limits: &weavon_core::Limits,
@@ -149,6 +117,8 @@ fn formula_texts(tree: &Tree) -> Vec<String> {
         .gather()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn apply(
     session: &mut Session<'_>,
     book: &Book,
@@ -248,6 +218,8 @@ pub(super) fn apply(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn formula_moves(
     tree: &Tree,
     sheet: &str,
@@ -297,6 +269,8 @@ fn formula_moves(
     Ok((splices, texts))
 }
 
+#[cold]
+#[inline(never)]
 fn area_edits(tree: &Tree, edit: RowEdit) -> EditResult<Vec<Splice>> {
     let mut splices = Vec::new();
     if let Some(dimension) = tree.child(0, Vocab::Spreadsheet, "dimension")
@@ -365,6 +339,8 @@ fn area_edits(tree: &Tree, edit: RowEdit) -> EditResult<Vec<Splice>> {
     Ok(splices)
 }
 
+#[cold]
+#[inline(never)]
 fn record(
     session: &mut Session<'_>,
     sheet: &SheetRef,
@@ -403,6 +379,8 @@ fn record(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn refuse_dependents(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -418,8 +396,8 @@ fn refuse_dependents(
     }
     let lower = sheet.name.to_lowercase();
     let mentions = [
-        format!("{lower}!"),
-        format!("'{}'!", lower.replace('\'', "''")),
+        weavon_data::concat2(&lower, "!"),
+        weavon_data::concat3("'", &lower.replace('\'', "''"), "'!"),
     ];
     let index = book
         .sheets
@@ -478,9 +456,13 @@ fn refuse_dependents(
             .filter_map(|node| declared.attr(node, "ContentType"))
             .find(|kind| {
                 let kind = kind.split(';').next().unwrap_or_default().trim();
-                CHART_TYPES
-                    .iter()
-                    .any(|chart| kind.eq_ignore_ascii_case(chart))
+                list_pos_ci(
+                    xml!(
+                        "application/vnd.openxmlformats-officedocument.drawingml.chart+xml|application/vnd.ms-office.chartex+xml|application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"
+                    ),
+                    kind,
+                )
+                .is_some()
             })
         {
             return Err(edit_err!(
@@ -498,11 +480,12 @@ fn refuse_dependents(
         .gather();
     for name in rels_parts {
         let rels = Rels::load_part(parts, &name)?;
-        if let Some(rel) = rels
-            .list
-            .iter()
-            .find(|rel| CHART_RELS.iter().any(|kind| rel.is(kind)))
-        {
+        if let Some(rel) = rels.list.iter().find(|rel| {
+            list_has(
+                "chart|chartEx|chartsheet",
+                rel.kind.rsplit('/').next().unwrap_or(&rel.kind),
+            )
+        }) {
             return Err(edit_err!(
                 Unsupported,
                 "The part {} has a part of the type {}, which can name cells, and a row edit does not rewrite it",
@@ -524,7 +507,7 @@ fn refuse_dependents(
             .find(|&idx| {
                 let local = tree.local(idx);
                 tree.vocab(idx) == Vocab::Spreadsheet
-                    && FORMULAS.contains(&local)
+                    && list_has("f|formula|formula1|formula2", local)
                     && !(local == "f" && matches!(edit, RowEdit::Insert { .. }))
             })
         {
@@ -549,7 +532,13 @@ fn refuse_dependents(
             continue;
         }
         if let Some(found) = tree.children(0).find(|&child| {
-            tree.vocab(child) == Vocab::Spreadsheet && ROW_BOUND.contains(&tree.local(child))
+            tree.vocab(child) == Vocab::Spreadsheet
+                && list_has(
+                    xml!(
+                        "hyperlinks|conditionalFormatting|dataValidations|tableParts|autoFilter|sortState|drawing|legacyDrawing|legacyDrawingHF|ignoredErrors|protectedRanges|scenarios|rowBreaks|oleObjects|controls|cellWatches|dataConsolidate|smartTags|customSheetViews|webPublishItems|extLst"
+                    ),
+                    tree.local(child),
+                )
         }) {
             return Err(edit_err!(
                 Unsupported,
@@ -562,7 +551,7 @@ fn refuse_dependents(
     if let Some(rel) = rels
         .list
         .iter()
-        .find(|rel| !ROW_FREE_RELS.iter().any(|kind| rel.is(kind)))
+        .find(|rel| !rel.is("printerSettings") && !rel.is("image"))
     {
         return Err(edit_err!(
             Unsupported,
@@ -573,6 +562,8 @@ fn refuse_dependents(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn sheet_spans(text: &str) -> Vec<(String, String)> {
     let mut spans = Vec::new();
     let mut name = String::new();

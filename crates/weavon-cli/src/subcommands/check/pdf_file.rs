@@ -21,6 +21,8 @@ pub(super) struct PdfChecks<'a> {
 
 impl<'a> PdfChecks<'a> {
     /// Reads an option of these checks. Returns `false` for another option.
+    #[cold]
+    #[inline(never)]
     pub(super) fn option(&mut self, args: &mut Args<'a>, name: &str) -> Result<bool> {
         match name {
             "--trust" => self.trusted = Some(args.text()?),

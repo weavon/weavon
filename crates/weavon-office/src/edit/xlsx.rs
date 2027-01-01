@@ -87,8 +87,10 @@ pub enum XlsxEdit {
 ///
 /// The edit changes only the parts that it must change, and copies each
 /// other archive entry byte for byte. A cell edit in a workbook with
-/// formulas makes a spreadsheet program compute the formulas when it opens
-/// the file, and removes the stored result of each formula. A formula that
+/// formulas recalculates supported formulas into their cached `<v>` results,
+/// clears the stale cached result of unsupported formulas with a
+/// `W_XLSX_FORMULA_UNCACHED` warning, and sets `fullCalcOnLoad="1"` so a
+/// spreadsheet program recomputes when it opens the file. A formula that
 /// the edit writes or removes also removes the calculation chain. A row
 /// insert moves each reference of a cell formula to a moved row, and makes a
 /// spreadsheet program compute the formulas when it opens the file. A row
@@ -129,6 +131,8 @@ pub fn fill_xlsx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
+#[cold]
+#[inline(never)]
 fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
     let target = match edit {
         XlsxEdit::SetCells {
@@ -170,7 +174,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let located = session.locate(area.part(&sheet.name))?;
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
-            book::values_changed(&mut session, &book, false)?;
+            book::values_changed(&mut session, &book, std::slice::from_ref(&written), false)?;
             return session.finish(read_without_tables, bytes, &|output, limits| {
                 check_cells(output, limits, std::slice::from_ref(&written))
             });
@@ -197,6 +201,8 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
     })
 }
 
+#[cold]
+#[inline(never)]
 fn fill(
     bytes: &[u8],
     values: &BTreeMap<String, CellValue>,
@@ -221,13 +227,15 @@ fn fill(
     }
     if !written.is_empty() {
         let formulas = written.iter().any(|cells| cells.formulas);
-        book::values_changed(&mut session, &book, formulas)?;
+        book::values_changed(&mut session, &book, &written, formulas)?;
     }
     session.finish(read_without_tables, bytes, &|output, limits| {
         check_cells(output, limits, &written)
     })
 }
 
+#[cold]
+#[inline(never)]
 fn resolve<'b>(
     session: &Session<'_>,
     book: &'b Book,
@@ -254,6 +262,8 @@ fn resolve<'b>(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn set_cells(
     session: &mut Session<'_>,
     book: &Book,
@@ -290,7 +300,12 @@ fn set_cells(
         }
     }
     let written = write_cells(session, book, sheet, &writes)?;
-    book::values_changed(session, book, written.formulas)?;
+    book::values_changed(
+        session,
+        book,
+        std::slice::from_ref(&written),
+        written.formulas,
+    )?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells
@@ -313,18 +328,20 @@ fn set_cells(
     Ok(written)
 }
 
-struct Written {
-    path: String,
-    cells: Vec<CellChange>,
+pub(super) struct Written {
+    pub(super) path: String,
+    pub(super) cells: Vec<CellChange>,
     formulas: bool,
 }
 
-struct CellChange {
-    cell: Cell,
+pub(super) struct CellChange {
+    pub(super) cell: Cell,
     before: Shown,
     after: Shown,
 }
 
+#[cold]
+#[inline(never)]
 fn write_cells(
     session: &mut Session<'_>,
     book: &Book,
@@ -367,6 +384,8 @@ fn write_cells(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
     let rels = super::opc::Rels::load(parts, path)?;
     let mut headers = Vec::new();
@@ -390,6 +409,8 @@ fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {
     Ok(headers)
 }
 
+#[cold]
+#[inline(never)]
 fn check_cells(output: &[u8], limits: &weavon_core::Limits, written: &[Written]) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
     let mut strings = None;

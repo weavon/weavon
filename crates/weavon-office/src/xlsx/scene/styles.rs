@@ -95,6 +95,8 @@ fn hex(text: &str) -> Option<Color> {
 
 /// Changes the lightness of a colour (ECMA-376 18.8.19). The hue and the
 /// saturation in the HSL model stay the same.
+#[cold]
+#[inline(never)]
 fn tinted(color: Color, tint: f64) -> Color {
     let parts = [color.r, color.g, color.b].map(|part| f64::from(part) / 255.0);
     let low = parts.iter().copied().fold(1.0, f64::min);
@@ -116,13 +118,15 @@ fn tinted(color: Color, tint: f64) -> Color {
 }
 
 impl Colors {
+    #[cold]
+    #[inline(never)]
     fn new(root: Option<&XmlElement>, theme: Option<&XmlElement>, ns: &str) -> Self {
         let mut palette: Vec<Color> = PALETTE[..8]
             .iter()
             .chain(&PALETTE)
             .copied()
             .map(rgb)
-            .collect();
+            .gather();
         let custom = root
             .and_then(|root| root.child(ns, "colors"))
             .and_then(|colors| colors.child(ns, "indexedColors"));
@@ -131,7 +135,7 @@ impl Colors {
                 *slot = color.attr_unqualified("rgb").and_then(hex).unwrap_or(*slot);
             }
         }
-        let mut colors: Vec<Color> = THEME.into_iter().map(rgb).collect();
+        let mut colors: Vec<Color> = THEME.into_iter().map(rgb).gather();
         let scheme = theme
             .and_then(|theme| theme.child_local("themeElements"))
             .and_then(|elements| elements.child_local("clrScheme"));
@@ -158,6 +162,8 @@ impl Colors {
         self.theme.get(place).copied()
     }
 
+    #[cold]
+    #[inline(never)]
     fn read(&self, element: &XmlElement) -> ColorRef {
         let color = if let Some(value) = element.attr_unqualified("rgb") {
             hex(value)
@@ -198,6 +204,8 @@ pub(super) fn font_size(run: &mut RunFormat, size: Option<f64>) {
 
 /// Puts the properties of a `font` or an `rPr` element on a format. A
 /// property that is not in the element stays.
+#[cold]
+#[inline(never)]
 fn apply_font(
     b: &mut SceneBuilder,
     colors: &Colors,
@@ -237,6 +245,8 @@ fn apply_font(
 }
 
 /// The first four rows of a pattern. The next four rows are the same.
+#[cold]
+#[inline(never)]
 fn tile(name: &str) -> Option<u32> {
     weavon_ast::match_name! { name,
         "darkGray" => Some(0xEEBB_EEBB),
@@ -262,6 +272,8 @@ fn tile(name: &str) -> Option<u32> {
 
 /// Reads a `fill` element. In a conditional format a solid fill has its colour
 /// in `bgColor`.
+#[cold]
+#[inline(never)]
 fn fill(colors: &Colors, element: &XmlElement, conditional: bool) -> Option<Fill> {
     let part = element.elements().next()?;
     if part.name.local == "gradientFill" {
@@ -292,6 +304,8 @@ pub(super) fn part(value: f64) -> Fraction {
     Fraction::new((value.clamp(0.0, 1.0) * 100_000.0).round() as u32).unwrap_or_default()
 }
 
+#[cold]
+#[inline(never)]
 fn gradient(colors: &Colors, element: &XmlElement) -> Option<Fill> {
     let stops = element
         .children_local("stop")
@@ -326,6 +340,8 @@ fn gradient(colors: &Colors, element: &XmlElement) -> Option<Fill> {
     Some(Fill::Gradient { gradient })
 }
 
+#[cold]
+#[inline(never)]
 fn border(colors: &Colors, side: &XmlElement) -> Option<Border> {
     let (style, width) = weavon_ast::match_name! { side.attr_unqualified("style")?,
         "thin" => (BorderStyle::Single, 6),
@@ -352,6 +368,8 @@ fn border(colors: &Colors, side: &XmlElement) -> Option<Border> {
     Some(border)
 }
 
+#[cold]
+#[inline(never)]
 fn apply_borders(colors: &Colors, element: &XmlElement, borders: &mut SheetBorders) {
     for side in element.elements() {
         let Some(line) = border(colors, side) else {
@@ -371,6 +389,8 @@ fn apply_borders(colors: &Colors, element: &XmlElement, borders: &mut SheetBorde
     }
 }
 
+#[cold]
+#[inline(never)]
 fn apply_alignment(element: &XmlElement, style: &mut SheetStyle) {
     if let Some(value) = element.attr_unqualified("horizontal") {
         style.h = weavon_ast::match_name! { value,
@@ -423,6 +443,8 @@ fn format_code(id: usize, custom: Option<&str>) -> Option<Text> {
 }
 
 impl Styles {
+    #[cold]
+    #[inline(never)]
     pub(super) fn new(
         b: &mut SceneBuilder,
         budget: &mut Budget,
@@ -578,6 +600,8 @@ impl Styles {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn apply_dxf(
         &self,
         b: &mut SceneBuilder,
@@ -598,6 +622,8 @@ impl Styles {
     }
 
     /// The style of a cell after the changes. `None` when the style stays.
+    #[cold]
+    #[inline(never)]
     pub(super) fn changed(
         &mut self,
         b: &mut SceneBuilder,

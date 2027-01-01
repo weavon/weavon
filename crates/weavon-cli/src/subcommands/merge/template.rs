@@ -122,6 +122,8 @@ impl Escape {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn apply(self, text: &str, out: &mut String) {
         for ch in text.chars() {
             match (self, ch) {
@@ -197,6 +199,8 @@ impl CompiledTemplate {
     ///
     /// Returns a parse error for unclosed tags, mismatched blocks, invalid
     /// expressions or filters, or too many nested blocks.
+    #[cold]
+    #[inline(never)]
     pub(super) fn compile(source: &str, name: &str) -> Result<Self> {
         let tokens = tokenize(source, name)?;
         let mut cursor = 0usize;
@@ -232,6 +236,8 @@ impl CompiledTemplate {
     /// Renders this template against one dataset row within `max_bytes` and
     /// `MAX_RENDER_STEPS`, also returning any undefined `{{placeholder}}` names
     /// encountered during variable interpolation.
+    #[cold]
+    #[inline(never)]
     pub(super) fn render_tracking(
         &self,
         ctx: RowContext<'_>,
@@ -278,6 +284,8 @@ impl BlockKind {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn parse_nodes(
     tokens: &[Token],
     cursor: &mut usize,
@@ -367,6 +375,8 @@ fn parse_nodes(
     Ok(nodes)
 }
 
+#[cold]
+#[inline(never)]
 fn parse_block_body(
     tokens: &[Token],
     cursor: &mut usize,
@@ -409,6 +419,8 @@ fn parse_block_body(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     let mut parts = raw.split('|');
     let head = parts.next().unwrap_or_default().trim();
@@ -564,6 +576,8 @@ struct RenderState<'s> {
     missing: &'s mut Vec<String>,
 }
 
+#[cold]
+#[inline(never)]
 fn render_nodes<'a>(
     nodes: &[Node],
     frames: &mut Vec<Frame<'a>>,
@@ -719,6 +733,8 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> Result<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn resolve_expr<'a>(
     expr: &Expr,
     frames: &[Frame<'a>],
@@ -766,6 +782,8 @@ fn resolve_expr<'a>(
     None
 }
 
+#[cold]
+#[inline(never)]
 fn resolve_in_frame<'a>(frame: &Frame<'a>, segments: &[String]) -> Option<Resolved<'a>> {
     if segments.is_empty() {
         return Some(match frame.value {
@@ -798,6 +816,8 @@ fn resolve_meta_var(name: &str, frame: &Frame<'_>) -> Option<MergeValue> {
 }
 
 /// Converts arbitrary text into a lowercase Unicode URL or filename slug.
+#[cold]
+#[inline(never)]
 pub(super) fn slugify_text(text: &str) -> String {
     let normalized = weavon::shared::nfc(text);
     let mut out = String::with_capacity(normalized.len());

@@ -80,6 +80,8 @@ impl AssetCopyTracker {
         self.condvar.notify_all();
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn wait(&self) -> std::result::Result<(), String> {
         let mut guard = self
             .state
@@ -207,6 +209,8 @@ impl OutputPlanner {
         self.inputs.push((role, resolved));
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn register_output(
         &mut self,
         role: String,
@@ -255,6 +259,8 @@ impl OutputPlanner {
         Ok(resolved)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn reserve_asset(
         &mut self,
         dest: &Path,
@@ -311,6 +317,8 @@ impl OutputPlanner {
 /// Computes and validates all target output paths and HTML search index paths
 /// for containment inside `approved_output_root` and zero collisions BEFORE
 /// any worker spawns.
+#[cold]
+#[inline(never)]
 pub(super) fn plan_target_outputs(
     output_dir: &str,
     approved_output_root: &Path,
@@ -407,6 +415,8 @@ pub(super) fn plan_target_outputs(
 ///
 /// Only removes planned target output files and search indexes (never wiping
 /// unrelated user files, symlinks, or source images that live in `output-dir`).
+#[cold]
+#[inline(never)]
 pub(super) fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) -> Result<()> {
     let input_set: HashSet<String> = input_paths.iter().map(|p| path_key(p)).collect();
     for plan in plans {
@@ -433,6 +443,8 @@ pub(super) fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) 
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn target_output_path(
     output_dir: &str,
     config: &ResolvedConfig,
@@ -461,6 +473,8 @@ fn target_output_path(
 
 /// Loads the output record of the book, checks and prunes it for the
 /// planned outputs, and starts the journal of the build.
+#[cold]
+#[inline(never)]
 pub(super) fn begin_book_record(
     cli: &BookCli,
     plans: &[TargetPlan],

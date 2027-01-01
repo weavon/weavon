@@ -148,6 +148,8 @@ pub(super) fn tokenize(source: &str, name: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
+#[cold]
+#[inline(never)]
 fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
     if inner.is_empty() {
         return Err(crate::parse_err_fmt(format_args!(
@@ -225,6 +227,8 @@ fn split_keyword(input: &str) -> (&str, &str) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn push_text(tokens: &mut Vec<Token>, text: &str, line: usize) {
     if text.is_empty() {
         return;
@@ -257,6 +261,8 @@ fn trim_trailing_whitespace(tokens: &mut [Token]) {
 
 /// Returns `true` if there is nothing other than horizontal spaces/tabs since
 /// the start of the current line (or start of template).
+#[cold]
+#[inline(never)]
 fn is_line_start_spaces(tokens: &[Token]) -> bool {
     for token in tokens.iter().rev() {
         match &token.kind {
@@ -284,6 +290,8 @@ fn is_line_start_spaces(tokens: &[Token]) -> bool {
 
 /// Strips trailing horizontal spaces/tabs after the last `\n` in the previous
 /// text token.
+#[cold]
+#[inline(never)]
 fn strip_trailing_line_spaces(tokens: &mut [Token]) {
     if let Some(Token {
         kind: TokenKind::Text(text),
@@ -302,6 +310,8 @@ fn strip_trailing_line_spaces(tokens: &mut [Token]) {
 
 /// If `rest` consists solely of optional spaces/tabs followed by `\r\n`, `\n`,
 /// or end-of-input, returns how many bytes to consume.
+#[cold]
+#[inline(never)]
 fn standalone_line_tail(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut i = 0usize;

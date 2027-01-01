@@ -63,6 +63,8 @@ pub(crate) struct AssetOptStats {
 
 impl AssetOptStats {
     /// Formats a human-readable summary line when at least one asset was processed.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn summary_line(self) -> Option<String> {
         if self.references == 0 {
             return None;
@@ -128,6 +130,8 @@ pub(crate) struct AssetOptimizer {
 
 impl AssetOptimizer {
     /// Creates a new asset optimizer emitting deduplicated files under `assets_dir`.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn new(
         assets_dir: PathBuf,
         approved_output_root: PathBuf,
@@ -171,6 +175,8 @@ impl AssetOptimizer {
     /// to `<output_dir>/assets/<hash>.<ext>`, emits each unique asset once to
     /// disk, and populates `context.media` with the optimized bytes so binary
     /// targets (PDF, EPUB, DOCX) also embed the optimized image.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn optimize_document(
         &self,
         doc: &mut Pandoc,
@@ -207,6 +213,8 @@ impl AssetOptimizer {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn process_one_image(
         &self,
         raw_url: &str,
@@ -264,6 +272,8 @@ impl AssetOptimizer {
         Ok(Some(rel_url))
     }
 
+    #[cold]
+    #[inline(never)]
     fn get_or_emit(
         &self,
         digest: &str,
@@ -301,6 +311,8 @@ impl AssetOptimizer {
 
     /// Verifies symlink-safe confinement inside `approved_output_root` before
     /// creating `assets/` or writing any temporary or final asset file.
+    #[cold]
+    #[inline(never)]
     fn emit_asset_confined(&self, file_name: &str, bytes: &[u8]) -> Result<()> {
         let mut name_comps = Path::new(file_name).components();
         let valid_name = matches!(name_comps.next(), Some(Component::Normal(_)))
@@ -408,6 +420,8 @@ impl AssetOptimizer {
         super::batch::write_output(&dest_path, bytes)
     }
 
+    #[cold]
+    #[inline(never)]
     fn read_local_asset(&self, rel_path: &str, source_dir: &Path) -> Result<Option<Vec<u8>>> {
         let allowed_roots = match &self.read_policy {
             AssetReadPolicy::MediaOnly => return Ok(None),
@@ -448,6 +462,8 @@ impl AssetOptimizer {
 
 /// Rebases root-relative optimized asset URLs (`assets/<hash>.<ext>`) inside `doc`
 /// so they are relative to `target_dir` (e.g. `../assets/<hash>.png` for `guide/index.html`).
+#[cold]
+#[inline(never)]
 pub(crate) fn rebase_asset_urls(
     doc: &mut Pandoc,
     output_root: &Path,
@@ -478,6 +494,8 @@ pub(crate) fn rebase_asset_urls(
 }
 
 /// Computes a POSIX relative path from `from_dir` to `to_file`.
+#[cold]
+#[inline(never)]
 fn relative_posix_path(from_dir: &Path, to_file: &Path) -> String {
     let from_comps: Vec<_> = from_dir.components().collect_vec();
     let to_comps: Vec<_> = to_file.components().collect_vec();

@@ -6,6 +6,8 @@ use weavon_core::LogMessage;
 
 use super::*;
 
+#[cold]
+#[inline(never)]
 pub(super) fn length(value: Option<&str>, area: i64, dpi: i64) -> Option<i64> {
     let value = value?;
     let index = value
@@ -25,6 +27,8 @@ pub(super) fn length(value: Option<&str>, area: i64, dpi: i64) -> Option<i64> {
     Some(((value * scale) as i64).clamp(1, area))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn number_style(list: ListAttributes) -> [&'static str; 2] {
     let style = match list.style {
         ListNumberStyle::LowerRoman => "romanLc",
@@ -71,6 +75,8 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn runs(
         &mut self,
         xml: &mut String,
@@ -83,7 +89,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .rev()
             .map(|inline| Run::Inline(inline, depth, base))
-            .collect();
+            .gather();
         let mut out = RunWriter::new(xml, base);
         out.text(prefix, base);
         let limit = super::super::output_limit(self.state.context);
@@ -225,19 +231,22 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn push_math(&mut self, out: &mut RunWriter<'_>, style: Style, kind: MathType, text: &Text) {
         match weavon_math::to_omml(kind, text, self.state.context.limits.max_nesting_depth) {
             Ok(math) => {
                 self.has_math = true;
                 out.xml("<a14:m>");
                 // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> declares the math namespace on the outer math element.
-                let namespace =
-                    r#" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#;
+                let namespace = xml!(
+                    r#" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#
+                );
                 if kind == MathType::DisplayMath {
                     for part in [
                         "<m:oMathPara",
                         namespace,
-                        r#"<m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#,
+                        xml!(r#"<m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#),
                         &math,
                         "</m:oMathPara>",
                     ] {
@@ -330,6 +339,8 @@ pub(super) fn push_run(xml: &mut String, text: &str, style: Style) {
     xml.push_str(RUN_END);
 }
 
+#[cold]
+#[inline(never)]
 fn open_run(xml: &mut String, style: Style) {
     xml.push_str("<a:r><a:rPr");
     for (enabled, attribute) in [

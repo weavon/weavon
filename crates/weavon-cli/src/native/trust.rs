@@ -67,6 +67,8 @@ struct ReadScript {
     bytes: Vec<u8>,
 }
 
+#[cold]
+#[inline(never)]
 fn read_scripts(
     config: &ExtendedConfig,
     folders: &DataFolders,
@@ -130,6 +132,8 @@ fn in_project(file: &str, project: &str, host: &mut dyn Host) -> bool {
     inside(host.canonical_path(style.parent(file).0)) || inside(host.canonical_path(file))
 }
 
+#[cold]
+#[inline(never)]
 fn start_file(
     request: &weavon::ProcessRequest<'_>,
     host: &mut dyn Host,
@@ -173,6 +177,8 @@ fn start_file(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn read_started_programs(
     config: &ExtendedConfig,
     project: &str,
@@ -265,6 +271,8 @@ impl TrustedScripts {
     /// record, and a recorded program that fails the rule or its hash. The
     /// rule runs before the hash, so that the start follows the hash
     /// directly.
+    #[cold]
+    #[inline(never)]
     fn check_program(
         &self,
         file: &str,
@@ -366,6 +374,8 @@ impl LuaGuard {
     /// a guarded folder, by the path that the links of its folder give, or
     /// by the path that its own link gives. A working folder that cannot be
     /// read counts as guarded.
+    #[cold]
+    #[inline(never)]
     pub fn guards(&self, path: &str, host: &mut dyn Host) -> bool {
         let style = PathStyle::HOST;
         let Some(opened) = opened_path(path, host) else {
@@ -393,6 +403,8 @@ impl LuaGuard {
     }
 
     /// Decides what a code loader does with the Lua file `path`.
+    #[cold]
+    #[inline(never)]
     pub fn load(&self, path: &str, host: &mut dyn Host) -> GuardDecision {
         if !self.guards(path, host) {
             return GuardDecision::Outside;
@@ -478,6 +490,8 @@ pub enum Refusal {
 
 /// Checks a found project file against its trust record. `config` is the
 /// result of the parse of `file.bytes`, with the selected profile.
+#[cold]
+#[inline(never)]
 pub fn check(
     file: &ProjectFile,
     config: &ExtendedConfig,
@@ -586,6 +600,8 @@ pub struct Recorded {
 ///
 /// A file that does not parse, or a script that cannot be read, gives an
 /// error message.
+#[cold]
+#[inline(never)]
 pub fn record(
     file: &ProjectFile,
     folders: &DataFolders,
@@ -696,6 +712,8 @@ struct LuaFiles {
     stopped: bool,
 }
 
+#[cold]
+#[inline(never)]
 fn lua_files(roots: &[String], host: &mut dyn Host) -> LuaFiles {
     let style = PathStyle::HOST;
     let mut visited = BTreeSet::new();

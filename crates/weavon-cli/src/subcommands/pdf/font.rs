@@ -12,6 +12,8 @@ use crate::subcommands::publish::read;
 /// Returns a font with a glyph for each character of `text` other than a
 /// line break. Arimo comes first, then the font packs of
 /// `weavon setup --fonts`, then one installed system font.
+#[cold]
+#[inline(never)]
 pub(super) fn covering(text: &str) -> Result<Option<EmbeddedFont>> {
     let covers = |face: &Face<'_>| {
         text.chars()
@@ -40,6 +42,8 @@ fn has_glyph(face: &Face<'_>, c: char) -> bool {
     face.glyph(c).is_some_and(|glyph| glyph.0 != 0)
 }
 
+#[cold]
+#[inline(never)]
 fn embedded(face: &Face<'_>, text: &str) -> Result<EmbeddedFont> {
     let found: Vec<_> = text
         .chars()

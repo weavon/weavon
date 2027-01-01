@@ -41,6 +41,8 @@ impl<'a> Package<'a> {
 
     /// Opens a ZIP package with the archive limits `limits` and the XML
     /// memory of `context`.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn open_with_error(
         bytes: &'a [u8],
         limits: &Limits,
@@ -182,36 +184,15 @@ impl<'a> Package<'a> {
 /// Well-known OOXML extension namespace prefixes that producers such as
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> occasionally emit without a root `xmlns:*` declaration
 /// (for example `<a14:m>` math wrappers inside PPTX table cells).
-const OOXML_DEFAULT_NAMESPACES: &[(&str, &str)] = &[
-    (
-        "a14",
-        "http://schemas.microsoft.com/office/drawing/2010/main",
-    ),
-    (
-        "a15",
-        "http://schemas.microsoft.com/office/drawing/2012/main",
-    ),
-    (
-        "a16",
-        "http://schemas.microsoft.com/office/drawing/2014/main",
-    ),
-    (
-        "p14",
-        "http://schemas.microsoft.com/office/powerpoint/2010/main",
-    ),
-    (
-        "p15",
-        "http://schemas.microsoft.com/office/powerpoint/2012/main",
-    ),
-    (
-        "mc",
-        "http://schemas.openxmlformats.org/markup-compatibility/2006",
-    ),
-    (
-        "m",
-        "http://schemas.openxmlformats.org/officeDocument/2006/math",
-    ),
-];
+fn ooxml_default_namespaces() -> &'static [(&'static str, &'static str)] {
+    static NS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    NS.get_or_init(|| {
+        xml!("a14=http://schemas.microsoft.com/office/drawing/2010/main|a15=http://schemas.microsoft.com/office/drawing/2012/main|a16=http://schemas.microsoft.com/office/drawing/2014/main|p14=http://schemas.microsoft.com/office/powerpoint/2010/main|p15=http://schemas.microsoft.com/office/powerpoint/2012/main|mc=http://schemas.openxmlformats.org/markup-compatibility/2006|m=http://schemas.openxmlformats.org/officeDocument/2006/math")
+            .split('|')
+            .filter_map(|pair| pair.split_once('='))
+            .collect()
+    })
+}
 
 pub(crate) struct PartXml(XmlDoc);
 
@@ -229,7 +210,7 @@ impl PartXml {
         budget: &XmlBudget,
     ) -> std::result::Result<Self, XmlParseError> {
         budget
-            .parse_with_namespaces(text, XmlOptions::default(), OOXML_DEFAULT_NAMESPACES)
+            .parse_with_namespaces(text, XmlOptions::default(), ooxml_default_namespaces())
             .map(Self)
     }
 }
@@ -315,17 +296,19 @@ fn table_dyn(columns: usize, rows: &mut dyn Iterator<Item = Row>) -> Block {
     Block::Table(Box::new(Table {
         col_specs: vec![ColSpec::default(); columns],
         head: TableHead {
-            rows: rows.next().into_iter().collect(),
+            rows: rows.next().into_iter().gather(),
             ..TableHead::default()
         },
         bodies: vec![TableBody {
-            body: rows.collect(),
+            body: rows.gather(),
             ..TableBody::default()
         }],
         ..Table::default()
     }))
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn resource_path(context: &mut Context, name: &str) -> Option<String> {
     if name.starts_with('/')
         || std::path::Path::new(name).is_absolute()

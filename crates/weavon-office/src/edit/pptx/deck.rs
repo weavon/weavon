@@ -27,6 +27,8 @@ pub(super) struct SlideRef {
 }
 
 impl Deck {
+    #[cold]
+    #[inline(never)]
     pub(super) fn open(parts: &mut Parts<'_>) -> EditResult<Self> {
         let root = Rels::load(parts, "")?;
         let path = root
@@ -119,6 +121,8 @@ pub(super) struct SlideText {
 }
 
 impl SlideText {
+    #[cold]
+    #[inline(never)]
     pub(super) fn load(parts: &mut Parts<'_>, slide: &SlideRef) -> EditResult<Self> {
         let part = parts.xml(&slide.path)?;
         let rels = Rels::load(parts, &slide.path)?;
@@ -153,9 +157,11 @@ impl SlideText {
                     .ok_or_else(|| edit_err!(Parse, "A paragraph has no part"))?;
                 paragraph_text(&part.tree, para.node)
             })
-            .collect()
+            .try_gather()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn shape_paragraph(
         &self,
         session: &Session<'_>,
@@ -244,7 +250,7 @@ fn paragraph_text(tree: &Tree, node: usize) -> EditResult<String> {
     .map_err(|error| edit_err!(Parse, "A paragraph is not valid: {}", error))
 }
 
-const SHAPES: [&str; 4] = ["sp", "graphicFrame", "cxnSp", "pic"];
+use crate::texts::list_has;
 
 /// `mc:Fallback` holds a second form of the content of `mc:Choice` for a
 /// reader that does not support the choice, so the edit skips its elements.
@@ -263,9 +269,11 @@ fn visible(tree: &Tree) -> Vec<usize> {
 }
 
 fn is_shape(tree: &Tree, idx: usize) -> bool {
-    tree.vocab(idx) == Vocab::Presentation && SHAPES.contains(&tree.local(idx))
+    tree.vocab(idx) == Vocab::Presentation && list_has("sp|graphicFrame|cxnSp|pic", tree.local(idx))
 }
 
+#[cold]
+#[inline(never)]
 fn paragraphs(tree: &Tree, holder: Holder) -> Vec<Para> {
     visible(tree)
         .into_iter()

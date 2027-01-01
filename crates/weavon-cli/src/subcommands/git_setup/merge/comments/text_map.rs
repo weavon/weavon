@@ -48,6 +48,8 @@ impl TextMap {
         Self::of_parts(parts, &same)
     }
 
+    #[cold]
+    #[inline(never)]
     fn of_parts([old, new]: [Vec<Part>; 2], same: &dyn Fn(usize, usize) -> bool) -> Option<Self> {
         let edits = shortest_edits(old.len(), new.len(), SEARCH, same)?;
         let [mut old_parts, mut new_parts] = [old, new].map(Vec::into_iter);
@@ -118,6 +120,8 @@ impl TextMap {
 
 /// Between two kept words, a space is the same space only when each text has
 /// the same spaces and the same punctuation there.
+#[cold]
+#[inline(never)]
 fn without_loose_non_words(
     kept: Vec<Kept>,
     non_words: [&[usize]; 2],

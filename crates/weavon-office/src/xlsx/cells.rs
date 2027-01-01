@@ -31,11 +31,45 @@ impl CellKind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FormulaKind {
+    Normal,
+    Shared,
+    Array,
+    DataTable,
+    Other,
+}
+
+impl FormulaKind {
+    fn of(name: Option<&str>) -> Self {
+        match name {
+            None | Some("normal") => Self::Normal,
+            Some("shared") => Self::Shared,
+            Some("array") => Self::Array,
+            Some("dataTable") => Self::DataTable,
+            Some(_) => Self::Other,
+        }
+    }
+}
+
+pub(super) struct CellFormula<'a> {
+    pub(super) text: Cow<'a, str>,
+    pub(super) kind: FormulaKind,
+    pub(super) shared_index: Option<u32>,
+    pub(super) range_ref: Option<Cow<'a, str>>,
+    pub(super) r1: Option<Cow<'a, str>>,
+    pub(super) r2: Option<Cow<'a, str>>,
+    pub(super) dt2d: bool,
+    pub(super) dtr: bool,
+}
+
 pub(super) struct SheetCell<'a> {
     pub(super) place: CellPos,
     pub(super) kind: CellKind,
     pub(super) style: Option<usize>,
     pub(super) value: Cow<'a, str>,
+    pub(super) has_value: bool,
+    pub(super) formula: Option<Box<CellFormula<'a>>>,
     pub(super) item: Option<Box<StringItem<'a>>>,
 }
 
@@ -68,17 +102,31 @@ impl StringItem<'_> {
     }
 }
 
+fn next_row_num(explicit: Option<&str>, last_row: &mut usize) -> Option<usize> {
+    let num = match explicit {
+        Some(raw) => weavon_data::parse_u32(raw.trim())? as usize,
+        None => last_row.checked_add(1)?,
+    };
+    (num > 0 && num <= calc::MAX_ROW).then(|| {
+        *last_row = num;
+        num
+    })
+}
+
+#[cold]
+#[inline(never)]
 pub(super) fn read_sheet<'a>(
     book: &Book<'_>,
     bytes: &'a [u8],
     keep_rows: bool,
 ) -> Result<(PartXml, Option<Vec<SheetCell<'a>>>)> {
     let ns = &book.ns;
-    let place = |reference: &str| coordinate_in(reference, book.native);
+    let native = book.native;
+    let place = |reference: &str| coordinate_in(reference, native);
     if !keep_rows
         && let Some((part, cells)) =
             plain_part(&book.package.xml_budget, bytes, "sheetData", 1, |stream| {
-                plain_rows(stream, place)
+                plain_rows(stream, native, place)
             })
     {
         let has_data = part.root.child(ns, "sheetData").is_some();
@@ -89,16 +137,44 @@ pub(super) fn read_sheet<'a>(
         return Ok((part, None));
     };
     let mut cells = Vec::new();
+    let mut last_row = 0usize;
     for row in data.children_ns(ns, "row") {
+        let row_num = if native {
+            let Some(num) = next_row_num(row.attr_unqualified("r"), &mut last_row) else {
+                continue;
+            };
+            num
+        } else {
+            0
+        };
+        let mut col_num = 0usize;
         for cell in row.children_ns(ns, "c") {
-            if let Some(place) = cell.attr_unqualified("r").and_then(place) {
-                cells.push(tree_cell(cell, ns, place));
+            match cell.attr_unqualified("r") {
+                Some(raw) => {
+                    if let Some(pos) = place(raw) {
+                        col_num = pos.1;
+                        cells.push(tree_cell(cell, ns, pos));
+                    }
+                }
+                None if native => {
+                    let next_col = col_num.saturating_add(1);
+                    if next_col <= calc::MAX_COL {
+                        col_num = next_col;
+                        let parsed = tree_cell(cell, ns, (row_num, col_num));
+                        if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
+                            cells.push(parsed);
+                        }
+                    }
+                }
+                None => {}
             }
         }
     }
     Ok((part, Some(cells)))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn read_strings<T>(
     package: &Package<'_>,
     bytes: &[u8],
@@ -148,26 +224,65 @@ fn plain_part<'a, T>(
     Some((stream.finish(container, depth)?, content))
 }
 
+#[cold]
+#[inline(never)]
 fn plain_rows<'a>(
     stream: &mut Stream<'a>,
+    native: bool,
     place: impl Fn(&str) -> Option<CellPos>,
 ) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
     let mut cells = Vec::new();
+    let mut last_row = 0usize;
     while let Some(name) = stream.next_child()? {
         if name != "row" {
             stream.skip()?;
             continue;
         }
+        let row_num = if native {
+            let Some(num) = next_row_num(stream.attr("r"), &mut last_row) else {
+                stream.skip()?;
+                continue;
+            };
+            num
+        } else {
+            0
+        };
+        let mut col_num = 0usize;
         while let Some(name) = stream.next_child()? {
-            match stream.attr("r").and_then(&place) {
-                Some(place) if name == "c" => cells.push(plain_cell(stream, place)?),
-                _ => stream.skip()?,
+            if name != "c" {
+                stream.skip()?;
+                continue;
+            }
+            match stream.attr("r") {
+                Some(raw) => {
+                    if let Some(pos) = place(raw) {
+                        col_num = pos.1;
+                        cells.push(plain_cell(stream, pos)?);
+                    } else {
+                        stream.skip()?;
+                    }
+                }
+                None if native => {
+                    let next_col = col_num.saturating_add(1);
+                    if next_col <= calc::MAX_COL {
+                        col_num = next_col;
+                        let parsed = plain_cell(stream, (row_num, col_num))?;
+                        if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
+                            cells.push(parsed);
+                        }
+                    } else {
+                        stream.skip()?;
+                    }
+                }
+                None => stream.skip()?,
             }
         }
     }
     Ok(cells)
 }
 
+#[cold]
+#[inline(never)]
 fn plain_cell<'a>(
     stream: &mut Stream<'a>,
     place: CellPos,
@@ -175,25 +290,61 @@ fn plain_cell<'a>(
     let kind = CellKind::of(stream.attr("t"));
     let style = stream.attr("s").and_then(weavon_data::parse_usize);
     let mut value = None;
+    let mut formula = None;
     let mut item = None;
     while let Some(name) = stream.next_child()? {
         match name {
             "v" if value.is_none() => value = Some(stream.text()?),
+            "f" if formula.is_none() => {
+                let f_kind = FormulaKind::of(stream.attr("t"));
+                let shared_index = stream.attr("si").and_then(weavon_data::parse_u32);
+                let range_ref = stream.attr("ref").map(Cow::Borrowed);
+                let (r1, r2, dt2d, dtr) = if f_kind == FormulaKind::DataTable {
+                    (
+                        stream.attr("r1").map(Cow::Borrowed),
+                        stream.attr("r2").map(Cow::Borrowed),
+                        stream
+                            .attr("dt2D")
+                            .is_some_and(|v| parse_excel_bool(v) == Some(true)),
+                        stream
+                            .attr("dtr")
+                            .is_some_and(|v| parse_excel_bool(v) == Some(true)),
+                    )
+                } else {
+                    (None, None, false, false)
+                };
+                let text = stream.text()?;
+                formula = Some(Box::new(CellFormula {
+                    text,
+                    kind: f_kind,
+                    shared_index,
+                    range_ref,
+                    r1,
+                    r2,
+                    dt2d,
+                    dtr,
+                }));
+            }
             "is" if kind == CellKind::Inline && item.is_none() => {
                 item = Some(Box::new(plain_item(stream)?));
             }
             _ => stream.skip()?,
         }
     }
+    let has_value = value.is_some();
     Ok(SheetCell {
         place,
         kind,
         style,
         value: value.unwrap_or_default(),
+        has_value,
+        formula,
         item,
     })
 }
 
+#[cold]
+#[inline(never)]
 fn plain_item<'a>(stream: &mut Stream<'a>) -> std::result::Result<StringItem<'a>, NeedsTree> {
     let mut item = StringItem::default();
     while let Some(name) = stream.next_child()? {
@@ -235,13 +386,43 @@ fn is_struck(value: Option<&str>) -> bool {
     value.is_none_or(|value| parse_excel_bool(value) == Some(true))
 }
 
+#[cold]
+#[inline(never)]
 fn tree_cell(cell: &XmlElement, ns: &str, place: CellPos) -> SheetCell<'static> {
     let kind = CellKind::of(cell.attr_unqualified("t"));
+    let value = child_text(cell, ns, "v");
+    let formula = cell.child(ns, "f").map(|f| {
+        let kind = FormulaKind::of(f.attr_unqualified("t"));
+        let (r1, r2, dt2d, dtr) = if kind == FormulaKind::DataTable {
+            (
+                f.attr_unqualified("r1").map(|s| Cow::Owned(s.to_owned())),
+                f.attr_unqualified("r2").map(|s| Cow::Owned(s.to_owned())),
+                f.attr_unqualified("dt2D")
+                    .is_some_and(|v| parse_excel_bool(v) == Some(true)),
+                f.attr_unqualified("dtr")
+                    .is_some_and(|v| parse_excel_bool(v) == Some(true)),
+            )
+        } else {
+            (None, None, false, false)
+        };
+        Box::new(CellFormula {
+            text: Cow::Owned(f.text().into_string()),
+            kind,
+            shared_index: f.attr_unqualified("si").and_then(weavon_data::parse_u32),
+            range_ref: f.attr_unqualified("ref").map(|r| Cow::Owned(r.to_owned())),
+            r1,
+            r2,
+            dt2d,
+            dtr,
+        })
+    });
     SheetCell {
         place,
         kind,
         style: index(cell, "s"),
-        value: child_text(cell, ns, "v").unwrap_or_default(),
+        has_value: value.is_some(),
+        value: value.unwrap_or_default(),
+        formula,
         item: cell
             .child(ns, "is")
             .filter(|_| kind == CellKind::Inline)
@@ -249,6 +430,8 @@ fn tree_cell(cell: &XmlElement, ns: &str, place: CellPos) -> SheetCell<'static> 
     }
 }
 
+#[cold]
+#[inline(never)]
 fn tree_item(item: &XmlElement, ns: &str) -> StringItem<'static> {
     let mut runs = Vec::new();
     for run in item.children_ns(ns, "r") {
@@ -336,5 +519,97 @@ mod tests {
             assert_eq!(result.is_err(), same.is_err(), "{row}");
         }
         assert!(read(r#"<row><c r="A1"><v>1</c></row>"#, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn native_mode_skips_out_of_bounds_explicit_refs_and_resolves_omitted_refs() {
+        let rows = r#"<row r="1"><c r="A1"><v>2</v></c><c><v>5</v></c></row><row r="4"><c r="XFE4"><v>9</v></c><c r="B4"><v>7</v></c></row>"#;
+        let bytes = workbook(rows);
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let sheets = sheet_cells(&bytes, &ctx).unwrap();
+        let shown: Vec<String> = sheets[0]
+            .1
+            .iter()
+            .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+            .collect();
+        assert_eq!(shown, ["1,1 2", "1,2 5", "4,2 7"]);
+    }
+
+    #[test]
+    fn native_mode_skips_invalid_explicit_refs_without_advancing_cursor() {
+        for bad in [
+            r#"<c r="XFE1"><v>99</v></c>"#,
+            r#"<c r="A0"><v>99</v></c>"#,
+            r#"<c r="BAD"><v>99</v></c>"#,
+            r#"<c r="XFE1"><v>99</v></c><c r="A0"><v>99</v></c><c r="BAD"><v>99</v></c>"#,
+        ] {
+            let rows = format!(
+                r#"<row r="1"><c r="A1"><v>2</v></c>{bad}<c><v>5</v></c><c r="C1"><f>A1+B1</f><v>7</v></c></row>"#
+            );
+            let bytes = workbook(&rows);
+            let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+            let sheets = sheet_cells(&bytes, &ctx).unwrap();
+            let shown: Vec<String> = sheets[0]
+                .1
+                .iter()
+                .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+                .collect();
+            assert_eq!(shown, ["1,1 2", "1,2 5", "1,3 7"], "{bad}");
+        }
+    }
+
+    #[test]
+    fn native_mode_skips_invalid_explicit_rows_without_corrupting_cursor() {
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        for bad in ["0", "1048577", "-1", "BAD", "18446744073709551616"] {
+            for malformed_row in [
+                format!(r#"<row r="{bad}"/>"#),
+                format!(r#"<row r="{bad}"><c><v>99</v></c></row>"#),
+                format!(r#"<row r="{bad}"><c r="A1"><v>99</v></c></row>"#),
+            ] {
+                let stream_rows = format!(
+                    r#"<row r="1"><c r="A1"><v>2</v></c></row>{malformed_row}<row><c><v>5</v></c></row>"#
+                );
+                let tree_rows = stream_rows.replacen("</row>", "</row >", 1);
+                for (label, rows) in [("stream", stream_rows), ("tree", tree_rows)] {
+                    let bytes = workbook(&rows);
+                    let sheets = sheet_cells(&bytes, &ctx).unwrap();
+                    let shown: Vec<String> = sheets[0]
+                        .1
+                        .iter()
+                        .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+                        .collect();
+                    assert_eq!(shown, ["1,1 2", "2,1 5"], "{label} {malformed_row}");
+                }
+            }
+        }
+
+        let stream_tail = concat!(
+            r#"<row r="1048575"><c r="A1048575"><v>3</v></c></row>"#,
+            r#"<row><c><v>5</v></c></row>"#,
+            r#"<row><c><v>99</v></c></row>"#,
+            r#"<row><c r="A1048576"><v>88</v></c></row>"#,
+        );
+        let tree_tail = stream_tail.replacen("</row>", "</row >", 1);
+        for (label, rows) in [("stream", stream_tail), ("tree", tree_tail.as_str())] {
+            let bytes = workbook(rows);
+            let sheets = sheet_cells(&bytes, &ctx).unwrap();
+            let shown: Vec<String> = sheets[0]
+                .1
+                .iter()
+                .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+                .collect();
+            assert_eq!(shown, ["1048575,1 3", "1048576,1 5"], "{label}");
+        }
+
+        let dollar_ref =
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="$B$1"><v>99</v></c><c><v>5</v></c></row>"#;
+        let sheets = sheet_cells(&workbook(dollar_ref), &ctx).unwrap();
+        let shown: Vec<String> = sheets[0]
+            .1
+            .iter()
+            .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+            .collect();
+        assert_eq!(shown, ["1,1 2", "1,2 5"]);
     }
 }

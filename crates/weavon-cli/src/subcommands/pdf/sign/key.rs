@@ -52,6 +52,8 @@ impl Key {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn from_sec1(der: &[u8], curve: Option<&[u8]>) -> Option<Self> {
         let mut key = only(der, SEQUENCE)?;
         element(&mut key, INTEGER)?;

@@ -787,6 +787,8 @@ pub(super) fn settle(
 }
 
 /// Markers next to two changes can make one conflict of the two changes.
+#[cold]
+#[inline(never)]
 fn merge_texts(texts: [&[Inline]; 3]) -> Option<Vec<Inline>> {
     let [base, ours, theirs] = texts.map(|text| {
         let mut text = text.to_vec();
@@ -836,6 +838,8 @@ fn split_text(inline: Inline) -> Vec<Inline> {
 }
 
 /// The text that stays has one part for each word.
+#[cold]
+#[inline(never)]
 fn take_markers(inlines: &mut Vec<Inline>) -> Vec<(usize, Inline)> {
     struct Nested(Vec<Inline>);
     impl VisitorMut for Nested {

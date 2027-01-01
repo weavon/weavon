@@ -24,6 +24,8 @@ pub(super) fn approved_output_root(output_dir: &str) -> Result<PathBuf> {
 }
 
 /// The real paths of the local inputs, so that no output path replaces one.
+#[cold]
+#[inline(never)]
 pub(super) fn protected_inputs(
     cli: &MergeCli<'_>,
     template_path: &str,
@@ -47,6 +49,8 @@ pub(super) fn protected_inputs(
     protected_inputs
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn is_protected_input(path: &Path, protected_inputs: &[PathBuf]) -> bool {
     if protected_inputs.iter().any(|p| p == path) {
         return true;
@@ -66,6 +70,8 @@ pub(super) fn is_protected_input(path: &Path, protected_inputs: &[PathBuf]) -> b
 
 /// Checks for exact or case-folded file-vs-directory prefix conflicts (such as
 /// `a` and `a/b`) and updates `seen_files` and `seen_dirs`.
+#[cold]
+#[inline(never)]
 pub(super) fn check_path_conflicts(
     key: &str,
     rel_display: &str,
@@ -128,6 +134,8 @@ pub(super) fn commit_path_reservation(
 
 /// Strictly validates a rendered relative filename to prevent path traversal,
 /// absolute paths, drive prefixes, backslashes, NUL bytes, and control chars.
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn validate_relative_filename(
     raw: &str,
     row_index: usize,
@@ -177,6 +185,8 @@ pub(in crate::subcommands) fn validate_relative_filename(
 }
 
 /// Checks every path component under `root` for symlinks or directory conflicts.
+#[cold]
+#[inline(never)]
 fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Result<()> {
     let mut cursor = root.to_path_buf();
     let parts: Vec<&str> = relative.split('/').collect_vec();
@@ -219,6 +229,8 @@ fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Resul
 /// Verifies that `relative` under `approved_output_root` contains no symlinks
 /// or file/directory conflicts and that both the target path and its parent
 /// directory stay strictly confined inside `approved_output_root`.
+#[cold]
+#[inline(never)]
 pub(super) fn verify_output_confinement(
     approved_output_root: &Path,
     relative: &str,

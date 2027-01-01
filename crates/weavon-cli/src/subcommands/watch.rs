@@ -55,6 +55,8 @@ struct WatchOptions {
     rest: Vec<String>,
 }
 
+#[cold]
+#[inline(never)]
 fn parse(arguments: &[String]) -> Result<WatchOptions> {
     let mut options = WatchOptions {
         interval: DEFAULT_INTERVAL,
@@ -127,6 +129,8 @@ type Snapshot = Vec<(PathBuf, PathState)>;
 
 /// Reads the state of a path. A file with a [`RECENT`] time also gets a
 /// hash of its contents.
+#[cold]
+#[inline(never)]
 fn path_state(path: &Path) -> PathState {
     let metadata = std::fs::metadata(path).ok()?;
     // A folder counts by its existence only, so a write in the folder of
@@ -187,6 +191,8 @@ fn snapshot<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Snapshot {
 /// is, when the file was [`RECENT`] at the snapshot. When the time is no
 /// longer recent and the contents are the same, the check removes the
 /// hash, because each later write gives a new time.
+#[cold]
+#[inline(never)]
 fn changed(path: &Path, state: &mut PathState) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return state.is_some();
@@ -300,6 +306,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&BoxError>) {
     match error {
         None => note(&say!(
@@ -326,6 +334,8 @@ fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Op
 }
 
 /// Waits until a tracked path changes, appears or disappears.
+#[cold]
+#[inline(never)]
 fn wait_for_change(before: &Snapshot, interval: Duration) {
     let mut current = before.clone();
     loop {
@@ -352,6 +362,8 @@ fn wait_for_change(before: &Snapshot, interval: Duration) {
 /// in `progress`. A pass that they do not allow to draw, for example after
 /// `weavon.yaml` changes to JSON diagnostics, removes it before the pass
 /// starts.
+#[cold]
+#[inline(never)]
 fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) -> Step {
     let (mut host, log) = RecordingHost::new(GuardedNativeHost::default());
     let tracked = |inputs: &[String], output: Option<&str>, failed: bool| -> Snapshot {
@@ -436,6 +448,8 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
 
 /// Applies the options and `weavon.yaml`. An information command gives its
 /// exit code as the inner error.
+#[cold]
+#[inline(never)]
 fn prepare(
     rest: &[String],
     host: &mut RecordingHost<GuardedNativeHost>,
@@ -475,6 +489,8 @@ fn prepare(
 }
 
 /// Returns an absolute path with no `.` or `..` parts.
+#[cold]
+#[inline(never)]
 fn absolute(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()

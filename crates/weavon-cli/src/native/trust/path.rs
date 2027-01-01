@@ -75,6 +75,8 @@ impl PathStyle {
         path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn split(self, path: &str) -> (Root, Vec<String>) {
         let path = self.plain(path);
         let (root, rest) = if self.windows {
@@ -114,6 +116,8 @@ impl PathStyle {
 
     /// Returns the absolute form of `path` from the folder `cwd`, with each
     /// `.` and `..` part resolved by text.
+    #[cold]
+    #[inline(never)]
     pub fn absolute(self, path: &str, cwd: &str) -> String {
         let (root, parts) = self.split(path);
         let (root, mut out) = match root {
@@ -217,6 +221,8 @@ impl PathStyle {
 
     /// Returns `path` relative to `cwd`, resolving aliases on `cwd` and the
     /// parent folder without following a final symbolic link.
+    #[cold]
+    #[inline(never)]
     pub fn shown_on(self, path: &str, cwd: &str, host: &mut dyn Host) -> String {
         let absolute = self.absolute(path, cwd);
         let plain = self.plain(&absolute);

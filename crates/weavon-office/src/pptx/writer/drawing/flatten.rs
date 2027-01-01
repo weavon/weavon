@@ -101,6 +101,8 @@ fn queue<'a>(work: &mut Vec<Work<'a>>, blocks: &'a [Block], style: BlockStyle) {
 }
 
 /// Queues the items of a list. Only the first block of an item has a bullet.
+#[cold]
+#[inline(never)]
 fn queue_items<'a>(
     work: &mut Vec<Work<'a>>,
     items: &'a [Vec<Block>],
@@ -134,6 +136,8 @@ pub(super) fn flatten<'a>(
     flatten_from(blocks, 1, incremental, max_depth, notes)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn flatten_from<'a>(
     blocks: impl DoubleEndedIterator<Item = &'a Block>,
     depth: usize,
@@ -148,7 +152,7 @@ pub(super) fn flatten_from<'a>(
         incremental,
         quote: false,
     };
-    let work: Vec<_> = blocks.rev().map(|block| Work::Block(block, base)).collect();
+    let work: Vec<_> = blocks.rev().map(|block| Work::Block(block, base)).gather();
     flatten_work(work, max_depth, notes)
 }
 

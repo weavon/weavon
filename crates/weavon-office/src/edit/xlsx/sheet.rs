@@ -14,10 +14,6 @@ pub(super) const MAX_TEXT_CHARS: usize = 32_767;
 /// Excel accepts a formula of at most 8,192 characters.
 const MAX_FORMULA_CHARS: usize = 8_192;
 
-/// The attributes of a cell that describe its value: the type, and the
-/// cell and value metadata.
-const VALUE_ATTRS: [&str; 3] = ["t", "cm", "vm"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Area {
     from: Cell,
@@ -44,8 +40,11 @@ impl Area {
     }
 
     pub(super) fn parse(text: &str) -> Option<Area> {
-        let (from, to) = text.split_once(':').unwrap_or((text, text));
-        Area::new(parse_cell(from)?, parse_cell(to)?)
+        let (r1, c1, r2, c2) = crate::xlsx::parse_range_coords(text)?;
+        Area::new(
+            cell_at(c1 as u16, r1 as u32)?,
+            cell_at(c2 as u16, r2 as u32)?,
+        )
     }
 
     pub(super) fn from(&self) -> Cell {
@@ -100,23 +99,11 @@ impl fmt::Display for Area {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn parse_cell(text: &str) -> Option<Cell> {
-    let text = text.trim();
-    let text = text.strip_prefix('$').unwrap_or(text);
-    let split = text.find(|ch: char| !ch.is_ascii_alphabetic())?;
-    let (letters, digits) = text.split_at(split);
-    let digits = digits.strip_prefix('$').unwrap_or(digits);
-    if letters.is_empty() || letters.len() > 3 || !digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let col = letters.bytes().fold(0_u32, |col, letter| {
-        col * 26 + u32::from(letter.to_ascii_uppercase() - b'A' + 1)
-    });
-    Some(Cell {
-        col: ColNo::new(u16::try_from(col).ok()?)?,
-        row: RowNo::new(weavon_data::parse_u32(digits)?)?,
-    })
+    let (row, col) = crate::xlsx::parse_ref_coordinate(text)?;
+    cell_at(col as u16, row as u32)
 }
 
 pub(super) fn cell_at(col: u16, row: u32) -> Option<Cell> {
@@ -145,6 +132,8 @@ pub(super) struct CellAt {
 }
 
 impl Grid {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(tree: &Tree) -> EditResult<Grid> {
         if !tree.is(0, Vocab::Spreadsheet, "worksheet") {
             return Err(edit_err!(
@@ -186,6 +175,8 @@ impl Grid {
         Ok(Grid { data, rows })
     }
 
+    #[cold]
+    #[inline(never)]
     fn cells(tree: &Tree, row: usize, number: u32) -> EditResult<Vec<CellAt>> {
         let mut cells = Vec::new();
         let mut last = 0_u16;
@@ -195,9 +186,12 @@ impl Grid {
             }
             let explicit = tree.attr(node, "r");
             let col = match explicit {
-                Some(r) => parse_cell(r)
-                    .filter(|cell| cell.row.get() == number && cell.col.get() > last)
-                    .map(|cell| cell.col.get()),
+                Some(r) => {
+                    let Some((row, col)) = crate::xlsx::coordinate(r) else {
+                        continue;
+                    };
+                    (row == number as usize && col > usize::from(last)).then_some(col as u16)
+                }
                 None => last.checked_add(1).filter(|&col| ColNo::new(col).is_some()),
             }
             .ok_or_else(|| edit_err!(Parse, "Row {} has a cell out of order", number))?;
@@ -245,7 +239,7 @@ impl Shown {
             Shown::Text(text) | Shown::Number(text) | Shown::Error(text) => text.clone(),
             Shown::Bool(true) => "TRUE".to_owned(),
             Shown::Bool(false) => "FALSE".to_owned(),
-            Shown::Formula(formula) => format!("={formula}"),
+            Shown::Formula(formula) => weavon_data::concat2("=", formula),
         }
     }
 
@@ -262,6 +256,8 @@ impl Shown {
 
 /// A phonetic run `rPh` holds a reading guide, not cell text, so the text
 /// of an `si` or `is` item skips it.
+#[cold]
+#[inline(never)]
 pub(super) fn item_text(tree: &Tree, idx: usize) -> String {
     let mut out = String::new();
     for child in tree.children(idx) {
@@ -287,6 +283,8 @@ pub(super) fn show(tree: &Tree, node: Option<usize>, strings: &[String]) -> Edit
     cached_value(tree, node, strings)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn cached_value(
     tree: &Tree,
     node: Option<usize>,
@@ -332,6 +330,8 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
     Ok(markup::number(number))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     let formula = formula.strip_prefix('=').unwrap_or(formula);
     if formula.trim().is_empty() {
@@ -365,6 +365,8 @@ pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn content(
     tree: &Tree,
     like: usize,
@@ -383,27 +385,37 @@ fn content(
             let (item, t) = (name("is"), name("t"));
             (
                 Some("inlineStr"),
-                format!("<{item}><{t}{space}>{}</{t}></{item}>", markup::text(text)),
+                filled!(
+                    "<{}><{}{}>{}</{}></{0}>",
+                    item,
+                    t,
+                    space,
+                    markup::text(text),
+                    t
+                ),
             )
         }
-        CellValue::Number(number) => {
-            let v = name("v");
-            (None, format!("<{v}>{}</{v}>", number_text(*number)?))
-        }
-        CellValue::Bool(value) => {
-            let v = name("v");
-            (Some("b"), format!("<{v}>{}</{v}>", u8::from(*value)))
-        }
-        CellValue::Formula(formula) => {
-            let f = name("f");
-            (
-                None,
-                format!("<{f}>{}</{f}>", markup::text(formula_text(formula)?)),
-            )
-        }
+        CellValue::Number(number) => (
+            None,
+            filled!("<{}>{}</{0}>", name("v"), number_text(*number)?),
+        ),
+        CellValue::Bool(value) => (
+            Some("b"),
+            filled!("<{}>{}</{0}>", name("v"), if *value { "1" } else { "0" }),
+        ),
+        CellValue::Formula(formula) => (
+            None,
+            filled!(
+                "<{}>{}</{0}>",
+                name("f"),
+                markup::text(formula_text(formula)?)
+            ),
+        ),
     })
 }
 
+#[cold]
+#[inline(never)]
 fn cell_bytes(
     tree: &Tree,
     like: usize,
@@ -413,18 +425,22 @@ fn cell_bytes(
     value: &CellValue,
 ) -> EditResult<Vec<u8>> {
     let mut out = match old {
-        Some(old) => markup::open_tag_without(tree, old, &VALUE_ATTRS),
+        Some(old) => markup::open_tag_without(tree, old, "t|cm|vm"),
         None => {
-            let mut tag = format!(r#"<{} r="{cell}""#, tree.sibling_name(like, "c"));
+            let coord =
+                crate::xlsx::calc::format_a1(cell.row.get() as usize, cell.col.get() as usize);
+            let mut tag = filled!("<{} r=\"{}\"", tree.sibling_name(like, "c"), coord);
             if let Some(style) = style {
-                tag.push_str(&format!(r#" s="{}""#, markup::attr(style)));
+                fill!(&mut tag, " s=\"{}\"", markup::attr(style));
             }
             tag.into_bytes()
         }
     };
     let (kind, content) = content(tree, old.unwrap_or(like), value)?;
     if let Some(kind) = kind {
-        out.extend_from_slice(format!(r#" t="{kind}""#).as_bytes());
+        out.extend_from_slice(b" t=\"");
+        out.extend_from_slice(kind.as_bytes());
+        out.push(b'"');
     }
     if content.is_empty() {
         out.extend_from_slice(b"/>");
@@ -435,7 +451,9 @@ fn cell_bytes(
         );
         out.push(b'>');
         out.extend_from_slice(content.as_bytes());
-        out.extend_from_slice(format!("</{name}>").as_bytes());
+        out.extend_from_slice(b"</");
+        out.extend_from_slice(name.as_bytes());
+        out.push(b'>');
     }
     Ok(out)
 }
@@ -443,6 +461,8 @@ fn cell_bytes(
 struct ColStyles(Vec<(u16, u16, String)>);
 
 impl ColStyles {
+    #[cold]
+    #[inline(never)]
     fn read(tree: &Tree) -> Self {
         let mut styles = Vec::new();
         for cols in tree
@@ -477,6 +497,8 @@ impl ColStyles {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn plan(
     tree: &Tree,
     grid: &Grid,
@@ -520,9 +542,11 @@ pub(super) fn plan(
                     ));
                 }
                 let name = tree.sibling_name(grid.data, "row");
-                let mut bytes = format!(r#"<{name} r="{number}">"#).into_bytes();
+                let mut bytes = filled!("<{} r=\"{}\">", name, number).into_bytes();
                 bytes.extend(content);
-                bytes.extend(format!("</{name}>").into_bytes());
+                bytes.extend_from_slice(b"</");
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(b'>');
                 match later.first() {
                     Some(next) => {
                         let at = tree.outer(next.node).start;
@@ -540,6 +564,8 @@ pub(super) fn plan(
     Ok(splices)
 }
 
+#[cold]
+#[inline(never)]
 fn plan_row(
     tree: &Tree,
     row: &RowAt,
@@ -591,7 +617,16 @@ fn plan_row(
         let (min, max) = (bound(min)?, bound(max)?);
         let low = new_cols.iter().copied().chain([min]).min()?;
         let high = new_cols.iter().copied().chain([max]).max()?;
-        ((low, high) != (min, max)).then(|| ("spans", format!("{low}:{high}")))
+        ((low, high) != (min, max)).then(|| {
+            (
+                "spans",
+                weavon_data::concat3(
+                    &weavon_data::usize_str(low as usize),
+                    ":",
+                    &weavon_data::usize_str(high as usize),
+                ),
+            )
+        })
     });
     if let Some(ext) = tree.child(row.node, Vocab::Spreadsheet, "extLst")
         && !appended.is_empty()
@@ -615,6 +650,8 @@ fn widen_dimension(tree: &Tree, added: &[Cell]) -> Option<Splice> {
 pub(super) struct Locks(Vec<(Area, &'static str)>);
 
 impl Locks {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(tree: &Tree, grid: &Grid, headers: Vec<Area>) -> Locks {
         let mut locks: Vec<(Area, &'static str)> = headers
             .into_iter()

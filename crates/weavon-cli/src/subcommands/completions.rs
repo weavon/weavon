@@ -105,6 +105,8 @@ complete -c weavon -a '(__weavon)'
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn complete(args: &[String]) -> Result<i32> {
     let (prefix, prior) = args
         .split_last()

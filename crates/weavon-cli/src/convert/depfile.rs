@@ -139,6 +139,8 @@ pub(crate) struct Rule<'a> {
 }
 
 impl<'a> Rule<'a> {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn start(
         settings: &'a Settings,
         inputs: &[String],
@@ -194,6 +196,8 @@ impl<'a> Rule<'a> {
         Ok(converted)
     }
 
+    #[cold]
+    #[inline(never)]
     fn add_prerequisites(&mut self, settings: &Settings, context: &mut Context) -> Result<()> {
         let reads = std::mem::take(&mut self.depfile.lock().reads);
         let resolve_links = !context.host().is_sandboxed();
@@ -275,6 +279,8 @@ fn targets(settings: &Settings) -> Vec<&str> {
 /// GNU Make removes each `./` and the slashes after it at the start of a
 /// name, and then it reads a leading `~` as a home folder. Make reads `%` in a
 /// target as a pattern, so a target gets `\%`.
+#[cold]
+#[inline(never)]
 fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<()> {
     let slashed = if windows {
         std::borrow::Cow::Owned(path.replace('\\', "/"))

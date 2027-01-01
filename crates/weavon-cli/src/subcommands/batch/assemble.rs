@@ -25,6 +25,8 @@ impl BookAccess {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn book_context_with_user_data(
     project_dir: &str,
     canonical_project_root: &Path,
@@ -80,6 +82,8 @@ type AssembledBook = (Pandoc, Extensions, weavon::MediaBag, Vec<ChapterAnchor>);
     clippy::too_many_arguments,
     reason = "book assembly takes config, roots, chapter list, trust and access, and caches"
 )]
+#[cold]
+#[inline(never)]
 pub(super) fn assemble_book(
     config: &ResolvedConfig,
     project_dir: &str,
@@ -270,6 +274,8 @@ fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> 
 
 /// The reader format of the chapters. The native book extensions are on
 /// unless `from:` turns them off, and `x_charts` needs a trusted project.
+#[cold]
+#[inline(never)]
 fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec, Extensions)> {
     let default_from = if trusted {
         "markdown+x_include+x_crossref+x_diagrams+x_charts"
@@ -305,6 +311,8 @@ fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec
 }
 
 /// Writes the metadata of `weavon.yaml` into the assembled book.
+#[cold]
+#[inline(never)]
 fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
     if let Some(title) = &config.title {
         doc.meta
@@ -340,6 +348,8 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn run_cached_citeproc(
     doc: &mut Pandoc,
     project_dir: &str,
@@ -403,6 +413,8 @@ fn run_cached_citeproc(
 
 /// Removes speaker notes divs (`::: {.notes}`) recursively from a slide deck
 /// before rendering to embedded PDF.
+#[cold]
+#[inline(never)]
 pub(super) fn strip_speaker_notes(blocks: &mut Vec<Block>) {
     blocks.retain(|block| !matches!(block, Block::Div(b) if b.0.has_class("notes")));
     for block in blocks {

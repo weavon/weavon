@@ -54,6 +54,8 @@ impl BinaryWriter for PptxWriter {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Vec<u8>> {
     let depth = context.limits.max_nesting_depth;
     let level = options
@@ -202,6 +204,8 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     )
 }
 
+#[cold]
+#[inline(never)]
 fn insert_title_slide(slides: &mut Vec<Slide<'_>>) {
     let mut title = Slide {
         layout: Layout::Title,
@@ -238,6 +242,8 @@ fn insert_toc_slide(slides: &mut Vec<Slide<'_>>) {
     );
 }
 
+#[cold]
+#[inline(never)]
 fn stored_archive(bytes: &[u8], package: &SourcePackage, context: &Context) -> Result<Vec<u8>> {
     context.check_deadline()?;
     if package.entries.len() > context.limits.max_archive_entries {
@@ -304,6 +310,8 @@ impl Slide<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn replay_slide(
     package: &SourcePackage,
     reference: &mut Reference,
@@ -323,6 +331,8 @@ fn replay_slide(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn plan(blocks: &[Block], level: i64, depth: usize) -> Result<Vec<Slide<'_>>> {
     let mut source: Vec<_> = blocks.iter().gather();
     // A leading wrapper can contain the first slide heading.
@@ -378,6 +388,8 @@ fn is_notes(block: &Block) -> bool {
     matches!(block, Block::Div(b) if b.0.has_class("notes"))
 }
 
+#[cold]
+#[inline(never)]
 fn push_slide<'a>(slides: &mut Vec<Slide<'a>>, mut slide: Slide<'a>) {
     if slide.body.is_empty() && slide.title.is_empty() && slide.attr.is_none() {
         return;
@@ -470,6 +482,8 @@ fn queue_items<'a>(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<'a>>> {
     let mut headings = Vec::new();
     for (index, slide) in slides.iter().enumerate() {
@@ -565,6 +579,8 @@ impl DocumentState<'_, '_> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn media(&mut self, reference: &mut Reference, source: &str) -> Result<usize> {
         if let Some(&at) = self.media_sources.get(source) {
             return Ok(at);
@@ -664,6 +680,8 @@ impl DocumentState<'_, '_> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn write_slide(
     state: &DocumentState<'_, '_>,
     reference: &mut Reference,
@@ -697,6 +715,8 @@ fn write_slide(
     reference.add_xml(path.clone(), "presentationml.slide", output.xml);
 }
 
+#[cold]
+#[inline(never)]
 fn slide_paths(reference: &Reference, count: usize) -> Vec<String> {
     let mut paths = Vec::new();
     for number in 1.. {

@@ -22,20 +22,21 @@ pub(super) enum Vocab {
 }
 
 impl Vocab {
+    #[cold]
+    #[inline(never)]
     fn of(uri: Option<&str>) -> Self {
-        match uri.unwrap_or_default() {
-            "http://schemas.openxmlformats.org/presentationml/2006/main"
-            | "http://purl.oclc.org/ooxml/presentationml/main" => Vocab::Presentation,
-            "http://schemas.openxmlformats.org/drawingml/2006/main"
-            | "http://purl.oclc.org/ooxml/drawingml/main" => Vocab::Drawing,
-            "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-            | "http://purl.oclc.org/ooxml/spreadsheetml/main" => Vocab::Spreadsheet,
-            "http://schemas.openxmlformats.org/package/2006/relationships" => Vocab::PackageRels,
-            "http://schemas.openxmlformats.org/package/2006/content-types" => Vocab::ContentTypes,
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-            | "http://purl.oclc.org/ooxml/officeDocument/relationships" => Vocab::OfficeRels,
-            "http://schemas.microsoft.com/office/powerpoint/2010/main" => Vocab::PowerPoint2010,
-            "http://schemas.openxmlformats.org/markup-compatibility/2006" => Vocab::Compatibility,
+        let uris = xml!(
+            "http://schemas.openxmlformats.org/presentationml/2006/main|http://purl.oclc.org/ooxml/presentationml/main|http://schemas.openxmlformats.org/drawingml/2006/main|http://purl.oclc.org/ooxml/drawingml/main|http://schemas.openxmlformats.org/spreadsheetml/2006/main|http://purl.oclc.org/ooxml/spreadsheetml/main|http://schemas.openxmlformats.org/package/2006/relationships|http://schemas.openxmlformats.org/package/2006/content-types|http://schemas.openxmlformats.org/officeDocument/2006/relationships|http://purl.oclc.org/ooxml/officeDocument/relationships|http://schemas.microsoft.com/office/powerpoint/2010/main|http://schemas.openxmlformats.org/markup-compatibility/2006"
+        );
+        match crate::texts::list_pos(uris, uri.unwrap_or_default()) {
+            Some(0 | 1) => Vocab::Presentation,
+            Some(2 | 3) => Vocab::Drawing,
+            Some(4 | 5) => Vocab::Spreadsheet,
+            Some(6) => Vocab::PackageRels,
+            Some(7) => Vocab::ContentTypes,
+            Some(8 | 9) => Vocab::OfficeRels,
+            Some(10) => Vocab::PowerPoint2010,
+            Some(11) => Vocab::Compatibility,
             _ => Vocab::Other,
         }
     }
@@ -53,6 +54,8 @@ pub(super) struct XmlPart {
 }
 
 impl XmlPart {
+    #[cold]
+    #[inline(never)]
     pub(super) fn parse(name: &str, bytes: Vec<u8>, budget: &XmlBudget) -> EditResult<Self> {
         let bad = |detail: &dyn std::fmt::Display| {
             edit_err!(Parse, "The part {} is not valid XML: {}", name, detail)
@@ -92,6 +95,8 @@ impl XmlPart {
 
 /// Moves the elements below `root` into one list in document order. Each
 /// element keeps its text and gives up its child elements.
+#[cold]
+#[inline(never)]
 fn flatten(root: &mut XmlElement, spans: Vec<Span>) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::with_capacity(spans.len());
     let mut spans = spans.into_iter();
@@ -139,6 +144,8 @@ fn flatten(root: &mut XmlElement, spans: Vec<Span>) -> Vec<Node> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn scan_spans(bytes: &[u8]) -> Result<Vec<Span>, &'static str> {
     let mut scanner = Scanner::new(bytes);
     let mut spans: Vec<Span> = Vec::new();
@@ -306,6 +313,8 @@ impl Tree {
             .map(|(_, value)| value.as_str())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn raw_attrs(&self, idx: usize) -> Vec<AttrSpan<'_>> {
         let tag = self.start_tag(idx);
         let Ok(raw) = std::str::from_utf8(self.slice(tag.clone())) else {
@@ -364,7 +373,7 @@ pub(super) struct AttrSpan<'d> {
 
 pub(super) fn qualified(prefix: Option<&str>, local: &str) -> String {
     match prefix {
-        Some(prefix) if !prefix.is_empty() => format!("{prefix}:{local}"),
+        Some(prefix) if !prefix.is_empty() => weavon_data::concat3(prefix, ":", local),
         _ => local.to_owned(),
     }
 }

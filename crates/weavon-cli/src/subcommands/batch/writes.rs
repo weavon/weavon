@@ -31,6 +31,8 @@ impl BuildLock {
         self.state
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn take(root: &Path, shown: &str, json: crate::JsonMode) -> Result<Self> {
         let path = root.join(LOCK_FILE);
         let mut folders = NewFolders::default();
@@ -83,6 +85,8 @@ fn is_ending(error: &std::io::Error) -> bool {
 
 /// Gives `None` when another build holds the lock.
 #[cfg(unix)]
+#[cold]
+#[inline(never)]
 fn open_locked(path: &Path) -> std::io::Result<Option<(File, LockState)>> {
     use nix::fcntl::OFlag;
     use rustix::fs::{FlockOperation, flock};
@@ -117,6 +121,8 @@ fn open_locked(path: &Path) -> std::io::Result<Option<(File, LockState)>> {
 }
 
 #[cfg(windows)]
+#[cold]
+#[inline(never)]
 fn open_locked(path: &Path) -> std::io::Result<Option<(File, LockState)>> {
     use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -160,6 +166,8 @@ pub(in crate::subcommands) fn write_state(path: &Path, bytes: &[u8]) -> Result<(
 
 /// Removes the temporary files that stopped builds left in `root`, and with
 /// `is_deep` also in its folders when this build owns the lock.
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn remove_temporary_files(root: &Path, is_deep: bool, lock: LockState) {
     if lock == LockState::Unsupported {
         return;

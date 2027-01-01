@@ -19,6 +19,8 @@ fn paint(color: Color) -> Paint {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn path(path: &VectorPath, mask: bool) -> Item {
     let mut segs = Vec::with_capacity(path.ops.len());
     for op in &path.ops {
@@ -61,6 +63,8 @@ fn path(path: &VectorPath, mask: bool) -> Item {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn text(
     label: &str,
     size: f64,
@@ -136,6 +140,8 @@ pub(super) fn ink_bounds(item: &PageItem) -> Rect {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn glyphs(
     scene: &mut Scene,
     run: &GlyphRun,
@@ -207,6 +213,8 @@ impl Ink {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn mask(&mut self, item: &PageItem, rect: Rect, scale: f64) -> Result<Option<Rgba8>> {
         let width = f64::from(rect.width());
         let height = f64::from(rect.height());
@@ -252,6 +260,8 @@ impl Ink {
             .map_err(|_| limit())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn intersects(&mut self, a: &PageItem, b: &PageItem, rect: Rect) -> Result<bool> {
         if !matches!(a, PageItem::GlyphRun(_)) && !matches!(b, PageItem::GlyphRun(_)) {
             return Ok(true);
@@ -279,6 +289,8 @@ impl Ink {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn scene(
     page: &Page,
     pages: &mut weavon_pdf::PdfPages<'_>,
@@ -341,6 +353,8 @@ pub(super) fn scene(
     Ok(scene)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgba8> {
     let limits = v::SvgLimits::default();
     let scale = f64::from(DPI / 72.);
@@ -385,6 +399,8 @@ pub(super) fn page(mut scene: Scene, findings: &[Finding], k: u32) -> Result<Rgb
     Ok(image)
 }
 
+#[cold]
+#[inline(never)]
 fn border(image: &mut Rgba8, f: &Finding) {
     let [x, y, w, h] = f.px();
     let color = ink(f);
@@ -407,6 +423,8 @@ fn border(image: &mut Rgba8, f: &Finding) {
 
 use weavon::pdf_tools::MAX_SHEET;
 
+#[cold]
+#[inline(never)]
 pub(super) fn sheet(
     tiles: Vec<Rgba8>,
     findings: &mut [Finding],

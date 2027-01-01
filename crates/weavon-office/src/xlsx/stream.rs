@@ -34,6 +34,8 @@ pub(super) struct Stream<'a> {
 }
 
 impl<'a> Stream<'a> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn open(text: &'a str, container: &'static str, budget: &XmlBudget) -> Option<Self> {
         let name_at = text.find(container)?;
         let (before, tag) = text.split_at_checked(name_at)?;
@@ -68,6 +70,8 @@ impl<'a> Stream<'a> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn finish(self, container: &str, depth: usize) -> Option<PartXml> {
         if !self.open.is_empty() || self.rest.contains(container) {
             return None;
@@ -135,6 +139,8 @@ impl<'a> Stream<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn next(&mut self) -> Plain<Event<'a>> {
         if std::mem::take(&mut self.self_closing) {
             self.open.pop();
@@ -171,6 +177,8 @@ impl<'a> Stream<'a> {
         Ok(Event::Text(text))
     }
 
+    #[cold]
+    #[inline(never)]
     fn start_tag(&mut self) -> Plain<&'a str> {
         self.take(1)?;
         let name = self.name()?;
@@ -207,6 +215,8 @@ impl<'a> Stream<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn attribute(&mut self) -> Plain<()> {
         let start = self.rest;
         let mut key = self.name()?;

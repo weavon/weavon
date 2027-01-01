@@ -75,6 +75,8 @@ struct Series {
 
 /// Returns the chart as a block, or `None` when no series has a value.
 /// `charge` counts the cells of the tables against the limit of the reader.
+#[cold]
+#[inline(never)]
 pub(crate) fn chart_block(
     root: &XmlElement,
     mut charge: impl FnMut(usize) -> Result<()>,
@@ -127,6 +129,8 @@ pub(crate) fn chart_block(
     Ok(Some(Block::div(attr, tables)))
 }
 
+#[cold]
+#[inline(never)]
 fn series_table(series: &[Series], caption: &[Inline]) -> Block {
     let cell = |text: &str| Cell {
         content: vec![Block::Plain(text_inlines(text))],
@@ -166,6 +170,8 @@ fn points(series: &XmlElement, ns: &str, name: &str, other: &str) -> Points {
 
 /// Reads the points of `strRef`, `numRef`, `multiLvlStrRef`, `strLit` or
 /// `numLit`. Of several levels of labels, it reads the first.
+#[cold]
+#[inline(never)]
 fn cache(data: &XmlElement, ns: &str) -> Points {
     let mut found = Points::default();
     let Some(holder) = data
@@ -213,6 +219,8 @@ fn joined(points: Points) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+#[cold]
+#[inline(never)]
 fn title(chart: &XmlElement, ns: &str) -> Vec<Inline> {
     let Some(text) = chart
         .child(ns, "title")
@@ -232,6 +240,8 @@ fn title(chart: &XmlElement, ns: &str) -> Vec<Inline> {
 }
 
 /// Returns the text of a DrawingML paragraph, with a line feed for each break.
+#[cold]
+#[inline(never)]
 pub(crate) fn paragraph_text(para: &XmlElement) -> String {
     let mut text = String::new();
     for child in para

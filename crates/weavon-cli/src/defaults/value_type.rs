@@ -132,6 +132,8 @@ pub(super) enum Decoded {
 /// Returns the type of a key, or `None` for a key that Pandoc does not know.
 ///
 /// The types come from the oracle matrix in `conformance/cases/cli/defaults-types.toml`.
+#[cold]
+#[inline(never)]
 pub fn value_type(key: &str) -> Option<ValueType> {
     // Packed as `key\0<tag>\0` where `<tag>` is a single ASCII byte.
     let mut it = weavon_data::cold::get(weavon_data::cold::PROGRAM_DEFAULTS_TYPES).split('\0');
@@ -177,6 +179,8 @@ fn text_list(node: &Node) -> std::result::Result<Vec<String>, KeyError> {
 }
 
 /// Decodes a value by its type, as Aeson does for the field of Pandoc.
+#[cold]
+#[inline(never)]
 pub(super) fn decode(node: &Node, kind: ValueType) -> std::result::Result<Decoded, KeyError> {
     let null = node.is_null();
     Ok(match kind {

@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use crate::gather::Gather as _;
+use crate::texts::list_nth;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::civil_date;
 use weavon_data::{parse_f64, parse_usize, push_u64, push_u64_padded};
@@ -14,70 +15,23 @@ const MAX_CODE: usize = 255;
 const END_OF_DATES: f64 = 2_958_466.0;
 const DAYS_1904: i64 = 1462;
 const NO_DATE: &str = "########";
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const WEEKDAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
-
 /// The code of a built-in format in the language en-US.
+#[cold]
+#[inline(never)]
 pub(super) fn builtin(id: usize) -> Option<&'static str> {
-    Some(match id {
-        1 => "0",
-        2 => "0.00",
-        3 => "#,##0",
-        4 => "#,##0.00",
-        5 => "$#,##0_);($#,##0)",
-        6 => "$#,##0_);[Red]($#,##0)",
-        7 => "$#,##0.00_);($#,##0.00)",
-        8 => "$#,##0.00_);[Red]($#,##0.00)",
-        9 => "0%",
-        10 => "0.00%",
-        11 => "0.00E+00",
-        12 => "# ?/?",
-        13 => "# ??/??",
-        14 | 27..=36 | 50..=58 => "m/d/yyyy",
-        15 => "d-mmm-yy",
-        16 => "d-mmm",
-        17 => "mmm-yy",
-        18 => "h:mm AM/PM",
-        19 => "h:mm:ss AM/PM",
-        20 => "h:mm",
-        21 => "h:mm:ss",
-        22 => "m/d/yyyy h:mm",
-        37 => "#,##0_);(#,##0)",
-        38 => "#,##0_);[Red](#,##0)",
-        39 => "#,##0.00_);(#,##0.00)",
-        40 => "#,##0.00_);[Red](#,##0.00)",
-        41 => "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)",
-        42 => "_($* #,##0_);_($* (#,##0);_($* \"-\"_);_(@_)",
-        43 => "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)",
-        44 => "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)",
-        45 => "mm:ss",
-        46 => "[h]:mm:ss",
-        47 => "mm:ss.0",
-        48 => "##0.0E+0",
-        49 => "@",
+    let idx = match id {
+        1..=22 => id - 1,
+        27..=36 | 50..=58 => 13,
+        37..=49 => id - 15,
         _ => return None,
-    })
+    };
+    list_nth(
+        xml!(
+            "0\n0.00\n#,##0\n#,##0.00\n$#,##0_);($#,##0)\n$#,##0_);[Red]($#,##0)\n$#,##0.00_);($#,##0.00)\n$#,##0.00_);[Red]($#,##0.00)\n0%\n0.00%\n0.00E+00\n# ?/?\n# ??/??\nm/d/yyyy\nd-mmm-yy\nd-mmm\nmmm-yy\nh:mm AM/PM\nh:mm:ss AM/PM\nh:mm\nh:mm:ss\nm/d/yyyy h:mm\n#,##0_);(#,##0)\n#,##0_);[Red](#,##0)\n#,##0.00_);(#,##0.00)\n#,##0.00_);[Red](#,##0.00)\n_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)\n_($* #,##0_);_($* (#,##0);_($* \"-\"_);_(@_)\n_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)\n_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)\nmm:ss\n[h]:mm:ss\nmm:ss.0\n##0.0E+0\n@"
+        ),
+        '\n',
+        idx,
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -133,6 +87,8 @@ impl<'a> Section<'a> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn bracket(&mut self, inner: &'a str) {
         let lower = inner.to_ascii_lowercase();
         let first = lower.chars().next().unwrap_or(' ');
@@ -166,6 +122,8 @@ impl<'a> Section<'a> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn sections(code: &str) -> Vec<Section<'_>> {
     let mut all = Vec::new();
     let mut section = Section::default();
@@ -247,6 +205,8 @@ pub(super) struct Shown {
 
 /// The text of a number, a date or a time. `code` is `None` for the general
 /// format.
+#[cold]
+#[inline(never)]
 pub(super) fn number(code: Option<&str>, value: f64, date1904: bool) -> Shown {
     let code = code.filter(|code| !code.is_empty() && code.len() <= MAX_CODE);
     let mut all = sections(code.unwrap_or("General"));
@@ -299,6 +259,8 @@ pub(super) fn number(code: Option<&str>, value: f64, date1904: bool) -> Shown {
 
 /// The text of a text cell. The fourth part of a code applies to text, or the
 /// last part when it has an `@`.
+#[cold]
+#[inline(never)]
 pub(super) fn text(code: Option<&str>, value: &str) -> Option<Shown> {
     let mut all = sections(code.filter(|code| code.len() <= MAX_CODE)?);
     let last = all.pop()?;
@@ -351,6 +313,8 @@ impl Digits {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn round_half_up(&mut self, decimals: usize) {
         let keep = self.point.saturating_add(decimals as i32);
         let up = usize::try_from(keep)
@@ -402,6 +366,8 @@ fn general(out: &mut String, value: f64) {
     out.push_str(text.replace(".E", "E").trim_end_matches('.'));
 }
 
+#[cold]
+#[inline(never)]
 fn decimal(out: &mut String, tokens: &[Token<'_>], value: f64) {
     if !tokens
         .iter()
@@ -419,6 +385,8 @@ fn decimal(out: &mut String, tokens: &[Token<'_>], value: f64) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn place(out: &mut String, tokens: &[Token<'_>], mut digits: Digits) {
     let find = |wanted: fn(&Token<'_>) -> bool, end: usize| {
         tokens.iter().take(end).position(wanted).unwrap_or(end)
@@ -518,6 +486,8 @@ fn fixed_digit(token: &Token<'_>) -> Option<u32> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn fraction(out: &mut String, tokens: &[Token<'_>], slash: usize, value: f64) {
     let run = |tokens: &mut dyn Iterator<Item = &Token<'_>>| {
         tokens.take_while(|token| token.is_digit()).count()
@@ -566,6 +536,8 @@ fn fraction(out: &mut String, tokens: &[Token<'_>], slash: usize, value: f64) {
 
 /// The fraction with the smallest distance to `value` and a denominator up to
 /// `limit`, from the continued fraction of `value`.
+#[cold]
+#[inline(never)]
 fn nearest_fraction(value: f64, limit: f64) -> (f64, f64) {
     let (mut before, mut last) = ((0.0, 1.0), (1.0, 0.0));
     let mut rest = value;
@@ -591,6 +563,8 @@ fn nearest_fraction(value: f64, limit: f64) -> (f64, f64) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn date(tokens: &[Token<'_>], value: f64, date1904: bool) -> String {
     let start = if date1904 { DAYS_1904 } else { 0 };
     if value < 0.0 || value + start as f64 >= END_OF_DATES {
@@ -617,8 +591,20 @@ fn date(tokens: &[Token<'_>], value: f64, date1904: bool) -> String {
         1..60 => civil_date(days - 25_568),
         _ => civil_date(days - 25_569),
     };
-    let month_name = *MONTHS.at(usize::from(month.clamp(1, 12)) - 1);
-    let weekday = *WEEKDAYS.at((days + 6).rem_euclid(7) as usize);
+    let month_name = list_nth(
+        xml!(
+            "January|February|March|April|May|June|July|August|September|October|November|December"
+        ),
+        '|',
+        usize::from(month.clamp(1, 12)) - 1,
+    )
+    .unwrap_or_default();
+    let weekday = list_nth(
+        xml!("Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday"),
+        '|',
+        (days + 6).rem_euclid(7) as usize,
+    )
+    .unwrap_or_default();
     let hour = seconds / 3600 % 24;
     let half_days = tokens.iter().any(|t| matches!(t, Token::HalfDay(_)));
     let hour_shown = if half_days {

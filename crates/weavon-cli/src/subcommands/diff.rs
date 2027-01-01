@@ -189,10 +189,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         path => DiffFormat::for_output(path),
     });
     refuse_binary_terminal(format, output)?;
+    let json_out = format == DiffFormat::Json;
+    let mut diagnostics: Vec<weavon::Diagnostic> = Vec::new();
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<&str>| -> Result<(Pandoc, Option<fields::Parts>)> {
+    let mut read = |path: &str,
+                    input_format: Option<&str>|
+     -> Result<(Pandoc, Option<fields::Parts>, Option<Vec<u8>>)> {
         let options = LoadOptions {
-            from: format,
+            from: input_format,
             ..LoadOptions::default()
         };
         let bytes = read_input(path, sandbox)?;
@@ -205,8 +209,20 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let parts = (loaded.format == FormatId::Docx.as_str())
             .then(|| fields::docx_parts(&bytes, &context))
             .transpose()?;
+        let xlsx = (loaded.format == FormatId::Xlsx.as_str()).then_some(bytes);
         let mut doc = loaded.doc;
-        note_diagnostics(&context);
+        if json_out {
+            for diag in context.diagnostics() {
+                if !diagnostics
+                    .iter()
+                    .any(|seen| seen.code == diag.code && seen.message == diag.message)
+                {
+                    diagnostics.push(diag.clone());
+                }
+            }
+        } else {
+            note_diagnostics(&context);
+        }
         walk_mut(
             &mut doc,
             &mut NameMedia {
@@ -214,11 +230,20 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 names: &mut media,
             },
         );
-        Ok((doc, parts))
+        Ok((doc, parts, xlsx))
     };
-    let (mut old, old_parts) = read(old_path, from_old.or(from))?;
-    let (mut new, new_parts) = read(new_path, from_new.or(from))?;
-    let fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
+    let (mut old, old_parts, old_xlsx) = read(old_path, from_old.or(from))?;
+    let (mut new, new_parts, new_xlsx) = read(new_path, from_new.or(from))?;
+    let mut fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
+    let xlsx_diff = match (old_xlsx, new_xlsx) {
+        (Some(old_bytes), Some(new_bytes)) => {
+            let diff =
+                weavon_office::diff_xlsx_workbook(&old_bytes, &new_bytes, &run_context(sandbox))?;
+            fields.extend(fields::append_xlsx_changes(&mut old, &mut new, &diff));
+            Some(diff)
+        }
+        _ => None,
+    };
     let result = diff_documents(&old, &new, &options);
     if stats {
         note(&stats_line(&result.stats));
@@ -228,18 +253,52 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     let mut context = run_context(sandbox);
     context.media = media.bag;
-    let bytes = render(&result.document, format, standalone, context)?;
+    let mut bytes = render(&result.document, format, standalone, context)?;
+    if json_out && (xlsx_diff.is_some() || !diagnostics.is_empty()) {
+        bytes = append_json_extras(bytes, xlsx_diff.as_ref(), &diagnostics);
+    }
     write_regular_output(output, &bytes, "-o takes")?;
     if output.is_some() && json == crate::JsonMode::Output {
         crate::write_output(super::topic("receipt diff").as_bytes())?;
     }
     let differs = !fields.is_empty()
+        || xlsx_diff
+            .as_ref()
+            .is_some_and(|diff| !diff.cells.is_empty() || !diff.defined_names.is_empty())
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0
         || result.stats.blocks_modified > 0
         || result.stats.words_added > 0
         || result.stats.words_removed > 0;
     Ok(super::Predicate::completed(exit_code && differs).status())
+}
+
+#[cold]
+#[inline(never)]
+fn append_json_extras(
+    bytes: Vec<u8>,
+    xlsx_diff: Option<&weavon_office::XlsxWorkbookDiff>,
+    diagnostics: &[weavon::Diagnostic],
+) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let Some(open) = text.trim_end().strip_suffix('}') else {
+        return bytes;
+    };
+    let mut extra = String::from(open);
+    if let Some(diff) = xlsx_diff {
+        extra.push_str(",\"xlsx_cells\":");
+        extra.push_str(&fields::xlsx_cells_json(&diff.cells));
+        if !diff.defined_names.is_empty() {
+            extra.push_str(",\"xlsx_defined_names\":");
+            extra.push_str(&fields::xlsx_defined_names_json(&diff.defined_names));
+        }
+    }
+    extra.push_str(",\"diagnostics\":");
+    extra.push_str(&weavon::render_json(diagnostics, &weavon::SourceMap::new()));
+    extra.push_str("}\n");
+    extra.into_bytes()
 }
 
 /// The output name of each image of the two inputs, and the media of the
@@ -307,6 +366,8 @@ fn stats_line(stats: &DiffStats) -> String {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn render(
     doc: &Pandoc,
     format: DiffFormat,

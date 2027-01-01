@@ -4,6 +4,8 @@ use super::*;
 
 /// Joins the inputs into the file of `-o`, which `option` gives. One input is
 /// a plain conversion that also finds the images in the folder of the input.
+#[cold]
+#[inline(never)]
 pub(super) fn run(
     option: &str,
     arguments: &[String],

@@ -50,6 +50,8 @@ pub enum RecordState {
 
 impl Record {
     /// Compares each file of the record with the file on the disk.
+    #[cold]
+    #[inline(never)]
     pub fn state(&self, host: &mut dyn Host) -> RecordState {
         let Ok(file) = ProjectFile::read(&self.config.path, host) else {
             return RecordState::Missing;
@@ -82,6 +84,8 @@ impl Record {
         text
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn parse(bytes: &[u8]) -> Option<Record> {
         let text = std::str::from_utf8(bytes).ok()?;
         let mut lines = text.strip_suffix('\n')?.split('\n');
@@ -149,6 +153,8 @@ impl Store {
     ///
     /// An error names the variable to set when the environment has no
     /// home folder.
+    #[cold]
+    #[inline(never)]
     pub fn open(host: &mut dyn Host) -> Result<Store, String> {
         let mut variable = |name: &str| {
             host.environment_variable(name)
@@ -224,6 +230,8 @@ impl Store {
     /// # Errors
     ///
     /// A folder or a file that cannot be written gives an error message.
+    #[cold]
+    #[inline(never)]
     pub fn put(&self, record: &Record, host: &mut dyn Host) -> Result<String, String> {
         let file = self.file(&record.config.path);
         let failed = |error: std::io::Error| say!("cannot write {}: {}", display: file, error);
@@ -279,6 +287,8 @@ impl Store {
 
     /// Returns each record, by the path of the project file. A record file
     /// that Weavon ignores gives the reason and no record.
+    #[cold]
+    #[inline(never)]
     pub fn all(&self, host: &mut dyn Host) -> Vec<Result<Record, String>> {
         let separator = if cfg!(windows) { '\\' } else { '/' };
         let mut names = host.list_directory(&self.dir).unwrap_or_default();
@@ -313,6 +323,8 @@ fn same_entry(a: &str, b: &str) -> bool {
     style.is_inside(a, b) && style.is_inside(b, a)
 }
 
+#[cold]
+#[inline(never)]
 fn unsafe_record(
     file: &str,
     written: &str,

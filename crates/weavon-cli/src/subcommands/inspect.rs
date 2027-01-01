@@ -376,6 +376,8 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
 }
 
 /// Returns the blocks inside a block.
+#[cold]
+#[inline(never)]
 fn children(block: &Block) -> Vec<&Block> {
     match block {
         Block::BlockQuote(blocks) => blocks.iter().collect_vec(),

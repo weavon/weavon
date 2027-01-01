@@ -3,6 +3,8 @@
 use super::*;
 
 /// Returns an absolute path with no `.` or `..` parts and `/` separators.
+#[cold]
+#[inline(never)]
 pub(super) fn lexical_path(path: &str) -> Vec<String> {
     let path = Path::new(path);
     let absolute = if path.is_absolute() {
@@ -28,6 +30,8 @@ pub(super) fn lexical_path(path: &str) -> Vec<String> {
 /// Returns the path of each file below the longest common folder of the
 /// files, for example `sub1/x.md` and `sub2/x.md` for the inputs
 /// `docs/sub1/x.md` and `docs/sub2/x.md`.
+#[cold]
+#[inline(never)]
 pub(super) fn relative_paths(files: &[(usize, String)]) -> Vec<String> {
     let paths: Vec<Vec<String>> = files
         .iter()
@@ -76,6 +80,8 @@ pub(super) fn file_extension(relative: &str) -> Option<&str> {
 
 /// Splits a glob pattern into the folder before the first wildcard and the
 /// pattern after it.
+#[cold]
+#[inline(never)]
 pub(super) fn split_glob(input: &str) -> (String, String) {
     let parts: Vec<&str> = input.split('/').collect_vec();
     let first = parts
@@ -118,6 +124,8 @@ pub(super) fn walk(root: &Path, prefix: &str, skip: Option<&Path>, found: &mut V
     walk_with_sandbox(root, prefix, skip, found, crate::sandbox_walk_active());
 }
 
+#[cold]
+#[inline(never)]
 fn walk_with_sandbox(
     root: &Path,
     prefix: &str,
@@ -142,6 +150,8 @@ fn walk_with_sandbox(
     walk_dir(root, prefix, skip, found, &boundary);
 }
 
+#[cold]
+#[inline(never)]
 fn path_has_symlink(path: &Path) -> bool {
     let mut current = PathBuf::new();
     let mut after_root = false;
@@ -187,6 +197,8 @@ fn is_macos_system_alias(_path: &Path) -> bool {
     false
 }
 
+#[cold]
+#[inline(never)]
 fn walk_dir(
     dir: &Path,
     prefix: &str,
@@ -252,6 +264,8 @@ pub(super) fn glob_match(pattern: &[&str], path: &[&str]) -> bool {
 }
 
 /// Matches one segment: `*` matches any characters and `?` one character.
+#[cold]
+#[inline(never)]
 pub(super) fn segment_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect_vec();
     let text: Vec<char> = text.chars().collect_vec();

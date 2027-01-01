@@ -11,6 +11,8 @@ fn hash_dep_path(builder: CacheKeyBuilder, label: &str, path: &str) -> CacheKeyB
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn build_dep_hash_for_book(
     config: &ResolvedConfig,
     project_dir: &str,
@@ -92,6 +94,8 @@ pub(super) fn build_dep_hash_for_book(
     builder.finish()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn build_dep_hash_for_batch(settings: &Settings) -> String {
     let mut builder = CacheKeyBuilder::new("batch-deps")
         .field_bool("standalone", settings.standalone)
@@ -169,6 +173,8 @@ fn hash_var_value(builder: CacheKeyBuilder, v: &crate::settings::VarValue) -> Ca
     }
 }
 
+#[cold]
+#[inline(never)]
 fn hash_var_json(mut builder: CacheKeyBuilder, v: &crate::settings::VarJson) -> CacheKeyBuilder {
     use crate::settings::VarJson;
     match v {

@@ -6,6 +6,8 @@ use super::*;
 
 /// Gives the writer options the files that the writer setup read, and
 /// the template variables.
+#[cold]
+#[inline(never)]
 pub(super) fn set_writer_options(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -104,6 +106,8 @@ pub(super) fn set_writer_options(
     clippy::too_many_arguments,
     reason = "the filters get the plan of the run, both option sets and the facts of the envelope"
 )]
+#[cold]
+#[inline(never)]
 pub(super) fn run_filters(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -173,6 +177,8 @@ pub(super) fn run_filters(
     clippy::too_many_arguments,
     reason = "a filter gets the settings, the data folder, both formats, both option sets and the context"
 )]
+#[cold]
+#[inline(never)]
 pub(crate) fn apply_filters(
     settings: &Settings,
     data_dir: &str,
@@ -201,6 +207,8 @@ pub(crate) fn apply_filters(
     clippy::too_many_arguments,
     reason = "a filter gets the arguments of `apply_filters` and the facts of the envelope"
 )]
+#[cold]
+#[inline(never)]
 fn scan_filters(
     settings: &Settings,
     data_dir: &str,
@@ -263,6 +271,8 @@ fn scan_filters(
 
 /// Loads the translations of the writer, shifts the headings and runs the
 /// native steps that come after the filters.
+#[cold]
+#[inline(never)]
 pub(super) fn finish_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
@@ -298,6 +308,8 @@ pub(super) fn finish_document(
 
 /// Adds the loss events of the document to the loss capture, unless the
 /// writer replays the source package.
+#[cold]
+#[inline(never)]
 pub(super) fn audit_loss(
     job: &Job<'_>,
     loss: Option<&mut LossCapture>,

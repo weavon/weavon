@@ -212,10 +212,6 @@
       1,
       "List styles follow their order in the vector."
     ],
-    "crates/weavon-office/src/charts/value.rs": [
-      1,
-      "Chart keys come from a slice."
-    ],
     "crates/weavon-office/src/pptx/reference/import.rs": [
       1,
       "The import filters each entry independently."

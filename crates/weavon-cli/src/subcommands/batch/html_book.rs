@@ -64,14 +64,19 @@ pub(super) fn apply_writer_css(
     }
 }
 
-const BOOK_COLUMNS_CSS: &str = "\
+fn book_columns_css() -> &'static str {
+    cold!(
+        "\
 .columns{display:flex;gap:1.5rem;align-items:flex-start}\n\
 .column{flex:1 1 0;min-width:0}\n\
-@media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n";
+@media(max-width:800px){.columns{flex-direction:column}.column{width:100%!important}}\n"
+    )
+}
 
 /// Scrolls highlighted code inside the `<pre>`, which holds the background.
-const BOOK_CODE_SCROLL_CSS: &str =
-    "div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n";
+fn book_code_scroll_css() -> &'static str {
+    cold!("div.sourceCode{overflow:visible}\npre.sourceCode{overflow-x:auto}\n")
+}
 
 #[inline(never)]
 pub(super) fn load_book_syntax_definitions(
@@ -97,6 +102,8 @@ pub(super) fn load_book_syntax_definitions(
 
 /// Returns the section number of each numbered heading by its identifier,
 /// as the HTML writer numbers the headings of the book.
+#[cold]
+#[inline(never)]
 fn section_numbers(
     blocks: &[Block],
     max_depth: usize,
@@ -157,6 +164,8 @@ fn plain_lang(lang: &str) -> String {
 }
 
 /// Returns the `toc-title` metadata, or the `Contents` label of the book language.
+#[cold]
+#[inline(never)]
 fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
     if let Some(title) = meta
         .get("toc-title")
@@ -178,21 +187,21 @@ fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
 }
 
 /// Returns the built-in book styles followed by the user styles, so the user styles win.
+#[cold]
+#[inline(never)]
 fn book_template_css(highlighting_css: &str, custom_css: &str) -> String {
+    let columns = book_columns_css();
+    let scroll = book_code_scroll_css();
     let mut combined = String::with_capacity(
-        BOOK_COLUMNS_CSS.len()
-            + highlighting_css.len()
-            + BOOK_CODE_SCROLL_CSS.len()
-            + custom_css.len()
-            + 1,
+        columns.len() + highlighting_css.len() + scroll.len() + custom_css.len() + 1,
     );
-    combined.push_str(BOOK_COLUMNS_CSS);
+    combined.push_str(columns);
     if !highlighting_css.is_empty() {
         combined.push_str(highlighting_css);
         if !combined.ends_with('\n') {
             combined.push('\n');
         }
-        combined.push_str(BOOK_CODE_SCROLL_CSS);
+        combined.push_str(scroll);
     }
     combined.push_str(custom_css);
     combined
@@ -388,6 +397,8 @@ pub(super) fn render_html_book(
 
 /// Escapes every case-insensitive `</style` sequence so inline CSS injected
 /// inside `<style>...</style>` can never break out into HTML/script context.
+#[cold]
+#[inline(never)]
 pub(super) fn escape_css_for_style_tag(css: &str) -> String {
     let bytes = css.as_bytes();
     let mut out = String::with_capacity(css.len());
@@ -408,6 +419,8 @@ pub(super) fn escape_css_for_style_tag(css: &str) -> String {
 }
 
 /// Escapes a filename placed inside a single-quoted JS string inside `<script>`.
+#[cold]
+#[inline(never)]
 pub(super) fn escape_js_single_quoted(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -489,6 +502,8 @@ pub(super) fn load_pdf_css(
     Some(text)
 }
 
+#[cold]
+#[inline(never)]
 fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
     let starts: Vec<usize> = blocks
         .iter()
@@ -617,6 +632,8 @@ pub(super) fn build_search_index(doc: &Pandoc) -> String {
     writer.into_string()
 }
 
+#[cold]
+#[inline(never)]
 fn block_search_text(block: &Block) -> String {
     match block {
         Block::Table(table) => {
@@ -655,6 +672,8 @@ pub(super) fn text_words(text: &str) -> Vec<Inline> {
     out
 }
 
+#[cold]
+#[inline(never)]
 fn bcp47_script(lang: &str) -> Option<&str> {
     let mut parts = lang.split(['-', '_']);
     let primary = parts.next()?;
@@ -672,6 +691,8 @@ fn bcp47_script(lang: &str) -> Option<&str> {
     None
 }
 
+#[cold]
+#[inline(never)]
 fn is_rtl_script(script: &str) -> bool {
     weavon::ast::is_name!(
         script.to_ascii_lowercase().as_str(),
@@ -724,6 +745,8 @@ pub(super) fn is_rtl_language(lang: &str) -> bool {
     )
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn slugify(text: &str) -> String {
     let normalized = weavon::shared::nfc(text);
     let mut out = String::new();

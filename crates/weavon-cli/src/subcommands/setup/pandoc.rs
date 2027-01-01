@@ -223,6 +223,8 @@ fn user_bin_dir() -> Option<PathBuf> {
 /// Returns whether the user can make a file in `dir`. The check makes and
 /// removes a probe file, because the permission bits do not show an
 /// access control list or a read-only file system.
+#[cold]
+#[inline(never)]
 fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(weavon::ast::join_text!(
         ".weavon-setup-probe-",
@@ -262,6 +264,8 @@ const MAX_IDENTITY_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Returns whether `header` begins with a native executable binary header
 /// (ELF, Mach-O / fat Mach-O, or Windows PE `MZ`).
+#[cold]
+#[inline(never)]
 fn has_native_executable_magic(header: &[u8]) -> bool {
     if header.len() >= 2 && header[0] == b'M' && header[1] == b'Z' {
         return true;
@@ -303,6 +307,8 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
 ///
 /// Rejects `#!` scripts, plain text files, and unrelated native executables
 /// without executing them, using a bounded streaming chunk scan.
+#[cold]
+#[inline(never)]
 fn is_weavon_binary(path: &Path) -> bool {
     use std::io::Read;
 
@@ -363,6 +369,8 @@ fn is_weavon_binary(path: &Path) -> bool {
 
 /// Returns what `path` is, without following a link for the check of its
 /// existence.
+#[cold]
+#[inline(never)]
 fn classify(path: &Path) -> Existing {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Existing::Missing;
@@ -431,6 +439,8 @@ fn earlier_writable_path_dir(found: &Path, path_var: &OsStr) -> Option<PathBuf> 
 }
 
 /// Makes `DIR/pandoc` run `program`.
+#[cold]
+#[inline(never)]
 fn link(
     program: &Path,
     dir: &Path,
@@ -507,6 +517,8 @@ fn link(
 
 /// Returns the error of `weavon setup --as-pandoc` without `--force` when
 /// another program has the name of the link.
+#[cold]
+#[inline(never)]
 fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> BoxError {
     let mut text = say!(
         "weavon setup: {} is another program, so weavon setup left it in place.\n\
@@ -527,6 +539,8 @@ fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> BoxError {
 /// Removes `link`, a link to weavon. Windows cannot remove a running program
 /// or a hard link to one, but it can rename it. So on Windows the link moves
 /// aside, and [`remove_aside_links`] removes it on a later run.
+#[cold]
+#[inline(never)]
 fn remove_link(link: &Path) -> std::io::Result<()> {
     let Err(error) = std::fs::remove_file(link) else {
         return Ok(());
@@ -544,6 +558,8 @@ fn remove_link(link: &Path) -> std::io::Result<()> {
 }
 
 /// Removes each link to weavon in `dir` that [`remove_link`] moved aside.
+#[cold]
+#[inline(never)]
 fn remove_aside_links(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -571,6 +587,8 @@ fn aside_prefix() -> String {
 }
 
 /// Returns one line that says whether the PATH finds the link.
+#[cold]
+#[inline(never)]
 fn path_note(dir: &Path, path_var: &OsStr) -> String {
     match Pandoc::find(path_var) {
         Pandoc::Weavon(found) if same_dir(folder_of(&found), dir) => say!(
@@ -635,6 +653,8 @@ fn undo_refusal(dir: &Path) -> BoxError {
 
 /// Removes a link to weavon at `DIR/pandoc` and moves
 /// `DIR/pandoc.weavon-saved` back to `DIR/pandoc`.
+#[cold]
+#[inline(never)]
 fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
     let link = dir.join(PANDOC_FILE);
     let saved = dir.join(SAVED_FILE);
@@ -695,6 +715,8 @@ fn undo_note(path_var: &OsStr) -> String {
 }
 
 /// Writes the drop-in lines of `weavon setup` without an option.
+#[cold]
+#[inline(never)]
 pub(super) fn status(out: &mut String, path_var: &OsStr) {
     match Pandoc::find(path_var) {
         Pandoc::Weavon(found) => {

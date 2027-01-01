@@ -14,6 +14,8 @@ pub(super) struct LayoutPart {
 }
 
 impl LayoutPart {
+    #[cold]
+    #[inline(never)]
     pub(super) fn read(path: String, root: &XmlElement, slide: &XmlElement) -> Self {
         let mut part = Self {
             path,
@@ -132,6 +134,8 @@ pub(in crate::pptx) struct Placeholder {
 }
 
 impl Placeholder {
+    #[cold]
+    #[inline(never)]
     fn read(shape: &XmlElement, id: usize) -> Self {
         let prefix = shape
             .name
@@ -176,6 +180,8 @@ impl Placeholder {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn open(&self, out: &mut String, bounds: Option<Bounds>, inherit_bounds: bool) {
         out.push_str(&self.before_properties);
         match bounds {
@@ -197,6 +203,8 @@ fn is_presentation(element: &XmlElement, local: &str) -> bool {
     element.name.ns.as_deref() == Some(P) && element.name.local == local
 }
 
+#[cold]
+#[inline(never)]
 fn can_copy(element: &XmlElement, replace_body: bool) -> bool {
     // The slide does not inherit the layout's default namespace or relationships.
     let mut pending = vec![(element, None, replace_body)];
@@ -233,6 +241,8 @@ fn write_node(node: &XmlNode, out: &mut String) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn collect_namespace_prefixes<'a>(mut xml: &'a str, prefixes: &mut HashSet<&'a str>) {
     while let Some((_, mut tag)) = xml.split_once('<') {
         let end = if tag.starts_with("!--") {

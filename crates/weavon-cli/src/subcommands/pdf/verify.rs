@@ -6,6 +6,8 @@ use weavon_cos::{CosDoc, Indirect, Object, Page, PageRange, Rect, StreamRef};
 use super::edit::{Edit, failed, invalid};
 use super::{forms, redact};
 
+#[cold]
+#[inline(never)]
 pub(super) fn verify(
     op: &Edit<'_>,
     docs: &[CosDoc<'_>],
@@ -102,6 +104,8 @@ pub(super) fn verify(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn copied(
     op: &Edit<'_>,
     docs: &[CosDoc<'_>],
@@ -134,6 +138,8 @@ fn copied(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn stamped(
     doc: &CosDoc<'_>,
     output: &CosDoc<'_>,
@@ -174,6 +180,8 @@ fn stamped(
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn optimized(doc: &CosDoc<'_>, output: &CosDoc<'_>, source: &[u8], saved: &[u8]) -> Result<()> {
     let before = doc.pages().map_err(failed)?;
     let after = output.pages().map_err(failed)?;
@@ -213,6 +221,8 @@ fn raw<'a>(bytes: &'a [u8], stream: &StreamRef) -> Result<&'a [u8]> {
         .ok_or_else(|| invalid(cold!("a page has contents outside the file")))
 }
 
+#[cold]
+#[inline(never)]
 fn contents(doc: &CosDoc<'_>, page: &Page) -> Result<Vec<StreamRef>> {
     let wrong = || invalid(cold!("a page has a /Contents entry that is not a stream"));
     let Some(contents) = page.get(b"Contents") else {

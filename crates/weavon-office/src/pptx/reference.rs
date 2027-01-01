@@ -23,26 +23,33 @@ use defaults::{
 use import::APP_PART;
 use layout::{LayoutPart, Placeholder, collect_namespace_prefixes};
 
-pub(super) const NAMESPACES: &str = concat!(
-    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
-    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" "#,
-    r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
-    r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
-    r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram""#
-);
-pub(super) const TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-const MIME: &str = "application/vnd.openxmlformats-officedocument.";
-pub(super) const DEFAULT_TABLE_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
-pub(super) const TREE: &str = concat!(
-    r#"<p:nvGrpSpPr><p:cNvPr id="1" name="" /><p:cNvGrpSpPr /><p:nvPr /></p:nvGrpSpPr>"#,
-    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0" /><a:ext cx="0" cy="0" />"#,
-    r#"<a:chOff x="0" y="0" /><a:chExt cx="0" cy="0" /></a:xfrm></p:grpSpPr>"#
-);
-const COLORS: &str = r#"<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink" />"#;
-pub(super) const COLOR_OVERRIDE: &str = "<p:clrMapOvr><a:masterClrMapping /></p:clrMapOvr>";
+pub(super) fn namespaces() -> &'static str {
+    xml!(
+        r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram""#
+    )
+}
+pub(super) fn types_ns() -> &'static str {
+    xml!("http://schemas.openxmlformats.org/package/2006/content-types")
+}
+fn mime_prefix() -> &'static str {
+    xml!("application/vnd.openxmlformats-officedocument.")
+}
+pub(super) fn default_table_style() -> &'static str {
+    xml!("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}")
+}
+pub(super) fn tree_xml() -> &'static str {
+    xml!(
+        r#"<p:nvGrpSpPr><p:cNvPr id="1" name="" /><p:cNvGrpSpPr /><p:nvPr /></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0" /><a:ext cx="0" cy="0" /><a:chOff x="0" y="0" /><a:chExt cx="0" cy="0" /></a:xfrm></p:grpSpPr>"#
+    )
+}
+fn colors_xml() -> &'static str {
+    xml!(
+        r#"<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink" />"#
+    )
+}
+pub(super) fn color_override() -> &'static str {
+    xml!("<p:clrMapOvr><a:masterClrMapping /></p:clrMapOvr>")
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Layout {
@@ -98,38 +105,38 @@ impl Layout {
     }
 
     fn name(self) -> &'static str {
-        [
-            "Title Slide",
-            "Title and Content",
-            "Section Header",
-            "Two Content",
-            "Comparison",
-            "Content with Caption",
-            "Blank",
-        ][self.index()]
+        crate::texts::list_nth(
+            xml!(
+                "Title Slide|Title and Content|Section Header|Two Content|Comparison|Content with Caption|Blank"
+            ),
+            '|',
+            self.index(),
+        )
+        .unwrap_or_default()
     }
 
     fn kind(self) -> &'static str {
-        [
-            "title",
-            "obj",
-            "secHead",
-            "twoObj",
-            "twoTxTwoObj",
-            "objTx",
-            "blank",
-        ][self.index()]
+        crate::texts::list_nth(
+            xml!("title|obj|secHead|twoObj|twoTxTwoObj|objTx|blank"),
+            '|',
+            self.index(),
+        )
+        .unwrap_or_default()
     }
 
-    fn placeholders(self) -> &'static [(&'static str, usize)] {
-        match self {
-            Self::Title => &[("ctrTitle", 0), ("subTitle", 1), ("dt", 10)],
-            Self::Content => &[("title", 0), ("obj", 1)],
-            Self::Section => &[("title", 0), ("body", 1)],
-            Self::Columns | Self::Comparison => &[("title", 0), ("obj", 1), ("obj", 2)],
-            Self::Caption => &[("title", 0), ("obj", 1), ("body", 2)],
-            Self::Blank => &[],
-        }
+    fn placeholders(self) -> impl Iterator<Item = (&'static str, usize)> {
+        let spec = match self {
+            Self::Title => "ctrTitle:0|subTitle:1|dt:10",
+            Self::Content => "title:0|obj:1",
+            Self::Section => "title:0|body:1",
+            Self::Columns | Self::Comparison => "title:0|obj:1|obj:2",
+            Self::Caption => "title:0|obj:1|body:2",
+            Self::Blank => "",
+        };
+        spec.split('|').filter_map(|entry| {
+            let (kind, slot) = entry.split_once(':')?;
+            Some((kind, weavon_data::parse_usize(slot)?))
+        })
     }
 }
 
@@ -142,6 +149,8 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
+    #[cold]
+    #[inline(never)]
     pub(super) fn transform(self, prefix: &str) -> String {
         let Self { x, y, w, h } = self;
         weavon_data::concat_slices(&[
@@ -202,6 +211,8 @@ pub(super) struct Reference {
 }
 
 impl Reference {
+    #[cold]
+    #[inline(never)]
     pub(super) fn load(options: &WriterOptions, context: &mut Context) -> Result<Self> {
         if let Some(shadow) = super::writer::source_shadow(options, context) {
             let source = Arc::clone(shadow.package());
@@ -254,6 +265,8 @@ impl Reference {
     /// default deck: a part of the reference replaces the default part with
     /// the same path. The reference has no layouts, so each layout comes
     /// from the default deck with a warning.
+    #[cold]
+    #[inline(never)]
     fn join_with_default(reference: &mut Package<'_>, context: &mut Context) -> Result<Self> {
         let parts = reference.entries()?;
         let joined = match data_dir_reference(context) {
@@ -322,19 +335,13 @@ impl Reference {
 
     pub(super) fn slide_group(&self, layout: Layout) -> &str {
         let group = &self.layout(layout).group;
-        if group.is_empty() { TREE } else { group }
+        if group.is_empty() { tree_xml() } else { group }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn slide_namespaces(&self, layout: Layout, shapes: &str) -> String {
-        let mut result = weavon_data::concat_slices(&[
-            "xmlns:a=\"",
-            A,
-            "\" xmlns:r=\"",
-            R,
-            "\" xmlns:p=\"",
-            P,
-            "\"",
-        ]);
+        let mut result = filled!("xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\"", A, R, P);
         let mut used = HashSet::new();
         collect_namespace_prefixes(shapes, &mut used);
         collect_namespace_prefixes(self.slide_group(layout), &mut used);
@@ -347,7 +354,7 @@ impl Reference {
                 result.push('"');
             }
         }
-        for declaration in NAMESPACES.split(' ').skip(3) {
+        for declaration in namespaces().split(' ').skip(3) {
             if let Some((prefix, _)) = declaration
                 .strip_prefix("xmlns:")
                 .and_then(|decl| decl.split_once('='))
@@ -365,6 +372,8 @@ impl Reference {
     /// and relationship types, then each other extension once, first for
     /// the document images and then for the media and fonts that the
     /// reference keeps.
+    #[cold]
+    #[inline(never)]
     pub(super) fn pandoc_defaults(&self) -> Vec<(&str, &str)> {
         let mut defaults = vec![
             ("xml", "application/xml"),
@@ -382,25 +391,20 @@ impl Reference {
         defaults
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn manifest_order(&self, path: &str, mime: &str) -> (u8, usize) {
         let kind = mime
-            .strip_prefix(MIME)
+            .strip_prefix(mime_prefix())
             .and_then(|name| name.strip_suffix("+xml"));
-        let rank = match kind {
-            Some("extended-properties") => 0,
-            Some("presentationml.slideLayout") => 1,
-            Some("presentationml.slideMaster") => 2,
-            Some("theme") => 3,
-            Some("presentationml.presProps") => 4,
-            Some("presentationml.tableStyles") => 5,
-            Some("presentationml.notesMaster") => 6,
-            _ if path == "docProps/core.xml" => 7,
-            Some("custom-properties") => 8,
-            Some("presentationml.presentation.main") => 9,
-            Some("presentationml.viewProps") => 10,
-            Some("presentationml.slide") => 11,
-            Some("presentationml.notesSlide") => 12,
-            _ => 13,
+        let rank = if path == "docProps/core.xml" {
+            7
+        } else {
+            let kinds = xml!(
+                "extended-properties|presentationml.slideLayout|presentationml.slideMaster|theme|presentationml.presProps|presentationml.tableStyles|presentationml.notesMaster|_|custom-properties|presentationml.presentation.main|presentationml.viewProps|presentationml.slide|presentationml.notesSlide"
+            );
+            kind.and_then(|k| crate::texts::list_pos(kinds, k))
+                .map_or(13, |idx| idx as u8)
         };
         let order = match rank {
             11 | 12 => path
@@ -436,8 +440,10 @@ impl Reference {
     }
 
     pub(super) fn add_xml(&mut self, path: String, kind: &str, xml: String) {
-        self.overrides
-            .insert(path.clone(), weavon_data::concat3(MIME, kind, "+xml"));
+        self.overrides.insert(
+            path.clone(),
+            weavon_data::concat3(mime_prefix(), kind, "+xml"),
+        );
         self.parts.insert(path, with_declaration(xml).into_bytes());
     }
 
@@ -448,6 +454,8 @@ impl Reference {
         );
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn add_notes_master(&mut self) {
         self.notes_master_used = true;
         if !self.notes_master.is_empty() {
@@ -459,15 +467,12 @@ impl Reference {
         self.add_xml(
             path.clone(),
             "presentationml.notesMaster",
-            weavon_data::concat_slices(&[
-                "<p:notesMaster ",
-                NAMESPACES,
-                "><p:cSld><p:spTree>",
-                TREE,
-                "</p:spTree></p:cSld>",
-                COLORS,
-                "</p:notesMaster>",
-            ]),
+            filled!(
+                "<p:notesMaster {}><p:cSld><p:spTree>{}</p:spTree></p:cSld>{}</p:notesMaster>",
+                namespaces(),
+                tree_xml(),
+                colors_xml()
+            ),
         );
         self.add_rels(
             &path,
@@ -496,6 +501,8 @@ impl Reference {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn replay_part(
         &mut self,
         package: &weavon_core::SourcePackage,
@@ -528,6 +535,8 @@ impl Reference {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn unused_path(&mut self, prefix: &str, ext: &str) -> String {
         let idx = if let Some(idx) = self
             .next_part_number
@@ -551,6 +560,8 @@ impl Reference {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn relative_target(owner: &str, target: &str) -> String {
     let mut from = owner
         .rsplit_once('/')
@@ -598,6 +609,8 @@ pub(super) fn with_declaration(xml: String) -> String {
 
 pub(super) const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
 
+#[cold]
+#[inline(never)]
 pub(super) fn relationship_xml(relationships: &[Relationship]) -> String {
     let mut xml = weavon_data::concat4(DECLARATION, "<Relationships xmlns=\"", RELS, "\"");
     if relationships.is_empty() {
@@ -627,6 +640,8 @@ fn canonical_xml(document: &PartXml) -> Vec<u8> {
     xml.into_bytes()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) {
     const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
     fn elem_match<'a>(node: &'a mut XmlNode, ns: &str, local: &str) -> Option<&'a mut XmlElement> {
@@ -670,6 +685,8 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) 
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn append_main_children(
     reference: &mut Reference,
     slides: &str,
@@ -810,7 +827,8 @@ mod tests {
             ));
         }
         let xml = format!(
-            r#"<p:presentation {NAMESPACES}><p:sldMasterIdLst>{master_entries}</p:sldMasterIdLst></p:presentation>"#
+            r#"<p:presentation {}><p:sldMasterIdLst>{master_entries}</p:sldMasterIdLst></p:presentation>"#,
+            namespaces()
         );
         let budget = XmlBudget::default();
         *reference.main = budget

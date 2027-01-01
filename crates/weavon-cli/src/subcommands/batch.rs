@@ -106,6 +106,8 @@ pub(super) use writes::{
 const MAX_DEFAULT_JOBS: usize = 8;
 
 /// Returns `true` for file extensions that a folder walk takes as documents.
+#[cold]
+#[inline(never)]
 fn is_document_extension(ext: &str) -> bool {
     weavon::ast::is_name!(
         ext,
@@ -330,6 +332,8 @@ fn worker_count(requested: Option<usize>, jobs: usize) -> usize {
 /// line from the counts of the items that are done, that failed and that
 /// did not start. When a failure stopped the items that did not start, a
 /// hint to add `--keep-going` follows the line.
+#[cold]
+#[inline(never)]
 fn note_summary(
     done: usize,
     failed: usize,
@@ -375,6 +379,8 @@ fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn start_workers(
     threads: usize,
     ready: &Mutex<bool>,

@@ -13,21 +13,18 @@ use crate::edit::session::{Parts, Session, archive_error};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
 use crate::gather::Gather as _;
-use crate::texts::Quoted;
+use crate::texts::{Quoted, list_has};
 use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.
-const AFTER_DRAWING: &[&str] = &[
-    "legacyDrawing",
-    "legacyDrawingHF",
-    "drawingHF",
-    "picture",
-    "oleObjects",
-    "controls",
-    "webPublishItems",
-    "tableParts",
-    "extLst",
-];
+fn is_after_drawing(local: &str) -> bool {
+    list_has(
+        xml!(
+            "legacyDrawing|legacyDrawingHF|drawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst"
+        ),
+        local,
+    )
+}
 
 /// A spreadsheet program refuses a sheet name longer than this.
 const MAX_SHEET_NAME_CHARS: usize = 31;
@@ -100,6 +97,8 @@ pub fn build_xlsx_with_chart(
     Ok(embed_xlsx_chart(&blank, sheet, at, spec, &options)?.into_bytes())
 }
 
+#[cold]
+#[inline(never)]
 fn check_sheet_name(name: &str) -> EditResult<()> {
     SheetName::new(name).map_err(|error| {
         edit_err!(
@@ -134,6 +133,8 @@ fn check_sheet_name(name: &str) -> EditResult<()> {
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn embed(
     bytes: &[u8],
     sheet: &str,
@@ -157,6 +158,8 @@ fn embed(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn embed_range(
     bytes: &[u8],
     target: &CellTarget,
@@ -197,6 +200,8 @@ fn embed_range(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn read_range(
     parts: &mut Parts<'_>,
     book: &Book,
@@ -261,6 +266,8 @@ fn read_range(
     Ok(spec)
 }
 
+#[cold]
+#[inline(never)]
 fn add_chart(
     parts: &mut Parts<'_>,
     sheet: &SheetRef,
@@ -268,8 +275,15 @@ fn add_chart(
     placed: &Placed,
 ) -> EditResult<(String, String)> {
     let types = ContentTypes::load(parts)?;
-    let number = free_number(parts, &types, &|n| vec![format!("xl/charts/chart{n}.xml")])?;
-    let chart = format!("xl/charts/chart{number}.xml");
+    let chart_path = |n: u32| {
+        weavon_data::concat3(
+            "xl/charts/chart",
+            &weavon_data::usize_str(n as usize),
+            ".xml",
+        )
+    };
+    let number = free_number(parts, &types, &|n| vec![chart_path(n)])?;
+    let chart = chart_path(number);
     parts.add(&chart, xml::chart_space(spec, placed, None).into_bytes())?;
     let (drawing, new_drawing) = attach(parts, &types, &sheet.path, &chart, placed.anchor())?;
     let mut new_parts = vec![(chart.as_str(), xml::CHART_TYPE)];
@@ -280,6 +294,8 @@ fn add_chart(
     Ok((drawing, chart))
 }
 
+#[cold]
+#[inline(never)]
 fn attach(
     parts: &mut Parts<'_>,
     types: &ContentTypes,
@@ -318,10 +334,15 @@ fn attach(
         rels.append(parts, &rel_id, &xml::rel_type("chart"), chart)?;
         return Ok((path, false));
     }
-    let number = free_number(parts, types, &|n| {
-        vec![format!("xl/drawings/drawing{n}.xml")]
-    })?;
-    let path = format!("xl/drawings/drawing{number}.xml");
+    let draw_path = |n: u32| {
+        weavon_data::concat3(
+            "xl/drawings/drawing",
+            &weavon_data::usize_str(n as usize),
+            ".xml",
+        )
+    };
+    let number = free_number(parts, types, &|n| vec![draw_path(n)])?;
+    let path = draw_path(number);
     parts.add(&path, xml::drawing(at, 2, "rId1").into_bytes())?;
     Rels::load(parts, &path)?.append(parts, "rId1", &xml::rel_type("chart"), chart)?;
     let rel_id = sheet_rels.fresh_id()?;
@@ -332,7 +353,7 @@ fn attach(
     );
     let later = tree.children(0).find(|&child| {
         held_elements(tree, child).into_iter().any(|held| {
-            tree.vocab(held) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(held))
+            tree.vocab(held) == Vocab::Spreadsheet && is_after_drawing(tree.local(held))
         })
     });
     let splice = match later {
@@ -346,6 +367,8 @@ fn attach(
     Ok((path, true))
 }
 
+#[cold]
+#[inline(never)]
 fn held_elements(tree: &Tree, child: usize) -> Vec<usize> {
     let mut held = Vec::new();
     let mut pending = vec![child];
@@ -373,6 +396,8 @@ fn sheet_drawing(tree: &Tree) -> Option<usize> {
         .find(|&held| tree.is(held, Vocab::Spreadsheet, "drawing"))
 }
 
+#[cold]
+#[inline(never)]
 fn check_chart(
     output: &[u8],
     limits: &Limits,

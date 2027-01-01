@@ -15,6 +15,8 @@ pub(super) fn usage() -> BoxError {
 }
 
 impl<'a> Flags<'a> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn parse(args: &'a [String], command: &str) -> Result<Self> {
         let allowed = super::super::topic(&weavon_data::concat2("allowed pdf ", command));
         let mut args = args.iter().map(String::as_str);

@@ -38,6 +38,8 @@ pub(super) struct Font {
     pub(super) num_fmt: NumFmtKind,
 }
 
+#[cold]
+#[inline(never)]
 fn elapsed_format(code: &str) -> Option<NumFmtKind> {
     let section = code.split(';').next()?.trim().to_ascii_lowercase();
     let (unit, suffix) = section.strip_prefix('[')?.split_once(']')?;
@@ -60,6 +62,8 @@ fn elapsed_format(code: &str) -> Option<NumFmtKind> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn classify_format_code(code: &str) -> NumFmtKind {
     if (1..=255).contains(&code.len()) && code.bytes().all(|byte| byte == b'0') {
         return NumFmtKind::ZeroPadded { width: code.len() };
@@ -110,6 +114,8 @@ fn classify_format_code(code: &str) -> NumFmtKind {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn built_in_format(id: usize) -> NumFmtKind {
     match id {
         9 => NumFmtKind::Percent { decimals: 0 },
@@ -127,6 +133,8 @@ fn built_in_format(id: usize) -> NumFmtKind {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
     let mut custom_formats: Vec<(usize, NumFmtKind)> = Vec::new();
     if let Some(formats) = root.child(ns, "numFmts") {
@@ -188,6 +196,8 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn format_excel_styled_number(
     serial: f64,
     kind: NumFmtKind,
@@ -291,6 +301,8 @@ pub(super) fn format_excel_styled_number(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn format_elapsed(serial: f64, unit: ElapsedUnit, width: usize, fields: u8) -> String {
     let seconds = (serial * 86_400.0).round() as u64;
     let (total, remainder) = match unit {
@@ -313,6 +325,8 @@ fn format_elapsed(serial: f64, unit: ElapsedUnit, width: usize, fields: u8) -> S
 
 /// Formats a number as the `General` format of a spreadsheet program does, with
 /// at most 15 significant digits.
+#[cold]
+#[inline(never)]
 pub(super) fn format_excel_general(number: f64) -> String {
     if !number.is_finite() {
         return show_double(number);

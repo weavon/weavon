@@ -87,6 +87,8 @@ impl Predicate {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn run_with_mode(
     command: Subcommand,
     arguments: &[String],

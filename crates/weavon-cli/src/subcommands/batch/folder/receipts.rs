@@ -5,6 +5,8 @@ use super::super::output_plan::AssetReservation;
 use super::*;
 use weavon::shared::sha256_hex;
 
+#[cold]
+#[inline(never)]
 pub(super) fn settings_key(
     settings: &Settings,
     deps: &str,
@@ -75,6 +77,8 @@ pub(in crate::subcommands::batch) struct Files {
 }
 
 impl Files {
+    #[cold]
+    #[inline(never)]
     pub(in crate::subcommands::batch) fn read_asset(&mut self, path: &Path, roots: &[PathBuf]) {
         let hash = match path.canonicalize() {
             Ok(real) if roots.iter().any(|root| real.starts_with(root)) => {
@@ -94,6 +98,8 @@ impl Files {
             .push((encode(path.as_os_str()).into_owned(), hash));
     }
 
+    #[cold]
+    #[inline(never)]
     pub(in crate::subcommands::batch) fn product(
         &mut self,
         path: &Path,
@@ -113,6 +119,8 @@ impl Files {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn optimize_inputs(
         &mut self,
         doc: &Pandoc,
@@ -148,6 +156,8 @@ impl Files {
         });
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn encode(
         mut self,
         log: &weavon::DependencyLog,
@@ -185,6 +195,8 @@ impl Files {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn verify<'a>(
     text: &'a str,
     settings: &str,

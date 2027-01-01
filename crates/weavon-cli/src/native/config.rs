@@ -115,6 +115,8 @@ impl Loaded {
     /// Returns the settings that apply. A file that its trust record does
     /// not cover keeps only its pure data, with a warning for each skipped
     /// key.
+    #[cold]
+    #[inline(never)]
     pub fn apply_trust(self) -> Applied {
         let name = self.name().to_owned();
         let include_root = Some(parent_folder(&self.file.path));
@@ -236,6 +238,8 @@ impl ConfigTo {
 ///
 /// A project file that cannot be read gives [`weavon::Error::Option`]. So does
 /// `--profile` with no project file.
+#[cold]
+#[inline(never)]
 pub fn load(
     native: &NativeSettings,
     sandbox: bool,
@@ -312,6 +316,8 @@ pub(crate) enum ProjectConfig {
     Loaded(Option<Box<Loaded>>),
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn select(
     project: ProjectConfig,
     native: &NativeSettings,
@@ -529,6 +535,8 @@ fn parse_wrap(value: &str) -> Option<WrapOption> {
 
 /// Returns the text of `--print-config`: the project settings with the
 /// values of the command line and the origin of each value.
+#[cold]
+#[inline(never)]
 pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
     let mut extended = config.unwrap_or_default();
     let config = &mut extended.base;
@@ -686,6 +694,8 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
 
 /// Shortens config file paths in `config` relative to the current working
 /// directory when they reside inside it, keeping `--print-config` readable.
+#[cold]
+#[inline(never)]
 fn shorten_config_paths(config: &mut ResolvedConfig) {
     let cwd = std::env::current_dir().ok();
     let canonical_cwd = cwd.as_deref().and_then(|d| std::fs::canonicalize(d).ok());

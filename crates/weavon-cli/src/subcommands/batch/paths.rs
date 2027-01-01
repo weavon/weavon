@@ -11,6 +11,8 @@ use weavon::shared::{IntoText as _, is_data_uri};
 /// Resolves `path` to a real canonical path even when trailing directories or
 /// files do not exist yet, expanding symlinks (including dangling symlinks and
 /// symlinked parent directories) left-to-right with a loop limit.
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<PathBuf> {
     const MAX_SYMLINKS: usize = 40;
     enum OwnedComp {
@@ -20,6 +22,8 @@ pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<
         Normal(OsString),
     }
 
+    #[cold]
+    #[inline(never)]
     fn push_components_front(path: &Path, queue: &mut VecDeque<OwnedComp>) {
         let mut items = Vec::new();
         for comp in path.components() {
@@ -106,6 +110,8 @@ pub(in crate::subcommands) fn resolve_real_path(path: &Path) -> std::io::Result<
     Ok(resolved)
 }
 
+#[cold]
+#[inline(never)]
 pub(in crate::subcommands) fn ensure_within_root(
     canonical_root: &Path,
     candidate: &Path,
@@ -176,6 +182,8 @@ pub(super) fn ensure_project_file(
 
 /// Checks the EPUB cover and fonts of a project file. The EPUB writer also
 /// decodes `%XX` in a name, and it reads a `data:` URI without a file.
+#[cold]
+#[inline(never)]
 fn ensure_epub_assets(
     canonical_root: &Path,
     cover: Option<&str>,
@@ -214,6 +222,8 @@ pub(super) fn validate_project_paths(canonical_root: &Path, paths: &ProjectPaths
 /// Validates canonical project-root containment on all book inputs and resource
 /// paths before any file read or write. Returns the canonical paths of all
 /// inputs so `--clean` never removes source files.
+#[cold]
+#[inline(never)]
 pub(super) fn validate_book_input_paths(
     canonical_project_root: &Path,
     extended: &ExtendedConfig,
@@ -304,6 +314,8 @@ pub(super) fn validate_book_input_paths(
     Ok(canonical_inputs)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn normalized_css<'a>(
     meta: &'a mut weavon::ast::Meta,
     key: &str,
@@ -331,6 +343,8 @@ pub(super) fn metadata_css_key(format: &str) -> Option<&'static str> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn resolve_metadata_css(
     meta: &mut weavon::ast::Meta,
     key: &str,
@@ -355,6 +369,8 @@ pub(super) fn resolve_metadata_css(
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn check_metadata_css(
     meta: &mut weavon::ast::Meta,
     key: &str,
