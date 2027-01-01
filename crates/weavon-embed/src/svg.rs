@@ -104,73 +104,91 @@ fn is_dangerous_svg_href(value: &str) -> bool {
 }
 
 fn is_safe_svg_element(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.len() > 19 || !bytes.is_ascii() {
-        return false;
-    }
-    let mut buf = [0u8; 19];
-    for (dst, &src) in buf.iter_mut().zip(bytes) {
-        *dst = src.to_ascii_lowercase();
-    }
-    let Ok(lower) = std::str::from_utf8(&buf[..bytes.len()]) else {
+    matches_ci_list(
+        name,
+        "a\0circle\0clippath\0defs\0desc\0ellipse\0feblend\0fecolormatrix\0fecomponenttransfer\0fecomposite\0feconvolvematrix\0fediffuselighting\0fedisplacementmap\0fedistantlight\0fedropshadow\0feflood\0fefunca\0fefuncb\0fefuncg\0fefuncr\0fegaussianblur\0femerge\0femergenode\0femorphology\0feoffset\0fepointlight\0fespecularlighting\0fespotlight\0fetile\0feturbulence\0filter\0g\0line\0lineargradient\0marker\0mask\0metadata\0path\0pattern\0polygon\0polyline\0radialgradient\0rect\0stop\0style\0svg\0switch\0symbol\0text\0textpath\0title\0tspan\0use\0view",
+    )
+}
+
+#[cold]
+fn is_valid_svg_attr_name(name: &str) -> bool {
+    let Some((&first, rest)) = name.as_bytes().split_first() else {
         return false;
     };
-    weavon_ast::is_name!(
-        lower,
-        "a" | "circle"
-            | "clippath"
-            | "defs"
-            | "desc"
-            | "ellipse"
-            | "feblend"
-            | "fecolormatrix"
-            | "fecomponenttransfer"
-            | "fecomposite"
-            | "feconvolvematrix"
-            | "fediffuselighting"
-            | "fedisplacementmap"
-            | "fedistantlight"
-            | "fedropshadow"
-            | "feflood"
-            | "fefunca"
-            | "fefuncb"
-            | "fefuncg"
-            | "fefuncr"
-            | "fegaussianblur"
-            | "femerge"
-            | "femergenode"
-            | "femorphology"
-            | "feoffset"
-            | "fepointlight"
-            | "fespecularlighting"
-            | "fespotlight"
-            | "fetile"
-            | "feturbulence"
-            | "filter"
-            | "g"
-            | "line"
-            | "lineargradient"
-            | "marker"
-            | "mask"
-            | "metadata"
-            | "path"
-            | "pattern"
-            | "polygon"
-            | "polyline"
-            | "radialgradient"
-            | "rect"
-            | "stop"
-            | "style"
-            | "svg"
-            | "switch"
-            | "symbol"
-            | "text"
-            | "textpath"
-            | "title"
-            | "tspan"
-            | "use"
-            | "view"
-    )
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    let mut colons = 0u8;
+    for &b in rest {
+        if b == b':' {
+            colons += 1;
+            if colons > 1 {
+                return false;
+            }
+        } else if !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+            return false;
+        }
+    }
+    !name.ends_with(':')
+}
+
+fn starts_with_on_ci(name: &str) -> bool {
+    name.as_bytes()
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"on"))
+}
+
+#[cold]
+fn is_unsafe_svg_attr(key: &str, value: &str, allow_external_href: bool) -> bool {
+    if !is_valid_svg_attr_name(key) {
+        return true;
+    }
+    let local = key.split_once(':').map_or(key, |(_, local)| local);
+    if starts_with_on_ci(key) || starts_with_on_ci(local) || local.eq_ignore_ascii_case("srcdoc") {
+        return true;
+    }
+    matches_ci_list(local, "href\0src\0action\0formaction")
+        && (is_dangerous_svg_href(value)
+            || (!allow_external_href && !value.trim_start().starts_with('#')))
+}
+
+fn is_safe_svg_comment(text: &str) -> bool {
+    !has_byte(text, b'<')
+        && !has_byte(text, b'>')
+        && !has_byte(text, b'!')
+        && !text.contains("--")
+        && !text.ends_with('-')
+}
+
+#[cold]
+fn has_unsafe_raw_svg_markup(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while let Some(rel) = source.get(i..).and_then(|s| s.find('<')) {
+        let pos = i + rel;
+        match bytes.get(pos + 1) {
+            Some(b'?') => return true,
+            Some(b'/') if !bytes.get(pos + 2).is_some_and(u8::is_ascii_alphabetic) => return true,
+            Some(b'!') => {
+                let Some(after_open) = source.get(pos + 2..).and_then(|s| s.strip_prefix("--"))
+                else {
+                    return true;
+                };
+                if after_open.starts_with('>') || after_open.starts_with("->") {
+                    return true;
+                }
+                let Some(end) = after_open.find("-->") else {
+                    return true;
+                };
+                if !after_open.get(..end).is_some_and(is_safe_svg_comment) {
+                    return true;
+                }
+                i = pos + 4 + end + 3;
+            }
+            _ => i = pos + 1,
+        }
+    }
+    false
 }
 
 #[cold]
@@ -179,14 +197,20 @@ fn contains_active_svg_content(
     source: &str,
     tokens: &[TokenKind<'_>],
     attrs: &[BorrowedAttr<'_>],
-    strict_style_case: bool,
 ) -> bool {
-    if crate::contains_tag(source, b"<![cdata[") {
+    if has_unsafe_raw_svg_markup(source) {
         return true;
     }
+    let Some(TokenKind::Open(root_name, _)) = tokens.first() else {
+        return true;
+    };
+    if !root_name.eq_ignore_ascii_case("svg") {
+        return true;
+    }
+    let mut stack: Vec<&str> = Vec::new();
     let mut style_tag: Option<&str> = None;
     let mut html_integration_tag: Option<&str> = None;
-    for token in tokens {
+    for (index, token) in tokens.iter().enumerate() {
         match token {
             TokenKind::Open(name, range) => {
                 if html_integration_tag.is_some()
@@ -195,67 +219,88 @@ fn contains_active_svg_content(
                 {
                     return true;
                 }
-                let is_use = name.eq_ignore_ascii_case("use");
+                let allow_external_href = name.eq_ignore_ascii_case("a");
                 if name.eq_ignore_ascii_case("style") {
                     style_tag = Some(name.as_ref());
                 } else if name.eq_ignore_ascii_case("desc") || name.eq_ignore_ascii_case("title") {
                     html_integration_tag = Some(name.as_ref());
                 }
-                let has_active_attr =
-                    attrs
-                        .get(range.as_range())
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|(k, v)| {
-                            (k.len() >= 2 && k.as_bytes()[..2].eq_ignore_ascii_case(b"on"))
-                                || (matches_ci_list(k, "href\0xlink:href\0src\0action\0formaction")
-                                    && (is_dangerous_svg_href(v)
-                                        || (is_use && !v.trim_start().starts_with('#'))))
-                        });
+                let has_active_attr = attrs
+                    .get(range.as_range())
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(k, v)| is_unsafe_svg_attr(k, v, allow_external_href));
                 if has_active_attr {
                     return true;
                 }
+                stack.push(name.as_ref());
             }
             TokenKind::Close(name) => {
-                if !is_safe_svg_element(name) {
+                let Some(open) = stack.pop() else {
+                    return true;
+                };
+                if !is_safe_svg_element(name) || open != name.as_ref() {
                     return true;
                 }
                 if style_tag.is_some() {
-                    if !name.eq_ignore_ascii_case("style")
-                        || (strict_style_case && style_tag != Some(name.as_ref()))
-                    {
-                        return true;
-                    }
                     style_tag = None;
-                } else if let Some(open) = html_integration_tag {
-                    if !open.eq_ignore_ascii_case(name) {
-                        return true;
-                    }
+                } else if html_integration_tag.is_some() {
                     html_integration_tag = None;
-                } else if name.eq_ignore_ascii_case("style")
-                    || name.eq_ignore_ascii_case("desc")
-                    || name.eq_ignore_ascii_case("title")
-                {
+                }
+                if stack.is_empty() && index + 1 != tokens.len() {
                     return true;
                 }
             }
             TokenKind::Text(text)
-                if style_tag.is_some() && (has_byte(text, b'<') || text.contains("-->")) =>
+                if style_tag.is_some()
+                    && (has_byte(text, b'<')
+                        || text.contains("-->")
+                        || text.contains("--!>")
+                        || text.contains("]]>")) =>
             {
                 return true;
             }
             TokenKind::Comment(text)
                 if style_tag.is_some()
                     || html_integration_tag.is_some()
-                    || has_byte(text, b'<')
-                    || has_byte(text, b'>') =>
+                    || !is_safe_svg_comment(text) =>
             {
                 return true;
             }
             _ => {}
         }
     }
-    style_tag.is_some() || html_integration_tag.is_some()
+    !stack.is_empty()
+}
+
+#[cold]
+#[inline(never)]
+fn rendered_svg_is_safe(
+    rendered: &str,
+    expected_tokens: &[TokenKind<'_>],
+    expected_attrs: &[BorrowedAttr<'_>],
+) -> bool {
+    if contains_active_svg_content(rendered, expected_tokens, expected_attrs) {
+        return false;
+    }
+    let reparsed = tokenize_borrowed(rendered);
+    if reparsed.tokens.len() != expected_tokens.len() {
+        return false;
+    }
+    expected_tokens
+        .iter()
+        .zip(&reparsed.tokens)
+        .all(|(orig, after)| match (orig, &after.kind) {
+            (TokenKind::Open(n1, r1), TokenKind::Open(n2, r2)) => {
+                n1 == n2
+                    && expected_attrs.get(r1.as_range()).unwrap_or_default()
+                        == reparsed.attrs.get(r2.as_range()).unwrap_or_default()
+            }
+            (TokenKind::Close(n1), TokenKind::Close(n2)) => n1 == n2,
+            (TokenKind::Text(t1), TokenKind::Text(t2)) => t1 == t2,
+            (TokenKind::Comment(c1), TokenKind::Comment(c2)) => c1 == c2,
+            _ => false,
+        })
 }
 
 impl Inliner {
@@ -284,28 +329,24 @@ impl Inliner {
         let mut definitions: Vec<CachedSvg<'_>> = Vec::new();
         let mut replacements = Vec::with_capacity(self.images.len());
         let mut rendered = String::new();
-        let strict_style_case = fetcher.is_native() || fetcher.is_sandboxed();
         for image in self.images.iter().rev() {
             fetcher.check_deadline()?;
             let image_attributes = attrs.get(image.attributes.as_range()).unwrap_or_default();
             let bytes = &image.resource.bytes;
             let digest = image.resource.digest.get_or_init(|| sha1_hex(bytes));
-            let definition = index
-                .position_or_insert(digest.as_str().into())
-                .map(|found| definitions.at(found));
-            let (tokens, attrs) = match definition {
-                Some(CachedSvg::Inline(root)) => duplicate(image_attributes, root),
+            let definition_idx = index.position_or_insert(digest.as_str().into());
+            let mut inlined = false;
+            let (mut tokens, mut attrs) = match definition_idx.map(|found| definitions.at(found)) {
+                Some(CachedSvg::Inline(root)) => {
+                    inlined = true;
+                    duplicate(image_attributes, root)
+                }
                 Some(CachedSvg::Passive(uri)) => {
                     passive_img(image_attributes, uri.as_deref(), image.has_close)
                 }
                 None => match parse(bytes) {
                     Some((svg_source, svg_range, mut tokens, mut attrs)) => {
-                        if contains_active_svg_content(
-                            svg_source,
-                            &tokens,
-                            &attrs,
-                            strict_style_case,
-                        ) {
+                        if contains_active_svg_content(svg_source, &tokens, &attrs) {
                             let uri = crate::data_uri::data_uri("image/svg+xml", bytes)?;
                             let res = passive_img(image_attributes, Some(&uri), image.has_close);
                             definitions.push(CachedSvg::Passive(Some(uri)));
@@ -335,6 +376,7 @@ impl Inliner {
                             }
                             definitions.push(CachedSvg::Inline(root.clone()));
                             tokens[0] = open("svg", root, &mut attrs);
+                            inlined = true;
                             (tokens, attrs)
                         }
                     }
@@ -346,6 +388,17 @@ impl Inliner {
             };
             rendered.clear();
             render(&tokens, &attrs, &mut None, &mut rendered);
+            if inlined && !rendered_svg_is_safe(&rendered, &tokens, &attrs) {
+                let uri = crate::data_uri::data_uri("image/svg+xml", bytes)?;
+                if definition_idx.is_none()
+                    && let Some(slot) = definitions.last_mut()
+                {
+                    *slot = CachedSvg::Passive(Some(uri.clone()));
+                }
+                (tokens, attrs) = passive_img(image_attributes, Some(&uri), image.has_close);
+                rendered.clear();
+                render(&tokens, &attrs, &mut None, &mut rendered);
+            }
             fetcher.charge(rendered.len())?;
             replacements.push(Replacement {
                 position: image.position,

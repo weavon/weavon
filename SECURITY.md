@@ -66,9 +66,10 @@ name in the current working directory first, and cap retained standard error
 at one mebibyte while draining excess output so chatty filters complete.
 Native template partials reject `..` traversal, absolute paths, and symbolic
 links outside the template directory. Inline SVG expansion (`.inline-svg`)
-falls back to a passive base64 `<img>` element whenever an SVG contains
-elements outside the passive SVG allowlist, event handlers, active URL
-schemes, unsafe `<style>` content, or unsafe comments.
+falls back to a passive base64 `<img>` element whenever an SVG uses disallowed
+elements, malformed attribute names, event handlers, active URL schemes,
+unbalanced tags, declarations, processing instructions, unsafe `<style>` or
+comment content, or fails a post-render reparse check.
 
 Generated HTML can contain scripts, event attributes and active URLs from the
 input. Sanitize the HTML before you serve it to other users, or show it in an

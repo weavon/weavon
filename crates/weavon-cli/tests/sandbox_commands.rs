@@ -1341,8 +1341,54 @@ fn epub_sandbox_inline_svg_falls_back_to_passive_img_in_native_and_compat() {
     )
     .unwrap();
     fs::write(
+        dir.join("root-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"\" =x=\"v onload=pwn('root') z\"><g></g></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("child-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><svg a=\"\" =x=\"v onload=pwn('child') z\"><g></g></svg></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("a-js.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><a a=\"\" =x=\"v href=javascript:pwn('a') z\"><rect width=\"10\" height=\"10\"/></a></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("focus.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><a tabindex=\"0\" a=\"\" =x=\"v autofocus onfocus=pwn('focus') z\"><rect width=\"10\" height=\"10\"/></a></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("style-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style a=\"\" =x=\"v onload=pwn('style') z\">rect{fill:red}</style></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("style-case.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("clean.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Clean</title><desc>Safe</desc><style>.c > rect { fill: red; }</style><!-- note --><g class=\"c\"><rect width=\"10\" height=\"10\"/></g></svg>",
+    )
+    .unwrap();
+    fs::write(
         dir.join("doc.md"),
-        "![](a.svg){.inline-svg}\n\n![](b.svg){.inline-svg}\n",
+        concat!(
+            "![](a.svg){.inline-svg}\n\n",
+            "![](b.svg){.inline-svg}\n\n",
+            "![](root-onload.svg){.inline-svg}\n\n",
+            "![](child-onload.svg){.inline-svg}\n\n",
+            "![](a-js.svg){.inline-svg}\n\n",
+            "![](focus.svg){.inline-svg}\n\n",
+            "![](style-onload.svg){.inline-svg}\n\n",
+            "![](style-case.svg){.inline-svg}\n\n",
+            "`<img src=x onerror=pwn('style-leak')>`\n\n",
+            "![](clean.svg){.inline-svg}\n",
+        ),
     )
     .unwrap();
 
@@ -1360,6 +1406,14 @@ fn epub_sandbox_inline_svg_falls_back_to_passive_img_in_native_and_compat() {
     );
 
     for args in [
+        &["--embed-resources", "-t", "html", "doc.md"][..],
+        &[
+            "--compat=pandoc",
+            "--embed-resources",
+            "-t",
+            "html",
+            "doc.md",
+        ][..],
         &["--sandbox", "--embed-resources", "-t", "html", "doc.epub"][..],
         &[
             "--compat=pandoc",
@@ -1383,12 +1437,20 @@ fn epub_sandbox_inline_svg_falls_back_to_passive_img_in_native_and_compat() {
             String::from_utf8_lossy(&out.stderr)
         );
         let html = String::from_utf8_lossy(&out.stdout);
-        assert!(!html.contains("<svg"), "{args:?}: {html}");
+        assert_eq!(html.matches("<svg").count(), 1, "{args:?}: {html}");
         assert!(!html.contains("onerror=alert(1)"), "{args:?}: {html}");
+        assert!(!html.contains("onload=pwn("), "{args:?}: {html}");
+        assert!(!html.contains("onfocus=pwn("), "{args:?}: {html}");
+        assert!(!html.contains("javascript:pwn("), "{args:?}: {html}");
         assert!(!html.contains("<img src=x"), "{args:?}: {html}");
+        assert!(
+            html.contains("&lt;img src=x onerror=pwn(&#39;style-leak&#39;)&gt;")
+                || html.contains("&lt;img src=x onerror=pwn('style-leak')&gt;"),
+            "{args:?}: {html}"
+        );
         assert_eq!(
             html.matches("src=\"data:image/svg+xml;base64,").count(),
-            2,
+            8,
             "{args:?}: {html}"
         );
     }

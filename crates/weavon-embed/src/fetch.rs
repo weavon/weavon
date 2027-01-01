@@ -72,10 +72,6 @@ impl<'a> Fetcher<'a> {
         self.context.compat_mode().is_native()
     }
 
-    pub(crate) fn is_sandboxed(&mut self) -> bool {
-        self.context.is_sandboxed() || self.host().is_sandboxed()
-    }
-
     pub(crate) fn fetch(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
         self.check_deadline()?;
         if url.starts_with("data:") || (self.is_native() && has_data_scheme(url)) {

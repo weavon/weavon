@@ -7,5 +7,5 @@
 
 ### Fixed
 
-- Fall back to passive base64 `<img>` elements for `.inline-svg` expansion when an SVG uses elements outside the passive SVG allowlist, event handlers, active URL schemes, unsafe `<style>` content, or unsafe comments, including in `--sandbox` conversions.
+- Fall back to passive base64 `<img>` elements for `.inline-svg` expansion when an SVG uses disallowed elements, malformed attribute names, event handlers, active URL schemes, unbalanced tags, declarations, processing instructions, unsafe `<style>` or comment content, or fails a post-render reparse check, including in `--sandbox` conversions.
 - Confine live preview reads to the watched root folder, bound MCP edit counts against the output size limit, refuse symbolic links in sandboxed Lua `io.open`, escape closing style tags in embedded stylesheets, and escape active markup in JavaScript email obfuscation.
