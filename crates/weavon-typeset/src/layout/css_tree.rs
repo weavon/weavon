@@ -45,12 +45,25 @@ struct CssNode<'d> {
     parent: Option<u32>,
 }
 
+/// The counter values of one node before and after its descendants.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CounterSnap {
+    pub(super) before: Vec<(String, i64)>,
+    pub(super) after: Vec<(String, i64)>,
+}
+
 #[derive(Default)]
 pub(super) struct CssTree<'d> {
     nodes: Vec<CssNode<'d>>,
+    children: Vec<Vec<u32>>,
     by_block: Vec<(usize, u32)>,
     by_attr: Vec<(usize, u32)>,
     by_item: Vec<(usize, u32)>,
+    /// The resolved custom properties of each node.
+    vars: Vec<VarMap>,
+    /// The document tree counter values of each node, when the sheet uses
+    /// counters.
+    counters: Vec<CounterSnap>,
 }
 
 impl<'d> CssTree<'d> {
@@ -85,6 +98,83 @@ impl<'d> CssTree<'d> {
         lookup_node(&self.by_item, item.as_ptr() as usize)
     }
 
+    /// Resolves the custom properties and counter values of every node.
+    pub(super) fn prepare(&mut self, sheet: &Sheet) {
+        let root = sheet.root_vars();
+        self.vars.clear();
+        self.vars.reserve(self.nodes.len());
+        for id in 0..self.nodes.len() {
+            let parent = self.nodes[id].parent;
+            let env = {
+                let parent_env: &[(String, Option<String>)] = match parent {
+                    Some(parent) => self
+                        .vars
+                        .get(parent as usize)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&root),
+                    None => &root,
+                };
+                let mut env = sheet.resolve_custom_in(self, id, parent_env);
+                apply_attr_custom_props(&mut env, self.nodes[id].element.attr);
+                env
+            };
+            self.vars.push(env);
+        }
+        self.prepare_counters(sheet);
+    }
+
+    fn prepare_counters(&mut self, sheet: &Sheet) {
+        self.counters.clear();
+        if !sheet.has_counters() || self.nodes.is_empty() {
+            return;
+        }
+        let mut snapshots = vec![CounterSnap::default(); self.nodes.len()];
+        let mut stack: Vec<(String, i64)> = Vec::new();
+        if let Some(resets) = &sheet.body.counter_reset {
+            for (name, value) in resets {
+                stack.push((name.clone(), *value));
+            }
+        }
+        if let Some(increments) = &sheet.body.counter_increment {
+            for (name, amount) in increments {
+                if let Some(entry) = stack.iter_mut().rev().find(|(key, _)| key == name) {
+                    entry.1 = entry.1.saturating_add(*amount);
+                } else {
+                    stack.push((name.clone(), *amount));
+                }
+            }
+        }
+        let roots: Vec<u32> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(id, node)| node.parent.is_none().then_some(id as u32))
+            .collect();
+        walk_counter_siblings(self, sheet, &roots, &mut stack, &mut snapshots);
+        self.counters = snapshots;
+    }
+
+    pub(super) fn node_vars(&self, node: u32) -> &[(String, Option<String>)] {
+        self.vars
+            .get(node as usize)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub(super) fn counters(&self, node: u32, pos: LinkPseudoPos) -> &[(String, i64)] {
+        let Some(snap) = self.counters.get(node as usize) else {
+            return &[];
+        };
+        match pos {
+            LinkPseudoPos::Before => &snap.before,
+            LinkPseudoPos::After => &snap.after,
+        }
+    }
+
+    pub(super) fn element_attr(&self, node: u32) -> &Attr {
+        self.nodes[node as usize].element.attr
+    }
+
     #[inline(never)]
     fn push(
         &mut self,
@@ -95,6 +185,12 @@ impl<'d> CssTree<'d> {
     ) -> u32 {
         let id = sat_u32(self.nodes.len());
         self.nodes.push(CssNode { element, parent });
+        self.children.push(Vec::new());
+        if let Some(parent) = parent
+            && let Some(list) = self.children.get_mut(parent as usize)
+        {
+            list.push(id);
+        }
         if let Some(block) = block {
             self.by_block.push((std::ptr::from_ref(block).addr(), id));
         }
@@ -158,6 +254,17 @@ impl<'d> CssTree<'d> {
             }
             match block {
                 Block::Para(_) | Block::Plain(_) => {
+                    // Tight list item text is not a paragraph element in HTML,
+                    // so a `p` rule does not match it.
+                    if matches!(block, Block::Plain(_))
+                        && parent.is_some_and(|parent| {
+                            self.nodes
+                                .get(parent as usize)
+                                .is_some_and(|node| node.element.tag == "li")
+                        })
+                    {
+                        continue;
+                    }
                     self.push_plain("p", index, siblings, parent, Some(block));
                 }
                 Block::Header(b) => {
@@ -351,6 +458,73 @@ impl ElementChain for CssTree<'_> {
     }
 }
 
+fn walk_counter_siblings(
+    tree: &CssTree,
+    sheet: &Sheet,
+    nodes: &[u32],
+    stack: &mut Vec<(String, i64)>,
+    snapshots: &mut [CounterSnap],
+) {
+    let mark = stack.len();
+    for &node in nodes {
+        walk_counter_node(tree, sheet, node, stack, snapshots);
+    }
+    stack.truncate(mark);
+}
+
+fn walk_counter_node(
+    tree: &CssTree,
+    sheet: &Sheet,
+    node: u32,
+    stack: &mut Vec<(String, i64)>,
+    snapshots: &mut [CounterSnap],
+) {
+    let rule = match tree.vars.get(node as usize) {
+        Some(env) => sheet.resolve_box_in_env(tree, node as usize, env),
+        None => sheet.resolve_box_in(tree, node as usize),
+    };
+    if let Some(resets) = &rule.counter_reset {
+        for (name, value) in resets {
+            stack.push((name.clone(), *value));
+        }
+    }
+    if let Some(increments) = &rule.counter_increment {
+        for (name, amount) in increments {
+            if let Some(entry) = stack.iter_mut().rev().find(|(key, _)| key == name) {
+                entry.1 = entry.1.saturating_add(*amount);
+            } else {
+                stack.push((name.clone(), *amount));
+            }
+        }
+    }
+    if let Some(snap) = snapshots.get_mut(node as usize) {
+        snap.before = stack.clone();
+    }
+    if let Some(children) = tree.children.get(node as usize) {
+        walk_counter_siblings(tree, sheet, children, stack, snapshots);
+    }
+    if let Some(snap) = snapshots.get_mut(node as usize) {
+        snap.after = stack.clone();
+    }
+}
+
+/// Applies the custom properties of an inline `style` attribute to `env`.
+fn apply_attr_custom_props(env: &mut VarMap, attr: &Attr) {
+    let mut own: Vec<(String, String)> = Vec::new();
+    for (key, value) in &attr.attributes {
+        if key.eq_ignore_ascii_case("style") {
+            for (name, value) in css::declarations(value) {
+                if name.starts_with("--") && name.len() > 2 {
+                    css::set_custom_prop(&mut own, &name, &value);
+                }
+            }
+        }
+    }
+    if !own.is_empty() {
+        *env = css::resolve_custom_props(env, &own);
+    }
+}
+
 /// The chain of an inline element: the target, enclosing inline elements from
 /// outer to inner, and the block that holds them.
 pub(super) struct CssChain<'a> {
@@ -416,16 +590,43 @@ pub(super) fn inline_element<'a>(tag: &'static str, attr: &'a Attr) -> ElementDa
 }
 
 #[inline(never)]
-fn apply_style_attr(rule: &mut BoxRule, attr: &Attr) {
+fn apply_style_attr(rule: &mut BoxRule, attr: &Attr, env: &[(String, Option<String>)]) {
     for (key, value) in &attr.attributes {
         if key.eq_ignore_ascii_case("style") {
             let decls = css::declarations(value);
-            css::parse_box_declarations(&decls, rule);
+            let mut overlay = BoxRule::default();
+            css::parse_box_declarations(&decls, &mut overlay);
+            let local_env = if overlay.custom_props.is_empty() {
+                env.to_vec()
+            } else {
+                css::resolve_custom_props(env, &overlay.custom_props)
+            };
+            overlay.resolve_deferred(&local_env);
+            rule.merge(&overlay);
         }
     }
 }
 
 impl<'d> Layout<'d, '_> {
+    /// Resolves the custom properties that apply to an inline element chain.
+    pub(super) fn inline_vars(&self, chain: &CssChain) -> VarMap {
+        let mut env: VarMap = match chain.block {
+            Some(block) => self.css_tree.node_vars(block).to_vec(),
+            None => self.s.sheet.root_vars(),
+        };
+        for index in 0..chain.inline.len() {
+            let mut next = self.s.sheet.resolve_custom_in(chain, index, &env);
+            apply_attr_custom_props(&mut next, &chain.inline[index].attr);
+            env = next;
+        }
+        let mut next = self
+            .s
+            .sheet
+            .resolve_custom_in(chain, chain.target_cursor(), &env);
+        apply_attr_custom_props(&mut next, chain.target.attr);
+        next
+    }
+
     /// Resolves the stylesheet and inline `style` of an inline element. The
     /// chain is the target, the open inline ancestors and the current block.
     #[inline(never)]
@@ -437,27 +638,35 @@ impl<'d> Layout<'d, '_> {
             self.inline_block,
             &self.css_tree,
         );
-        let mut rule = self.s.sheet.resolve_box_in(&chain, chain.target_cursor());
-        apply_style_attr(&mut rule, attr);
+        let env = self.inline_vars(&chain);
+        let mut rule = self
+            .s
+            .sheet
+            .resolve_box_in_env(&chain, chain.target_cursor(), &env);
+        apply_style_attr(&mut rule, attr, &env);
         rule
     }
 
     /// Resolves a block element rule from its node in the element tree.
     #[inline(never)]
     pub(super) fn resolve_element_box_rule(&self, tag: &'static str, attr: &Attr) -> BoxRule {
-        let mut rule = if let Some(node) = self.css_tree.node_for_attr(attr) {
-            let element = self.css_tree.element(node);
-            if element.tag.eq_ignore_ascii_case(tag) {
-                self.s.sheet.resolve_box_in(&self.css_tree, node as usize)
-            } else {
-                let target = inline_element(tag, attr);
-                let chain = CssChain::new(target, &[], Some(node), &self.css_tree);
-                self.s.sheet.resolve_box_in(&chain, chain.target_cursor())
-            }
-        } else {
+        let Some(node) = self.css_tree.node_for_attr(attr) else {
             return self.resolve_inline_box_rule(tag, attr);
         };
-        apply_style_attr(&mut rule, attr);
+        let env = self.css_tree.node_vars(node).to_vec();
+        let element = self.css_tree.element(node);
+        let mut rule = if element.tag.eq_ignore_ascii_case(tag) {
+            self.s
+                .sheet
+                .resolve_box_in_env(&self.css_tree, node as usize, &env)
+        } else {
+            let target = inline_element(tag, attr);
+            let chain = CssChain::new(target, &[], Some(node), &self.css_tree);
+            self.s
+                .sheet
+                .resolve_box_in_env(&chain, chain.target_cursor(), &env)
+        };
+        apply_style_attr(&mut rule, attr, &env);
         rule
     }
 
@@ -470,15 +679,51 @@ impl<'d> Layout<'d, '_> {
     #[inline(never)]
     pub(super) fn paragraph_box_rule_for(&self, block: &Block, attr: Option<&Attr>) -> BoxRule {
         if let Some(node) = self.css_tree.node_for_block(block) {
-            let mut rule = self.s.sheet.resolve_box_in(&self.css_tree, node as usize);
-            let element = self.css_tree.element(node);
-            apply_style_attr(&mut rule, element.attr);
+            let env = self.css_tree.node_vars(node).to_vec();
+            let mut rule = self
+                .s
+                .sheet
+                .resolve_box_in_env(&self.css_tree, node as usize, &env);
+            let attr = self.css_tree.element(node).attr;
+            apply_style_attr(&mut rule, attr, &env);
             rule
         } else if let Some(attr) = attr {
             self.resolve_inline_box_rule("p", attr)
         } else {
             BoxRule::default()
         }
+    }
+
+    /// Resolves the `::before` or `::after` style and content of a node.
+    pub(super) fn resolve_node_pseudo(
+        &self,
+        node: u32,
+        pos: LinkPseudoPos,
+    ) -> Option<ResolvedPseudo> {
+        let env = self.css_tree.node_vars(node);
+        self.s
+            .sheet
+            .resolve_pseudo_in(&self.css_tree, node as usize, pos, false, env)
+    }
+
+    /// Resolves the `::before` or `::after` style and content of an inline element.
+    pub(super) fn resolve_inline_pseudo(
+        &self,
+        tag: &'static str,
+        attr: &Attr,
+        pos: LinkPseudoPos,
+    ) -> Option<ResolvedPseudo> {
+        let target = inline_element(tag, attr);
+        let chain = CssChain::new(
+            target,
+            &self.inline_ancestors,
+            self.inline_block,
+            &self.css_tree,
+        );
+        let env = self.inline_vars(&chain);
+        self.s
+            .sheet
+            .resolve_pseudo_in(&chain, chain.target_cursor(), pos, false, &env)
     }
 
     /// Applies the text properties of a rule, except `font-size`.
@@ -518,6 +763,9 @@ impl<'d> Layout<'d, '_> {
 
     /// Resolves the stylesheet rule of an element node in the tree.
     pub(super) fn resolve_node_rule(&self, node: u32) -> BoxRule {
-        self.s.sheet.resolve_box_in(&self.css_tree, node as usize)
+        let env = self.css_tree.node_vars(node);
+        self.s
+            .sheet
+            .resolve_box_in_env(&self.css_tree, node as usize, env)
     }
 }

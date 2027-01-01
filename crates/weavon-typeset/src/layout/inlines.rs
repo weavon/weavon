@@ -94,6 +94,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             known_page_blanks,
             page_after: None,
             pending_leader: None,
+            item_pseudo: HashMap::new(),
         }
     }
 
@@ -105,6 +106,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         self.blocks = &doc.blocks;
         if self.s.sheet.needs_css_tree() {
             self.css_tree = CssTree::build(&doc.blocks, &self.s.html);
+            self.css_tree.prepare(&self.s.sheet);
         }
         let has_nonzero_offset = self.s.number_offset.iter().any(|&v| v != 0);
         self.min_heading_level = if has_nonzero_offset {
@@ -886,11 +888,13 @@ impl<'d> Layout<'d, '_> {
             };
             out.push(Piece::Text(iso.to_owned(), self.ts.intern(&inner)?));
         }
+        self.emit_inline_pseudo("span", attr, LinkPseudoPos::Before, &inner, out, measure)?;
         self.inline_ancestors
             .push(ElementData::new("span", attr.clone(), 0, 0));
         let children_result = self.inline_pieces(children, &inner, depth + 1, out, measure);
         self.inline_ancestors.pop();
         children_result?;
+        self.emit_inline_pseudo("span", attr, LinkPseudoPos::After, &inner, out, measure)?;
         if span_dir.is_some() {
             out.push(Piece::Text("\u{2069}".to_owned(), self.ts.intern(&inner)?));
         }

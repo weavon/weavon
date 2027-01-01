@@ -183,6 +183,14 @@ impl CounterStyle {
         }
     }
 
+    /// Formats a document counter value. Negative values use decimal digits.
+    pub(crate) fn format_i64(self, value: i64) -> String {
+        if value < 0 {
+            return value.to_string();
+        }
+        self.format(value as u64)
+    }
+
     /// Formats a signed counter value. A negative value keeps a minus sign
     /// and formats its magnitude.
     pub(crate) fn format_signed(self, value: i64) -> String {
@@ -275,6 +283,9 @@ pub(crate) enum ContentItem {
     /// `counter(name)`: a named page counter from `@page` `counter-reset` and
     /// `counter-increment` declarations.
     CounterNamed(String, CounterStyle),
+    /// `counters(name, separator, style)`: the nested document counters of one
+    /// name, joined by `separator`.
+    Counters(String, String, CounterStyle),
     StringRef(String, StringPolicy),
     /// `attr(name)`: an attribute of the originating element. A margin box has
     /// no origin, so it prints nothing there.

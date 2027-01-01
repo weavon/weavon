@@ -211,20 +211,18 @@ impl<'d> Layout<'d, '_> {
             }
             Block::OrderedList(b) => {
                 let (attributes, items) = &**b;
+                let list_node = self.css_tree.node_for_block(block);
+                let list_style = self.node_list_style(list_node);
                 let entries: Vec<(ListBody<'d>, MarkerKind)> = items
                     .iter()
-                    .zip(ordered_markers(attributes, items.len()))
+                    .zip(ordered_markers_with(attributes, items.len(), list_style))
                     .map(|(item, marker)| (ListBody::Blocks(item), MarkerKind::Text(marker)))
                     .collect();
-                let list_node = self.css_tree.node_for_block(block);
                 self.list(items, entries, x, w, depth, list_node)?;
             }
             Block::BulletList(items) => {
-                let bullet = if self.list_depth.is_multiple_of(2) {
-                    "\u{2022}"
-                } else {
-                    "\u{2013}"
-                };
+                let list_node = self.css_tree.node_for_block(block);
+                let bullet = bullet_marker(self.node_list_style(list_node), self.list_depth);
                 let entries: Vec<(ListBody<'d>, MarkerKind)> = items
                     .iter()
                     .map(|item| match split_task_item(item) {
@@ -240,7 +238,6 @@ impl<'d> Layout<'d, '_> {
                         None => (ListBody::Blocks(item), MarkerKind::Text(bullet.to_owned())),
                     })
                     .collect();
-                let list_node = self.css_tree.node_for_block(block);
                 self.list(items, entries, x, w, depth, list_node)?;
             }
             Block::DefinitionList(items) => {
@@ -556,14 +553,38 @@ impl<'d> Layout<'d, '_> {
             self.dir_stack.push(d);
         }
         let boxed = source.filter(BlockFormat::boxed);
+        let item_pseudo = self
+            .item_pseudo_for(block)
+            .map(|(before, after)| (before.to_vec(), after.to_vec()));
         let result = self.tagged("P", |layout| {
+            let mut pieces = Vec::new();
+            if let Some((before, _)) = &item_pseudo {
+                pieces.extend(before.iter().cloned());
+            }
+            layout.emit_node_pseudo(
+                inline_block,
+                LinkPseudoPos::Before,
+                &style,
+                &mut pieces,
+                false,
+            )?;
             if boxed.is_none()
+                && pieces.is_empty()
                 && let Some(prose) = layout.as_prose(inlines)?
             {
                 return layout.prose(prose, &style, x, w, size, lh, align, gap);
             }
-            let mut pieces = Vec::new();
             layout.inlines(inlines, &style, 0, &mut pieces)?;
+            layout.emit_node_pseudo(
+                inline_block,
+                LinkPseudoPos::After,
+                &style,
+                &mut pieces,
+                false,
+            )?;
+            if let Some((_, after)) = &item_pseudo {
+                pieces.extend(after.iter().cloned());
+            }
             if let Some(format) = &boxed {
                 layout.open_box(format, x, w, 2.0 * lh)?;
             }

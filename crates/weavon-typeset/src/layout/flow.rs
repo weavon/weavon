@@ -52,16 +52,8 @@ impl<'d> Layout<'d, '_> {
                 }
             }
             let block_emitted = match block {
-                Block::Plain(inlines) | Block::Para(inlines) => {
-                    let rule = self.paragraph_box_rule(block);
-                    let mut para_style = *style;
-                    self.apply_inline_box_style(&rule, &mut para_style);
-                    let inline_block = self.css_tree.node_for_block(block);
-                    let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-                    let result = self.inline_pieces(inlines, &para_style, depth + 1, out, measure);
-                    self.inline_block = prev_inline_block;
-                    result?;
-                    true
+                Block::Plain(_) | Block::Para(_) => {
+                    self.flow_paragraph(block, style, depth, out, measure)?
                 }
                 Block::LineBlock(lines) => {
                     for (number, line) in lines.iter().enumerate() {
@@ -82,36 +74,8 @@ impl<'d> Layout<'d, '_> {
                     self.flow_bullet_list(items, node, style, depth, out, measure)?;
                     !items.is_empty()
                 }
-                Block::OrderedList(b) => {
-                    let (attributes, items) = &**b;
-                    let node = self.css_tree.node_for_block(block);
-                    let list_rule = node
-                        .map(|node| self.resolve_node_rule(node))
-                        .unwrap_or_default();
-                    let mut list_style = *style;
-                    self.apply_inline_box_style(&list_rule, &mut list_style);
-                    let markers = ordered_markers(attributes, items.len());
-                    let mut emitted = 0usize;
-                    for (item, marker) in items.iter().zip(markers) {
-                        let li_rule = self
-                            .css_tree
-                            .node_for_item(item)
-                            .map(|node| self.resolve_node_rule(node))
-                            .unwrap_or_default();
-                        if li_rule.display == Some(Display::None) {
-                            continue;
-                        }
-                        let mut item_style = list_style;
-                        self.apply_inline_box_style(&li_rule, &mut item_style);
-                        if emitted > 0 {
-                            out.push(Piece::Break);
-                        }
-                        self.words(out, &marker, &item_style)?;
-                        out.push(Piece::Space(self.ts.intern(&item_style)?));
-                        self.flow_into(item, &item_style, depth + 1, out, measure)?;
-                        emitted += 1;
-                    }
-                    emitted > 0
+                Block::OrderedList(_) => {
+                    self.flow_ordered_list(block, style, depth, out, measure)?
                 }
                 Block::BlockQuote(children) => {
                     let mut qstyle = *style;
@@ -137,20 +101,7 @@ impl<'d> Layout<'d, '_> {
                     }
                     !items.is_empty()
                 }
-                Block::Header(b) => {
-                    let (level, attr, inlines) = &**b;
-                    let (_, tag) = heading_tag(*level);
-                    let rule = self.resolve_element_box_rule(tag, attr);
-                    let mut hstyle = *style;
-                    hstyle.bold = true;
-                    self.apply_inline_box_style(&rule, &mut hstyle);
-                    let inline_block = self.css_tree.node_for_attr(attr);
-                    let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-                    let result = self.inline_pieces(inlines, &hstyle, depth + 1, out, measure);
-                    self.inline_block = prev_inline_block;
-                    result?;
-                    true
-                }
+                Block::Header(_) => self.flow_header(block, style, depth, out, measure)?,
                 Block::Div(b) => {
                     if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
                         let rule = self.paragraph_box_rule_for(inner, Some(attr));
@@ -212,6 +163,125 @@ impl<'d> Layout<'d, '_> {
             }
         }
         Ok(emitted)
+    }
+
+    fn flow_paragraph(
+        &mut self,
+        block: &'d Block,
+        style: &RunStyle,
+        depth: usize,
+        out: &mut Vec<Piece>,
+        measure: bool,
+    ) -> Result<bool> {
+        let (Block::Plain(inlines) | Block::Para(inlines)) = block else {
+            return Ok(false);
+        };
+        let rule = self.paragraph_box_rule(block);
+        let mut para_style = *style;
+        self.apply_inline_box_style(&rule, &mut para_style);
+        let inline_block = self.css_tree.node_for_block(block);
+        let item_pseudo = self
+            .item_pseudo_for(block)
+            .map(|(before, after)| (before.to_vec(), after.to_vec()));
+        if let Some((before, _)) = &item_pseudo {
+            out.extend(before.iter().cloned());
+        }
+        self.emit_node_pseudo(
+            inline_block,
+            LinkPseudoPos::Before,
+            &para_style,
+            out,
+            measure,
+        )?;
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let result = self.inline_pieces(inlines, &para_style, depth + 1, out, measure);
+        self.inline_block = prev_inline_block;
+        result?;
+        self.emit_node_pseudo(
+            inline_block,
+            LinkPseudoPos::After,
+            &para_style,
+            out,
+            measure,
+        )?;
+        if let Some((_, after)) = &item_pseudo {
+            out.extend(after.iter().cloned());
+        }
+        Ok(true)
+    }
+
+    fn flow_ordered_list(
+        &mut self,
+        block: &'d Block,
+        style: &RunStyle,
+        depth: usize,
+        out: &mut Vec<Piece>,
+        measure: bool,
+    ) -> Result<bool> {
+        let Block::OrderedList(b) = block else {
+            return Ok(false);
+        };
+        let (attributes, items) = &**b;
+        let node = self.css_tree.node_for_block(block);
+        let list_rule = node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let mut list_style = *style;
+        self.apply_inline_box_style(&list_rule, &mut list_style);
+        let markers = ordered_markers_with(attributes, items.len(), list_rule.list_style);
+        let mut emitted = 0usize;
+        for (item, marker) in items.iter().zip(markers) {
+            let li_node = self.css_tree.node_for_item(item);
+            let li_rule = li_node
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default();
+            if li_rule.display == Some(Display::None) {
+                continue;
+            }
+            let mut item_style = list_style;
+            self.apply_inline_box_style(&li_rule, &mut item_style);
+            if emitted > 0 {
+                out.push(Piece::Break);
+            }
+            if !marker.is_empty() {
+                self.words(out, &marker, &item_style)?;
+                out.push(Piece::Space(self.ts.intern(&item_style)?));
+            }
+            let (before, after) = self.li_pseudo_pieces(li_node, &item_style)?;
+            self.set_item_pseudo(item, before, after);
+            let result = self.flow_into(item, &item_style, depth + 1, out, measure);
+            self.clear_item_pseudo(item);
+            result?;
+            emitted += 1;
+        }
+        Ok(emitted > 0)
+    }
+
+    fn flow_header(
+        &mut self,
+        block: &'d Block,
+        style: &RunStyle,
+        depth: usize,
+        out: &mut Vec<Piece>,
+        measure: bool,
+    ) -> Result<bool> {
+        let Block::Header(b) = block else {
+            return Ok(false);
+        };
+        let (level, attr, inlines) = &**b;
+        let (_, tag) = heading_tag(*level);
+        let rule = self.resolve_element_box_rule(tag, attr);
+        let mut hstyle = *style;
+        hstyle.bold = true;
+        self.apply_inline_box_style(&rule, &mut hstyle);
+        let inline_block = self.css_tree.node_for_attr(attr);
+        self.emit_node_pseudo(inline_block, LinkPseudoPos::Before, &hstyle, out, measure)?;
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let result = self.inline_pieces(inlines, &hstyle, depth + 1, out, measure);
+        self.inline_block = prev_inline_block;
+        result?;
+        self.emit_node_pseudo(inline_block, LinkPseudoPos::After, &hstyle, out, measure)?;
+        Ok(true)
     }
 
     fn flow_code_block(
@@ -335,21 +405,16 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         measure: bool,
     ) -> Result<()> {
-        let bullet = if depth.is_multiple_of(2) {
-            "\u{2022}"
-        } else {
-            "\u{2013}"
-        };
         let list_rule = list_node
             .map(|node| self.resolve_node_rule(node))
             .unwrap_or_default();
+        let bullet = bullet_marker(list_rule.list_style, depth);
         let mut list_style = *style;
         self.apply_inline_box_style(&list_rule, &mut list_style);
         let mut emitted = 0usize;
         for item in items {
-            let li_rule = self
-                .css_tree
-                .node_for_item(item)
+            let li_node = self.css_tree.node_for_item(item);
+            let li_rule = li_node
                 .map(|node| self.resolve_node_rule(node))
                 .unwrap_or_default();
             if li_rule.display == Some(Display::None) {
@@ -360,13 +425,16 @@ impl<'d> Layout<'d, '_> {
             if emitted > 0 {
                 out.push(Piece::Break);
             }
+            let (before, after) = self.li_pseudo_pieces(li_node, &item_style)?;
+            self.set_item_pseudo(item, before, after);
             if let Some((checkbox, rest_str, rest_inlines, _)) = split_task_item(item) {
                 self.words(out, checkbox.as_str(), &item_style)?;
                 out.push(Piece::Space(self.ts.intern(&item_style)?));
                 if !rest_str.is_empty() {
                     self.words(out, rest_str, &item_style)?;
                 }
-                self.inline_pieces(rest_inlines, &item_style, depth + 1, out, measure)?;
+                let result = self.inline_pieces(rest_inlines, &item_style, depth + 1, out, measure);
+                result?;
                 if let Some(tail) = item.get(1..)
                     && !tail.is_empty()
                 {
@@ -374,10 +442,14 @@ impl<'d> Layout<'d, '_> {
                     self.flow_into(tail, &item_style, depth + 1, out, measure)?;
                 }
             } else {
-                self.words(out, bullet, &item_style)?;
-                out.push(Piece::Space(self.ts.intern(&item_style)?));
-                self.flow_into(item, &item_style, depth + 1, out, measure)?;
+                if !bullet.is_empty() {
+                    self.words(out, bullet, &item_style)?;
+                    out.push(Piece::Space(self.ts.intern(&item_style)?));
+                }
+                let result = self.flow_into(item, &item_style, depth + 1, out, measure);
+                result?;
             }
+            self.clear_item_pseudo(item);
             emitted += 1;
         }
         Ok(())

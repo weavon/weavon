@@ -1,4 +1,44 @@
+use super::box_declarations::parse_box_declarations_resolved;
 use super::*;
+
+/// `list-style-type`: the marker of a list item, or `None` for no marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListStyleType {
+    None,
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    LowerAlpha,
+    UpperAlpha,
+    LowerRoman,
+    UpperRoman,
+}
+
+impl ListStyleType {
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
+            "none" => Some(ListStyleType::None),
+            "disc" => Some(ListStyleType::Disc),
+            "circle" => Some(ListStyleType::Circle),
+            "square" => Some(ListStyleType::Square),
+            "decimal" => Some(ListStyleType::Decimal),
+            "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
+            "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
+            "lower-roman" => Some(ListStyleType::LowerRoman),
+            "upper-roman" => Some(ListStyleType::UpperRoman),
+            _ => None,
+        }
+    }
+}
+
+/// One declaration whose value contains `var()` and is parsed after the
+/// custom properties of the element are known.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DeferredDecl {
+    pub(crate) name: String,
+    pub(crate) value: String,
+}
 
 /// The declarations of one body/paragraph/heading rule that the engine uses.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +76,15 @@ pub struct Rule {
     pub(crate) display: Option<Display>,
     /// The CSS `page` property, as in [`BoxRule::page`].
     pub(crate) page: Option<Option<String>>,
+    /// `counter-reset` declarations: name and value, with an empty list for
+    /// `none`.
+    pub(crate) counter_reset: Option<Vec<(String, i64)>>,
+    /// `counter-increment` declarations: name and amount.
+    pub(crate) counter_increment: Option<Vec<(String, i64)>>,
+    /// `--name` declarations in source order.
+    pub(crate) custom_props: Vec<(String, String)>,
+    /// Declarations whose value uses `var()`.
+    pub(crate) deferred: Vec<DeferredDecl>,
 }
 
 impl Default for Rule {
@@ -70,7 +119,34 @@ impl Default for Rule {
             string_set: None,
             display: None,
             page: None,
+            counter_reset: None,
+            counter_increment: None,
+            custom_props: Vec::new(),
+            deferred: Vec::new(),
         }
+    }
+}
+
+impl Rule {
+    /// Resolves the declarations that use `var()` with `env`.
+    pub(crate) fn resolve_deferred(&mut self, env: &VarMap) -> Vec<DeferredDecl> {
+        if self.deferred.is_empty() {
+            return Vec::new();
+        }
+        let deferred = std::mem::take(&mut self.deferred);
+        let mut decls = Vec::with_capacity(deferred.len());
+        let mut unresolved = Vec::new();
+        for decl in deferred {
+            if let Some(value) = vars::resolve_value(&decl.value, env) {
+                decls.push((decl.name, value));
+            } else {
+                unresolved.push(decl);
+            }
+        }
+        if !decls.is_empty() {
+            apply_resolved(self, &decls);
+        }
+        unresolved
     }
 }
 
@@ -240,6 +316,11 @@ pub(crate) struct BoxRule {
     /// The CSS `page` property: the page name that starts inside this box.
     /// `None` inherits; `Some(None)` is `page: auto`.
     pub(crate) page: Option<Option<String>>,
+    pub(crate) list_style: Option<ListStyleType>,
+    pub(crate) counter_reset: Option<Vec<(String, i64)>>,
+    pub(crate) counter_increment: Option<Vec<(String, i64)>>,
+    pub(crate) custom_props: Vec<(String, String)>,
+    pub(crate) deferred: Vec<DeferredDecl>,
 }
 
 /// Calls the macro `$use` with the name of each optional field of [`BoxRule`].
@@ -279,7 +360,10 @@ macro_rules! with_optional_fields {
             float,
             string_set,
             direction,
-            page
+            page,
+            list_style,
+            counter_reset,
+            counter_increment
         )
     };
 }
@@ -323,6 +407,29 @@ impl BoxRule {
         merge_borders(&mut self.borders, &other.borders);
         self.underline |= other.underline;
         self.strike |= other.strike;
+        for (name, value) in &other.custom_props {
+            set_custom_prop(&mut self.custom_props, name, value);
+        }
+        for decl in &other.deferred {
+            set_deferred(&mut self.deferred, &decl.name, &decl.value);
+        }
+    }
+
+    /// Resolves the declarations that use `var()` with `env` and parses them.
+    pub(crate) fn resolve_deferred(&mut self, env: &[(String, Option<String>)]) {
+        if self.deferred.is_empty() {
+            return;
+        }
+        let deferred = std::mem::take(&mut self.deferred);
+        let mut decls = Vec::with_capacity(deferred.len());
+        for decl in deferred {
+            if let Some(value) = vars::resolve_value(&decl.value, env) {
+                decls.push((decl.name, value));
+            }
+        }
+        if !decls.is_empty() {
+            parse_box_declarations_resolved(&decls, self);
+        }
     }
 
     /// Resolves the border of each side (`top`, `right`, `bottom`, `left`)
@@ -362,6 +469,8 @@ impl BoxRule {
             && self.borders.iter().all(BorderEdge::is_empty)
             && !self.underline
             && !self.strike
+            && self.custom_props.is_empty()
+            && self.deferred.is_empty()
     }
 
     #[inline(never)]
@@ -547,6 +656,30 @@ pub(crate) struct IndexedBoxRule {
     pub(crate) selector: BoxSelector,
     pub(crate) order: usize,
     pub(crate) rule: std::sync::Arc<BoxRule>,
+}
+
+/// The most custom properties or deferred declarations one rule keeps.
+const MAX_CUSTOM_PROPS: usize = 256;
+
+/// Adds or replaces a custom property declaration.
+pub(crate) fn set_custom_prop(props: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some(entry) = props.iter_mut().find(|(key, _)| key == name) {
+        entry.1 = value.to_owned();
+    } else if props.len() < MAX_CUSTOM_PROPS {
+        props.push((name.to_owned(), value.to_owned()));
+    }
+}
+
+/// Adds or replaces a deferred declaration of `name`.
+pub(crate) fn set_deferred(deferred: &mut Vec<DeferredDecl>, name: &str, value: &str) {
+    if let Some(entry) = deferred.iter_mut().find(|decl| decl.name == name) {
+        entry.value = value.to_owned();
+    } else if deferred.len() < MAX_CUSTOM_PROPS {
+        deferred.push(DeferredDecl {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        });
+    }
 }
 
 /// Pseudo-element position on links (`::before` or `::after`).

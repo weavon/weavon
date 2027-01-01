@@ -288,6 +288,6 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn toc_link_leader(&self) -> Option<LeaderKind> {
         let attr = Attr::new("", vec!["toc-link".into_text()], vec![]);
         self.link_style(LinkPseudoPos::After, &attr, true)
-            .and_then(|style| style.leader)
+            .and_then(|style| style.leader())
     }
 }

@@ -15,7 +15,13 @@ pub struct CssWarning {
 pub(crate) struct Notes {
     capture: bool,
     seen: HashSet<String>,
-    list: Vec<CssWarning>,
+    list: Vec<Option<CssWarning>>,
+}
+
+/// A reserved position for a warning whose condition is known later.
+pub(crate) struct WarningSlot {
+    index: usize,
+    key: String,
 }
 
 impl Notes {
@@ -31,7 +37,7 @@ impl Notes {
     }
 
     pub(super) fn warnings(self) -> Vec<CssWarning> {
-        self.list
+        self.list.into_iter().flatten().collect()
     }
 
     pub(super) fn capturing(&self) -> bool {
@@ -42,7 +48,7 @@ impl Notes {
     #[inline(never)]
     fn push(&mut self, key: String, summary: String) {
         if self.capture && self.seen.insert(key) {
-            self.list.push(CssWarning { summary });
+            self.list.push(Some(CssWarning { summary }));
         }
     }
 
@@ -90,16 +96,50 @@ impl Notes {
         }
         let mut key = String::with_capacity(7 + name.len() + value.len());
         push_parts(&mut key, &["value:", name, ":", value]);
-        let name = clip(name, 24);
-        let value = clip(value, 32);
-        let context = clip(rule, 32);
-        self.push(
-            key,
-            message(
-                cold_tables::CSS_VALUE,
-                &[&value, &name, &context, &name, &value],
-            ),
-        );
+        let summary = value_summary(rule, name, value);
+        self.push(key, summary);
+    }
+
+    /// Reserves the position of a value warning that is emitted only when a
+    /// deferred `var()` declaration stays unresolved.
+    pub(super) fn reserve_value(
+        &mut self,
+        rule: &str,
+        name: &str,
+        value: &str,
+    ) -> Option<WarningSlot> {
+        if !self.capture {
+            return None;
+        }
+        let mut key = String::with_capacity(7 + name.len() + value.len());
+        push_parts(&mut key, &["value:", name, ":", value]);
+        if !self.seen.insert(key.clone()) {
+            return None;
+        }
+        let index = self.list.len();
+        self.list.push(None);
+        let _ = rule;
+        Some(WarningSlot { index, key })
+    }
+
+    /// Fills a reserved warning slot when its declaration did not resolve,
+    /// or drops it when the declaration applied.
+    pub(super) fn settle_value(
+        &mut self,
+        slot: WarningSlot,
+        rule: &str,
+        name: &str,
+        value: &str,
+        unresolved: bool,
+    ) {
+        if !unresolved {
+            self.seen.remove(&slot.key);
+            return;
+        }
+        let summary = value_summary(rule, name, value);
+        if let Some(entry) = self.list.get_mut(slot.index) {
+            *entry = Some(CssWarning { summary });
+        }
     }
 
     pub(super) fn declaration_value<'a>(&mut self, value: &'a str) -> &'a str {
@@ -130,6 +170,18 @@ impl Notes {
             message(cold_tables::CSS_LIMIT, &[&what]),
         );
     }
+}
+
+#[cold]
+#[inline(never)]
+fn value_summary(rule: &str, name: &str, value: &str) -> String {
+    let name = clip(name, 24);
+    let value = clip(value, 32);
+    let context = clip(rule, 32);
+    message(
+        cold_tables::CSS_VALUE,
+        &[&value, &name, &context, &name, &value],
+    )
 }
 
 pub(super) fn has_var(value: &str) -> bool {

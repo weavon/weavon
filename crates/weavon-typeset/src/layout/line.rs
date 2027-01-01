@@ -386,6 +386,7 @@ pub(crate) struct RubyPiece {
     pub(crate) cell: bool,
 }
 
+#[derive(Clone)]
 pub(crate) enum Piece {
     Text(String, StyleId),
     Space(StyleId),
@@ -413,6 +414,7 @@ pub(crate) enum ImageAlt {
 }
 
 /// An image in a text flow, at the size that its attributes ask for.
+#[derive(Clone)]
 pub(crate) struct ImagePiece {
     pub(crate) image: ImageView,
     pub(crate) width: f64,

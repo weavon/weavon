@@ -306,14 +306,55 @@ impl<'d> Layout<'d, '_> {
         }
         let inline_block = self.css_tree.node_for_block(block);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let item_pseudo = self
+            .item_pseudo_for(block)
+            .map(|(before, after)| (before.to_vec(), after.to_vec()));
+        let has_pseudo = item_pseudo.is_some()
+            || self.has_node_pseudo(inline_block, LinkPseudoPos::Before)
+            || self.has_node_pseudo(inline_block, LinkPseudoPos::After);
         let mut h = 0.0f64;
-        let measured = self.measure_lines(inlines, &style, w, size, align, &mut |layout, lines| {
-            let height = |line: &Line| {
-                let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
-                lh + a.max(0.0) + b.max(0.0)
-            };
-            h = lines.iter().map(height).sum();
-        });
+        let measured = if has_pseudo {
+            let mut pieces = Vec::new();
+            if let Some((before, _)) = &item_pseudo {
+                pieces.extend(before.iter().cloned());
+            }
+            self.emit_node_pseudo(
+                inline_block,
+                LinkPseudoPos::Before,
+                &style,
+                &mut pieces,
+                true,
+            )?;
+            self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
+            self.emit_node_pseudo(
+                inline_block,
+                LinkPseudoPos::After,
+                &style,
+                &mut pieces,
+                true,
+            )?;
+            if let Some((_, after)) = &item_pseudo {
+                pieces.extend(after.iter().cloned());
+            }
+            let lines = self.wrap_prose(&pieces, w, size, align)?;
+            let ts = &self.ts;
+            h = lines
+                .iter()
+                .map(|line| {
+                    let (a, b) = line.line_vertical_extra(size, lh, ts);
+                    lh + a.max(0.0) + b.max(0.0)
+                })
+                .sum();
+            Ok(())
+        } else {
+            self.measure_lines(inlines, &style, w, size, align, &mut |layout, lines| {
+                let height = |line: &Line| {
+                    let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
+                    lh + a.max(0.0) + b.max(0.0)
+                };
+                h = lines.iter().map(height).sum();
+            })
+        };
         self.inline_block = prev_inline_block;
         measured?;
         let top = source.map_or(0.0, |f| f.before);
@@ -351,72 +392,94 @@ impl<'d> Layout<'d, '_> {
         para_gap: f64,
     ) -> Result<(f64, f64)> {
         let (padding, cw) = style.content_padding(w);
-        let inner_h = if attr.classes.iter().any(|class| class == "columns") {
-            self.measure_tracks_height(children, column_gap(attr), cw, depth + 1)?
-        } else if style.display == Some(Display::Flex) {
-            let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
-            let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);
-            match style.flex_direction {
-                FlexDirection::Column => {
-                    let mut ch = 0.0f64;
-                    let mut visible_idx = 0usize;
-                    for child in children {
-                        if self.is_hidden_block(child) {
-                            continue;
+        let pseudo_h = self.div_pseudo_height(attr, cw)?;
+        let inner_h = pseudo_h
+            + if attr.classes.iter().any(|class| class == "columns") {
+                self.measure_tracks_height(children, column_gap(attr), cw, depth + 1)?
+            } else if style.display == Some(Display::Flex) {
+                let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
+                let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);
+                match style.flex_direction {
+                    FlexDirection::Column => {
+                        let mut ch = 0.0f64;
+                        let mut visible_idx = 0usize;
+                        for child in children {
+                            if self.is_hidden_block(child) {
+                                continue;
+                            }
+                            if visible_idx > 0 {
+                                ch += row_gap;
+                            }
+                            visible_idx += 1;
+                            let cs = self.flex_item_style(child);
+                            let iw = cs
+                                .width
+                                .and_then(|b| b.resolve(cw))
+                                .or_else(|| cs.flex_basis.and_then(|b| b.resolve(cw)))
+                                .map_or(cw, |bw| bw.clamp(MIN_COLUMN_WIDTH.min(cw), cw));
+                            ch += self.measure_block_height(child, iw, depth + 1)?;
                         }
-                        if visible_idx > 0 {
-                            ch += row_gap;
-                        }
-                        visible_idx += 1;
-                        let cs = self.flex_item_style(child);
-                        let iw = cs
-                            .width
-                            .and_then(|b| b.resolve(cw))
-                            .or_else(|| cs.flex_basis.and_then(|b| b.resolve(cw)))
-                            .map_or(cw, |bw| bw.clamp(MIN_COLUMN_WIDTH.min(cw), cw));
-                        ch += self.measure_block_height(child, iw, depth + 1)?;
+                        ch
                     }
-                    ch
-                }
-                FlexDirection::Row => {
-                    let rows = self.partition_flex_rows(
-                        children,
-                        cw,
-                        col_gap,
-                        style.flex_wrap,
-                        depth + 1,
-                    )?;
-                    let mut ch = 0.0f64;
-                    for (r_idx, row_indices) in rows.iter().enumerate() {
-                        if r_idx > 0 {
-                            ch += row_gap;
-                        }
-                        let boxes = self.resolve_flex_row_boxes(
+                    FlexDirection::Row => {
+                        let rows = self.partition_flex_rows(
                             children,
-                            row_indices,
-                            0.0,
                             cw,
                             col_gap,
-                            style.justify_content,
+                            style.flex_wrap,
                             depth + 1,
                         )?;
-                        let mut rh = 0.0f64;
-                        for (&ci, &(_, iw)) in row_indices.iter().zip(&boxes) {
-                            if let Some(child) = children.get(ci) {
-                                rh = rh.max(self.measure_block_height(child, iw, depth + 1)?);
+                        let mut ch = 0.0f64;
+                        for (r_idx, row_indices) in rows.iter().enumerate() {
+                            if r_idx > 0 {
+                                ch += row_gap;
                             }
+                            let boxes = self.resolve_flex_row_boxes(
+                                children,
+                                row_indices,
+                                0.0,
+                                cw,
+                                col_gap,
+                                style.justify_content,
+                                depth + 1,
+                            )?;
+                            let mut rh = 0.0f64;
+                            for (&ci, &(_, iw)) in row_indices.iter().zip(&boxes) {
+                                if let Some(child) = children.get(ci) {
+                                    rh = rh.max(self.measure_block_height(child, iw, depth + 1)?);
+                                }
+                            }
+                            ch += rh;
                         }
-                        ch += rh;
+                        ch
                     }
-                    ch
                 }
-            }
-        } else {
-            self.measure_blocks_height(children, cw, depth + 1)?
-        };
+            } else {
+                self.measure_blocks_height(children, cw, depth + 1)?
+            };
         let mt = style.margin_top.unwrap_or(0.0);
         let gap = style.margin_bottom.unwrap_or(para_gap);
         Ok((mt + padding.vertical() + inner_h, gap))
+    }
+
+    #[inline(never)]
+    fn div_pseudo_height(&mut self, attr: &Attr, cw: f64) -> Result<f64> {
+        let node = self.css_tree.node_for_attr(attr);
+        if node.is_none()
+            || !(self.has_node_pseudo(node, LinkPseudoPos::Before)
+                || self.has_node_pseudo(node, LinkPseudoPos::After))
+        {
+            return Ok(0.0);
+        }
+        let size = self.inherited_font_size(self.s.font_size);
+        let lh = self.body_lh();
+        let base = self.style(size);
+        let align = self.s.text_align;
+        let before =
+            self.pseudo_flow_height(node, LinkPseudoPos::Before, &base, cw, size, lh, align)?;
+        let after =
+            self.pseudo_flow_height(node, LinkPseudoPos::After, &base, cw, size, lh, align)?;
+        Ok(before + after)
     }
 
     pub(super) fn measure_heading_lines(
@@ -435,7 +498,23 @@ impl<'d> Layout<'d, '_> {
         let inline_block = self.css_tree.node_for_attr(attr);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let mut pieces = Vec::new();
+        self.emit_node_pseudo(
+            inline_block,
+            LinkPseudoPos::Before,
+            &style,
+            &mut pieces,
+            true,
+        )?;
         let measured = self.measure_inlines_into(inlines, &style, 0, &mut pieces);
+        if measured.is_ok() {
+            self.emit_node_pseudo(
+                inline_block,
+                LinkPseudoPos::After,
+                &style,
+                &mut pieces,
+                true,
+            )?;
+        }
         self.inline_block = prev_inline_block;
         measured?;
         let line_count =
@@ -453,10 +532,15 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         list_node: Option<u32>,
     ) -> Result<f64> {
-        let cw = (w - gutter).max(MIN_LIST_BODY_WIDTH.min(w));
         let list_rule = list_node
             .map(|node| self.resolve_node_rule(node))
             .unwrap_or_default();
+        let gutter = if list_rule.list_style == Some(ListStyleType::None) {
+            list_rule.pad[3].unwrap_or(0.0)
+        } else {
+            gutter
+        };
+        let cw = (w - gutter).max(MIN_LIST_BODY_WIDTH.min(w));
         let list_text = DivTextStyle::of(&list_rule);
         let list_pushed = if list_text.has_any() {
             self.mods.push(Mod::Style(list_text));
@@ -467,9 +551,8 @@ impl<'d> Layout<'d, '_> {
         let mut h = 0.0f64;
         let mut visible = 0usize;
         for item in items {
-            let li_rule = self
-                .css_tree
-                .node_for_item(item)
+            let li_node = self.css_tree.node_for_item(item);
+            let li_rule = li_node
                 .map(|node| self.resolve_node_rule(node))
                 .unwrap_or_default();
             if li_rule.display == Some(Display::None) {
@@ -486,7 +569,14 @@ impl<'d> Layout<'d, '_> {
             } else {
                 0
             };
-            h += self.measure_blocks_height(item, cw, depth + 1)?;
+            let item_size = self.inherited_font_size(self.s.font_size);
+            let mut item_style = self.style(item_size);
+            self.apply_box_text(&li_rule, &mut item_style);
+            let (before, after) = self.li_pseudo_pieces(li_node, &item_style)?;
+            self.set_item_pseudo(item, before, after);
+            let measured = self.measure_blocks_height(item, cw, depth + 1);
+            self.clear_item_pseudo(item);
+            h += measured?;
             if li_pushed > 0 {
                 self.mods
                     .truncate(self.mods.len().saturating_sub(li_pushed));

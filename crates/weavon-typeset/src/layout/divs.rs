@@ -70,27 +70,35 @@ fn div_attr_declarations(attr: &Attr) -> Vec<(String, String)> {
 /// Resolves box, flexbox, pagination, and text styling for a `Div` by
 /// starting from a stylesheet [`BoxRule`] and overlaying direct attributes
 /// and inline `style="..."` declarations.
+#[cfg(test)]
 pub(super) fn div_style_with_base(
     rule: BoxRule,
     attr: &Attr,
     body_size: f64,
     parent_size: f64,
 ) -> DivStyle {
-    div_style_resolved(rule, attr, body_size, parent_size, false).0
+    div_style_resolved_in(rule, attr, body_size, parent_size, false, &[]).0
 }
 
-fn div_style_resolved(
+fn div_style_resolved_in(
     mut rule: BoxRule,
     attr: &Attr,
     body_size: f64,
     parent_size: f64,
     margin_uses_own_size: bool,
+    env: &[(String, Option<String>)],
 ) -> (DivStyle, bool) {
     let decls = div_attr_declarations(attr);
     let mut attr_has_box = false;
     if !decls.is_empty() {
         let mut attr_rule = BoxRule::default();
         css::parse_box_declarations(&decls, &mut attr_rule);
+        let local_env = if attr_rule.custom_props.is_empty() {
+            env.to_vec()
+        } else {
+            css::resolve_custom_props(env, &attr_rule.custom_props)
+        };
+        attr_rule.resolve_deferred(&local_env);
         attr_has_box = attr_rule.has_visible_box();
         rule.merge(&attr_rule);
     }
@@ -155,7 +163,20 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn resolve_div_style(&self, attr: &Attr) -> DivStyle {
         let base = self.resolve_element_box_rule("div", attr);
         let size = self.s.font_size;
-        div_style_with_base(base, attr, size, self.inherited_font_size(size))
+        let env: Vec<(String, Option<String>)> = self
+            .css_tree
+            .node_for_attr(attr)
+            .map(|node| self.css_tree.node_vars(node).to_vec())
+            .unwrap_or_else(|| self.s.sheet.root_vars());
+        div_style_resolved_in(
+            base,
+            attr,
+            size,
+            self.inherited_font_size(size),
+            false,
+            &env,
+        )
+        .0
     }
 
     fn has_targeted_wrapper_box(&self, inner: &Block, attr: &Attr) -> bool {
@@ -181,8 +202,18 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn resolve_wrapper_para_style(&self, attr: &Attr, inner: &Block) -> DivStyle {
         let base = self.paragraph_box_rule_for(inner, Some(attr));
         let size = self.s.font_size;
+        let env: Vec<(String, Option<String>)> = self
+            .css_tree
+            .node_for_block(inner)
+            .map(|node| self.css_tree.node_vars(node).to_vec())
+            .or_else(|| {
+                self.css_tree
+                    .node_for_attr(attr)
+                    .map(|node| self.css_tree.node_vars(node).to_vec())
+            })
+            .unwrap_or_else(|| self.s.sheet.root_vars());
         let (mut style, attr_has_box) =
-            div_style_resolved(base, attr, size, self.inherited_font_size(size), true);
+            div_style_resolved_in(base, attr, size, self.inherited_font_size(size), true, &env);
         if style.has_box() && !attr_has_box && !self.has_targeted_wrapper_box(inner, attr) {
             style.inline_bg = style.fill.take();
             style.borders = [None; 4];
@@ -794,7 +825,12 @@ impl<'d> Layout<'d, '_> {
             let text = stringify_blocks(children);
             self.record_string_sets(sets, page, "div", attr, &text, at_top);
         }
-        let result = if multicol {
+        let div_node = self.css_tree.node_for_attr(attr);
+        let has_pseudo = self.has_node_pseudo(div_node, LinkPseudoPos::Before)
+            || self.has_node_pseudo(div_node, LinkPseudoPos::After);
+        let result = if has_pseudo {
+            self.styled_div_pseudo(style, children, cx, cw, depth, div_node, multicol)
+        } else if multicol {
             self.flow_columns(style, children, cx, cw, depth + 1)
         } else {
             self.blocks(children, cx, cw, depth + 1)
@@ -810,6 +846,44 @@ impl<'d> Layout<'d, '_> {
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         result?;
         Ok(deferred)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pseudo paragraphs around a div need its style, content, geometry and node"
+    )]
+    #[inline(never)]
+    fn styled_div_pseudo(
+        &mut self,
+        style: &DivStyle,
+        children: &'d [Block],
+        cx: f64,
+        cw: f64,
+        depth: usize,
+        div_node: Option<u32>,
+        multicol: bool,
+    ) -> Result<()> {
+        let size = self.inherited_font_size(self.s.font_size);
+        let lh = self.body_lh();
+        let align = self.s.text_align;
+        let mut base = self.style(size);
+        self.apply_text_style(&style.text, &mut base);
+        let mut before = Vec::new();
+        self.emit_node_pseudo(div_node, LinkPseudoPos::Before, &base, &mut before, false)?;
+        if !before.is_empty() {
+            self.paragraph(&before, cx, cw, size, lh, align, 0.0)?;
+        }
+        if multicol {
+            self.flow_columns(style, children, cx, cw, depth + 1)?;
+        } else {
+            self.blocks(children, cx, cw, depth + 1)?;
+        }
+        let mut after = Vec::new();
+        self.emit_node_pseudo(div_node, LinkPseudoPos::After, &base, &mut after, false)?;
+        if !after.is_empty() {
+            self.paragraph(&after, cx, cw, size, lh, align, 0.0)?;
+        }
+        Ok(())
     }
 
     #[inline(never)]

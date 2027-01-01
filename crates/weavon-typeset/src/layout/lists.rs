@@ -10,11 +10,27 @@ pub(super) fn indent(x: f64, w: f64, by: f64) -> (f64, f64) {
     }
 }
 
-pub(super) fn ordered_markers(attributes: &ListAttributes, count: usize) -> Vec<String> {
+/// Like [`ordered_markers`], with a CSS `list-style-type` that replaces the
+/// source style, or suppresses the markers for `none`.
+pub(super) fn ordered_markers_with(
+    attributes: &ListAttributes,
+    count: usize,
+    css: Option<ListStyleType>,
+) -> Vec<String> {
+    let style = match css {
+        Some(ListStyleType::None) => return vec![String::new(); count],
+        Some(ListStyleType::Decimal) => Some(ListNumberStyle::Decimal),
+        Some(ListStyleType::LowerAlpha) => Some(ListNumberStyle::LowerAlpha),
+        Some(ListStyleType::UpperAlpha) => Some(ListNumberStyle::UpperAlpha),
+        Some(ListStyleType::LowerRoman) => Some(ListNumberStyle::LowerRoman),
+        Some(ListStyleType::UpperRoman) => Some(ListNumberStyle::UpperRoman),
+        _ => None,
+    };
     (0..count)
         .map(|index| {
             let number = attributes.start.saturating_add(index as i64);
-            let label = match attributes.style {
+            let effective = style.unwrap_or(attributes.style);
+            let label = match effective {
                 ListNumberStyle::LowerAlpha => alpha(number).to_lowercase(),
                 ListNumberStyle::UpperAlpha => alpha(number),
                 ListNumberStyle::LowerRoman => roman(number).to_lowercase(),
@@ -30,6 +46,19 @@ pub(super) fn ordered_markers(attributes: &ListAttributes, count: usize) -> Vec<
             }
         })
         .collect()
+}
+
+/// The marker of a bullet list item for a CSS `list-style-type`, or the
+/// nested bullet for depth when the sheet gives no type.
+pub(super) fn bullet_marker(css: Option<ListStyleType>, depth: usize) -> &'static str {
+    match css {
+        Some(ListStyleType::None) => "",
+        Some(ListStyleType::Disc) => "\u{2022}",
+        Some(ListStyleType::Circle) => "\u{25E6}",
+        Some(ListStyleType::Square) => "\u{25AA}",
+        _ if depth.is_multiple_of(2) => "\u{2022}",
+        _ => "\u{2013}",
+    }
 }
 
 pub(super) fn alpha(number: i64) -> String {
@@ -84,6 +113,15 @@ pub(super) fn split_task_item(item: &[Block]) -> Option<(Checkbox, &str, &[Inlin
 }
 
 impl<'d> Layout<'d, '_> {
+    /// Returns the CSS `list-style-type` of a list node.
+    #[inline(never)]
+    pub(super) fn node_list_style(&self, node: Option<u32>) -> Option<ListStyleType> {
+        let rule = node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        rule.list_style
+    }
+
     pub(super) fn list(
         &mut self,
         items: &'d [Vec<Block>],
@@ -115,7 +153,11 @@ impl<'d> Layout<'d, '_> {
                 MarkerKind::Checkbox(_) => Checkbox::advance(marker_size),
             })
             .fold(0.0, f64::max);
-        let gutter = (widest + 8.0).max(18.0);
+        let gutter = if list_rule.list_style == Some(ListStyleType::None) {
+            list_rule.pad[3].unwrap_or(0.0)
+        } else {
+            (widest + 8.0).max(18.0)
+        };
         // A Word list item draws at its own indent, which counts from the
         // margin, so the list adds no gutter.
         let word = items
@@ -165,6 +207,7 @@ impl<'d> Layout<'d, '_> {
             let mut style = self.style(item_size);
             self.apply_box_text(&li_rule, &mut style);
             let id = self.ts.intern(&style)?;
+            let (pseudo_before, pseudo_after) = self.li_pseudo_pieces(li_node, &style)?;
             self.ctx.check_deadline()?;
             let list_item = self.tags.begin("LI");
             let lbl_elem = self.tags.create("Lbl", list_item);
@@ -226,7 +269,8 @@ impl<'d> Layout<'d, '_> {
                 self.place_marker()?;
                 self.y -= self.body_lh();
             }
-            self.tagged("LBody", |layout| match body {
+            self.set_item_pseudo(item, pseudo_before, pseudo_after);
+            let body_result = self.tagged("LBody", |layout| match body {
                 ListBody::Blocks(blocks) => layout.blocks(blocks, cx, cw, depth + 1),
                 ListBody::Task {
                     rest_str,
@@ -246,7 +290,9 @@ impl<'d> Layout<'d, '_> {
                     }
                     layout.blocks(tail, cx, cw, depth + 1)
                 }
-            })?;
+            });
+            self.clear_item_pseudo(item);
+            body_result?;
             if self.marker.is_some() {
                 self.place_marker()?;
                 self.y -= self.body_lh();

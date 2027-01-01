@@ -648,6 +648,24 @@ fn content_function(
                 ContentItem::CounterNamed(first.to_owned(), style)
             })
         },
+        "counters" => {
+            let parts: Vec<&str> = split_top_level_commas(args).map(str::trim).collect();
+            let name = *parts.first()?;
+            let separator_raw = *parts.get(1)?;
+            let (separator, end) = parse_css_string(separator_raw, 0)?;
+            if end != separator_raw.len() || !ident(name) || parts.len() > 3 {
+                return None;
+            }
+            let style = match parts.get(2) {
+                None => CounterStyle::Decimal,
+                Some(style) if ident(style) => CounterStyle::parse(style).unwrap_or_else(|| {
+                    notes.value(label, "content", value);
+                    CounterStyle::Decimal
+                }),
+                _ => return None,
+            };
+            Some(ContentItem::Counters(name.to_owned(), separator, style))
+        },
         "attr" => (ident(first) && second.is_none()).then(|| ContentItem::Attr(first.to_owned())),
         "string" => {
             if !ident(first) || parts.next().is_some() {

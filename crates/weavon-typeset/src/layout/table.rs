@@ -493,8 +493,14 @@ impl<'d> Layout<'d, '_> {
                     let edges = word.map(|cell| cell.edges);
                     let valign = word.map_or(0.0, |cell| cell.valign);
                     let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
-                    let (pieces, mut paras) =
+                    let (mut pieces, mut paras) =
                         self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
+                    if plain.is_none()
+                        && cell_rule.display != Some(Display::None)
+                        && row_rule.display != Some(Display::None)
+                    {
+                        self.add_cell_pseudo(&cell.attr, &cell_style, &mut pieces, measure)?;
+                    }
                     if let (Some(word), Some(last)) = (word, paras.last_mut()) {
                         last.line.after += word.tail;
                     }
@@ -556,6 +562,25 @@ impl<'d> Layout<'d, '_> {
             minimum,
             spanned_metrics,
         })
+    }
+
+    /// Adds the `::before` and `::after` content of a table cell's node to
+    /// its pieces.
+    fn add_cell_pseudo(
+        &mut self,
+        attr: &Attr,
+        style: &RunStyle,
+        pieces: &mut Vec<Piece>,
+        measure: bool,
+    ) -> Result<()> {
+        let node = self.css_tree.node_for_attr(attr);
+        let mut before = Vec::new();
+        self.emit_node_pseudo(node, LinkPseudoPos::Before, style, &mut before, measure)?;
+        if !before.is_empty() {
+            before.append(pieces);
+            *pieces = before;
+        }
+        self.emit_node_pseudo(node, LinkPseudoPos::After, style, pieces, measure)
     }
 
     fn cell_flow(

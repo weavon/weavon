@@ -1,3 +1,4 @@
+use super::box_rule::DeferredDecl;
 use super::*;
 
 struct SheetParser {
@@ -6,6 +7,15 @@ struct SheetParser {
     selector_budget: usize,
     box_rule_count: usize,
     rule_count: usize,
+    pending: Vec<PendingEntry>,
+}
+
+const EMPTY_UNRESOLVED: &[DeferredDecl] = &[];
+
+struct PendingEntry {
+    scope: u8,
+    label: String,
+    var: PendingVar,
 }
 
 pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
@@ -19,11 +29,42 @@ pub(super) fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
         selector_budget: MAX_SELECTORS,
         box_rule_count: 0,
         rule_count: 0,
+        pending: Vec::new(),
     };
     parser.parse_rules(&css, 0);
     let mut sheet = parser.sheet;
     sheet.page_size = sheet.page.default.size;
     sheet.margin = sheet.page.default.margin_top;
+    let root = sheet.root_vars();
+    let body_unresolved = sheet.body.resolve_deferred(&root);
+    let para_env = resolve_custom_props(&root, &sheet.para.custom_props);
+    let para_unresolved = sheet.para.resolve_deferred(&para_env);
+    let mut heading_unresolved = Vec::with_capacity(sheet.headings.len());
+    for rule in &mut sheet.headings {
+        let env = resolve_custom_props(&root, &rule.custom_props);
+        heading_unresolved.push(rule.resolve_deferred(&env));
+    }
+    let pending = std::mem::take(&mut parser.pending);
+    for entry in pending {
+        let Some(slot) = entry.var.slot else {
+            continue;
+        };
+        let unresolved = if entry.scope == 0 {
+            &body_unresolved
+        } else if entry.scope == 1 {
+            &para_unresolved
+        } else {
+            heading_unresolved
+                .get(usize::from(entry.scope - 2))
+                .map_or(EMPTY_UNRESOLVED, Vec::as_slice)
+        };
+        let flag = unresolved
+            .iter()
+            .any(|decl| decl.name == entry.var.name && decl.value == entry.var.value);
+        parser
+            .notes
+            .settle_value(slot, &entry.label, &entry.var.name, &entry.var.value, flag);
+    }
     (sheet, parser.notes.warnings())
 }
 
@@ -102,14 +143,55 @@ impl SheetParser {
                 notes.limit("declaration");
             }
             if targets.body {
-                apply(&mut self.sheet.body, &decls, notes, rule_label, false);
+                let mut vars = Vec::new();
+                apply(
+                    &mut self.sheet.body,
+                    &decls,
+                    notes,
+                    rule_label,
+                    false,
+                    &mut vars,
+                );
+                self.pending
+                    .extend(vars.into_iter().map(|var| PendingEntry {
+                        scope: 0,
+                        label: rule_label.to_owned(),
+                        var,
+                    }));
             }
             if targets.para {
-                apply(&mut self.sheet.para, &decls, notes, rule_label, true);
+                let mut vars = Vec::new();
+                apply(
+                    &mut self.sheet.para,
+                    &decls,
+                    notes,
+                    rule_label,
+                    true,
+                    &mut vars,
+                );
+                self.pending
+                    .extend(vars.into_iter().map(|var| PendingEntry {
+                        scope: 1,
+                        label: rule_label.to_owned(),
+                        var,
+                    }));
             }
-            for (rule, set) in self.sheet.headings.iter_mut().zip(targets.headings) {
+            for (index, (rule, set)) in self
+                .sheet
+                .headings
+                .iter_mut()
+                .zip(targets.headings)
+                .enumerate()
+            {
                 if set {
-                    apply(rule, &decls, notes, rule_label, true);
+                    let mut vars = Vec::new();
+                    apply(rule, &decls, notes, rule_label, true, &mut vars);
+                    self.pending
+                        .extend(vars.into_iter().map(|var| PendingEntry {
+                            scope: index as u8 + 2,
+                            label: rule_label.to_owned(),
+                            var,
+                        }));
                 }
             }
             if !targets.box_selectors.is_empty() {
@@ -152,6 +234,7 @@ impl SheetParser {
                     self.sheet.pseudos.push(PseudoRule {
                         target,
                         style: style.clone(),
+                        order: self.rule_count,
                     });
                 }
             }

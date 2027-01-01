@@ -189,7 +189,8 @@ impl<'d> Layout<'d, '_> {
                 let w = source.map_or(w, |format| format.frame(0.0, w).3);
                 let inline_block = self.css_tree.node_for_block(block);
                 let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-                let measured = self.para_fit_height(inlines, w, extra_pad, source, Some(&rule));
+                let measured =
+                    self.para_fit_height(inlines, block, w, extra_pad, source, Some(&rule));
                 self.inline_block = prev_inline_block;
                 let (height, force) = measured?;
                 let top = source.map_or(0.0, |format| format.before);
@@ -268,7 +269,7 @@ impl<'d> Layout<'d, '_> {
         let cw = source.map_or(w, |format| format.frame(0.0, w).3);
         let inline_block = self.css_tree.node_for_block(inner);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-        let measured = self.para_fit_height(inlines, cw, extra_pad, source, None);
+        let measured = self.para_fit_height(inlines, inner, cw, extra_pad, source, None);
         self.inline_block = prev_inline_block;
         let (height, force) = measured?;
         let before = source.map_or(0.0, |format| format.before);
@@ -314,6 +315,7 @@ impl<'d> Layout<'d, '_> {
     fn para_fit_height(
         &mut self,
         inlines: &'d [Inline],
+        block: &Block,
         w: f64,
         extra_pad: f64,
         source: Option<BlockFormat>,
@@ -341,7 +343,29 @@ impl<'d> Layout<'d, '_> {
         if let Some(rule) = rule {
             self.apply_box_text(rule, &mut style);
         }
-        let lines = self.measure_inlines_lines(inlines, &style, w, 0)?;
+        let node = self.css_tree.node_for_block(block);
+        let item_pseudo = self
+            .item_pseudo_for(block)
+            .map(|(before, after)| (before.to_vec(), after.to_vec()));
+        let has_pseudo = item_pseudo.is_some()
+            || self.has_node_pseudo(node, LinkPseudoPos::Before)
+            || self.has_node_pseudo(node, LinkPseudoPos::After);
+        let lines = if has_pseudo {
+            let mut pieces = Vec::new();
+            if let Some((before, _)) = &item_pseudo {
+                pieces.extend(before.iter().cloned());
+            }
+            self.emit_node_pseudo(node, LinkPseudoPos::Before, &style, &mut pieces, true)?;
+            self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
+            self.emit_node_pseudo(node, LinkPseudoPos::After, &style, &mut pieces, true)?;
+            if let Some((_, after)) = &item_pseudo {
+                pieces.extend(after.iter().cloned());
+            }
+            let align = self.s.text_align;
+            self.wrap_prose(&pieces, w, style.size, align)?.len()
+        } else {
+            self.measure_inlines_lines(inlines, &style, w, 0)?
+        };
         Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
     }
 
@@ -387,12 +411,11 @@ impl<'d> Layout<'d, '_> {
         let Some((first_item, style, id)) = self.list_first_item_style(items, list_node)? else {
             return Ok((0.0, false));
         };
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
         let marker_size = self.ts.style(id).font_size();
-        let bullet = if self.list_depth.is_multiple_of(2) {
-            "\u{2022}"
-        } else {
-            "\u{2013}"
-        };
+        let bullet = bullet_marker(list_rule.list_style, self.list_depth);
         let bullet_w = self.ts.measure(bullet, id);
         let cb_w = Checkbox::advance(marker_size);
         let widest = items
@@ -405,24 +428,30 @@ impl<'d> Layout<'d, '_> {
                 }
             })
             .fold(0.0, f64::max);
-        let gutter = (widest + 8.0).max(18.0);
+        let gutter = if list_rule.list_style == Some(ListStyleType::None) {
+            list_rule.pad[3].unwrap_or(0.0)
+        } else {
+            (widest + 8.0).max(18.0)
+        };
         let stacked = w - gutter < MIN_LIST_BODY_WIDTH;
         let cw = if stacked { w } else { w - gutter };
-        let (body_h, fb) = if let Some((_, rest_str, rest_inlines, _)) = split_task_item(first_item)
-        {
+        let li_node = self.css_tree.node_for_item(first_item);
+        let (pseudo_before, pseudo_after) = self.li_pseudo_pieces(li_node, &style)?;
+        self.set_item_pseudo(first_item, pseudo_before, pseudo_after);
+        let measured = if let Some((_, rest_str, rest_inlines, _)) = split_task_item(first_item) {
             if !rest_str.is_empty() || !rest_inlines.is_empty() {
-                (
-                    self.task_first_fit_height(rest_str, rest_inlines, &style, id, cw, extra_pad)?,
-                    false,
-                )
+                self.task_first_fit_height(rest_str, rest_inlines, &style, id, cw, extra_pad)
+                    .map(|h| (h, false))
             } else {
                 let rest = first_item.get(1..).unwrap_or_default();
-                self.first_fit_height(rest, cw, extra_pad, depth, 0.0)?
+                self.first_fit_height(rest, cw, extra_pad, depth, 0.0)
             }
         } else {
             let empty = if stacked { 0.0 } else { lh };
-            self.first_fit_height(first_item, cw, extra_pad, depth, empty)?
+            self.first_fit_height(first_item, cw, extra_pad, depth, empty)
         };
+        self.clear_item_pseudo(first_item);
+        let (body_h, fb) = measured?;
         Ok((if stacked { lh + body_h } else { body_h }, fb))
     }
 
@@ -436,18 +465,30 @@ impl<'d> Layout<'d, '_> {
         lh: f64,
     ) -> Result<(f64, bool)> {
         let (attributes, items) = b;
-        let Some((first_item, _, id)) = self.list_first_item_style(items, list_node)? else {
+        let Some((first_item, style, id)) = self.list_first_item_style(items, list_node)? else {
             return Ok((0.0, false));
         };
-        let widest = ordered_markers(attributes, items.len())
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let widest = ordered_markers_with(attributes, items.len(), list_rule.list_style)
             .iter()
             .map(|text| self.ts.measure(text, id))
             .fold(0.0, f64::max);
-        let gutter = (widest + 8.0).max(18.0);
+        let gutter = if list_rule.list_style == Some(ListStyleType::None) {
+            list_rule.pad[3].unwrap_or(0.0)
+        } else {
+            (widest + 8.0).max(18.0)
+        };
         let stacked = w - gutter < MIN_LIST_BODY_WIDTH;
         let cw = if stacked { w } else { w - gutter };
         let empty = if stacked { 0.0 } else { lh };
-        let (body_h, fb) = self.first_fit_height(first_item, cw, extra_pad, depth, empty)?;
+        let li_node = self.css_tree.node_for_item(first_item);
+        let (pseudo_before, pseudo_after) = self.li_pseudo_pieces(li_node, &style)?;
+        self.set_item_pseudo(first_item, pseudo_before, pseudo_after);
+        let measured = self.first_fit_height(first_item, cw, extra_pad, depth, empty);
+        self.clear_item_pseudo(first_item);
+        let (body_h, fb) = measured?;
         Ok((if stacked { lh + body_h } else { body_h }, fb))
     }
 

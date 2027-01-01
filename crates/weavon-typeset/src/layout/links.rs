@@ -78,16 +78,17 @@ impl<'d> Layout<'d, '_> {
         pos: LinkPseudoPos,
         attr: &Attr,
         internal: bool,
-    ) -> Option<&std::sync::Arc<css::PseudoStyle>> {
+    ) -> Option<ResolvedPseudo> {
         let chain = css_tree::CssChain::new(
             inline_element("a", attr),
             &self.inline_ancestors,
             self.inline_block,
             &self.css_tree,
         );
+        let env = self.inline_vars(&chain);
         self.s
             .sheet
-            .pseudo_style(pos, &chain, chain.target_cursor(), internal)
+            .resolve_pseudo_in(&chain, chain.target_cursor(), pos, internal, &env)
     }
 
     /// Appends CSS `::before` / `::after` generated content for a link,
@@ -102,10 +103,7 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         record_use: bool,
     ) -> Result<String> {
-        let Some(rule) = self
-            .link_style(pos, link_attr, anchor_id.is_some())
-            .cloned()
-        else {
+        let Some(rule) = self.link_style(pos, link_attr, anchor_id.is_some()) else {
             return Ok(String::new());
         };
         // A `leader()` is not text. Its width comes from the line, so the layout
@@ -114,7 +112,7 @@ impl<'d> Layout<'d, '_> {
         if pos == LinkPseudoPos::After
             && matches!(rule.content.first(), Some(ContentItem::Leader(_)))
         {
-            self.pending_leader = rule.leader;
+            self.pending_leader = rule.leader();
         }
         let mut text = String::new();
         for item in &rule.content {
@@ -189,23 +187,44 @@ impl<'d> Layout<'d, '_> {
                         push_bounded(&mut text, value, MAX_GENERATED_TEXT_BYTES);
                     }
                 }
+                ContentItem::Counters(_, _, _) => {}
             }
         }
         if text.is_empty() {
             return Ok(String::new());
         }
         let mut style = *base;
-        if let Some(color) = rule.color {
+        if let Some(color) = rule.style.color {
             style.color = color;
         }
-        if let Some(bold) = rule.bold {
+        if let Some(bold) = rule.style.bold {
             style.bold = bold;
         }
-        if let Some(italic) = rule.italic {
+        if let Some(italic) = rule.style.italic {
             style.italic = italic;
         }
-        if let Some(size) = rule.font_size {
+        if let Some(size) = rule.style.font_size {
             style.size = size.resolve(base.size);
+        }
+        if let Some(fill) = rule.style.fill {
+            style.bg = fill;
+        }
+        if let Some(family) = &rule.style.family {
+            style.set_family(self.ts.fonts_mut(), family);
+        }
+        style.underline |= rule.style.underline;
+        style.strike |= rule.style.strike;
+        let border = rule.style.resolved_border(CODE_BORDER);
+        if rule.style.pad.iter().any(Option::is_some)
+            || border.is_some()
+            || rule.style.border_radius.is_some()
+        {
+            style.code_box = Some(CodeBox {
+                pad_x: rule.style.pad[3].or(rule.style.pad[1]).unwrap_or(1.5),
+                pad_y: rule.style.pad[0].or(rule.style.pad[2]).unwrap_or(0.0),
+                border,
+                radius: rule.style.border_radius.unwrap_or(0.0),
+            });
         }
         self.words(out, &text, &style)?;
         Ok(text)

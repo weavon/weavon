@@ -1118,7 +1118,7 @@ fn probes() -> Vec<Probe> {
             css: "body { --gap: 120pt; } .shift { padding-left: var(--gap); }",
             blocks: shifted,
             observe: shifted_x,
-            expected: "ignored",
+            expected: "applied",
         },
         Probe {
             id: "absolute-position",
@@ -1132,7 +1132,7 @@ fn probes() -> Vec<Probe> {
             css: "p::before { content: \"BeforeMark\"; }",
             blocks: marker,
             observe: before_content,
-            expected: "ignored",
+            expected: "applied",
         },
         Probe {
             id: "link-pseudo",
@@ -1611,6 +1611,10 @@ fn css_probes_match_the_recorded_boundaries() {
     );
 }
 
+fn render_native_checked(css: &str, blocks: Vec<Block>) -> Rendered {
+    render_native(css, blocks, 0)
+}
+
 fn render_native(css: &str, blocks: Vec<Block>, ignored: usize) -> Rendered {
     let document = doc(&[], blocks);
     let options = EmbeddedPdfOptions {
@@ -1995,6 +1999,243 @@ fn css_selector_probes_match_the_recorded_semantics() {
     assert!(
         changed.is_empty(),
         "CSS selector probe boundaries changed:\n{}",
+        changed.join("\n")
+    );
+}
+
+// ── CSS T4 generated content, counters, list style and variables ───
+
+fn t4_list_attributes() -> ListAttributes {
+    ListAttributes {
+        start: 1,
+        style: ListNumberStyle::Decimal,
+        delim: ListNumberDelim::Period,
+    }
+}
+
+fn t4_counter_doc() -> Vec<Block> {
+    let item = |text: &str| vec![Block::Plain(words(text))];
+    vec![Block::OrderedList(Box::new((
+        t4_list_attributes(),
+        vec![item("AlphaItem"), item("BetaItem"), item("GammaItem")],
+    )))]
+}
+
+fn t4_nested_counter_doc() -> Vec<Block> {
+    let inner = Block::OrderedList(Box::new((
+        t4_list_attributes(),
+        vec![vec![Block::Plain(words("InnerOne"))]],
+    )));
+    vec![Block::OrderedList(Box::new((
+        t4_list_attributes(),
+        vec![
+            vec![Block::Plain(words("OuterOne")), inner],
+            vec![Block::Plain(words("OuterTwo"))],
+        ],
+    )))]
+}
+
+fn t4_list_style_doc() -> Vec<Block> {
+    vec![
+        Block::OrderedList(Box::new((
+            t4_list_attributes(),
+            vec![
+                vec![Block::Plain(words("FirstItem"))],
+                vec![Block::Plain(words("SecondItem"))],
+            ],
+        ))),
+        Block::BulletList(vec![vec![Block::Plain(words("BulletItem"))]]),
+    ]
+}
+
+fn t4_var_doc() -> Vec<Block> {
+    vec![
+        class_paragraph("accent", "VarRedText"),
+        class_paragraph("fallback", "VarBlueText"),
+        class_paragraph("bad", "VarBadText"),
+    ]
+}
+
+fn t4_attr_pseudo_doc() -> Vec<Block> {
+    let attr = Attr::new(
+        "",
+        vec!["tag".into()],
+        vec![
+            ("wrapper".into(), "1".into()),
+            ("data-tag".into(), "TAGMARK".into()),
+        ],
+    );
+    vec![Block::div(attr, vec![para("BodyText")])]
+}
+
+fn t4_pseudo_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let text = page.contains("PRE_") && page.contains("_POST") && page.contains("Marker");
+    let red = page.contains("1 0 0 rg");
+    let yellow = page.contains("1 1 0 rg");
+    format!("text={text},red={red},yellow={yellow}")
+}
+
+fn t4_counter_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let marker = |letter: &str| {
+        let needle = format!("({letter}\\)");
+        page.lines()
+            .any(|line| line.contains("1 0 0 rg") && line.contains(&needle))
+    };
+    let words =
+        page.contains("AlphaItem") && page.contains("BetaItem") && page.contains("GammaItem");
+    let decimal = page.contains("(1.)");
+    format!(
+        "a={},b={},c={},words={words},decimal={decimal}",
+        marker("a"),
+        marker("b"),
+        marker("c")
+    )
+}
+
+fn t4_nested_counter_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let has = |text: &str| page.contains(text);
+    format!(
+        "outer={},inner={},second={}",
+        has("1 OuterOne"),
+        has("1.1 InnerOne"),
+        has("2 OuterTwo")
+    )
+}
+
+fn line_y(line: &str) -> Option<&str> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let pos = tokens.iter().position(|token| *token == "Td")?;
+    tokens.get(pos.checked_sub(1)?).copied()
+}
+
+fn t4_list_style_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let first = page.contains("(I.)");
+    let second = page.contains("(II.)");
+    let bullet_only = page
+        .lines()
+        .find(|line| line.contains("BulletItem"))
+        .and_then(line_y)
+        .is_some_and(|y| {
+            page.lines()
+                .filter(|line| line.contains(" Tj ") && line_y(line) == Some(y))
+                .count()
+                == 1
+        });
+    format!("I={first},II={second},bullet_only={bullet_only}")
+}
+
+fn t4_var_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let color = |word: &str| {
+        page.lines()
+            .find(|line| line.contains(word))
+            .map_or("missing", |line| {
+                if line.contains("1 0 0 rg") {
+                    "red"
+                } else if line.contains("0 0 1 rg") {
+                    "blue"
+                } else {
+                    "default"
+                }
+            })
+    };
+    format!(
+        "red={},blue={},bad={}",
+        color("VarRedText"),
+        color("VarBlueText"),
+        color("VarBadText")
+    )
+}
+
+fn t4_attr_pseudo_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    format!("attr={}", page.contains("TAGMARK"))
+}
+
+fn t4_probes() -> Vec<Probe> {
+    vec![
+        Probe {
+            id: "t4-pseudo-before-after",
+            css: "p::before { content: \"PRE_\"; color: #ff0000; } \
+                  p::after { content: \"_POST\"; background-color: #ffff00; }",
+            blocks: marker,
+            observe: t4_pseudo_observe,
+            expected: "text=true,red=true,yellow=true",
+        },
+        Probe {
+            id: "t4-counter-lower-alpha",
+            css: "ol { counter-reset: item; list-style: none; padding-left: 0; } \
+                  li { counter-increment: item; } \
+                  li::before { content: counter(item, lower-alpha) \") \"; color: #ff0000; }",
+            blocks: t4_counter_doc,
+            observe: t4_counter_observe,
+            expected: "a=true,b=true,c=true,words=true,decimal=false",
+        },
+        Probe {
+            id: "t4-counter-nested",
+            css: "ol { counter-reset: item; list-style: none; padding-left: 0; } \
+                  li { counter-increment: item; } \
+                  li::before { content: counters(item, \".\") \" \"; }",
+            blocks: t4_nested_counter_doc,
+            observe: t4_nested_counter_observe,
+            expected: "outer=true,inner=true,second=true",
+        },
+        Probe {
+            id: "t4-list-style",
+            css: "ol { list-style: upper-roman; } ul { list-style: none; }",
+            blocks: t4_list_style_doc,
+            observe: t4_list_style_observe,
+            expected: "I=true,II=true,bullet_only=true",
+        },
+        Probe {
+            id: "t4-var-fallback",
+            css: ":root { --accent: #ff0000; } \
+                  p.accent { color: var(--accent); } \
+                  p.fallback { color: var(--missing, #0000ff); } \
+                  p.bad { color: var(--missing); }",
+            blocks: t4_var_doc,
+            observe: t4_var_observe,
+            expected: "red=red,blue=blue,bad=default",
+        },
+        Probe {
+            id: "t4-pseudo-attr-content",
+            css: ".tag::before { content: attr(data-tag); }",
+            blocks: t4_attr_pseudo_doc,
+            observe: t4_attr_pseudo_observe,
+            expected: "attr=true",
+        },
+        Probe {
+            id: "t4-pseudo-var-content",
+            css: ":root { --pre: \"PRE_\"; --post: \"_POST\"; } \
+                  p::before { content: var(--pre); color: #ff0000; } \
+                  p::after { content: var(--post); background-color: #ffff00; }",
+            blocks: marker,
+            observe: t4_pseudo_observe,
+            expected: "text=true,red=true,yellow=true",
+        },
+    ]
+}
+
+#[test]
+fn css_t4_probes_match_the_recorded_semantics() {
+    let mut changed = Vec::new();
+    for probe in t4_probes() {
+        let rendered = render_native_checked(probe.css, (probe.blocks)());
+        let got = (probe.observe)(&rendered);
+        if got != probe.expected {
+            changed.push(format!(
+                "- {}: expected {}, got {}",
+                probe.id, probe.expected, got
+            ));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "CSS T4 probe boundaries changed:\n{}",
         changed.join("\n")
     );
 }

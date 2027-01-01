@@ -1495,3 +1495,131 @@ fn parse_sheet_reports_pseudo_rules_missing_content() {
     );
     assert!(ok_warnings.is_empty(), "{ok_warnings:?}");
 }
+
+#[test]
+fn parses_document_counters_list_style_and_content_functions() {
+    let sheet = parse_sheet(
+        "ol { counter-reset: item; list-style: none; } \
+         li { counter-increment: item 2; list-style-type: lower-alpha; } \
+         li::before { content: counter(item, lower-alpha) \") \"; color: #ff0000; } \
+         p.note::after { content: counters(item, \".\", upper-roman) attr(data-x); }",
+    );
+    let ol = sheet.resolve_box("ol", &test_attr("", &[]), &[]);
+    assert_eq!(ol.counter_reset, Some(vec![("item".into(), 0)]));
+    assert_eq!(ol.list_style, Some(ListStyleType::None));
+    let li = sheet.resolve_box("li", &test_attr("", &[]), &[]);
+    assert_eq!(li.counter_increment, Some(vec![("item".into(), 2)]));
+    assert_eq!(li.list_style, Some(ListStyleType::LowerAlpha));
+
+    assert_eq!(sheet.pseudos.len(), 2);
+    let before = &sheet.pseudos[0].style;
+    assert_eq!(
+        before.content,
+        vec![
+            ContentItem::CounterNamed("item".into(), CounterStyle::LowerAlpha),
+            ContentItem::Text(") ".into()),
+        ]
+    );
+    assert_eq!(before.rule.color, parse_color("#ff0000"));
+    let after = &sheet.pseudos[1].style;
+    assert_eq!(
+        after.content,
+        vec![
+            ContentItem::Counters("item".into(), ".".into(), CounterStyle::UpperRoman),
+            ContentItem::Attr("data-x".into()),
+        ]
+    );
+    assert_eq!(
+        parse_content("counter(item, lower-alpha)"),
+        Some(Some(vec![ContentItem::CounterNamed(
+            "item".into(),
+            CounterStyle::LowerAlpha
+        )]))
+    );
+    assert_eq!(
+        parse_content("attr(data-label)"),
+        Some(Some(vec![ContentItem::Attr("data-label".into())]))
+    );
+    assert_eq!(
+        parse_content("counter(page)"),
+        Some(Some(vec![ContentItem::CounterPage(CounterStyle::Decimal)]))
+    );
+}
+
+#[test]
+fn resolves_custom_properties_and_var_fallbacks() {
+    let sheet = parse_sheet(
+        ":root { --accent: #ff0000; --pad: 120pt; } \
+         p.accent { color: var(--accent); } \
+         p.fallback { color: var(--missing, #0000ff); } \
+         p.bad { color: var(--missing); } \
+         .shift { padding-left: var(--pad); }",
+    );
+    let accent = sheet.resolve_box("p", &test_attr("", &["accent"]), &[]);
+    assert_eq!(accent.color, parse_color("#ff0000"));
+    let fallback = sheet.resolve_box("p", &test_attr("", &["fallback"]), &[]);
+    assert_eq!(fallback.color, parse_color("#0000ff"));
+    let bad = sheet.resolve_box("p", &test_attr("", &["bad"]), &[]);
+    assert_eq!(bad.color, None);
+    let shift = sheet.resolve_box("div", &test_attr("", &["shift"]), &[]);
+    assert_eq!(shift.pad[3], Some(120.0));
+}
+
+#[test]
+fn custom_properties_inherit_and_cycles_are_invalid() {
+    let sheet = parse_sheet(
+        "div { --a: #00aa00; --b: var(--a); --c: var(--c); } \
+         p.ok { color: var(--b); } p.cycle { color: var(--c, #112233); }",
+    );
+    let root = sheet.root_vars();
+    let div_chain = TestChain {
+        nodes: vec![test_el("div", test_attr("", &[]), 1, 1)],
+    };
+    let div_env = sheet.resolve_custom_in(&div_chain, 0, &root);
+    let ok_chain = TestChain {
+        nodes: vec![
+            test_el("p", test_attr("", &["ok"]), 1, 2),
+            test_el("div", test_attr("", &[]), 1, 1),
+        ],
+    };
+    let ok_env = sheet.resolve_custom_in(&ok_chain, 0, &div_env);
+    let green = sheet.resolve_box_in_env(&ok_chain, 0, &ok_env);
+    assert_eq!(green.color, parse_color("#00aa00"));
+    let cycle_chain = TestChain {
+        nodes: vec![
+            test_el("p", test_attr("", &["cycle"]), 2, 2),
+            test_el("div", test_attr("", &[]), 1, 1),
+        ],
+    };
+    let cycle_env = sheet.resolve_custom_in(&cycle_chain, 0, &div_env);
+    let fallback = sheet.resolve_box_in_env(&cycle_chain, 0, &cycle_env);
+    assert_eq!(fallback.color, parse_color("#112233"));
+}
+
+#[test]
+fn pseudo_content_substitutes_custom_properties() {
+    let sheet = parse_sheet(
+        ":root { --prefix: \"PRE_\"; } \
+         p::before { content: var(--prefix) var(--suffix, \"POST\"); } \
+         p::after { content: var(--missing); color: #ff0000; }",
+    );
+    let chain = TestChain {
+        nodes: vec![test_el("p", test_attr("", &[]), 1, 1)],
+    };
+    let env = sheet.resolve_custom_in(&chain, 0, &sheet.root_vars());
+    let before = sheet
+        .resolve_pseudo_in(&chain, 0, LinkPseudoPos::Before, false, &env)
+        .expect("before rule");
+    assert_eq!(
+        before.content,
+        vec![
+            ContentItem::Text("PRE_".into()),
+            ContentItem::Text("POST".into()),
+        ]
+    );
+    let after = sheet
+        .resolve_pseudo_in(&chain, 0, LinkPseudoPos::After, false, &env)
+        .expect("after rule");
+    assert!(after.content.is_empty());
+    assert_eq!(after.style.color, parse_color("#ff0000"));
+}

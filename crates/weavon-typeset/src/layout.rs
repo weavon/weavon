@@ -47,9 +47,9 @@ use super::cold_tables::{self, message};
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, Display,
     ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent,
-    LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow, PageGroup,
-    PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet, TextOverflow,
-    VerticalAlign,
+    LeaderKind, LinkPseudoPos, ListStyleType, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow,
+    PageGroup, PageRule, PageRules, ResolvedPseudo, Sheet, Size, StringPiece, StringPolicy,
+    StringSet, TextOverflow, VarMap, VerticalAlign,
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
@@ -78,6 +78,7 @@ mod fit_height;
 mod flex;
 mod floats;
 mod flow;
+mod generated;
 mod headings;
 mod inline_tex;
 mod inlines;
@@ -134,7 +135,7 @@ pub(crate) use line::{
 };
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
-use lists::{indent, ordered_markers, split_task_item};
+use lists::{bullet_marker, indent, ordered_markers_with, split_task_item};
 use media::{caption_alt, image_alt, single_image, source_alt};
 use multicol::{ColumnFlow, ColumnState};
 use notes::Footnotes;
@@ -953,6 +954,8 @@ struct Layout<'d, 'c> {
     /// The leader of the last emitted link `::after` content, set while
     /// `inline_pieces` turns the following page number into a `Piece::TocPage`.
     pending_leader: Option<LeaderKind>,
+    /// Generated content of a list item attached to its first and last block.
+    item_pseudo: HashMap<usize, (Vec<Piece>, Vec<Piece>)>,
 }
 
 /// Parses box and text styling from a `Div`'s `style` and direct attributes.

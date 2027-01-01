@@ -348,7 +348,8 @@ impl<'d> Layout<'d, '_> {
                         let resolved = self.resolve_string(name, *policy, page.index);
                         push_bounded(&mut text, resolved, MAX_GENERATED_TEXT_BYTES);
                     }
-                    ContentItem::Attr(_)
+                    ContentItem::Counters(_, _, _)
+                    | ContentItem::Attr(_)
                     | ContentItem::TargetCounterPage(_)
                     | ContentItem::Leader(_) => {}
                 }

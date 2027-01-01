@@ -1,4 +1,5 @@
 use super::box_rule::BorderEdge;
+use super::box_rule::{set_custom_prop, set_deferred};
 use super::notes::{Notes, has_var, set};
 use super::*;
 
@@ -54,6 +55,12 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
     parse_box_declarations_with(decls, out, &mut notes, "");
 }
 
+/// Applies declarations whose `var()` values were already substituted.
+pub(crate) fn parse_box_declarations_resolved(decls: &[(String, String)], out: &mut BoxRule) {
+    let mut notes = Notes::silent();
+    parse_box_declarations_mode(decls, out, &mut notes, "", false);
+}
+
 #[inline(never)]
 pub(super) fn parse_box_declarations_with(
     decls: &[(String, String)],
@@ -61,11 +68,28 @@ pub(super) fn parse_box_declarations_with(
     notes: &mut Notes,
     label: &str,
 ) {
+    parse_box_declarations_mode(decls, out, notes, label, true);
+}
+
+#[inline(never)]
+fn parse_box_declarations_mode(
+    decls: &[(String, String)],
+    out: &mut BoxRule,
+    notes: &mut Notes,
+    label: &str,
+    defer_vars: bool,
+) {
     for (name, value) in decls {
-        let lower = value.to_ascii_lowercase();
-        if notes.capturing() && has_var(value) {
-            notes.value(label, name, value);
+        if name.starts_with("--") && name.len() > 2 {
+            set_custom_prop(&mut out.custom_props, name, value);
+            continue;
         }
+        if defer_vars && has_var(value) {
+            set_deferred(&mut out.deferred, name, value);
+            continue;
+        }
+        out.deferred.retain(|decl| decl.name != *name);
+        let lower = value.to_ascii_lowercase();
         let ok = if let Some(ok) = apply_four_sides(name, value, "padding", &mut out.pad) {
             ok
         } else if name == "border" || (name.starts_with("border-") && name != "border-radius") {
@@ -138,8 +162,28 @@ pub(super) fn parse_box_declarations_with(
                 Some(CssProp::Float) => set(&mut out.float, parse_page_float(&lower)),
                 Some(CssProp::StringSet) => set(&mut out.string_set, parse_string_sets(value)),
                 _ => {
-                    notes.property(label, name, value);
-                    true
+                    if let Some(kind) = match name.as_str() {
+                        "list-style" => parse_list_style_shorthand(value),
+                        "list-style-type" => ListStyleType::parse(value),
+                        _ => None,
+                    } {
+                        out.list_style = Some(kind);
+                        true
+                    } else if let Some(items) = match name.as_str() {
+                        "counter-reset" => parse_counter_list(value, 0),
+                        "counter-increment" => parse_counter_list(value, 1),
+                        _ => None,
+                    } {
+                        if name == "counter-reset" {
+                            out.counter_reset = Some(items);
+                        } else {
+                            out.counter_increment = Some(items);
+                        }
+                        true
+                    } else {
+                        notes.property(label, name, value);
+                        true
+                    }
                 }
             }
         };
@@ -147,6 +191,53 @@ pub(super) fn parse_box_declarations_with(
             notes.value(label, name, value);
         }
     }
+}
+
+/// Parses the type of a `list-style` shorthand.
+fn parse_list_style_shorthand(value: &str) -> Option<ListStyleType> {
+    let mut kind = None;
+    for token in split_tokens(value) {
+        if let Some(parsed) = ListStyleType::parse(token) {
+            kind = Some(parsed);
+            break;
+        }
+    }
+    kind
+}
+
+/// Parses `counter-reset` or `counter-increment`: pairs of a counter name and
+/// an optional integer, or `none`.
+pub(super) fn parse_counter_list(value: &str, default: i64) -> Option<Vec<(String, i64)>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let name = tokens[i];
+        i += 1;
+        if !is_css_ident(name)
+            || name.len() > MAX_STRING_NAME_BYTES
+            || name.starts_with("--")
+            || out.len() >= MAX_CONTENT_ITEMS
+        {
+            return None;
+        }
+        let mut amount = default;
+        if let Some(token) = tokens.get(i)
+            && let Ok(parsed) = token.parse::<i64>()
+        {
+            amount = parsed;
+            i += 1;
+        }
+        out.push((name.to_owned(), amount));
+    }
+    Some(out)
 }
 
 #[inline(never)]

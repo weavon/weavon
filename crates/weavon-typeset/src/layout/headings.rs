@@ -507,15 +507,29 @@ impl<'d> Layout<'d, '_> {
         let section_number = self.advance_section_number(&mut counters, level, attr);
         self.section_numbers = counters;
         let mut pieces = Vec::new();
+        let heading_inline_block = self.css_tree.node_for_attr(attr);
+        self.emit_node_pseudo(
+            heading_inline_block,
+            LinkPseudoPos::Before,
+            &style,
+            &mut pieces,
+            false,
+        )?;
         if let Some(num) = section_number.as_deref().filter(|s| !s.is_empty()) {
             self.words(&mut pieces, num, &style)?;
             pieces.push(Piece::Space(self.ts.intern(&style)?));
         }
-        let heading_inline_block = self.css_tree.node_for_attr(attr);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, heading_inline_block);
         let inline_result = self.inlines(inlines, &style, 0, &mut pieces);
         self.inline_block = prev_inline_block;
         inline_result?;
+        self.emit_node_pseudo(
+            heading_inline_block,
+            LinkPseudoPos::After,
+            &style,
+            &mut pieces,
+            false,
+        )?;
         let heading_dir = paragraph_base_direction(
             &pieces,
             attr_direction(attr).or_else(|| self.effective_dir()),
