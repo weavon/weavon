@@ -121,6 +121,133 @@ fn a_failed_watch_pass_keeps_the_last_good_output() {
 }
 
 #[test]
+fn watch_fail_on_keeps_previous_output_and_skips_absent_path() {
+    let work = Work::new("watch-fail-on");
+    work.write("watch.md", "Last good\n");
+    let first = work.run(
+        &[
+            "watch",
+            "--once",
+            "watch.md",
+            "-o",
+            "saved.txt",
+            "-t",
+            "plain",
+            "--loss-report=json",
+            "--fail-on",
+            "dropped",
+        ],
+        "",
+    );
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let good = work.read("saved.txt");
+    assert_eq!(good, b"Last good\n");
+
+    work.write("watch.md", "[Terms](https://example.org/terms)\n");
+    let failed_existing = work.run(
+        &[
+            "watch",
+            "--once",
+            "watch.md",
+            "-o",
+            "saved.txt",
+            "-t",
+            "plain",
+            "--loss-report=json",
+            "--fail-on",
+            "dropped",
+        ],
+        "",
+    );
+    assert_eq!(failed_existing.code, 1, "{}", failed_existing.stderr);
+    assert!(
+        failed_existing
+            .stderr
+            .contains("Watch error (kept previous saved.txt): "),
+        "{}",
+        failed_existing.stderr
+    );
+    assert_eq!(work.read("saved.txt"), good);
+
+    let failed_absent = work.run(
+        &[
+            "watch",
+            "--once",
+            "watch.md",
+            "-o",
+            "absent.txt",
+            "-t",
+            "plain",
+            "--loss-report=json",
+            "--fail-on",
+            "dropped",
+        ],
+        "",
+    );
+    assert_eq!(failed_absent.code, 1, "{}", failed_absent.stderr);
+    assert!(
+        failed_absent
+            .stderr
+            .contains("Watch error (no output written): "),
+        "{}",
+        failed_absent.stderr
+    );
+    assert!(
+        !failed_absent.stderr.contains("kept previous"),
+        "{}",
+        failed_absent.stderr
+    );
+    assert!(!work.path("absent.txt").exists());
+
+    let never = work.run(
+        &[
+            "watch",
+            "--once",
+            "watch.md",
+            "-o",
+            "never.txt",
+            "-t",
+            "plain",
+            "--loss-report=json",
+            "--fail-on",
+            "never",
+        ],
+        "",
+    );
+    assert_eq!(never.code, 0, "{}", never.stderr);
+    assert_eq!(work.read("never.txt"), b"Terms\n");
+
+    work.write("live.md", "Last good\n");
+    let child = spawn_watch(
+        &work,
+        &[
+            "live.md",
+            "-o",
+            "live.txt",
+            "-t",
+            "plain",
+            "--loss-report=json",
+            "--fail-on",
+            "dropped",
+            "--interval",
+            "50",
+            "--max-rebuilds",
+            "1",
+        ],
+    );
+    assert!(wait_for_text(&work.path("live.txt"), "Last good"));
+    let live_good = work.read("live.txt");
+    work.write("live.md", "[Terms](https://example.org/terms)\n");
+    let (code, stderr) = finish_watch(child);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("Watch error (kept previous live.txt): "),
+        "{stderr}"
+    );
+    assert_eq!(work.read("live.txt"), live_good);
+}
+
+#[test]
 fn compat_mode_treats_watch_as_an_input_file() {
     let work = Work::new("watch-compat");
     for run in compat_runs(&work, &["watch"], "") {

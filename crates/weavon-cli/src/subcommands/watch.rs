@@ -423,17 +423,17 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
         ..RunHooks::default()
     };
     let mut error = crate::convert::run_with(settings, positional, hooks).err();
-    let snapshot = tracked(&inputs, Some(&output), error.is_some() || loss_failed);
-    if error.is_none()
-        && let Some(bytes) = bytes
-    {
-        error = crate::convert::replace_atomically(Path::new(&output), &bytes).err();
-    }
     if error.is_none() && loss_failed {
         error = Some(
             weavon::Error::App(cold!("Failing because the loss report matched --fail-on.").into())
                 .into(),
         );
+    }
+    let snapshot = tracked(&inputs, Some(&output), error.is_some());
+    if error.is_none()
+        && let Some(bytes) = bytes
+    {
+        error = crate::convert::replace_atomically(Path::new(&output), &bytes).err();
     }
     Step::Pass(Pass {
         output: Some(output),
