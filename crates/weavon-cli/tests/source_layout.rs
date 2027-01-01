@@ -121,6 +121,34 @@ fn compat_mode_ignores_the_page_of_the_source() {
     assert!(pdf(&doc, &mut context).contains(LETTER));
 }
 
+fn on_large_stack(run: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn weavon_command(
+    bin: &str,
+    cwd: &std::path::Path,
+    state_root: &std::path::Path,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.current_dir(cwd)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("PANDOC_USER_DATA_DIR")
+        .env_remove("PANDOC_DATA_DIRS")
+        .env("HOME", state_root.join(".home"))
+        .env("USERPROFILE", state_root.join(".home"))
+        .env("APPDATA", state_root.join(".appdata"))
+        .env("LOCALAPPDATA", state_root.join(".state"))
+        .env("XDG_STATE_HOME", state_root.join(".state"))
+        .env("XDG_DATA_HOME", state_root.join(".data"));
+    cmd
+}
+
 fn read_text(format: &str, text: &str, context: &mut Context) -> weavon::ast::Pandoc {
     let Some(Reader::Text(reader)) = reader_with_mode(format, context.compat_mode()) else {
         panic!("{format} has a text reader");
@@ -253,6 +281,9 @@ fn render_pdftoppm_gray_dpi(
             assert_eq!(tokens[0], "P5");
             let w: usize = tokens[1].parse().unwrap();
             let h: usize = tokens[2].parse().unwrap();
+            if data.get(idx..idx + 2) == Some(b"\r\n") {
+                idx += 1;
+            }
             (w, h, data[idx + 1..].to_vec())
         })
         .collect();
@@ -818,369 +849,389 @@ fn markdown_auto_table_widths_stay_scoped_per_table_and_never_leak_across_contex
 
 #[test]
 fn auto_table_identity_survives_edits_swaps_lua_filters_and_clears_on_errors() {
-    use weavon::ast::{Block, ColWidth, Inline, Pandoc};
-    use weavon::pipeline::{PipelineOptions, convert_bytes};
-    use weavon_lua::{FilterEnvironment, LuaFilter, Mode, apply_filter};
+    on_large_stack(|| {
+        use weavon::ast::{Block, ColWidth, Inline, Pandoc};
+        use weavon::pipeline::{PipelineOptions, convert_bytes};
 
-    let prose =
-        "This is a longer paragraph with many small words to wrap over multiple lines. ".repeat(3);
-    let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
-    let explicit_25_75 = format!("| Left | Right |\n| --- | --------- |\n| X | {prose} |\n");
-    let auto_first_md = format!("{auto_md}\nBetween.\n\n{explicit_25_75}");
-    let t1_md = format!("| Left | Right |\n| ---- | ----- |\n| X | {prose} |\n");
-    let t1_explicit_md = format!("| Left | Right |\n| -------- | ---------- |\n| X | {prose} |\n");
-    let identical_md = format!("{t1_md}\nBetween.\n\n{t1_explicit_md}");
-    let distinct_md =
-        format!("{t1_md}| A | AutoRow |\n\nBetween.\n\n{t1_explicit_md}| E | ExactRow |\n");
+        let prose =
+            "This is a longer paragraph with many small words to wrap over multiple lines. "
+                .repeat(3);
+        let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
+        #[cfg(feature = "lua")]
+        let auto_first_md = {
+            let explicit_25_75 =
+                format!("| Left | Right |\n| --- | --------- |\n| X | {prose} |\n");
+            format!("{auto_md}\nBetween.\n\n{explicit_25_75}")
+        };
+        let t1_md = format!("| Left | Right |\n| ---- | ----- |\n| X | {prose} |\n");
+        let t1_explicit_md =
+            format!("| Left | Right |\n| -------- | ---------- |\n| X | {prose} |\n");
+        let identical_md = format!("{t1_md}\nBetween.\n\n{t1_explicit_md}");
+        #[cfg(feature = "lua")]
+        let distinct_md =
+            format!("{t1_md}| A | AutoRow |\n\nBetween.\n\n{t1_explicit_md}| E | ExactRow |\n");
 
-    let render_rows = |doc: &Pandoc, ctx: &mut Context| {
-        let pdf = write_embedded_pdf(doc, &EmbeddedPdfOptions::default(), ctx).unwrap();
-        all_header_rect_rows(&pdf)
-    };
-    let assert_pair = |label: &str, row: &[f64], w0: f64, w1: f64| {
-        assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
-        assert!(
-            (row[0] - w0).abs() < 0.5 && (row[1] - w1).abs() < 0.5,
-            "{label}: expected [{w0}, {w1}], got {row:?}"
-        );
-    };
-    let assert_auto = |label: &str, row: &[f64]| {
-        assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
-        assert!(
-            row[0] < 45.0 && row[1] > 420.0,
-            "{label}: expected auto-redistributed widths, got {row:?}"
-        );
-    };
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut auto_doc = read_text("markdown", &auto_md, &mut ctx);
-    let auto_json = weavon::ast::json::to_json(&auto_doc);
-
-    let mut manual_doc = Pandoc::default();
-    if let Block::Table(table) = &auto_doc.blocks[0] {
-        let mut copy = (**table).clone();
-        for spec in &mut copy.col_specs {
-            spec.width = ColWidth::ColWidth(0.5);
-        }
-        copy.attr.id = "manual-explicit".into();
-        manual_doc.blocks.push(Block::Table(Box::new(copy)));
-    }
-    assert_pair(
-        "rust-manual",
-        &render_rows(&manual_doc, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
-
-    let mut replaced = auto_doc.clone();
-    replaced.blocks[0] = manual_doc.blocks[0].clone();
-    assert_pair(
-        "rust-replace",
-        &render_rows(&replaced, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
-
-    if let Block::Table(table) = &mut auto_doc.blocks[0] {
-        table.bodies[0].body[0].cells[0].content =
-            vec![Block::Plain(vec![Inline::Str("Y".into())])];
-    }
-    assert_auto("rust-edit-text", &render_rows(&auto_doc, &mut ctx)[0]);
-
-    let mut inserted_explicit = manual_doc.blocks[0].clone();
-    if let Block::Table(table) = &mut inserted_explicit {
-        table.col_specs[0].width = ColWidth::ColWidth(0.3);
-        table.col_specs[1].width = ColWidth::ColWidth(0.7);
-    }
-    auto_doc.blocks.insert(0, inserted_explicit);
-    let ins_rows = render_rows(&auto_doc, &mut ctx);
-    assert_eq!(ins_rows.len(), 2);
-    assert_pair("rust-insert-new", &ins_rows[0], 140.4, 327.6);
-    assert_auto("rust-insert-orig", &ins_rows[1]);
-
-    let mut twins = read_text("markdown", &identical_md, &mut ctx);
-    twins.blocks.swap(0, 2);
-    let swap_rows = render_rows(&twins, &mut ctx);
-    assert_eq!(swap_rows.len(), 2);
-    assert_pair("rust-swap-explicit", &swap_rows[0], 208.0, 260.0);
-    assert_auto("rust-swap-auto", &swap_rows[1]);
-
-    let mut opts = PipelineOptions::new(CompatMode::Native, "json");
-    for (label, fmt, bytes) in [
-        ("bad-utf8", "json", &b"\xff"[..]),
-        ("bad-format", "no-such-format", &b"x"[..]),
-    ] {
-        let _ = read_text("markdown", &auto_md, &mut ctx);
-        opts.from = Some(fmt.into());
-        assert!(
-            convert_bytes(bytes, None, &opts, &mut ctx).is_err(),
-            "{label}"
-        );
-        assert_pair(label, &render_rows(&manual_doc, &mut ctx)[0], 234.0, 234.0);
-    }
-    let _ = read_text("markdown", &auto_md, &mut ctx);
-    let mut md_opts = ReaderOptions::default();
-    md_opts.extensions = weavon::default_extensions("markdown");
-    let shallow = weavon::formats::read_markdown_shallow(
-        "markdown",
-        &weavon::Sources::from_text("> > > > nested"),
-        &md_opts,
-        &mut ctx,
-        1,
-    )
-    .unwrap()
-    .unwrap();
-    assert!(shallow.is_none());
-    assert_pair(
-        "shallow",
-        &render_rows(&manual_doc, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
-
-    let mut env = FilterEnvironment::new("pdf");
-    env.mode = Mode::Full;
-    env.readers = weavon::formats::reader;
-    let run_lua = |doc: &mut Pandoc, code: &str, ctx: &mut Context| {
-        apply_filter(
-            doc,
-            &LuaFilter {
-                path: "filter.lua",
-                source: code.as_bytes(),
-            },
-            &env,
-            ctx,
-        )
-        .unwrap();
-    };
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut json_doc = read_text("json", &auto_json, &mut ctx);
-    let nested_md_lua = format!(
-        "function Pandoc(d) local _ = pandoc.read([[{}]], 'markdown') return d end",
-        auto_md.trim_end()
-    );
-    run_lua(&mut json_doc, &nested_md_lua, &mut ctx);
-    assert_pair(
-        "lua-nested-md-in-json",
-        &render_rows(&json_doc, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut md_doc = read_text("markdown", &auto_md, &mut ctx);
-    run_lua(
-        &mut md_doc,
-        "function Pandoc(d) local _ = pandoc.read('other', 'markdown') return d end",
-        &mut ctx,
-    );
-    assert_auto("lua-nested-plain-in-md", &render_rows(&md_doc, &mut ctx)[0]);
-
-    let swap_lua =
-        "function Pandoc(d) local x=d.blocks[1] d.blocks[1]=d.blocks[3] d.blocks[3]=x return d end";
-    for (label, src) in [
-        ("lua-swap-identical", &identical_md),
-        ("lua-swap-distinct", &distinct_md),
-    ] {
-        let mut ctx = Context::pure().with_compat(CompatMode::Native);
-        let mut doc = read_text("markdown", src, &mut ctx);
-        run_lua(&mut doc, swap_lua, &mut ctx);
-        let rows = render_rows(&doc, &mut ctx);
-        assert_eq!(rows.len(), 2, "{label}");
-        assert_pair(label, &rows[0], 208.0, 260.0);
-        assert_auto(label, &rows[1]);
-        if label == "lua-swap-distinct" {
-            let rendered_json = weavon::ast::json::to_json(&doc);
-            let exact_pos = rendered_json.find("ExactRow").unwrap();
-            let auto_pos = rendered_json.find("AutoRow").unwrap();
+        let render_rows = |doc: &Pandoc, ctx: &mut Context| {
+            let pdf = write_embedded_pdf(doc, &EmbeddedPdfOptions::default(), ctx).unwrap();
+            all_header_rect_rows(&pdf)
+        };
+        let assert_pair = |label: &str, row: &[f64], w0: f64, w1: f64| {
+            assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
             assert!(
-                exact_pos < auto_pos,
-                "ExactRow must precede AutoRow after swap"
+                (row[0] - w0).abs() < 0.5 && (row[1] - w1).abs() < 0.5,
+                "{label}: expected [{w0}, {w1}], got {row:?}"
+            );
+        };
+        let assert_auto = |label: &str, row: &[f64]| {
+            assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
+            assert!(
+                row[0] < 45.0 && row[1] > 420.0,
+                "{label}: expected auto-redistributed widths, got {row:?}"
+            );
+        };
+
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        let mut auto_doc = read_text("markdown", &auto_md, &mut ctx);
+        #[cfg(feature = "lua")]
+        let auto_json = weavon::ast::json::to_json(&auto_doc);
+
+        let mut manual_doc = Pandoc::default();
+        if let Block::Table(table) = &auto_doc.blocks[0] {
+            let mut copy = (**table).clone();
+            for spec in &mut copy.col_specs {
+                spec.width = ColWidth::ColWidth(0.5);
+            }
+            copy.attr.id = "manual-explicit".into();
+            manual_doc.blocks.push(Block::Table(Box::new(copy)));
+        }
+        assert_pair(
+            "rust-manual",
+            &render_rows(&manual_doc, &mut ctx)[0],
+            234.0,
+            234.0,
+        );
+
+        let mut replaced = auto_doc.clone();
+        replaced.blocks[0] = manual_doc.blocks[0].clone();
+        assert_pair(
+            "rust-replace",
+            &render_rows(&replaced, &mut ctx)[0],
+            234.0,
+            234.0,
+        );
+
+        if let Block::Table(table) = &mut auto_doc.blocks[0] {
+            table.bodies[0].body[0].cells[0].content =
+                vec![Block::Plain(vec![Inline::Str("Y".into())])];
+        }
+        assert_auto("rust-edit-text", &render_rows(&auto_doc, &mut ctx)[0]);
+
+        let mut inserted_explicit = manual_doc.blocks[0].clone();
+        if let Block::Table(table) = &mut inserted_explicit {
+            table.col_specs[0].width = ColWidth::ColWidth(0.3);
+            table.col_specs[1].width = ColWidth::ColWidth(0.7);
+        }
+        auto_doc.blocks.insert(0, inserted_explicit);
+        let ins_rows = render_rows(&auto_doc, &mut ctx);
+        assert_eq!(ins_rows.len(), 2);
+        assert_pair("rust-insert-new", &ins_rows[0], 140.4, 327.6);
+        assert_auto("rust-insert-orig", &ins_rows[1]);
+
+        let mut twins = read_text("markdown", &identical_md, &mut ctx);
+        twins.blocks.swap(0, 2);
+        let swap_rows = render_rows(&twins, &mut ctx);
+        assert_eq!(swap_rows.len(), 2);
+        assert_pair("rust-swap-explicit", &swap_rows[0], 208.0, 260.0);
+        assert_auto("rust-swap-auto", &swap_rows[1]);
+
+        let mut opts = PipelineOptions::new(CompatMode::Native, "json");
+        for (label, fmt, bytes) in [
+            ("bad-utf8", "json", &b"\xff"[..]),
+            ("bad-format", "no-such-format", &b"x"[..]),
+        ] {
+            let _ = read_text("markdown", &auto_md, &mut ctx);
+            opts.from = Some(fmt.into());
+            assert!(
+                convert_bytes(bytes, None, &opts, &mut ctx).is_err(),
+                "{label}"
+            );
+            assert_pair(label, &render_rows(&manual_doc, &mut ctx)[0], 234.0, 234.0);
+        }
+        let _ = read_text("markdown", &auto_md, &mut ctx);
+        let mut md_opts = ReaderOptions::default();
+        md_opts.extensions = weavon::default_extensions("markdown");
+        let shallow = weavon::formats::read_markdown_shallow(
+            "markdown",
+            &weavon::Sources::from_text("> > > > nested"),
+            &md_opts,
+            &mut ctx,
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(shallow.is_none());
+        assert_pair(
+            "shallow",
+            &render_rows(&manual_doc, &mut ctx)[0],
+            234.0,
+            234.0,
+        );
+
+        #[cfg(feature = "lua")]
+        {
+            use weavon_lua::{FilterEnvironment, LuaFilter, Mode, apply_filter};
+
+            let mut env = FilterEnvironment::new("pdf");
+            env.mode = Mode::Full;
+            env.readers = weavon::formats::reader;
+            let run_lua = |doc: &mut Pandoc, code: &str, ctx: &mut Context| {
+                apply_filter(
+                    doc,
+                    &LuaFilter {
+                        path: "filter.lua",
+                        source: code.as_bytes(),
+                    },
+                    &env,
+                    ctx,
+                )
+                .unwrap();
+            };
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut json_doc = read_text("json", &auto_json, &mut ctx);
+            let nested_md_lua = format!(
+                "function Pandoc(d) local _ = pandoc.read([[{}]], 'markdown') return d end",
+                auto_md.trim_end()
+            );
+            run_lua(&mut json_doc, &nested_md_lua, &mut ctx);
+            assert_pair(
+                "lua-nested-md-in-json",
+                &render_rows(&json_doc, &mut ctx)[0],
+                234.0,
+                234.0,
+            );
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut md_doc = read_text("markdown", &auto_md, &mut ctx);
+            run_lua(
+                &mut md_doc,
+                "function Pandoc(d) local _ = pandoc.read('other', 'markdown') return d end",
+                &mut ctx,
+            );
+            assert_auto("lua-nested-plain-in-md", &render_rows(&md_doc, &mut ctx)[0]);
+
+            let swap_lua = "function Pandoc(d) local x=d.blocks[1] d.blocks[1]=d.blocks[3] d.blocks[3]=x return d end";
+            for (label, src) in [
+                ("lua-swap-identical", &identical_md),
+                ("lua-swap-distinct", &distinct_md),
+            ] {
+                let mut ctx = Context::pure().with_compat(CompatMode::Native);
+                let mut doc = read_text("markdown", src, &mut ctx);
+                run_lua(&mut doc, swap_lua, &mut ctx);
+                let rows = render_rows(&doc, &mut ctx);
+                assert_eq!(rows.len(), 2, "{label}");
+                assert_pair(label, &rows[0], 208.0, 260.0);
+                assert_auto(label, &rows[1]);
+                if label == "lua-swap-distinct" {
+                    let rendered_json = weavon::ast::json::to_json(&doc);
+                    let exact_pos = rendered_json.find("ExactRow").unwrap();
+                    let auto_pos = rendered_json.find("AutoRow").unwrap();
+                    assert!(
+                        exact_pos < auto_pos,
+                        "ExactRow must precede AutoRow after swap"
+                    );
+                }
+            }
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut doc = read_text("markdown", &auto_first_md, &mut ctx);
+            run_lua(
+                &mut doc,
+                "function Pandoc(d) table.insert(d.blocks, 1, d.blocks[3]) return d end",
+                &mut ctx,
+            );
+            let rows = render_rows(&doc, &mut ctx);
+            assert_eq!(rows.len(), 3);
+            assert_pair("lua-insert-0", &rows[0], 117.0, 351.0);
+            assert_auto("lua-insert-1", &rows[1]);
+            assert_pair("lua-insert-2", &rows[2], 117.0, 351.0);
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut doc = read_text("markdown", &auto_md, &mut ctx);
+            run_lua(
+                &mut doc,
+                "function Str(s) if s.text=='X' then return pandoc.Str('Y') end end",
+                &mut ctx,
+            );
+            assert_auto("lua-edited", &render_rows(&doc, &mut ctx)[0]);
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut doc = read_text("markdown", &auto_md, &mut ctx);
+            let replace_lua = format!(
+                "function Pandoc(d) local x = pandoc.read([===[{}]===], 'json') d.blocks[1] = x.blocks[1] return d end",
+                auto_json
+            );
+            run_lua(&mut doc, &replace_lua, &mut ctx);
+            assert_pair("lua-replace", &render_rows(&doc, &mut ctx)[0], 234.0, 234.0);
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut doc = read_text("markdown", &auto_md, &mut ctx);
+            run_lua(
+                &mut doc,
+                "function Table(t) t.colspecs={{'AlignDefault',0.3},{'AlignDefault',0.7}} return t end",
+                &mut ctx,
+            );
+            assert_pair("lua-ratio", &render_rows(&doc, &mut ctx)[0], 140.4, 327.6);
+
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut doc = read_text("markdown", &auto_md, &mut ctx);
+            run_lua(
+                &mut doc,
+                "function Table(t) t.colspecs={{'AlignDefault',0.5},{'AlignDefault',0.5}} t.identifier='manual' return t end",
+                &mut ctx,
+            );
+            assert_pair(
+                "lua-explicit",
+                &render_rows(&doc, &mut ctx)[0],
+                234.0,
+                234.0,
             );
         }
-    }
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut doc = read_text("markdown", &auto_first_md, &mut ctx);
-    run_lua(
-        &mut doc,
-        "function Pandoc(d) table.insert(d.blocks, 1, d.blocks[3]) return d end",
-        &mut ctx,
-    );
-    let rows = render_rows(&doc, &mut ctx);
-    assert_eq!(rows.len(), 3);
-    assert_pair("lua-insert-0", &rows[0], 117.0, 351.0);
-    assert_auto("lua-insert-1", &rows[1]);
-    assert_pair("lua-insert-2", &rows[2], 117.0, 351.0);
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut doc = read_text("markdown", &auto_md, &mut ctx);
-    run_lua(
-        &mut doc,
-        "function Str(s) if s.text=='X' then return pandoc.Str('Y') end end",
-        &mut ctx,
-    );
-    assert_auto("lua-edited", &render_rows(&doc, &mut ctx)[0]);
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut doc = read_text("markdown", &auto_md, &mut ctx);
-    let replace_lua = format!(
-        "function Pandoc(d) local x = pandoc.read([===[{}]===], 'json') d.blocks[1] = x.blocks[1] return d end",
-        auto_json
-    );
-    run_lua(&mut doc, &replace_lua, &mut ctx);
-    assert_pair("lua-replace", &render_rows(&doc, &mut ctx)[0], 234.0, 234.0);
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut doc = read_text("markdown", &auto_md, &mut ctx);
-    run_lua(
-        &mut doc,
-        "function Table(t) t.colspecs={{'AlignDefault',0.3},{'AlignDefault',0.7}} return t end",
-        &mut ctx,
-    );
-    assert_pair("lua-ratio", &render_rows(&doc, &mut ctx)[0], 140.4, 327.6);
-
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut doc = read_text("markdown", &auto_md, &mut ctx);
-    run_lua(
-        &mut doc,
-        "function Table(t) t.colspecs={{'AlignDefault',0.5},{'AlignDefault',0.5}} t.identifier='manual' return t end",
-        &mut ctx,
-    );
-    assert_pair(
-        "lua-explicit",
-        &render_rows(&doc, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
+    });
 }
 
 #[test]
 fn rust_clone_and_lua_read_preserve_auto_table_pdf_widths() {
-    use weavon::ast::{Block, ColWidth, Inline, Pandoc};
-    use weavon_lua::{FilterEnvironment, LuaFilter, Mode, apply_filter};
+    on_large_stack(|| {
+        use weavon::ast::{Block, ColWidth, Inline, Pandoc};
 
-    let prose =
-        "This is a longer paragraph with many small words to wrap over multiple lines. ".repeat(3);
-    let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
+        let prose =
+            "This is a longer paragraph with many small words to wrap over multiple lines. "
+                .repeat(3);
+        let auto_md = format!("| Left | Right |\n| --- | --- |\n| X | {prose} |\n");
 
-    let render_rows = |doc: &Pandoc, ctx: &mut Context| {
-        let pdf = write_embedded_pdf(doc, &EmbeddedPdfOptions::default(), ctx).unwrap();
-        all_header_rect_rows(&pdf)
-    };
-    let assert_pair = |label: &str, row: &[f64], w0: f64, w1: f64| {
-        assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
-        assert!(
-            (row[0] - w0).abs() < 0.5 && (row[1] - w1).abs() < 0.5,
-            "{label}: expected [{w0}, {w1}], got {row:?}"
+        let render_rows = |doc: &Pandoc, ctx: &mut Context| {
+            let pdf = write_embedded_pdf(doc, &EmbeddedPdfOptions::default(), ctx).unwrap();
+            all_header_rect_rows(&pdf)
+        };
+        let assert_pair = |label: &str, row: &[f64], w0: f64, w1: f64| {
+            assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
+            assert!(
+                (row[0] - w0).abs() < 0.5 && (row[1] - w1).abs() < 0.5,
+                "{label}: expected [{w0}, {w1}], got {row:?}"
+            );
+        };
+        let assert_auto = |label: &str, row: &[f64]| {
+            assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
+            assert!(
+                (row[0] - 26.15).abs() < 0.5 && (row[1] - 441.85).abs() < 0.5,
+                "{label}: expected [26.15, 441.85], got {row:?}"
+            );
+        };
+
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        let auto_doc = read_text("markdown", &auto_md, &mut ctx);
+        let auto_json = weavon::ast::json::to_json(&auto_doc);
+        let manual_doc = read_text("json", &auto_json, &mut Context::pure());
+
+        let cloned = auto_doc.clone();
+        assert_auto("rust-clone", &render_rows(&cloned, &mut ctx)[0]);
+
+        let mut edited_text = auto_doc.clone();
+        if let Block::Table(table) = &mut edited_text.blocks[0] {
+            table.bodies[0].body[0].cells[0].content =
+                vec![Block::Plain(vec![Inline::Str("Y".into())])];
+        }
+        assert_auto(
+            "rust-clone-edit-text",
+            &render_rows(&edited_text, &mut ctx)[0],
         );
-    };
-    let assert_auto = |label: &str, row: &[f64]| {
-        assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
-        assert!(
-            (row[0] - 26.15).abs() < 0.5 && (row[1] - 441.85).abs() < 0.5,
-            "{label}: expected [26.15, 441.85], got {row:?}"
+
+        let mut edited_ratio = auto_doc.clone();
+        if let Block::Table(table) = &mut edited_ratio.blocks[0] {
+            table.col_specs[0].width = ColWidth::ColWidth(0.3);
+            table.col_specs[1].width = ColWidth::ColWidth(0.7);
+        }
+        assert_pair(
+            "rust-clone-edit-ratio",
+            &render_rows(&edited_ratio, &mut ctx)[0],
+            140.4,
+            327.6,
         );
-    };
 
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let auto_doc = read_text("markdown", &auto_md, &mut ctx);
-    let auto_json = weavon::ast::json::to_json(&auto_doc);
-    let manual_doc = read_text("json", &auto_json, &mut Context::pure());
+        let mut replaced = auto_doc.clone();
+        replaced.blocks[0] = manual_doc.blocks[0].clone();
+        assert_pair(
+            "rust-clone-replace",
+            &render_rows(&replaced, &mut ctx)[0],
+            234.0,
+            234.0,
+        );
 
-    let cloned = auto_doc.clone();
-    assert_auto("rust-clone", &render_rows(&cloned, &mut ctx)[0]);
+        let manual_clone = manual_doc.clone();
+        assert_pair(
+            "rust-manual-clone",
+            &render_rows(&manual_clone, &mut ctx)[0],
+            234.0,
+            234.0,
+        );
 
-    let mut edited_text = auto_doc.clone();
-    if let Block::Table(table) = &mut edited_text.blocks[0] {
-        table.bodies[0].body[0].cells[0].content =
-            vec![Block::Plain(vec![Inline::Str("Y".into())])];
-    }
-    assert_auto(
-        "rust-clone-edit-text",
-        &render_rows(&edited_text, &mut ctx)[0],
-    );
+        #[cfg(feature = "lua")]
+        {
+            use weavon_lua::{FilterEnvironment, LuaFilter, Mode, apply_filter};
 
-    let mut edited_ratio = auto_doc.clone();
-    if let Block::Table(table) = &mut edited_ratio.blocks[0] {
-        table.col_specs[0].width = ColWidth::ColWidth(0.3);
-        table.col_specs[1].width = ColWidth::ColWidth(0.7);
-    }
-    assert_pair(
-        "rust-clone-edit-ratio",
-        &render_rows(&edited_ratio, &mut ctx)[0],
-        140.4,
-        327.6,
-    );
+            let mut env = FilterEnvironment::new("pdf");
+            env.mode = Mode::Full;
+            env.readers = weavon::formats::reader;
+            let run_lua = |doc: &mut Pandoc, code: &str, ctx: &mut Context| {
+                apply_filter(
+                    doc,
+                    &LuaFilter {
+                        path: "filter.lua",
+                        source: code.as_bytes(),
+                    },
+                    &env,
+                    ctx,
+                )
+                .unwrap();
+            };
 
-    let mut replaced = auto_doc.clone();
-    replaced.blocks[0] = manual_doc.blocks[0].clone();
-    assert_pair(
-        "rust-clone-replace",
-        &render_rows(&replaced, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
+            let insert_lua = format!(
+                "function Pandoc(d) local x = pandoc.read([[{}]], 'markdown') d.blocks:insert(x.blocks[1]) return d end",
+                auto_md.trim_end()
+            );
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut md_doc = read_text("markdown", &auto_md, &mut ctx);
+            run_lua(&mut md_doc, &insert_lua, &mut ctx);
+            let rows = render_rows(&md_doc, &mut ctx);
+            assert_eq!(rows.len(), 2);
+            assert_auto("lua-read-insert-0", &rows[0]);
+            assert_auto("lua-read-insert-1", &rows[1]);
 
-    let manual_clone = manual_doc.clone();
-    assert_pair(
-        "rust-manual-clone",
-        &render_rows(&manual_clone, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
+            let return_lua = format!(
+                "function Pandoc(d) return pandoc.read([[{}]], 'markdown') end",
+                auto_md.trim_end()
+            );
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut json_doc = read_text("json", &auto_json, &mut ctx);
+            run_lua(&mut json_doc, &return_lua, &mut ctx);
+            assert_auto("lua-read-return", &render_rows(&json_doc, &mut ctx)[0]);
 
-    let mut env = FilterEnvironment::new("pdf");
-    env.mode = Mode::Full;
-    env.readers = weavon::formats::reader;
-    let run_lua = |doc: &mut Pandoc, code: &str, ctx: &mut Context| {
-        apply_filter(
-            doc,
-            &LuaFilter {
-                path: "filter.lua",
-                source: code.as_bytes(),
-            },
-            &env,
-            ctx,
-        )
-        .unwrap();
-    };
-
-    let insert_lua = format!(
-        "function Pandoc(d) local x = pandoc.read([[{}]], 'markdown') d.blocks:insert(x.blocks[1]) return d end",
-        auto_md.trim_end()
-    );
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut md_doc = read_text("markdown", &auto_md, &mut ctx);
-    run_lua(&mut md_doc, &insert_lua, &mut ctx);
-    let rows = render_rows(&md_doc, &mut ctx);
-    assert_eq!(rows.len(), 2);
-    assert_auto("lua-read-insert-0", &rows[0]);
-    assert_auto("lua-read-insert-1", &rows[1]);
-
-    let return_lua = format!(
-        "function Pandoc(d) return pandoc.read([[{}]], 'markdown') end",
-        auto_md.trim_end()
-    );
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut json_doc = read_text("json", &auto_json, &mut ctx);
-    run_lua(&mut json_doc, &return_lua, &mut ctx);
-    assert_auto("lua-read-return", &render_rows(&json_doc, &mut ctx)[0]);
-
-    let discard_lua = format!(
-        "function Pandoc(d) local _ = pandoc.read([[{}]], 'markdown') return d end",
-        auto_md.trim_end()
-    );
-    let mut ctx = Context::pure().with_compat(CompatMode::Native);
-    let mut json_doc = read_text("json", &auto_json, &mut ctx);
-    run_lua(&mut json_doc, &discard_lua, &mut ctx);
-    assert_pair(
-        "lua-read-discard-json",
-        &render_rows(&json_doc, &mut ctx)[0],
-        234.0,
-        234.0,
-    );
+            let discard_lua = format!(
+                "function Pandoc(d) local _ = pandoc.read([[{}]], 'markdown') return d end",
+                auto_md.trim_end()
+            );
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let mut json_doc = read_text("json", &auto_json, &mut ctx);
+            run_lua(&mut json_doc, &discard_lua, &mut ctx);
+            assert_pair(
+                "lua-read-discard-json",
+                &render_rows(&json_doc, &mut ctx)[0],
+                234.0,
+                234.0,
+            );
+        }
+    });
 }
 
 #[test]
@@ -1188,7 +1239,7 @@ fn yaml_bibliography_preserves_auto_table_widths_across_cli_lua_and_book() {
     let bin = env!("CARGO_BIN_EXE_weavon");
     let dir = std::env::temp_dir().join(format!("weavon-yaml-bib-auto-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
 
     let prose =
         "This is a longer paragraph with many small words to wrap over multiple lines. ".repeat(3);
@@ -1210,6 +1261,7 @@ fn yaml_bibliography_preserves_auto_table_widths_across_cli_lua_and_book() {
     let cited_md = format!("---\nbibliography: refs.yaml\n---\n\n{tables}\nSee [@thing].\n");
     std::fs::write(dir.join("refs.yaml"), refs_yaml).unwrap();
     std::fs::write(dir.join("src.md"), &cited_md).unwrap();
+    #[cfg(feature = "lua")]
     std::fs::write(
         dir.join("cite.lua"),
         "function Pandoc(d) return pandoc.utils.citeproc(d) end\n",
@@ -1228,15 +1280,24 @@ fn yaml_bibliography_preserves_auto_table_widths_across_cli_lua_and_book() {
     for (label, args) in [
         (
             "cli-yaml-citeproc",
-            vec!["src.md", "--citeproc", "-o", "cli.pdf"],
+            vec!["--no-config", "src.md", "--citeproc", "-o", "cli.pdf"],
         ),
+        #[cfg(feature = "lua")]
         (
             "lua-yaml-citeproc",
-            vec!["src.md", "--lua-filter", "cite.lua", "-o", "lua.pdf"],
+            vec![
+                "--no-config",
+                "src.md",
+                "--lua-filter",
+                "cite.lua",
+                "-o",
+                "lua.pdf",
+            ],
         ),
         (
             "cli-metadata-file",
             vec![
+                "--no-config",
                 "src.md",
                 "--metadata-file",
                 "extra-meta.yaml",
@@ -1246,8 +1307,7 @@ fn yaml_bibliography_preserves_auto_table_widths_across_cli_lua_and_book() {
             ],
         ),
     ] {
-        let out = std::process::Command::new(bin)
-            .current_dir(&dir)
+        let out = weavon_command(bin, &dir, &dir)
             .args(&args)
             .output()
             .unwrap();
@@ -1298,8 +1358,7 @@ fn yaml_bibliography_preserves_auto_table_widths_across_cli_lua_and_book() {
 
     let mut book_pdfs = Vec::new();
     for pass in 0..2 {
-        let out = std::process::Command::new(bin)
-            .current_dir(&book_dir)
+        let out = weavon_command(bin, &book_dir, &dir)
             .env("SOURCE_DATE_EPOCH", "1700000000")
             .args(["build", "--config", "weavon.yaml", "--diagnostics=json"])
             .output()
@@ -1540,7 +1599,7 @@ fn footnote_tables_preserve_auto_widths_without_repeating_headers_or_clipping() 
     let bin = env!("CARGO_BIN_EXE_weavon");
     let dir = std::env::temp_dir().join(format!("weavon-footnote-tables-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
 
     let cell = "many simple words in this cell ".repeat(8);
     let single_md = format!(
@@ -1623,9 +1682,9 @@ fn footnote_tables_preserve_auto_widths_without_repeating_headers_or_clipping() 
         ),
     ] {
         let out_name = format!("{label}.pdf");
-        let out = std::process::Command::new(bin)
-            .current_dir(&dir)
+        let out = weavon_command(bin, &dir, &dir)
             .env("SOURCE_DATE_EPOCH", "1700000000")
+            .arg("--no-config")
             .arg(input)
             .args(&extra_args)
             .args(["-o", &out_name])
@@ -1704,8 +1763,7 @@ fn footnote_tables_preserve_auto_widths_without_repeating_headers_or_clipping() 
         std::fs::write(book_dir.join("b.md"), "# End\n\nEndMarker\n").unwrap();
         let mut pdfs = Vec::new();
         for pass in 0..2 {
-            let out = std::process::Command::new(bin)
-                .current_dir(&book_dir)
+            let out = weavon_command(bin, &book_dir, &dir)
                 .env("SOURCE_DATE_EPOCH", "1700000000")
                 .args(["build", "--config", "weavon.yaml", "--diagnostics=json"])
                 .output()
