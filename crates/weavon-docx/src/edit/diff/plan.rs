@@ -31,7 +31,9 @@ pub(super) fn verify_plain_modifiable_pair(
     {
         return Err(patch_err(path, "paragraph style or numbering changed"));
     }
-    if old_meta.inline_structure_digest != new_meta.inline_structure_digest {
+    if old_meta.inline_structure_digest != new_meta.inline_structure_digest
+        || old_meta.comments != new_meta.comments
+    {
         return Err(patch_err(
             path,
             "inline structure changed in nested paragraph",

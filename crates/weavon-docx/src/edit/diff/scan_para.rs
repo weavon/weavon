@@ -9,7 +9,8 @@ use super::super::index::Package;
 use super::super::output::concat_parts;
 use super::inspect::{
     CommentRangeMeta, HyperlinkSpan, HyperlinkTarget, ParaImage, ParaMeta, RelLookup, StyleSig,
-    append_canonical_tag, decode_xml_attr, find_attr, local, push_xml_ref,
+    append_canonical_tag, append_hyperlink_target, append_std_tag, decode_xml_attr, find_attr,
+    local, parse_hyperlink_target, push_xml_ref,
 };
 use super::numbering::{EffectiveNum, NumberingIndex};
 
@@ -56,6 +57,7 @@ struct ParaScanState {
     has_ref_or_object: bool,
     has_existing_revision: bool,
     has_comment_range: bool,
+    has_raw_t_ws: bool,
     inline_buf: String,
     struct_buf: String,
     last_plain_rpr: Option<String>,
@@ -100,6 +102,7 @@ impl ParaScanState {
             has_ref_or_object: false,
             has_existing_revision: false,
             has_comment_range: false,
+            has_raw_t_ws: false,
             inline_buf: String::new(),
             struct_buf: String::new(),
             last_plain_rpr: None,
@@ -123,6 +126,25 @@ impl ParaScanState {
         self.last_plain_rpr = None;
         self.inline_buf.push_str(s);
         self.struct_buf.push_str(s);
+    }
+
+    #[inline(never)]
+    fn push_comment_tag(&mut self, prefix: &str, id: &str, is_start: bool) {
+        let mut tag = String::with_capacity(prefix.len() + id.len() + 4);
+        tag.push_str(prefix);
+        tag.push_str(id);
+        tag.push('>');
+        if !is_start {
+            tag.push_str("</>");
+        }
+        self.push_both(&tag);
+    }
+
+    #[inline(never)]
+    fn push_canonical_tag(&mut self, loc: &str, body: &str, name_len: usize, is_start: bool) {
+        let mut tag = String::new();
+        append_std_tag(&mut tag, loc, body, name_len, is_start);
+        self.push_both(&tag);
     }
 
     #[allow(
@@ -250,6 +272,7 @@ impl ParaScanState {
                 name_len,
                 &["paraId", "textId"],
                 &["rsid", "id"],
+                is_start,
             );
         }
     }
@@ -302,14 +325,7 @@ impl ParaScanState {
             return;
         };
         if run.rpr_depth.is_some() {
-            append_canonical_tag(
-                &mut run.rpr_key,
-                loc,
-                body,
-                name_len,
-                &["paraId", "textId"],
-                &["rsid"],
-            );
+            append_std_tag(&mut run.rpr_key, loc, body, name_len, is_start);
             return;
         }
         if loc == "rPr" && this_depth == run.depth + 1 {
@@ -338,14 +354,7 @@ impl ParaScanState {
             "delText" | "instrText" => {
                 run.has_text = true;
                 run.is_plain_text_run = false;
-                append_canonical_tag(
-                    &mut run.body_buf,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
+                append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
             }
             "fldChar" => {
                 run.is_plain_text_run = false;
@@ -361,14 +370,7 @@ impl ParaScanState {
                         _ => {}
                     }
                 }
-                append_canonical_tag(
-                    &mut run.body_buf,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
+                append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
             }
             "drawing" => {
                 run.has_drawing = true;
@@ -394,18 +396,14 @@ impl ParaScanState {
                 run.body_buf.push_str("<commentReference id:");
                 run.body_buf.push_str(&id);
                 run.body_buf.push('>');
+                if !is_start {
+                    run.body_buf.push_str("</>");
+                }
             }
             _ => {
                 if !run.has_drawing {
                     run.is_plain_text_run = false;
-                    append_canonical_tag(
-                        &mut run.body_buf,
-                        loc,
-                        body,
-                        name_len,
-                        &["paraId", "textId"],
-                        &["rsid"],
-                    );
+                    append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
                 }
             }
         }
@@ -436,42 +434,17 @@ impl ParaScanState {
                 } else {
                     self.fields.push(start..end);
                 }
-                let mut tag = String::new();
-                append_canonical_tag(
-                    &mut tag,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
-                self.push_both(&tag);
+                self.push_canonical_tag(loc, body, name_len, is_start);
             }
             "hyperlink" => {
-                let rid_found = find_attr(body, body_start, name_len, "id");
-                let rid = rid_found.as_ref().map(|(v, _)| decode_xml_attr(v));
-                let rid_val_range = rid_found.map(|(_, r)| r);
-                let anchor = find_attr(body, body_start, name_len, "anchor")
-                    .map(|(v, _)| decode_xml_attr(v).into_owned());
-                let (resolved_target, external) = rid
-                    .as_deref()
-                    .and_then(|id| rels.hyperlink_target(part_path, id))
-                    .map_or((None, false), |(t, ext)| (Some(t), ext));
-                let target = HyperlinkTarget {
-                    target: resolved_target,
-                    external,
-                    anchor,
-                };
+                let (rid_val_range, target) =
+                    parse_hyperlink_target(part_path, body, body_start, name_len, rels);
                 let mut tag = String::from("<hyperlink ");
-                if let Some(t) = &target.target {
-                    tag.push_str(if target.external { "ext:" } else { "int:" });
-                    tag.push_str(t);
-                }
-                if let Some(a) = &target.anchor {
-                    tag.push('#');
-                    tag.push_str(a);
-                }
+                append_hyperlink_target(&mut tag, &target);
                 tag.push('>');
+                if !is_start {
+                    tag.push_str("</>");
+                }
                 self.push_both(&tag);
                 if is_start {
                     self.open_hyperlinks
@@ -490,10 +463,7 @@ impl ParaScanState {
                     .unwrap_or_default();
                 self.open_comments
                     .push((id.as_ref().to_owned(), self.text_offset));
-                let mut tag = String::from("<commentRangeStart id:");
-                tag.push_str(&id);
-                tag.push('>');
-                self.push_both(&tag);
+                self.push_comment_tag("<commentRangeStart id:", &id, is_start);
             }
             "commentRangeEnd" => {
                 let id = find_attr(body, body_start, name_len, "id")
@@ -511,14 +481,15 @@ impl ParaScanState {
                         end_text: self.text_offset,
                     });
                 }
-                let mut tag = String::from("<commentRangeEnd id:");
-                tag.push_str(&id);
-                tag.push('>');
-                self.push_both(&tag);
+                self.push_comment_tag("<commentRangeEnd id:", &id, is_start);
             }
             "drawing" => {
                 self.has_complex_drawing = true;
-                self.push_both("<drawing>");
+                self.push_both(if is_start {
+                    "<drawing>"
+                } else {
+                    "<drawing></>"
+                });
             }
             "fldChar" => {
                 self.has_complex_field = true;
@@ -533,45 +504,16 @@ impl ParaScanState {
                         _ => {}
                     }
                 }
-                let mut tag = String::new();
-                append_canonical_tag(
-                    &mut tag,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
-                self.push_both(&tag);
+                self.push_canonical_tag(loc, body, name_len, is_start);
             }
             "fldData" => {
                 if is_start {
                     self.fld_data_depth += 1;
                 }
-                let mut tag = String::new();
-                append_canonical_tag(
-                    &mut tag,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
-                self.push_both(&tag);
+                self.push_canonical_tag(loc, body, name_len, is_start);
             }
             "bookmarkStart" | "bookmarkEnd" | "proofErr" => {}
-            _ => {
-                let mut tag = String::new();
-                append_canonical_tag(
-                    &mut tag,
-                    loc,
-                    body,
-                    name_len,
-                    &["paraId", "textId"],
-                    &["rsid"],
-                );
-                self.push_both(&tag);
-            }
+            _ => self.push_canonical_tag(loc, body, name_len, is_start),
         }
     }
 
@@ -587,6 +529,9 @@ impl ParaScanState {
                 return;
             }
             if self.t_depth > 0 {
+                if text.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
+                    self.has_raw_t_ws = true;
+                }
                 run.body_buf.push_str(text);
                 self.text_offset += text.len();
             } else if !run.is_plain_text_run
@@ -597,7 +542,7 @@ impl ParaScanState {
             }
             return;
         }
-        if self.math_depth > 0 || self.fld_data_depth > 0 {
+        if (self.math_depth > 0 || self.fld_data_depth > 0) && !text.is_empty() {
             self.push_both(text);
         }
     }
@@ -657,7 +602,7 @@ impl ParaScanState {
                 return Ok(());
             }
             if run.depth == self.depth {
-                let RunScan {
+                let Some(RunScan {
                     start: r_start,
                     rpr_key,
                     has_drawing,
@@ -666,17 +611,10 @@ impl ParaScanState {
                     is_plain_text_run,
                     body_buf,
                     ..
-                } = self.current_run.take().unwrap_or(RunScan {
-                    depth: 0,
-                    start: 0,
-                    rpr_key: String::new(),
-                    rpr_depth: None,
-                    has_drawing: false,
-                    blip: None,
-                    has_text: false,
-                    is_plain_text_run: false,
-                    body_buf: String::new(),
-                });
+                }) = self.current_run.take()
+                else {
+                    return Ok(());
+                };
                 if has_drawing {
                     match (has_text, blip) {
                         (false, Some((embed_value_range, rel_id))) => {
@@ -858,5 +796,6 @@ pub(super) fn scan_paragraph(
         has_ref_or_object: state.has_ref_or_object,
         has_existing_revision: state.has_existing_revision,
         has_comment_range: state.has_comment_range,
+        has_raw_t_ws: state.has_raw_t_ws,
     })
 }

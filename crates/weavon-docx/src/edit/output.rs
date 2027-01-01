@@ -16,6 +16,15 @@ pub(super) fn push_hex8(out: &mut String, value: u32) {
     weavon_data::push_hex(out, u64::from(value), 8, true);
 }
 
+pub(super) fn push_xml_text_preserve_cr(text: &str, out: &mut String) {
+    for (at, line) in text.split('\r').enumerate() {
+        if at > 0 {
+            out.push_str("&#13;");
+        }
+        weavon_archive::xml::escape_xml_text(line, out);
+    }
+}
+
 pub(super) struct Budget {
     limits: ArchiveLimits,
     total_left: u64,

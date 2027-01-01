@@ -1,19 +1,17 @@
-use weavon_archive::xml::escape_xml_text;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::attribution::Attribution;
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, Package};
-use super::super::output::{concat_parts, push_parts};
+use super::super::output::{concat_parts, push_parts, push_xml_text_preserve_cr};
 use super::super::scan::WordPrefix;
-use super::comments::{
-    CommentBinder, CommentDiffCtx, carry_missing_namespaces, diff_comment_bearing_inline,
-};
+use super::comment_inline::{CommentDiffCtx, diff_comment_bearing_inline};
+use super::comments::{CommentBinder, carry_missing_namespaces, own_bindings, ref_bindings};
 use super::inspect::{ParaMeta, RelLookup, local};
 use super::media::MediaBinder;
 use super::numbering::NumberingBinder;
 use super::plan::lcs_pairs;
-use super::render::{build_ppr_with_change, first_tag_name, split_paragraph};
+use super::render::{build_ppr_with_change, first_tag_name, push_tracked_wrap, split_paragraph};
 use super::rich_atoms::{
     InlineAtom, append_tracked_simple_field, parse_inline_atoms, to_deleted_runs,
 };
@@ -95,26 +93,18 @@ pub(super) fn render_rich_modified_paragraph(
 
     let old_rels = RelLookup::load(old_pkg, &old_part_path)?;
     let new_rels = RelLookup::load(new_pkg, &old_part_path)?;
-    let new_bindings: Vec<(String, String)> = new_pkg.parts[new_part_idx]
-        .tree
-        .bindings(new_meta.range.start)
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-    let old_bindings: Vec<(String, String)> = old_pkg.parts[old_part_idx]
-        .tree
-        .bindings(old_meta.range.start)
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-    let new_bind_refs: Vec<(&str, &str)> = new_bindings
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    let old_bind_refs: Vec<(&str, &str)> = old_bindings
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
+    let new_bindings = own_bindings(
+        new_pkg.parts[new_part_idx]
+            .tree
+            .bindings(new_meta.range.start),
+    );
+    let old_bindings = own_bindings(
+        old_pkg.parts[old_part_idx]
+            .tree
+            .bindings(old_meta.range.start),
+    );
+    let new_bind_refs = ref_bindings(&new_bindings);
+    let old_bind_refs = ref_bindings(&old_bindings);
 
     let inner_out = if old_meta.has_comment_range || new_meta.has_comment_range {
         let ctx = CommentDiffCtx {
@@ -203,12 +193,7 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
             if batch.is_empty() {
                 return Ok(());
             }
-            let id = ids.take()?;
-            push_parts(out, &["<", &word.prefix, tag]);
-            attribution.push_attributes(word, id, out);
-            out.push('>');
-            out.push_str(batch);
-            push_parts(out, &["</", &word.prefix, tag, ">"]);
+            push_tracked_wrap(out, tag, batch, word, attribution, ids)?;
             batch.clear();
             Ok(())
         };
@@ -592,12 +577,7 @@ fn flush_atom_batch(
     if mode == AtomMode::Keep {
         out.push_str(batch);
     } else {
-        let id = ids.take()?;
-        push_parts(out, &["<", &word.prefix, tag]);
-        attribution.push_attributes(word, id, out);
-        out.push('>');
-        out.push_str(batch);
-        push_parts(out, &["</", &word.prefix, tag, ">"]);
+        push_tracked_wrap(out, tag, batch, word, attribution, ids)?;
     }
     batch.clear();
     Ok(())
@@ -657,7 +637,7 @@ fn emit_text_run_group(
             ""
         };
         push_parts(dst, &["<", &word.prefix, t_name, sp, ">"]);
-        escape_xml_text(acc, dst);
+        push_xml_text_preserve_cr(acc, dst);
         push_parts(dst, &["</", &word.prefix, t_name, ">"]);
         acc.clear();
     };

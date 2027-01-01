@@ -1,16 +1,17 @@
 use std::ops::Range;
 
+use weavon_archive::xml::escape_xml_attr;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
-use super::super::output::push_parts;
+use super::super::output::{push_parts, push_xml_text_preserve_cr};
 use super::super::scan::WordPrefix;
 use super::comments::carry_missing_namespaces;
 use super::inspect::{
-    HyperlinkTarget, RelLookup, append_canonical_tag, decode_xml_attr, find_attr, local, patch_err,
-    patch_err_parts, push_xml_ref,
+    HyperlinkTarget, RelLookup, append_hyperlink_target, append_std_tag, decode_xml_attr,
+    find_attr, local, parse_hyperlink_target, patch_err, patch_err_parts, push_xml_ref,
 };
 use super::plan::tokenize;
 
@@ -222,29 +223,10 @@ fn parse_hyperlink_atom(
         .map_err(|e| DocxEditError::malformed(part_path, elem_start, e.message()))?;
     let obody = open.get(tok.body.clone()).unwrap_or_default();
     let (qname, _) = xml_scan::split_name(obody);
-    let rid_found = find_attr(obody, tok.body.start, qname.len(), "id");
-    let rid = rid_found.as_ref().map(|(v, _)| decode_xml_attr(v));
-    let rid_val_range = rid_found.map(|(_, r)| r);
-    let anchor = find_attr(obody, tok.body.start, qname.len(), "anchor")
-        .map(|(v, _)| decode_xml_attr(v).into_owned());
-    let (resolved, external) = rid
-        .as_deref()
-        .and_then(|id| rels.hyperlink_target(part_path, id))
-        .map_or((None, false), |(t, ext)| (Some(t), ext));
-    let target = HyperlinkTarget {
-        target: resolved,
-        external,
-        anchor,
-    };
+    let (rid_val_range, target) =
+        parse_hyperlink_target(part_path, obody, tok.body.start, qname.len(), rels);
     let mut key_buf = String::from("link:");
-    if let Some(t) = &target.target {
-        key_buf.push_str(if target.external { "ext:" } else { "int:" });
-        key_buf.push_str(t);
-    }
-    if let Some(a) = &target.anchor {
-        key_buf.push('#');
-        key_buf.push_str(a);
-    }
+    append_hyperlink_target(&mut key_buf, &target);
     key_buf.push('\0');
     key_buf.push_str(&canonical_fragment_digest(inner).to_string());
     Ok(InlineAtom::Hyperlink {
@@ -426,13 +408,12 @@ fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
             Kind::Eof => break,
             Kind::Start | Kind::Empty => {
                 let (qname, _) = xml_scan::split_name(body);
-                append_canonical_tag(
+                append_std_tag(
                     &mut out,
                     local(qname),
                     body,
                     qname.len(),
-                    &["paraId", "textId"],
-                    &["rsid"],
+                    token.kind == Kind::Start,
                 );
             }
             Kind::End => out.push_str("</>"),
@@ -594,11 +575,13 @@ pub(super) fn append_tracked_simple_field(
         run_batch,
         &["<", p, "r><", p, "fldChar ", p, "fldCharType=\"begin\""],
     );
-    if let Some(lock) = fld_lock {
-        push_parts(run_batch, &[" ", p, "fldLock=\"", lock, "\""]);
-    }
-    if let Some(d) = dirty {
-        push_parts(run_batch, &[" ", p, "dirty=\"", d, "\""]);
+    for (attr_name, val) in [("fldLock", fld_lock), ("dirty", dirty)] {
+        if let Some(raw) = val {
+            let decoded = decode_xml_attr(raw);
+            push_parts(run_batch, &[" ", p, attr_name, "=\""]);
+            escape_xml_attr(decoded.as_ref(), run_batch);
+            run_batch.push('"');
+        }
     }
     if let Some(data_xml) = fld_data {
         let carried = carry_missing_namespaces(path, data_xml, new_bindings, old_bindings)?;
@@ -616,11 +599,8 @@ pub(super) fn append_tracked_simple_field(
         run_batch,
         &["<", p, "r><", p, instr_elem, " xml:space=\"preserve\">"],
     );
-    if instr_raw.contains("]]>") {
-        run_batch.push_str(&instr_raw.replace("]]>", "]]&gt;"));
-    } else {
-        run_batch.push_str(instr_raw);
-    }
+    let instr_decoded = decode_xml_attr(instr_raw);
+    push_xml_text_preserve_cr(instr_decoded.as_ref(), run_batch);
     push_parts(run_batch, &["</", p, instr_elem, "></", p, "r>"]);
 
     if !result_xml.trim().is_empty() {
@@ -702,75 +682,96 @@ fn append_tracked_field_inner(
             Kind::Empty => {
                 if depth == 0 {
                     let (qname, _) = xml_scan::split_name(body);
-                    let loc = local(qname);
                     let raw = &inner_xml[start..end];
-                    if loc == "fldSimple" {
-                        append_tracked_simple_field(
+                    append_tracked_field_child(
+                        &TrackedFieldCtx {
                             path,
-                            raw,
-                            "",
                             convert_to_del_text,
                             word,
                             new_bindings,
                             old_bindings,
-                            run_batch,
-                        )?;
-                    } else if loc == "hyperlink" {
-                        return Err(patch_err(
-                            path,
-                            "simple field contains a hyperlink inside a tracked revision",
-                        ));
-                    } else if loc == "fldData" {
-                        return Err(patch_err(
-                            path,
-                            "simple field contains misplaced or duplicate field data",
-                        ));
-                    } else {
-                        let carried =
-                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
-                        run_batch.push_str(&carried);
-                    }
+                        },
+                        local(qname),
+                        raw,
+                        raw,
+                        "",
+                        false,
+                        run_batch,
+                    )?;
                 }
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    if elem_local == "fldSimple" {
-                        append_tracked_simple_field(
+                    append_tracked_field_child(
+                        &TrackedFieldCtx {
                             path,
-                            &inner_xml[elem_start..elem_open_end],
-                            &inner_xml[elem_open_end..start],
                             convert_to_del_text,
                             word,
                             new_bindings,
                             old_bindings,
-                            run_batch,
-                        )?;
-                    } else if elem_local == "hyperlink" {
-                        return Err(DocxEditError::verify_owned(
-                            Some(path),
-                            "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
-                        ));
-                    } else if elem_local == "fldData" {
-                        return Err(DocxEditError::verify_owned(
-                            Some(path),
-                            "Cannot patch Word comparison: simple field contains misplaced or duplicate field data".to_owned(),
-                        ));
-                    } else {
-                        let raw = &inner_xml[elem_start..end];
-                        let carried =
-                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
-                        let transformed = if convert_to_del_text {
-                            to_deleted_runs(path, &carried)?
-                        } else {
-                            carried
-                        };
-                        run_batch.push_str(&transformed);
-                    }
+                        },
+                        elem_local,
+                        &inner_xml[elem_start..end],
+                        &inner_xml[elem_start..elem_open_end],
+                        &inner_xml[elem_open_end..start],
+                        true,
+                        run_batch,
+                    )?;
                 }
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+struct TrackedFieldCtx<'a> {
+    path: &'a str,
+    convert_to_del_text: bool,
+    word: &'a WordPrefix,
+    new_bindings: &'a [(&'a str, &'a str)],
+    old_bindings: &'a [(&'a str, &'a str)],
+}
+
+#[inline(never)]
+fn append_tracked_field_child(
+    ctx: &TrackedFieldCtx<'_>,
+    loc: &str,
+    full_xml: &str,
+    open_tag: &str,
+    inner: &str,
+    is_paired: bool,
+    run_batch: &mut String,
+) -> EditResult<()> {
+    match loc {
+        "fldSimple" => append_tracked_simple_field(
+            ctx.path,
+            open_tag,
+            inner,
+            ctx.convert_to_del_text,
+            ctx.word,
+            ctx.new_bindings,
+            ctx.old_bindings,
+            run_batch,
+        ),
+        "hyperlink" => Err(patch_err(
+            ctx.path,
+            "simple field contains a hyperlink inside a tracked revision",
+        )),
+        "fldData" => Err(patch_err(
+            ctx.path,
+            "simple field contains misplaced or duplicate field data",
+        )),
+        _ => {
+            let carried =
+                carry_missing_namespaces(ctx.path, full_xml, ctx.new_bindings, ctx.old_bindings)?;
+            if is_paired && ctx.convert_to_del_text {
+                run_batch.push_str(&to_deleted_runs(ctx.path, &carried)?);
+            } else {
+                run_batch.push_str(&carried);
+            }
+            Ok(())
+        }
+    }
 }

@@ -812,3 +812,47 @@ fn a_scope_inherits_bindings_only_from_its_ancestors() {
     .unwrap();
     assert_eq!(result.text(), "firstsecond");
 }
+
+#[test]
+fn cdata_line_endings_follow_xml_1_0_rules() {
+    assert_eq!(
+        run_text(
+            &part("<w:p><w:r><w:t><![CDATA[X\r\nY]]></w:t></w:r></w:p>"),
+            Dialect::Word
+        )
+        .text(),
+        "X\nY"
+    );
+    assert_eq!(
+        run_text(
+            &part("<w:p><w:r><w:t><![CDATA[X\r]]>&#10;Y</w:t></w:r></w:p>"),
+            Dialect::Word
+        )
+        .text(),
+        "X\n\nY"
+    );
+    assert_eq!(
+        run_text(
+            &part("<w:p><w:r><w:t>X&#xD;&#10;Y</w:t></w:r></w:p>"),
+            Dialect::Word
+        )
+        .text(),
+        "X\r\nY"
+    );
+    assert_eq!(
+        run_text(
+            &part("<w:p><w:r><w:t><![CDATA[X\rY]]></w:t></w:r></w:p>"),
+            Dialect::Word
+        )
+        .text(),
+        "X\nY"
+    );
+    assert_eq!(
+        run_text(
+            &part("<w:p><w:r><w:t>X&#13;Y</w:t></w:r></w:p>"),
+            Dialect::Word
+        )
+        .text(),
+        "X\rY"
+    );
+}

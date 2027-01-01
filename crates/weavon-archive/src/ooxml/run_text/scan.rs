@@ -89,7 +89,7 @@ fn read_runs(
             }
             Kind::End => scan.end_tag(xml_scan::end_name(body), start..end)?,
             Kind::Text => scan.characters(body, start)?,
-            Kind::CData => scan.append(body),
+            Kind::CData => scan.append(&xml_scan::normalize_text(body)),
             Kind::Reference => scan.reference(body, start)?,
             Kind::Comment | Kind::Pi | Kind::Declaration | Kind::Doctype => {}
         }

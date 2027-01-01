@@ -1,14 +1,15 @@
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-use weavon_archive::xml::escape_xml_text;
 use weavon_archive::zip::ArchiveLimits;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, FreshParaIds, Package, PackagePart};
-use super::output::{Budget, Sink, concat_parts, push_hex8, push_parts, push_u64};
+use super::output::{
+    Budget, Sink, concat_parts, push_hex8, push_parts, push_u64, push_xml_text_preserve_cr,
+};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
 use super::replace::{EditTarget, check_new_text, resolve, set_paragraph};
 use super::scan::{Node, NodeKind};
@@ -694,13 +695,21 @@ pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
             if piece.is_empty() {
                 continue;
             }
-            let space = if piece.starts_with(' ') || piece.ends_with(' ') {
+            let space = if piece
+                .chars()
+                .next()
+                .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                || piece
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+            {
                 r#" xml:space="preserve""#
             } else {
                 ""
             };
             push_parts(out, &["<", prefix, "t", space, ">"]);
-            escape_xml_text(piece, out);
+            push_xml_text_preserve_cr(piece, out);
             push_parts(out, &["</", prefix, "t>"]);
         }
     }

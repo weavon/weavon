@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use weavon_archive::ooxml::RunPiece;
-use weavon_archive::xml::escape_xml_text;
 use weavon_ast::SortCold as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
@@ -9,7 +8,7 @@ use super::super::attribution::Attribution;
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, PackagePart};
 use super::super::insert::push_text;
-use super::super::output::{Sink, concat_parts, push_parts, push_u64};
+use super::super::output::{Sink, concat_parts, push_parts, push_u64, push_xml_text_preserve_cr};
 use super::super::scan::{PartTree, WordPrefix};
 use super::{Cut, Cuts, Runs, XML_SPACE, element, is_symbol};
 
@@ -512,12 +511,7 @@ impl Writer<'_, '_> {
             ""
         };
         push_parts(&mut state.out, &["<", prefix, name, space, ">"]);
-        for (at, line) in text.split('\r').enumerate() {
-            if at > 0 {
-                state.out.push_str("&#13;");
-            }
-            escape_xml_text(line, &mut state.out);
-        }
+        push_xml_text_preserve_cr(text, &mut state.out);
         push_parts(&mut state.out, &["</", prefix, name, ">"]);
     }
 

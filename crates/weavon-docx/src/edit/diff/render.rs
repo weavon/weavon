@@ -20,6 +20,22 @@ use super::media::MediaBinder;
 use super::numbering::NumberingBinder;
 use super::rich::wrap_inline_xml_tracked;
 
+#[inline(never)]
+pub(super) fn push_tracked_wrap(
+    out: &mut String,
+    tag: &str,
+    body: &str,
+    word: &WordPrefix,
+    attribution: &Attribution,
+    ids: &mut FreshIds,
+) -> EditResult<()> {
+    let id = ids.take()?;
+    push_parts(out, &["<", &word.prefix, tag]);
+    attribution.push_attributes(word, id, out);
+    push_parts(out, &[">", body, "</", &word.prefix, tag, ">"]);
+    Ok(())
+}
+
 pub(super) struct VecSink<'a> {
     pub(super) source: &'a [u8],
     pub(super) bytes: Vec<u8>,
@@ -483,8 +499,19 @@ pub(super) fn remap_comment_ids(
     comments: &mut CommentBinder,
     ids: &mut FreshIds,
 ) -> EditResult<String> {
+    let mut mapped = BTreeMap::new();
+    remap_comment_ids_with_map(path, xml, old_pkg, comments, ids, &mut mapped)
+}
+
+pub(super) fn remap_comment_ids_with_map(
+    path: &str,
+    xml: &str,
+    old_pkg: &Package<'_>,
+    comments: &mut CommentBinder,
+    ids: &mut FreshIds,
+    mapped: &mut BTreeMap<String, String>,
+) -> EditResult<String> {
     let mut scanner = Scanner::new(xml.as_bytes());
-    let mut mapped: BTreeMap<String, String> = BTreeMap::new();
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     loop {
         let start = scanner.position();
@@ -519,8 +546,13 @@ pub(super) fn remap_comment_ids(
             _ => {}
         }
     }
+    Ok(apply_str_edits(xml, edits))
+}
+
+#[inline(never)]
+fn apply_str_edits(xml: &str, edits: Vec<(Range<usize>, String)>) -> String {
     if edits.is_empty() {
-        return Ok(xml.to_owned());
+        return xml.to_owned();
     }
     let mut out = String::with_capacity(xml.len() + 16);
     let mut cursor = 0usize;
@@ -530,7 +562,7 @@ pub(super) fn remap_comment_ids(
         cursor = range.end;
     }
     out.push_str(xml.get(cursor..).unwrap_or_default());
-    Ok(out)
+    out
 }
 
 #[inline(never)]
@@ -598,18 +630,7 @@ pub(super) fn rewrite_inline_rels(
             _ => {}
         }
     }
-    if edits.is_empty() {
-        return Ok(xml.to_owned());
-    }
-    let mut out = String::with_capacity(xml.len() + 16);
-    let mut cursor = 0usize;
-    for (range, val) in edits {
-        out.push_str(xml.get(cursor..range.start).unwrap_or_default());
-        out.push_str(&val);
-        cursor = range.end;
-    }
-    out.push_str(xml.get(cursor..).unwrap_or_default());
-    Ok(out)
+    Ok(apply_str_edits(xml, edits))
 }
 
 fn wrap_top_level_drawing_runs(
@@ -670,12 +691,14 @@ fn wrap_top_level_drawing_runs(
     let mut cursor = 0usize;
     for range in run_ranges {
         out.push_str(&para_xml[cursor..range.start]);
-        let id = ids.take()?;
-        push_parts(&mut out, &["<", &word.prefix, tag]);
-        attribution.push_attributes(word, id, &mut out);
-        out.push('>');
-        out.push_str(&para_xml[range.clone()]);
-        push_parts(&mut out, &["</", &word.prefix, tag, ">"]);
+        push_tracked_wrap(
+            &mut out,
+            tag,
+            &para_xml[range.clone()],
+            word,
+            attribution,
+            ids,
+        )?;
         cursor = range.end;
     }
     out.push_str(&para_xml[cursor..]);
@@ -700,12 +723,12 @@ fn inject_para_mark_change(
     let mut scanner = Scanner::new(para_xml.as_bytes());
     let mut depth = 0usize;
     let mut p_open_end: Option<usize> = None;
-    let mut p_empty_slash: Option<(usize, String)> = None;
+    let mut p_empty_slash: Option<(usize, &str)> = None;
     let mut ppr_range: Option<Range<usize>> = None;
     let mut ppr_open_end: Option<usize> = None;
-    let mut ppr_empty_slash: Option<(usize, String)> = None;
+    let mut ppr_empty_slash: Option<(usize, &str)> = None;
     let mut ppr_rpr_open_end: Option<usize> = None;
-    let mut ppr_rpr_empty: Option<(Range<usize>, String)> = None;
+    let mut ppr_rpr_empty: Option<(usize, &str)> = None;
 
     loop {
         let start = scanner.position();
@@ -738,10 +761,11 @@ fn inject_para_mark_change(
             Kind::Empty => {
                 let (qname, _) = xml_scan::split_name(body);
                 let loc = local(qname);
+                let slash = end.saturating_sub(2);
                 if depth == 0 {
-                    p_empty_slash = Some((end.saturating_sub(2), qname.to_owned()));
+                    p_empty_slash = Some((slash, qname));
                 } else if depth == 1 && loc == "pPr" && ppr_range.is_none() {
-                    ppr_empty_slash = Some((end.saturating_sub(2), qname.to_owned()));
+                    ppr_empty_slash = Some((slash, qname));
                     ppr_range = Some(start..end);
                 } else if depth == 2
                     && ppr_open_end.is_some()
@@ -750,7 +774,7 @@ fn inject_para_mark_change(
                         .is_some_and(|r| r.end == ppr_open_end.unwrap_or(0))
                     && loc == "rPr"
                 {
-                    ppr_rpr_empty = Some((start..end, qname.to_owned()));
+                    ppr_rpr_empty = Some((slash, qname));
                 }
             }
             Kind::End => {
@@ -769,33 +793,12 @@ fn inject_para_mark_change(
     if let Some(at) = ppr_rpr_open_end {
         return Ok(concat_parts(&[&para_xml[..at], &mark, &para_xml[at..]]));
     }
-    if let Some((range, name)) = ppr_rpr_empty {
-        let open = para_xml[range.start..range.end]
-            .trim_end()
-            .strip_suffix("/>")
-            .unwrap_or(&para_xml[range.start..range.end]);
-        return Ok(concat_parts(&[
-            &para_xml[..range.start],
-            open,
-            ">",
-            &mark,
-            "</",
-            &name,
-            ">",
-            &para_xml[range.end..],
-        ]));
+    if let Some((slash, name)) = ppr_rpr_empty {
+        return Ok(expand_empty_tag(para_xml, slash, name, &mark));
     }
     let rpr_block = concat_parts(&["<", &word.prefix, "rPr>", &mark, "</", &word.prefix, "rPr>"]);
     if let Some((slash, name)) = ppr_empty_slash {
-        return Ok(concat_parts(&[
-            &para_xml[..slash],
-            ">",
-            &rpr_block,
-            "</",
-            &name,
-            ">",
-            &para_xml[slash + 2..],
-        ]));
+        return Ok(expand_empty_tag(para_xml, slash, name, &rpr_block));
     }
     if let Some(r) = ppr_range
         && ppr_open_end.is_some()
@@ -823,19 +826,24 @@ fn inject_para_mark_change(
         ]));
     }
     if let Some((slash, name)) = p_empty_slash {
-        return Ok(concat_parts(&[
-            &para_xml[..slash],
-            ">",
-            &ppr_block,
-            "</",
-            &name,
-            ">",
-            &para_xml[slash + 2..],
-        ]));
+        return Ok(expand_empty_tag(para_xml, slash, name, &ppr_block));
     }
     Err(DocxEditError::malformed(
         path,
         0,
         "missing paragraph element",
     ))
+}
+
+#[inline(never)]
+fn expand_empty_tag(xml: &str, slash: usize, name: &str, child: &str) -> String {
+    concat_parts(&[
+        &xml[..slash],
+        ">",
+        child,
+        "</",
+        name,
+        ">",
+        &xml[slash + 2..],
+    ])
 }

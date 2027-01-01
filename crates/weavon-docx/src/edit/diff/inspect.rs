@@ -95,6 +95,7 @@ pub(super) struct ParaMeta {
     pub(super) has_ref_or_object: bool,
     pub(super) has_existing_revision: bool,
     pub(super) has_comment_range: bool,
+    pub(super) has_raw_t_ws: bool,
 }
 
 impl ParaMeta {
@@ -304,6 +305,25 @@ pub(super) fn decode_xml_attr(raw: &str) -> Cow<'_, str> {
 }
 
 #[inline(never)]
+pub(super) fn append_std_tag(
+    out: &mut String,
+    loc: &str,
+    body: &str,
+    name_len: usize,
+    is_start: bool,
+) {
+    append_canonical_tag(
+        out,
+        loc,
+        body,
+        name_len,
+        &["paraId", "textId"],
+        &["rsid"],
+        is_start,
+    );
+}
+
+#[inline(never)]
 pub(super) fn append_canonical_tag(
     out: &mut String,
     loc: &str,
@@ -311,6 +331,7 @@ pub(super) fn append_canonical_tag(
     name_len: usize,
     skip_exact: &[&str],
     skip_prefixes: &[&str],
+    is_start: bool,
 ) {
     out.push('<');
     out.push_str(loc);
@@ -337,6 +358,48 @@ pub(super) fn append_canonical_tag(
         out.push_str(&v);
     }
     out.push('>');
+    if !is_start {
+        out.push_str("</>");
+    }
+}
+
+#[inline(never)]
+pub(super) fn parse_hyperlink_target(
+    part_path: &str,
+    body: &str,
+    body_start: usize,
+    name_len: usize,
+    rels: &RelLookup,
+) -> (Option<Range<usize>>, HyperlinkTarget) {
+    let rid_found = find_attr(body, body_start, name_len, "id");
+    let rid = rid_found.as_ref().map(|(v, _)| decode_xml_attr(v));
+    let rid_val_range = rid_found.map(|(_, r)| r);
+    let anchor = find_attr(body, body_start, name_len, "anchor")
+        .map(|(v, _)| decode_xml_attr(v).into_owned());
+    let (target, external) = rid
+        .as_deref()
+        .and_then(|id| rels.hyperlink_target(part_path, id))
+        .map_or((None, false), |(t, ext)| (Some(t), ext));
+    (
+        rid_val_range,
+        HyperlinkTarget {
+            target,
+            external,
+            anchor,
+        },
+    )
+}
+
+#[inline(never)]
+pub(super) fn append_hyperlink_target(out: &mut String, target: &HyperlinkTarget) {
+    if let Some(t) = &target.target {
+        out.push_str(if target.external { "ext:" } else { "int:" });
+        out.push_str(t);
+    }
+    if let Some(a) = &target.anchor {
+        out.push('#');
+        out.push_str(a);
+    }
 }
 
 #[cold]

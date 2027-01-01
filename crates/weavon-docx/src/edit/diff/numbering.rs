@@ -248,6 +248,7 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                         qname.len(),
                         &["abstractNumId", "numId"],
                         &["rsid"],
+                        is_start,
                     );
                 }
                 if is_start {

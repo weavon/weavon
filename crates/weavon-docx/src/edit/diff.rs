@@ -1,3 +1,4 @@
+mod comment_inline;
 mod comments;
 mod containers;
 mod inspect;
@@ -788,8 +789,21 @@ fn apply_single_para_action(
             );
             let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest || num_changed;
             let inline_changed = old_meta.inline_digest != new_meta.inline_digest;
-            let struct_changed =
-                old_meta.inline_structure_digest != new_meta.inline_structure_digest;
+            let rich_eligible = !old_meta.has_complex_field
+                && !new_meta.has_complex_field
+                && !old_meta.has_ref_or_object
+                && !new_meta.has_ref_or_object
+                && !old_meta.has_existing_revision
+                && !new_meta.has_existing_revision
+                && !old_meta.has_complex_drawing
+                && !new_meta.has_complex_drawing;
+            let struct_changed = old_meta.inline_structure_digest
+                != new_meta.inline_structure_digest
+                || old_meta.comments != new_meta.comments
+                || (inline_changed && old_texts[*old_idx] == new_texts[*new_idx])
+                || (inline_changed
+                    && rich_eligible
+                    && (old_meta.has_raw_t_ws || new_meta.has_raw_t_ws));
 
             if ppr_changed && !inline_changed {
                 let updated = render_ppr_only_change(
