@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
@@ -8,16 +7,17 @@ use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 use super::super::attribution::Attribution;
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, FreshParaIds, Package, PackagePart};
-use super::super::insert::push_text;
+use super::super::insert::push_literal_text;
 use super::super::output::{Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::super::runs::{Cuts, Group, Markup, Runs};
 use super::super::scan::WordPrefix;
+use super::DiffCtx;
 use super::comments::{CommentBinder, carry_missing_namespaces};
 use super::inspect::{
-    HyperlinkTarget, ParaMeta, RelLookup, decode_xml_attr, find_attr, local, patch_err,
+    HyperlinkTarget, ParaMeta, RelLookup, apply_str_edits, decode_xml_attr, expand_empty_tag,
+    find_attr, kv_get, kv_set, local, patch_err_cold, read_token, slice_utf8, splice_str,
 };
-use super::media::MediaBinder;
-use super::numbering::NumberingBinder;
+use super::media::{MediaBinder, insert_before_root_close};
 use super::rich::wrap_inline_xml_tracked;
 
 #[inline(never)]
@@ -72,7 +72,10 @@ pub(super) fn render_deleted_paragraph(
         let with_text = if !old_text.is_empty() {
             let runs = Runs::read(&part.bytes, &part.path, &part.tree, group)?;
             let cut = runs.cut(0, 0..old_text.len(), "").ok_or_else(|| {
-                DocxEditError::verify_box(Some(&part.path), "cannot mark deleted paragraph text")
+                DocxEditError::verify_box(
+                    Some(&part.path),
+                    crate::cold::get(crate::cold::DIFF_DEL_PARA_TEXT),
+                )
             })?;
             let cuts = Cuts::from(vec![cut]);
             let mut sink = VecSink {
@@ -81,12 +84,13 @@ pub(super) fn render_deleted_paragraph(
             };
             runs.write_marked(part, &cuts, Markup::Track(attribution), ids, &mut sink)?;
             String::from_utf8(sink.bytes).map_err(|_| {
-                DocxEditError::verify_box(Some(&part.path), "deleted paragraph not UTF-8")
+                DocxEditError::verify_box(
+                    Some(&part.path),
+                    crate::cold::get(crate::cold::DIFF_DEL_PARA_UTF8),
+                )
             })?
         } else {
-            std::str::from_utf8(part.bytes.get(meta.range.clone()).unwrap_or_default())
-                .map_err(|_| DocxEditError::verify_box(Some(&part.path), "paragraph not UTF-8"))?
-                .to_owned()
+            slice_utf8(&part.bytes, meta.range.clone(), &part.path)?.to_owned()
         };
         if meta.images.is_empty() {
             with_text
@@ -94,45 +98,34 @@ pub(super) fn render_deleted_paragraph(
             wrap_top_level_drawing_runs(&part.path, &with_text, "del", &word, attribution, ids)?
         }
     } else {
-        let raw = std::str::from_utf8(part.bytes.get(meta.range.clone()).unwrap_or_default())
-            .map_err(|_| DocxEditError::verify_box(Some(&part.path), "paragraph not UTF-8"))?;
+        let raw = slice_utf8(&part.bytes, meta.range.clone(), &part.path)?;
         let (open_tag, ppr_xml, inner_xml, close_tag) = split_paragraph(&part.path, raw)?;
         let marked =
-            wrap_inline_xml_tracked(&part.path, inner_xml, "del", true, &word, attribution, ids)?;
+            wrap_inline_xml_tracked(&part.path, inner_xml, "del", &word, attribution, ids)?;
         concat_parts(&[open_tag, ppr_xml, &marked, close_tag])
     };
     inject_para_mark_change(&part.path, &base_xml, "del", &word, attribution, ids)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "renders an inserted tracked paragraph across source and target packages"
-)]
 #[inline(never)]
 pub(super) fn render_inserted_paragraph(
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
+    ctx: &mut DiffCtx<'_, '_, '_>,
     old_part_idx: usize,
     new_part_idx: usize,
     anchor_byte: usize,
     new_meta: &ParaMeta,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    para_ids: &mut FreshParaIds,
-    media: &mut MediaBinder,
-    numbering: &mut NumberingBinder,
-    comments: &mut CommentBinder,
+    mapped_comment_ids: &mut Vec<(String, String)>,
 ) -> EditResult<String> {
-    let old_part_path = old_pkg.parts[old_part_idx].path.clone();
-    let word = old_pkg.parts[old_part_idx]
+    let old_part_path = ctx.old_pkg.parts[old_part_idx].path.clone();
+    let word = ctx.old_pkg.parts[old_part_idx]
         .tree
         .word_prefix(anchor_byte, "w");
 
     let mut rewrites: Vec<(Range<usize>, String)> = Vec::new();
     for img in &new_meta.images {
-        let rid = media.bind_image(
-            old_pkg,
-            new_pkg,
+        let rid = ctx.media.bind_image(
+            ctx.old_pkg,
+            ctx.new_pkg,
             &old_part_path,
             &img.target_path,
             img.digest,
@@ -141,13 +134,15 @@ pub(super) fn render_inserted_paragraph(
     }
     for link in &new_meta.hyperlinks {
         if let Some(ref rid_range) = link.rid_val_range
-            && let Some(new_rid) = media.bind_hyperlink(old_pkg, &old_part_path, &link.target)?
+            && let Some(new_rid) =
+                ctx.media
+                    .bind_hyperlink(ctx.old_pkg, &old_part_path, &link.target)?
         {
             rewrites.push((rid_range.clone(), new_rid));
         }
     }
     if let Some(ref num_id) = new_meta.style.num_id {
-        let bound_num = numbering.bind_num(num_id, &old_part_path)?;
+        let bound_num = ctx.numbering.bind_num(num_id, &old_part_path)?;
         if bound_num != *num_id
             && let Some(ref num_range) = new_meta.style.num_id_val_range
         {
@@ -156,34 +151,36 @@ pub(super) fn render_inserted_paragraph(
     }
     rewrites.sort_cold_by_key(|(r, _)| r.start);
 
-    let new_part = &new_pkg.parts[new_part_idx];
-    let raw_bytes = new_part.bytes.get(new_meta.range.clone()).ok_or_else(|| {
-        DocxEditError::verify_box(Some(&old_part_path), "missing inserted paragraph")
-    })?;
-    let raw_str = std::str::from_utf8(raw_bytes).map_err(|_| {
-        DocxEditError::verify_box(Some(&old_part_path), "inserted paragraph not UTF-8")
-    })?;
+    let new_part = &ctx.new_pkg.parts[new_part_idx];
+    let raw_str = slice_utf8(&new_part.bytes, new_meta.range.clone(), &old_part_path)?;
     let base_offset = new_meta.range.start;
-    let mut para_xml = String::with_capacity(raw_bytes.len() + 64);
-    let mut cursor = base_offset;
+    let mut rel_edits = Vec::with_capacity(rewrites.len());
     for (range, replacement) in rewrites {
-        if range.start >= cursor && range.end <= new_meta.range.end {
-            para_xml.push_str(&raw_str[cursor - base_offset..range.start - base_offset]);
-            para_xml.push_str(&replacement);
-            cursor = range.end;
+        if range.start >= base_offset && range.end <= new_meta.range.end {
+            rel_edits.push((
+                range.start - base_offset..range.end - base_offset,
+                replacement,
+            ));
         }
     }
-    para_xml.push_str(&raw_str[cursor - base_offset..]);
+    let mut para_xml = apply_str_edits(raw_str, rel_edits);
 
     if new_meta.has_comment_range {
-        para_xml = remap_comment_ids(&old_part_path, &para_xml, old_pkg, comments, ids)?;
+        para_xml = remap_comment_ids_with_map(
+            &old_part_path,
+            &para_xml,
+            ctx.old_pkg,
+            ctx.comments,
+            ctx.ids,
+            mapped_comment_ids,
+        )?;
     }
 
-    let para_xml = refresh_para_id(&old_part_path, &para_xml, para_ids)?;
-    let new_bindings = new_pkg.parts[new_part_idx]
+    let para_xml = refresh_para_id(&old_part_path, &para_xml, ctx.para_ids)?;
+    let new_bindings = ctx.new_pkg.parts[new_part_idx]
         .tree
         .bindings(new_meta.range.start);
-    let old_bindings = old_pkg.parts[old_part_idx].tree.bindings(anchor_byte);
+    let old_bindings = ctx.old_pkg.parts[old_part_idx].tree.bindings(anchor_byte);
     let para_xml =
         carry_missing_namespaces(&old_part_path, &para_xml, &new_bindings, &old_bindings)?;
 
@@ -192,89 +189,73 @@ pub(super) fn render_inserted_paragraph(
         &old_part_path,
         inner_xml,
         "ins",
-        false,
         &word,
-        attribution,
-        ids,
+        &ctx.options.attribution,
+        ctx.ids,
     )?;
     let wrapped = concat_parts(&[open_tag, ppr_xml, &marked_inner, close_tag]);
-    inject_para_mark_change(&old_part_path, &wrapped, "ins", &word, attribution, ids)
+    inject_para_mark_change(
+        &old_part_path,
+        &wrapped,
+        "ins",
+        &word,
+        &ctx.options.attribution,
+        ctx.ids,
+    )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "rewrites paragraph properties with OOXML pPrChange while keeping existing runs intact"
-)]
 pub(super) fn render_ppr_only_change(
-    old_pkg: &Package<'_>,
-    new_pkg: &Package<'_>,
+    ctx: &mut DiffCtx<'_, '_, '_>,
     old_part_idx: usize,
     new_part_idx: usize,
     old_meta: &ParaMeta,
     new_meta: &ParaMeta,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    numbering: &mut NumberingBinder,
 ) -> EditResult<String> {
-    let old_part = &old_pkg.parts[old_part_idx];
-    let new_part = &new_pkg.parts[new_part_idx];
-    let old_raw = std::str::from_utf8(
-        old_part
-            .bytes
-            .get(old_meta.range.clone())
-            .unwrap_or_default(),
-    )
-    .map_err(|_| DocxEditError::verify_box(Some(&old_part.path), "paragraph not UTF-8"))?;
-    let (open_tag, old_ppr_xml, inner_xml, close_tag) = split_paragraph(&old_part.path, old_raw)?;
+    let old_part = &ctx.old_pkg.parts[old_part_idx];
+    let old_path = old_part.path.clone();
+    let old_raw = slice_utf8(&old_part.bytes, old_meta.range.clone(), &old_path)?.to_owned();
     let word = old_part.tree.word_prefix(old_meta.range.start, "w");
+    let (open_tag, old_ppr_xml, inner_xml, close_tag) = split_paragraph(&old_path, &old_raw)?;
     let new_ppr = build_ppr_with_change(
-        old_part,
-        new_part,
+        ctx,
+        old_part_idx,
+        new_part_idx,
         old_meta,
         new_meta,
         old_ppr_xml,
         &word,
-        attribution,
-        ids,
-        numbering,
     )?;
     Ok(concat_parts(&[open_tag, &new_ppr, inner_xml, close_tag]))
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "builds updated paragraph properties with tracked pPrChange from both packages"
-)]
 #[inline(never)]
 pub(super) fn build_ppr_with_change(
-    old_part: &PackagePart,
-    new_part: &PackagePart,
+    ctx: &mut DiffCtx<'_, '_, '_>,
+    old_part_idx: usize,
+    new_part_idx: usize,
     old_meta: &ParaMeta,
     new_meta: &ParaMeta,
     old_ppr_xml: &str,
     word: &WordPrefix,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    numbering: &mut NumberingBinder,
 ) -> EditResult<String> {
+    let old_part = &ctx.old_pkg.parts[old_part_idx];
+    let new_part = &ctx.new_pkg.parts[new_part_idx];
     if old_meta.has_sect_pr
         || new_meta.has_sect_pr
         || old_meta.has_ppr_change
         || new_meta.has_ppr_change
     {
-        return Err(patch_err(
+        return Err(patch_err_cold(
             &old_part.path,
-            "paragraph section properties or existing property revision changed",
+            crate::cold::DIFF_SECT_OR_PPR_CHANGE,
         ));
     }
     let mut new_ppr_raw = match &new_meta.ppr_range {
-        Some(range) => std::str::from_utf8(new_part.bytes.get(range.clone()).unwrap_or_default())
-            .map_err(|_| DocxEditError::verify_box(Some(&old_part.path), "pPr not UTF-8"))?
-            .to_owned(),
+        Some(range) => slice_utf8(&new_part.bytes, range.clone(), &old_part.path)?.to_owned(),
         None => concat_parts(&["<", &word.prefix, "pPr></", &word.prefix, "pPr>"]),
     };
     if let Some(ref num_id) = new_meta.style.num_id {
-        let bound_num = numbering.bind_num(num_id, &old_part.path)?;
+        let bound_num = ctx.numbering.bind_num(num_id, &old_part.path)?;
         if bound_num != *num_id
             && let (Some(ppr_range), Some(num_range)) =
                 (&new_meta.ppr_range, &new_meta.style.num_id_val_range)
@@ -283,7 +264,7 @@ pub(super) fn build_ppr_with_change(
         {
             let s = num_range.start - ppr_range.start;
             let e = num_range.end - ppr_range.start;
-            new_ppr_raw = concat_parts(&[&new_ppr_raw[..s], &bound_num, &new_ppr_raw[e..]]);
+            new_ppr_raw = splice_str(&new_ppr_raw, s..e, &bound_num);
         }
     }
     let new_bindings = new_part.tree.bindings(new_meta.range.start);
@@ -296,69 +277,18 @@ pub(super) fn build_ppr_with_change(
     } else {
         old_ppr_xml.to_owned()
     };
-    let change_id = ids.take()?;
+    let change_id = ctx.ids.take()?;
     let mut ppr_change = String::new();
     push_parts(&mut ppr_change, &["<", &word.prefix, "pPrChange"]);
-    attribution.push_attributes(word, change_id, &mut ppr_change);
+    ctx.options
+        .attribution
+        .push_attributes(word, change_id, &mut ppr_change);
     push_parts(
         &mut ppr_change,
         &[">", &old_snapshot, "</", &word.prefix, "pPrChange>"],
     );
 
-    insert_at_end_of_element(&old_part.path, &new_ppr_carried, &ppr_change)
-}
-
-fn insert_at_end_of_element(path: &str, elem_xml: &str, child: &str) -> EditResult<String> {
-    let mut scanner = Scanner::new(elem_xml.as_bytes());
-    let mut depth = 0usize;
-    let mut close_start = None;
-    let mut empty_slash = None;
-    let mut root_name = None;
-    loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
-        let end = scanner.position();
-        let body = elem_xml.get(token.body).unwrap_or_default();
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start => {
-                if depth == 0 {
-                    root_name = Some(xml_scan::split_name(body).0.to_owned());
-                }
-                depth += 1;
-            }
-            Kind::Empty => {
-                if depth == 0 {
-                    root_name = Some(xml_scan::split_name(body).0.to_owned());
-                    empty_slash = Some(end.saturating_sub(2));
-                }
-            }
-            Kind::End => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    close_start = Some(start);
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(at) = close_start {
-        Ok(concat_parts(&[&elem_xml[..at], child, &elem_xml[at..]]))
-    } else if let (Some(slash), Some(name)) = (empty_slash, root_name) {
-        Ok(concat_parts(&[
-            &elem_xml[..slash],
-            ">",
-            child,
-            "</",
-            &name,
-            ">",
-            &elem_xml[slash + 2..],
-        ]))
-    } else {
-        Err(DocxEditError::malformed(path, 0, "missing element"))
-    }
+    insert_before_root_close(&old_part.path, &new_ppr_carried, &ppr_change)
 }
 
 pub(super) fn render_filled_empty_paragraph(
@@ -368,15 +298,14 @@ pub(super) fn render_filled_empty_paragraph(
     attribution: &Attribution,
     ids: &mut FreshIds,
 ) -> EditResult<String> {
-    let raw = std::str::from_utf8(part.bytes.get(meta.range.clone()).unwrap_or_default())
-        .map_err(|_| DocxEditError::verify_box(Some(&part.path), "paragraph not UTF-8"))?;
+    let raw = slice_utf8(&part.bytes, meta.range.clone(), &part.path)?;
     let word = part.tree.word_prefix(meta.range.start, "w");
     let ins_id = ids.take()?;
     let mut ins = String::new();
     push_parts(&mut ins, &["<", &word.prefix, "ins"]);
     attribution.push_attributes(&word, ins_id, &mut ins);
     push_parts(&mut ins, &["><", &word.prefix, "r>"]);
-    push_text(&word.prefix, new_text, &mut ins);
+    push_literal_text(&word.prefix, new_text, &mut ins);
     push_parts(
         &mut ins,
         &["</", &word.prefix, "r></", &word.prefix, "ins>"],
@@ -409,32 +338,30 @@ pub(super) fn split_paragraph<'a>(
     let mut ppr_start: Option<usize> = None;
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = para_xml.get(token.body).unwrap_or_default();
         match token.kind {
             Kind::Eof => break,
-            Kind::Start => {
+            Kind::Start | Kind::Empty => {
+                let is_start = token.kind == Kind::Start;
                 if depth == 0 {
+                    if !is_start {
+                        return Ok((para_xml, "", "", ""));
+                    }
                     open_end = Some(end);
                 } else if depth == 1 && ppr_range.is_none() {
                     let (qname, _) = xml_scan::split_name(body);
                     if local(qname) == "pPr" {
-                        ppr_start = Some(start);
+                        if is_start {
+                            ppr_start = Some(start);
+                        } else {
+                            ppr_range = Some(start..end);
+                        }
                     }
                 }
-                depth += 1;
-            }
-            Kind::Empty => {
-                if depth == 0 {
-                    return Ok((para_xml, "", "", ""));
-                } else if depth == 1 && ppr_range.is_none() {
-                    let (qname, _) = xml_scan::split_name(body);
-                    if local(qname) == "pPr" {
-                        ppr_range = Some(start..end);
-                    }
+                if is_start {
+                    depth += 1;
                 }
             }
             Kind::End => {
@@ -451,7 +378,11 @@ pub(super) fn split_paragraph<'a>(
         }
     }
     let (Some(o_end), Some(c_start)) = (open_end, close_start) else {
-        return Err(DocxEditError::malformed(path, 0, "malformed paragraph"));
+        return Err(DocxEditError::malformed(
+            path,
+            0,
+            crate::cold::get(crate::cold::DIFF_MALFORMED_PARA),
+        ));
     };
     let open = &para_xml[..o_end];
     let close = &para_xml[c_start..];
@@ -475,9 +406,7 @@ pub(super) fn first_tag_name(xml: &str) -> Option<&str> {
 
 fn refresh_para_id(path: &str, para_xml: &str, para_ids: &mut FreshParaIds) -> EditResult<String> {
     let mut scanner = Scanner::new(para_xml.as_bytes());
-    let token = scanner
-        .read()
-        .map_err(|e| DocxEditError::malformed(path, 0, e.message()))?;
+    let token = read_token(&mut scanner, path)?;
     let body = para_xml.get(token.body.clone()).unwrap_or_default();
     let (qname, _) = xml_scan::split_name(body);
     let Some((_, val_range)) = find_attr(body, token.body.start, qname.len(), "paraId") else {
@@ -485,22 +414,7 @@ fn refresh_para_id(path: &str, para_xml: &str, para_ids: &mut FreshParaIds) -> E
     };
     let mut hex = String::with_capacity(8);
     push_hex8(&mut hex, para_ids.take(path)?);
-    Ok(concat_parts(&[
-        para_xml.get(..val_range.start).unwrap_or_default(),
-        &hex,
-        para_xml.get(val_range.end..).unwrap_or_default(),
-    ]))
-}
-
-pub(super) fn remap_comment_ids(
-    path: &str,
-    xml: &str,
-    old_pkg: &Package<'_>,
-    comments: &mut CommentBinder,
-    ids: &mut FreshIds,
-) -> EditResult<String> {
-    let mut mapped = BTreeMap::new();
-    remap_comment_ids_with_map(path, xml, old_pkg, comments, ids, &mut mapped)
+    Ok(splice_str(para_xml, val_range, &hex))
 }
 
 pub(super) fn remap_comment_ids_with_map(
@@ -509,15 +423,12 @@ pub(super) fn remap_comment_ids_with_map(
     old_pkg: &Package<'_>,
     comments: &mut CommentBinder,
     ids: &mut FreshIds,
-    mapped: &mut BTreeMap<String, String>,
+    mapped: &mut Vec<(String, String)>,
 ) -> EditResult<String> {
     let mut scanner = Scanner::new(xml.as_bytes());
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let body = xml.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
         match token.kind {
@@ -531,13 +442,13 @@ pub(super) fn remap_comment_ids_with_map(
                     find_attr(body, body_start, qname.len(), "id")
                 {
                     let old_id = decode_xml_attr(raw_id);
-                    let fresh = if let Some(existing) = mapped.get(old_id.as_ref()) {
-                        existing.clone()
+                    let fresh = if let Some(existing) = kv_get(mapped, old_id.as_ref()) {
+                        existing.to_owned()
                     } else {
                         let id = comments.bind_comment(old_pkg, old_id.as_ref(), ids, path)?;
                         let mut s = String::new();
                         push_u64(&mut s, u64::from(id));
-                        mapped.insert(old_id.into_owned(), s.clone());
+                        kv_set(mapped, old_id.into_owned(), s.clone());
                         s
                     };
                     edits.push((val_range, fresh));
@@ -547,22 +458,6 @@ pub(super) fn remap_comment_ids_with_map(
         }
     }
     Ok(apply_str_edits(xml, edits))
-}
-
-#[inline(never)]
-fn apply_str_edits(xml: &str, edits: Vec<(Range<usize>, String)>) -> String {
-    if edits.is_empty() {
-        return xml.to_owned();
-    }
-    let mut out = String::with_capacity(xml.len() + 16);
-    let mut cursor = 0usize;
-    for (range, val) in edits {
-        out.push_str(xml.get(cursor..range.start).unwrap_or_default());
-        out.push_str(&val);
-        cursor = range.end;
-    }
-    out.push_str(xml.get(cursor..).unwrap_or_default());
-    out
 }
 
 #[inline(never)]
@@ -577,10 +472,7 @@ pub(super) fn rewrite_inline_rels(
     let mut scanner = Scanner::new(xml.as_bytes());
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
+        let token = read_token(&mut scanner, part_path)?;
         let body = xml.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
         match token.kind {
@@ -648,9 +540,7 @@ fn wrap_top_level_drawing_runs(
     let mut run_ranges: Vec<Range<usize>> = Vec::new();
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = para_xml.get(token.body).unwrap_or_default();
         match token.kind {
@@ -725,65 +615,54 @@ fn inject_para_mark_change(
     let mut p_open_end: Option<usize> = None;
     let mut p_empty_slash: Option<(usize, &str)> = None;
     let mut ppr_range: Option<Range<usize>> = None;
-    let mut ppr_open_end: Option<usize> = None;
+    let mut in_ppr = false;
     let mut ppr_empty_slash: Option<(usize, &str)> = None;
     let mut ppr_rpr_open_end: Option<usize> = None;
     let mut ppr_rpr_empty: Option<(usize, &str)> = None;
 
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = para_xml.get(token.body).unwrap_or_default();
         match token.kind {
             Kind::Eof => break,
-            Kind::Start => {
-                let (qname, _) = xml_scan::split_name(body);
-                let loc = local(qname);
-                if depth == 0 {
-                    p_open_end = Some(end);
-                } else if depth == 1 && loc == "pPr" && ppr_range.is_none() {
-                    ppr_range = Some(start..end);
-                    ppr_open_end = Some(end);
-                } else if depth == 2
-                    && ppr_open_end.is_some()
-                    && ppr_range
-                        .as_ref()
-                        .is_some_and(|r| r.end == ppr_open_end.unwrap_or(0))
-                    && loc == "rPr"
-                {
-                    ppr_rpr_open_end = Some(end);
-                }
-                depth += 1;
-            }
-            Kind::Empty => {
+            Kind::Start | Kind::Empty => {
+                let is_start = token.kind == Kind::Start;
                 let (qname, _) = xml_scan::split_name(body);
                 let loc = local(qname);
                 let slash = end.saturating_sub(2);
                 if depth == 0 {
-                    p_empty_slash = Some((slash, qname));
+                    if is_start {
+                        p_open_end = Some(end);
+                    } else {
+                        p_empty_slash = Some((slash, qname));
+                    }
                 } else if depth == 1 && loc == "pPr" && ppr_range.is_none() {
-                    ppr_empty_slash = Some((slash, qname));
                     ppr_range = Some(start..end);
-                } else if depth == 2
-                    && ppr_open_end.is_some()
-                    && ppr_range
-                        .as_ref()
-                        .is_some_and(|r| r.end == ppr_open_end.unwrap_or(0))
-                    && loc == "rPr"
-                {
-                    ppr_rpr_empty = Some((slash, qname));
+                    if is_start {
+                        in_ppr = true;
+                    } else {
+                        ppr_empty_slash = Some((slash, qname));
+                    }
+                } else if depth == 2 && in_ppr && loc == "rPr" {
+                    if is_start {
+                        ppr_rpr_open_end = Some(end);
+                    } else {
+                        ppr_rpr_empty = Some((slash, qname));
+                    }
+                }
+                if is_start {
+                    depth += 1;
                 }
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
-                if depth == 1
-                    && let Some(r) = &mut ppr_range
-                    && ppr_open_end == Some(r.end)
-                {
-                    r.end = start;
+                if depth == 1 && in_ppr {
+                    in_ppr = false;
+                    if let Some(r) = &mut ppr_range {
+                        r.end = start;
+                    }
                 }
             }
             _ => {}
@@ -800,9 +679,7 @@ fn inject_para_mark_change(
     if let Some((slash, name)) = ppr_empty_slash {
         return Ok(expand_empty_tag(para_xml, slash, name, &rpr_block));
     }
-    if let Some(r) = ppr_range
-        && ppr_open_end.is_some()
-    {
+    if let Some(r) = ppr_range {
         return Ok(concat_parts(&[
             &para_xml[..r.end],
             &rpr_block,
@@ -831,19 +708,6 @@ fn inject_para_mark_change(
     Err(DocxEditError::malformed(
         path,
         0,
-        "missing paragraph element",
+        crate::cold::get(crate::cold::DIFF_MISSING_PARA_ELEM),
     ))
-}
-
-#[inline(never)]
-fn expand_empty_tag(xml: &str, slash: usize, name: &str, child: &str) -> String {
-    concat_parts(&[
-        &xml[..slash],
-        ">",
-        child,
-        "</",
-        name,
-        ">",
-        &xml[slash + 2..],
-    ])
 }

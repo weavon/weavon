@@ -683,6 +683,33 @@ impl<'p> Source<'p> {
     }
 }
 
+#[inline(never)]
+pub(super) fn push_text_elem(prefix: &str, elem_local: &str, text: &str, out: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    let space = if text
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+        || text
+            .chars()
+            .next_back()
+            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+    {
+        r#" xml:space="preserve""#
+    } else {
+        ""
+    };
+    push_parts(out, &["<", prefix, elem_local, space, ">"]);
+    push_xml_text_preserve_cr(text, out);
+    push_parts(out, &["</", prefix, elem_local, ">"]);
+}
+
+pub(super) fn push_literal_text(prefix: &str, text: &str, out: &mut String) {
+    push_text_elem(prefix, "t", text, out);
+}
+
 pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
     for (line_at, line) in text.split('\n').enumerate() {
         if line_at > 0 {
@@ -692,25 +719,7 @@ pub(super) fn push_text(prefix: &str, text: &str, out: &mut String) {
             if piece_at > 0 {
                 push_parts(out, &["<", prefix, "tab/>"]);
             }
-            if piece.is_empty() {
-                continue;
-            }
-            let space = if piece
-                .chars()
-                .next()
-                .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-                || piece
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-            {
-                r#" xml:space="preserve""#
-            } else {
-                ""
-            };
-            push_parts(out, &["<", prefix, "t", space, ">"]);
-            push_xml_text_preserve_cr(piece, out);
-            push_parts(out, &["</", prefix, "t>"]);
+            push_literal_text(prefix, piece, out);
         }
     }
 }

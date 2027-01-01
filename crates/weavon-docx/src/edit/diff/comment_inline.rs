@@ -1,516 +1,588 @@
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
-use super::super::attribution::Attribution;
-use super::super::error::{DocxEditError, EditResult};
-use super::super::index::{FreshIds, Package};
-use super::super::scan::WordPrefix;
-use super::comments::CommentBinder;
+use super::super::error::EditResult;
+use super::super::index::Package;
+use super::super::output::concat_parts;
 use super::inspect::{
-    RelLookup, append_hyperlink_target, append_std_tag, decode_xml_attr, find_attr, local,
-    parse_hyperlink_target, push_xml_ref,
+    RelLookup, add_unique_str, append_canonical_tag, append_hyperlink_target, comment_id_attr,
+    local, parse_hyperlink_target, read_token,
 };
-use super::media::MediaBinder;
-use super::plan::lcs_pairs;
-use super::render::{remap_comment_ids_with_map, rewrite_inline_rels};
-use super::rich::{wrap_inline_xml_tracked, wrap_inline_xml_tracked_with_ns};
+use super::plan::{diff_text, lcs_pairs};
+use super::rich_atoms::{
+    ParsedRun, canonical_fragment_digest, canonical_xml_digest, parse_run_common,
+    split_leading_fld_data,
+};
 
-const KIND_CONTENT: u8 = 0;
-const KIND_START: u8 = 1;
-const KIND_END: u8 = 2;
-const KIND_REF: u8 = 3;
+pub(super) const KIND_START: u8 = 1;
+pub(super) const KIND_END: u8 = 2;
+pub(super) const KIND_REF: u8 = 3;
+pub(super) const KIND_EMBEDDED: u8 = 4;
 
-struct ParsedItem {
-    range: Range<usize>,
-    slot: usize,
-    kind: u8,
-    key: Sha256Digest,
-    comment_ids: Vec<String>,
+pub(super) struct Marker {
+    pub(super) slot: usize,
+    pub(super) off: usize,
+    pub(super) kind: u8,
+    pub(super) id: String,
+    pub(super) raw_xml: String,
 }
 
-impl ParsedItem {
-    fn marker_id(&self) -> &str {
-        self.comment_ids.first().map_or("", String::as_str)
+pub(super) enum InlineNode {
+    Text {
+        rpr_xml: String,
+        rpr_key: Sha256Digest,
+        text: String,
+    },
+    Leaf {
+        rpr_xml: String,
+        rpr_key: Sha256Digest,
+        raw_xml: String,
+        key: Sha256Digest,
+    },
+    Container {
+        open_xml: String,
+        close_xml: String,
+        raw_xml: String,
+        header_key: Sha256Digest,
+        content_key: Sha256Digest,
+        children: NodeSeq,
+    },
+    Opaque {
+        raw_xml: String,
+        key: Sha256Digest,
+        embedded_comment_ids: Vec<String>,
+    },
+}
+
+pub(super) struct NodeSeq {
+    pub(super) nodes: Vec<InlineNode>,
+    pub(super) markers: Vec<Marker>,
+}
+
+impl NodeSeq {
+    fn new() -> Self {
+        Self {
+            nodes: Vec::new(),
+            markers: Vec::new(),
+        }
+    }
+
+    fn push_marker(&mut self, id: String, kind: u8, raw_xml: String) {
+        self.markers.push(Marker {
+            slot: self.nodes.len(),
+            off: 0,
+            kind,
+            id,
+            raw_xml,
+        });
+    }
+
+    fn push_text(&mut self, rpr_xml: &str, rpr_key: Sha256Digest, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let n = self.nodes.len();
+        if let Some(InlineNode::Text {
+            rpr_key: prev_k,
+            text: prev_t,
+            ..
+        }) = self.nodes.last_mut()
+            && *prev_k == rpr_key
+        {
+            let prev_len = prev_t.len();
+            for m in self.markers.iter_mut().rev() {
+                if m.slot == n && m.off == 0 {
+                    m.slot = n - 1;
+                    m.off = prev_len;
+                } else {
+                    break;
+                }
+            }
+            prev_t.push_str(text);
+            return;
+        }
+        self.nodes.push(InlineNode::Text {
+            rpr_xml: rpr_xml.to_owned(),
+            rpr_key,
+            text: text.to_owned(),
+        });
+    }
+
+    #[inline(never)]
+    fn split_text_at(&mut self, slot: usize, cuts: &[usize]) {
+        if cuts.is_empty() || !matches!(self.nodes.get(slot), Some(InlineNode::Text { .. })) {
+            return;
+        }
+        let added = cuts.len();
+        let tail = self.nodes.split_off(slot);
+        let mut iter = tail.into_iter();
+        if let Some(InlineNode::Text {
+            rpr_xml,
+            rpr_key,
+            text,
+        }) = iter.next()
+        {
+            self.nodes.reserve(added + 1 + iter.len());
+            let mut prev = 0usize;
+            for &c in cuts {
+                self.nodes.push(InlineNode::Text {
+                    rpr_xml: rpr_xml.clone(),
+                    rpr_key,
+                    text: text[prev..c].to_owned(),
+                });
+                prev = c;
+            }
+            self.nodes.push(InlineNode::Text {
+                rpr_xml,
+                rpr_key,
+                text: text[prev..].to_owned(),
+            });
+            for node in iter {
+                self.nodes.push(node);
+            }
+        }
+        for m in &mut self.markers {
+            if m.slot > slot {
+                m.slot += added;
+            } else if m.slot == slot && m.off > 0 {
+                let off = m.off;
+                let mut start = 0usize;
+                let mut placed = false;
+                for (j, &c) in cuts.iter().enumerate() {
+                    if off == c {
+                        m.slot = slot + j + 1;
+                        m.off = 0;
+                        placed = true;
+                        break;
+                    }
+                    if off < c {
+                        m.slot = slot + j;
+                        m.off = off - start;
+                        placed = true;
+                        break;
+                    }
+                    start = c;
+                }
+                if !placed {
+                    m.slot = slot + added;
+                    m.off = off - start;
+                }
+            }
+        }
+    }
+
+    fn content_digest(&self) -> Sha256Digest {
+        let mut buf: Vec<u8> = Vec::new();
+        for node in &self.nodes {
+            match node {
+                InlineNode::Text { rpr_key, text, .. } => {
+                    buf.push(1);
+                    buf.extend_from_slice(rpr_key.as_bytes());
+                    buf.push(2);
+                    buf.extend_from_slice(text.as_bytes());
+                }
+                InlineNode::Leaf { rpr_key, key, .. } => {
+                    buf.push(3);
+                    buf.extend_from_slice(rpr_key.as_bytes());
+                    buf.extend_from_slice(key.as_bytes());
+                }
+                InlineNode::Container { content_key, .. } => {
+                    buf.push(4);
+                    buf.extend_from_slice(content_key.as_bytes());
+                }
+                InlineNode::Opaque { key, .. } => {
+                    buf.push(5);
+                    buf.extend_from_slice(key.as_bytes());
+                }
+            }
+        }
+        Sha256Digest::of(&buf)
+    }
+
+    pub(super) fn collect_all_ids(&self, out: &mut Vec<String>) {
+        for m in &self.markers {
+            add_unique_str(out, m.id.clone());
+        }
+        for node in &self.nodes {
+            match node {
+                InlineNode::Container { children, .. } => children.collect_all_ids(out),
+                InlineNode::Opaque {
+                    embedded_comment_ids,
+                    ..
+                } => {
+                    for id in embedded_comment_ids {
+                        add_unique_str(out, id.clone());
+                    }
+                }
+                InlineNode::Text { .. } | InlineNode::Leaf { .. } => {}
+            }
+        }
     }
 }
 
-struct ParsedCommentInline {
-    content: Vec<ParsedItem>,
-    markers: Vec<ParsedItem>,
+pub(super) fn push_interior_cuts(seq: &NodeSeq, slot: usize, limit: usize, cuts: &mut Vec<usize>) {
+    for m in &seq.markers {
+        if m.slot == slot && m.off > 0 && m.off < limit {
+            cuts.push(m.off);
+        }
+    }
 }
 
-pub(super) struct CommentDiffCtx<'a> {
-    pub(super) part_path: &'a str,
-    pub(super) old_inner: &'a str,
-    pub(super) new_inner: &'a str,
-    pub(super) old_rels: &'a RelLookup,
-    pub(super) new_rels: &'a RelLookup,
-    pub(super) word: &'a WordPrefix,
-    pub(super) attribution: &'a Attribution,
-    pub(super) new_bindings: &'a [(&'a str, &'a str)],
-    pub(super) old_bindings: &'a [(&'a str, &'a str)],
+pub(super) enum MatchedItem {
+    Exact {
+        old_idx: usize,
+        new_idx: usize,
+    },
+    Container {
+        old_idx: usize,
+        new_idx: usize,
+        child: SeqPlan,
+    },
+}
+
+impl MatchedItem {
+    pub(super) fn indices(&self) -> (usize, usize) {
+        match self {
+            Self::Exact { old_idx, new_idx }
+            | Self::Container {
+                old_idx, new_idx, ..
+            } => (*old_idx, *new_idx),
+        }
+    }
+}
+
+pub(super) struct SeqPlan {
+    pub(super) matches: Vec<MatchedItem>,
+}
+
+fn node_exact_eq(a: &InlineNode, b: &InlineNode) -> bool {
+    match (a, b) {
+        (
+            InlineNode::Text {
+                rpr_key: ak,
+                text: at,
+                ..
+            },
+            InlineNode::Text {
+                rpr_key: bk,
+                text: bt,
+                ..
+            },
+        ) => ak == bk && at == bt,
+        (
+            InlineNode::Leaf {
+                rpr_key: ak,
+                key: akey,
+                ..
+            },
+            InlineNode::Leaf {
+                rpr_key: bk,
+                key: bkey,
+                ..
+            },
+        ) => ak == bk && akey == bkey,
+        (
+            InlineNode::Container {
+                content_key: ak, ..
+            },
+            InlineNode::Container {
+                content_key: bk, ..
+            },
+        ) => ak == bk,
+        (InlineNode::Opaque { key: ak, .. }, InlineNode::Opaque { key: bk, .. }) => ak == bk,
+        _ => false,
+    }
 }
 
 #[inline(never)]
-pub(super) fn diff_comment_bearing_inline(
-    ctx: &CommentDiffCtx<'_>,
-    ids: &mut FreshIds,
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
-    media: &mut MediaBinder,
-    comments: &mut CommentBinder,
-) -> EditResult<String> {
-    let old = parse_comment_inline(ctx.part_path, ctx.old_inner, ctx.old_rels, old_pkg)?;
-    let new = parse_comment_inline(ctx.part_path, ctx.new_inner, ctx.new_rels, new_pkg)?;
-    let mut matches = lcs_pairs(old.content.len(), new.content.len(), |i, j| {
-        old.content[i].key == new.content[j].key
-    });
-
-    let preserved = loop {
-        let candidate = find_preserved_comments(ctx, &old, &new, &matches, old_pkg, new_pkg)?;
-        let before = matches.len();
-        matches.retain(|&(oi, ni)| {
-            all_ids_present(&old.content[oi].comment_ids, &candidate)
-                && all_ids_present(&new.content[ni].comment_ids, &candidate)
-        });
-        if matches.len() == before {
-            break candidate;
-        }
-    };
-
-    let mut emit = CommentEmit {
-        ctx,
-        ids,
-        old_pkg,
-        new_pkg,
-        media,
-        comments,
-        mapped_new_ids: BTreeMap::new(),
-        out: String::with_capacity(ctx.old_inner.len().max(ctx.new_inner.len()) + 128),
-    };
-    let mut bufs: Vec<String> = Vec::with_capacity(8);
-    for _ in 0..8 {
-        bufs.push(String::new());
-    }
-
-    for g in 0..=matches.len() {
-        let (o_lo, o_hi, n_lo, n_hi) =
-            gap_bounds(g, old.content.len(), new.content.len(), &matches);
-        for b in &mut bufs {
-            b.clear();
-        }
-        let mut ins_has_comment = false;
-
-        for s in o_lo..=o_hi {
-            for (idx, m) in old.markers.iter().enumerate() {
-                if m.slot != s {
-                    continue;
-                }
-                let mid = m.marker_id();
-                let slot_idx = if has_id(&preserved, mid) {
-                    let occ = count_id_before(&old.markers[..idx], mid);
-                    let ns = nth_marker(&new.markers, mid, occ).map_or(n_lo, |m| m.slot);
-                    if s == o_lo && ns == n_lo { 2 } else { 5 }
-                } else if o_lo < o_hi {
-                    3
-                } else if is_closing_marker(m, &old.markers) {
-                    0
-                } else {
-                    6
-                };
-                bufs[slot_idx].push_str(&ctx.old_inner[m.range.clone()]);
-            }
-            if s < o_hi {
-                bufs[3].push_str(&ctx.old_inner[old.content[s].range.clone()]);
-            }
-        }
-        for s in n_lo..=n_hi {
-            for m in &new.markers {
-                let mid = m.marker_id();
-                if m.slot != s || has_id(&preserved, mid) {
-                    continue;
-                }
-                let slot_idx = if n_lo < n_hi {
-                    ins_has_comment = true;
-                    4
-                } else if is_closing_marker(m, &new.markers) {
-                    1
-                } else {
-                    7
-                };
-                bufs[slot_idx].push_str(&ctx.new_inner[m.range.clone()]);
-            }
-            if s < n_hi {
-                let item = &new.content[s];
-                bufs[4].push_str(&ctx.new_inner[item.range.clone()]);
-                ins_has_comment |= !item.comment_ids.is_empty();
-            }
-        }
-
-        for (idx, buf) in bufs.iter().enumerate() {
-            match idx {
-                0 | 3 | 6 => emit.deleted(buf)?,
-                1 | 7 => emit.inserted(buf, true)?,
-                4 => emit.inserted(buf, ins_has_comment)?,
-                _ => emit.out.push_str(buf),
-            }
-        }
-
-        if g < matches.len() {
-            emit.out
-                .push_str(&ctx.old_inner[old.content[matches[g].0].range.clone()]);
-        }
-    }
-    Ok(emit.out)
+pub(super) fn sort_dedup_usize(v: &mut Vec<usize>) {
+    v.sort_cold();
+    v.dedup();
 }
 
-fn all_ids_present(need: &[String], allowed: &[String]) -> bool {
-    for id in need {
-        if !has_id(allowed, id) {
-            return false;
+fn collect_span_cuts(
+    spans: &[(Range<usize>, Range<usize>)],
+    len: usize,
+    is_old: bool,
+) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    for (os, ns) in spans {
+        let r = if is_old { os } else { ns };
+        if r.start > 0 && r.start < len {
+            cuts.push(r.start);
+        }
+        if r.end > 0 && r.end < len {
+            cuts.push(r.end);
         }
     }
-    true
+    sort_dedup_usize(&mut cuts);
+    cuts
 }
 
-fn count_id_before(markers: &[ParsedItem], id: &str) -> usize {
+fn try_match_pair(
+    old: &mut NodeSeq,
+    new: &mut NodeSeq,
+    oi: usize,
+    ni: usize,
+    exact_allowed: bool,
+    word_level: bool,
+) -> Option<MatchedItem> {
+    match (&mut old.nodes[oi], &mut new.nodes[ni]) {
+        (
+            InlineNode::Container {
+                header_key: ak,
+                children: ac,
+                ..
+            },
+            InlineNode::Container {
+                header_key: bk,
+                children: bc,
+                ..
+            },
+        ) if exact_allowed || *ak == *bk => Some(MatchedItem::Container {
+            old_idx: oi,
+            new_idx: ni,
+            child: build_seq_plan(ac, bc, word_level),
+        }),
+        _ if exact_allowed => Some(MatchedItem::Exact {
+            old_idx: oi,
+            new_idx: ni,
+        }),
+        _ => None,
+    }
+}
+
+fn match_nodes(old: &NodeSeq, new: &NodeSeq) -> Vec<(usize, usize)> {
+    lcs_pairs(old.nodes.len(), new.nodes.len(), &|i, j| {
+        node_exact_eq(&old.nodes[i], &new.nodes[j])
+    })
+}
+
+#[inline(never)]
+pub(super) fn build_seq_plan(old: &mut NodeSeq, new: &mut NodeSeq, word_level: bool) -> SeqPlan {
+    let mut raw_matches = match_nodes(old, new);
+
+    let mut old_splits: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut new_splits: Vec<(usize, Vec<usize>)> = Vec::new();
+    let (mut o_pos, mut n_pos) = (0usize, 0usize);
+    for g in 0..=raw_matches.len() {
+        let (o_hi, n_hi) = if g < raw_matches.len() {
+            raw_matches[g]
+        } else {
+            (old.nodes.len(), new.nodes.len())
+        };
+        if o_hi - o_pos == 1
+            && n_hi - n_pos == 1
+            && let (
+                InlineNode::Text {
+                    rpr_key: ak,
+                    text: at,
+                    ..
+                },
+                InlineNode::Text {
+                    rpr_key: bk,
+                    text: bt,
+                    ..
+                },
+            ) = (&old.nodes[o_pos], &new.nodes[n_pos])
+            && ak == bk
+        {
+            let mut old_offs = Vec::new();
+            let mut new_offs = Vec::new();
+            push_interior_cuts(old, o_pos, usize::MAX, &mut old_offs);
+            push_interior_cuts(new, n_pos, usize::MAX, &mut new_offs);
+            let spans = partial_text_spans(at, bt, &old_offs, &new_offs, word_level);
+            if !spans.is_empty() {
+                let oc = collect_span_cuts(&spans, at.len(), true);
+                let nc = collect_span_cuts(&spans, bt.len(), false);
+                if !oc.is_empty() {
+                    old_splits.push((o_pos, oc));
+                }
+                if !nc.is_empty() {
+                    new_splits.push((n_pos, nc));
+                }
+            }
+        }
+        if g < raw_matches.len() {
+            o_pos = raw_matches[g].0 + 1;
+            n_pos = raw_matches[g].1 + 1;
+        }
+    }
+
+    if !old_splits.is_empty() || !new_splits.is_empty() {
+        for (slot, cuts) in old_splits.into_iter().rev() {
+            old.split_text_at(slot, &cuts);
+        }
+        for (slot, cuts) in new_splits.into_iter().rev() {
+            new.split_text_at(slot, &cuts);
+        }
+        raw_matches = match_nodes(old, new);
+    }
+
+    let mut matches = Vec::with_capacity(raw_matches.len() + 2);
+    let (mut o_pos, mut n_pos) = (0usize, 0usize);
+    for g in 0..=raw_matches.len() {
+        let (o_hi, n_hi) = if g < raw_matches.len() {
+            raw_matches[g]
+        } else {
+            (old.nodes.len(), new.nodes.len())
+        };
+        if o_hi - o_pos == 1
+            && n_hi - n_pos == 1
+            && let Some(item) = try_match_pair(old, new, o_pos, n_pos, false, word_level)
+        {
+            matches.push(item);
+        }
+        if g < raw_matches.len() {
+            let (oi, ni) = raw_matches[g];
+            if let Some(item) = try_match_pair(old, new, oi, ni, true, word_level) {
+                matches.push(item);
+            }
+            o_pos = oi + 1;
+            n_pos = ni + 1;
+        }
+    }
+    SeqPlan { matches }
+}
+
+fn common_edge_len(a: &str, b: &str, from_start: bool) -> usize {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let limit = ab.len().min(bb.len());
     let mut n = 0usize;
-    for m in markers {
-        if m.marker_id() == id {
+    if from_start {
+        while n < limit && ab[n] == bb[n] {
             n += 1;
+        }
+        while n > 0 && !a.is_char_boundary(n) {
+            n -= 1;
+        }
+    } else {
+        while n < limit && ab[ab.len() - 1 - n] == bb[bb.len() - 1 - n] {
+            n += 1;
+        }
+        while n > 0 && !a.is_char_boundary(a.len() - n) {
+            n -= 1;
         }
     }
     n
 }
 
-fn nth_marker<'a>(markers: &'a [ParsedItem], id: &str, mut occ: usize) -> Option<&'a ParsedItem> {
-    for m in markers {
-        if m.marker_id() == id {
-            if occ == 0 {
-                return Some(m);
-            }
-            occ -= 1;
-        }
-    }
-    None
-}
-
-struct CommentEmit<'a, 'o, 'n> {
-    ctx: &'a CommentDiffCtx<'a>,
-    ids: &'a mut FreshIds,
-    old_pkg: &'a mut Package<'o>,
-    new_pkg: &'a mut Package<'n>,
-    media: &'a mut MediaBinder,
-    comments: &'a mut CommentBinder,
-    mapped_new_ids: BTreeMap<String, String>,
-    out: String,
-}
-
-impl CommentEmit<'_, '_, '_> {
-    #[inline(never)]
-    fn deleted(&mut self, xml: &str) -> EditResult<()> {
-        if xml.is_empty() {
-            return Ok(());
-        }
-        self.out.push_str(&wrap_inline_xml_tracked(
-            self.ctx.part_path,
-            xml,
-            "del",
-            true,
-            self.ctx.word,
-            self.ctx.attribution,
-            self.ids,
-        )?);
-        Ok(())
-    }
-
-    #[inline(never)]
-    fn inserted(&mut self, xml: &str, has_comment: bool) -> EditResult<()> {
-        if xml.is_empty() {
-            return Ok(());
-        }
-        let mut rewritten = rewrite_inline_rels(
-            self.ctx.part_path,
-            xml,
-            self.old_pkg,
-            self.new_pkg,
-            self.ctx.new_rels,
-            self.media,
-        )?;
-        if has_comment {
-            rewritten = remap_comment_ids_with_map(
-                self.ctx.part_path,
-                &rewritten,
-                self.old_pkg,
-                self.comments,
-                self.ids,
-                &mut self.mapped_new_ids,
-            )?;
-        }
-        self.out.push_str(&wrap_inline_xml_tracked_with_ns(
-            self.ctx.part_path,
-            &rewritten,
-            "ins",
-            false,
-            self.ctx.word,
-            self.ctx.attribution,
-            self.ids,
-            self.ctx.new_bindings,
-            self.ctx.old_bindings,
-        )?);
-        Ok(())
-    }
-}
-
-fn has_id(list: &[String], id: &str) -> bool {
-    list.iter().any(|item| item == id)
-}
-
-fn gap_bounds(
-    g: usize,
-    old_len: usize,
-    new_len: usize,
-    matches: &[(usize, usize)],
-) -> (usize, usize, usize, usize) {
-    let o_lo = if g == 0 { 0 } else { matches[g - 1].0 + 1 };
-    let o_hi = if g == matches.len() {
-        old_len
-    } else {
-        matches[g].0
-    };
-    let n_lo = if g == 0 { 0 } else { matches[g - 1].1 + 1 };
-    let n_hi = if g == matches.len() {
-        new_len
-    } else {
-        matches[g].1
-    };
-    (o_lo, o_hi, n_lo, n_hi)
-}
-
-fn is_closing_marker(m: &ParsedItem, markers: &[ParsedItem]) -> bool {
-    let (lo, hi) = id_slot_range(markers, m.marker_id());
-    lo < hi && m.slot == hi
-}
-
-fn old_match_of(matches: &[(usize, usize)], oi: usize) -> Option<usize> {
-    for &(o, n) in matches {
-        if o == oi {
-            return Some(n);
-        }
-    }
-    None
-}
-
-fn slots_aligned(
-    os: usize,
-    ns: usize,
-    old_len: usize,
-    new_len: usize,
-    matches: &[(usize, usize)],
-) -> bool {
-    for g in 0..=matches.len() {
-        let (o_lo, o_hi, n_lo, n_hi) = gap_bounds(g, old_len, new_len, matches);
-        if (os == o_lo && ns == n_lo) || (os == o_hi && ns == n_hi) {
-            return true;
-        }
-    }
-    false
-}
-
-fn inner_ids_matched(
-    items: &[ParsedItem],
-    id: &str,
-    matches: &[(usize, usize)],
-    is_old: bool,
-) -> bool {
-    for (idx, item) in items.iter().enumerate() {
-        if has_id(&item.comment_ids, id) {
-            let found = if is_old {
-                old_match_of(matches, idx).is_some()
-            } else {
-                matches.iter().any(|&(_, n)| n == idx)
-            };
-            if !found {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-#[inline(never)]
-fn find_preserved_comments(
-    ctx: &CommentDiffCtx<'_>,
-    old: &ParsedCommentInline,
-    new: &ParsedCommentInline,
-    matches: &[(usize, usize)],
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
-) -> EditResult<Vec<String>> {
-    let mut preserved: Vec<String> = Vec::new();
-    for (idx, marker) in old.markers.iter().enumerate() {
-        let id = marker.marker_id();
-        if count_id_before(&old.markers[..idx], id) > 0 {
-            continue;
-        }
-        let mut occ = 0usize;
-        let mut markers_ok = true;
-        for om in &old.markers {
-            if om.marker_id() != id {
-                continue;
-            }
-            let Some(nm) = nth_marker(&new.markers, id, occ) else {
-                markers_ok = false;
-                break;
-            };
-            if om.kind != nm.kind
-                || !slots_aligned(
-                    om.slot,
-                    nm.slot,
-                    old.content.len(),
-                    new.content.len(),
-                    matches,
-                )
-            {
-                markers_ok = false;
-                break;
-            }
-            occ += 1;
-        }
-        if !markers_ok
-            || count_id_before(&new.markers, id) != occ
-            || !inner_ids_matched(&old.content, id, matches, true)
-            || !inner_ids_matched(&new.content, id, matches, false)
+fn max_marker_edge(markers: &[usize], edge: usize, limit: usize, from_start: bool) -> usize {
+    let mut best = 0usize;
+    for &m in markers {
+        let d = if from_start {
+            m.checked_sub(edge)
+        } else {
+            edge.checked_sub(m)
+        };
+        if let Some(d) = d
+            && d > 0
+            && d <= limit
         {
-            continue;
+            best = best.max(d);
         }
-        let (o_min, o_max) = id_slot_range(&old.markers, id);
-        let (n_min, n_max) = id_slot_range(&new.markers, id);
-        let mut direct_match = o_max - o_min == n_max - n_min;
-        if direct_match {
-            for d in 0..(o_max - o_min) {
-                if old_match_of(matches, o_min + d) != Some(n_min + d) {
-                    direct_match = false;
-                    break;
-                }
+    }
+    best
+}
+
+fn edge_marker_len(
+    a: &str,
+    b: &str,
+    om: &[usize],
+    nm: &[usize],
+    edges: (usize, usize),
+    from_start: bool,
+) -> usize {
+    let limit = common_edge_len(a, b, from_start);
+    max_marker_edge(om, edges.0, limit, from_start)
+        .max(max_marker_edge(nm, edges.1, limit, from_start))
+}
+
+#[inline(never)]
+fn partial_text_spans(
+    old_text: &str,
+    new_text: &str,
+    old_markers: &[usize],
+    new_markers: &[usize],
+    word_level: bool,
+) -> Vec<(Range<usize>, Range<usize>)> {
+    let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut push_span = |or: Range<usize>, nr: Range<usize>| {
+        if or.is_empty() {
+            return;
+        }
+        if let Some(last) = spans.last_mut()
+            && last.0.end == or.start
+            && last.1.end == nr.start
+        {
+            last.0.end = or.end;
+            last.1.end = nr.end;
+        } else {
+            spans.push((or, nr));
+        }
+    };
+
+    let (mut oc, mut nc) = (0usize, 0usize);
+    for (o_cut, n_cut) in diff_text(old_text, new_text, word_level) {
+        if oc < o_cut.start && o_cut.start - oc == n_cut.start - nc {
+            push_span(oc..o_cut.start, nc..n_cut.start);
+        }
+        if !old_markers.is_empty() || !new_markers.is_empty() {
+            let (oa, nb) = (&old_text[o_cut.clone()], &new_text[n_cut.clone()]);
+            let p = edge_marker_len(
+                oa,
+                nb,
+                old_markers,
+                new_markers,
+                (o_cut.start, n_cut.start),
+                true,
+            );
+            if p > 0 {
+                push_span(o_cut.start..o_cut.start + p, n_cut.start..n_cut.start + p);
+            }
+            let s = edge_marker_len(
+                &oa[p..],
+                &nb[p..],
+                old_markers,
+                new_markers,
+                (o_cut.end, n_cut.end),
+                false,
+            );
+            if s > 0 {
+                push_span(o_cut.end - s..o_cut.end, n_cut.end - s..n_cut.end);
             }
         }
-        if direct_match {
-            preserved.push(id.to_owned());
-            continue;
-        }
-        let old_span_digest = canonical_content_span_digest(
-            ctx.part_path,
-            ctx.old_inner,
-            &old.content[o_min..o_max],
-            ctx.old_rels,
-            old_pkg,
-        )?;
-        let new_span_digest = canonical_content_span_digest(
-            ctx.part_path,
-            ctx.new_inner,
-            &new.content[n_min..n_max],
-            ctx.new_rels,
-            new_pkg,
-        )?;
-        if old_span_digest == new_span_digest {
-            preserved.push(id.to_owned());
-        }
+        oc = o_cut.end;
+        nc = n_cut.end;
     }
-    Ok(preserved)
-}
-
-fn id_slot_range(markers: &[ParsedItem], id: &str) -> (usize, usize) {
-    let mut lo = usize::MAX;
-    let mut hi = 0usize;
-    for m in markers {
-        if m.marker_id() == id {
-            lo = lo.min(m.slot);
-            hi = hi.max(m.slot);
-        }
+    if oc < old_text.len() && old_text.len() - oc == new_text.len() - nc {
+        push_span(oc..old_text.len(), nc..new_text.len());
     }
-    (if lo == usize::MAX { 0 } else { lo }, hi)
+    spans
 }
 
 #[inline(never)]
-fn canonical_content_span_digest(
-    part_path: &str,
-    inner_xml: &str,
-    items: &[ParsedItem],
-    rels: &RelLookup,
-    pkg: &mut Package<'_>,
-) -> EditResult<Sha256Digest> {
-    let mut joined = String::new();
-    for item in items {
-        joined.push_str(&inner_xml[item.range.clone()]);
-    }
-    canonical_chunk_digest(part_path, &joined, rels, pkg)
-}
-
-#[inline(never)]
-fn push_content_item(
-    content: &mut Vec<ParsedItem>,
-    part_path: &str,
-    inner_xml: &str,
-    range: Range<usize>,
-    comment_ids: Vec<String>,
-    rels: &RelLookup,
-    pkg: &mut Package<'_>,
-) -> EditResult<()> {
-    let key = canonical_chunk_digest(part_path, &inner_xml[range.clone()], rels, pkg)?;
-    content.push(ParsedItem {
-        range,
-        slot: 0,
-        kind: KIND_CONTENT,
-        key,
-        comment_ids,
-    });
-    Ok(())
-}
-
-fn push_marker(
-    markers: &mut Vec<ParsedItem>,
-    id: String,
-    kind: u8,
-    slot: usize,
-    range: Range<usize>,
-) {
-    markers.push(ParsedItem {
-        range,
-        slot,
-        kind,
-        key: Sha256Digest::of(b""),
-        comment_ids: vec![id],
-    });
-}
-
-#[inline(never)]
-fn parse_comment_inline(
+pub(super) fn parse_node_seq(
     part_path: &str,
     inner_xml: &str,
     rels: &RelLookup,
     pkg: &mut Package<'_>,
-) -> EditResult<ParsedCommentInline> {
-    let mut content = Vec::new();
-    let mut markers = Vec::new();
+) -> EditResult<NodeSeq> {
+    let mut seq = NodeSeq::new();
     let mut scanner = Scanner::new(inner_xml.as_bytes());
     let mut depth = 0usize;
     let mut elem_start = 0usize;
+    let mut elem_open_end = 0usize;
     let mut elem_local = "";
     let mut elem_start_id: Option<String> = None;
     let mut elem_ids: Vec<String> = Vec::new();
-    let mut run_only_ref_id: Option<String> = None;
-    let mut run_has_other_child = false;
-    let mut run_rpr_depth: Option<usize> = None;
 
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
+        let token = read_token(&mut scanner, part_path)?;
         let end = scanner.position();
         let body = inner_xml.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
@@ -524,54 +596,29 @@ fn parse_comment_inline(
                     loc,
                     "commentRangeStart" | "commentRangeEnd" | "commentReference"
                 )
-                .then(|| {
-                    find_attr(body, body_start, qname.len(), "id")
-                        .map(|(raw_id, _)| decode_xml_attr(raw_id).into_owned())
-                })
+                .then(|| comment_id_attr(body, body_start, qname.len()))
                 .flatten();
 
                 if depth == 0 {
                     if !is_start {
+                        let raw = &inner_xml[start..end];
                         if let Some(kind) = comment_boundary_kind(loc)
                             && let Some(id) = cid
                         {
-                            push_marker(&mut markers, id, kind, content.len(), start..end);
-                        } else {
-                            push_content_item(
-                                &mut content,
-                                part_path,
-                                inner_xml,
-                                start..end,
-                                cid.into_iter().collect(),
-                                rels,
-                                pkg,
-                            )?;
+                            seq.push_marker(id, kind, raw.to_owned());
+                        } else if loc != "r" {
+                            let mut ids = Vec::new();
+                            if let Some(id) = cid {
+                                ids.push(id);
+                            }
+                            push_opaque_node(&mut seq, part_path, loc, raw, ids, rels, pkg)?;
                         }
                     } else {
                         elem_start = start;
+                        elem_open_end = end;
                         elem_local = loc;
                         elem_start_id = cid;
                         elem_ids.clear();
-                        run_only_ref_id = None;
-                        run_has_other_child = false;
-                        run_rpr_depth = None;
-                    }
-                } else if elem_local == "r" && depth == 1 && run_rpr_depth.is_none() {
-                    if loc == "rPr" {
-                        if is_start {
-                            run_rpr_depth = Some(depth);
-                        }
-                    } else if loc == "commentReference"
-                        && let Some(id) = cid
-                    {
-                        if run_only_ref_id.is_some() {
-                            run_has_other_child = true;
-                        } else {
-                            run_only_ref_id = Some(id.clone());
-                        }
-                        elem_ids.push(id);
-                    } else {
-                        run_has_other_child = true;
                     }
                 } else if let Some(id) = cid {
                     elem_ids.push(id);
@@ -582,26 +629,57 @@ fn parse_comment_inline(
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
-                if run_rpr_depth == Some(depth) {
-                    run_rpr_depth = None;
-                }
                 if depth == 0 {
-                    let range = elem_start..end;
+                    let full = &inner_xml[elem_start..end];
+                    let open = &inner_xml[elem_start..elem_open_end];
+                    let inner = &inner_xml[elem_open_end..start];
+                    let close = &inner_xml[start..end];
                     if let Some(kind) = comment_boundary_kind(elem_local)
                         && let Some(id) = elem_start_id.take()
                     {
-                        push_marker(&mut markers, id, kind, content.len(), range);
-                    } else if elem_local == "r"
-                        && !run_has_other_child
-                        && let Some(id) = run_only_ref_id.take()
-                    {
-                        push_marker(&mut markers, id, KIND_REF, content.len(), range);
-                    } else {
-                        push_content_item(
-                            &mut content,
+                        seq.push_marker(id, kind, full.to_owned());
+                    } else if elem_local == "r" {
+                        parse_run_into_seq(
                             part_path,
-                            inner_xml,
-                            range,
+                            full,
+                            std::mem::take(&mut elem_ids),
+                            rels,
+                            pkg,
+                            &mut seq,
+                        )?;
+                    } else if elem_local == "hyperlink" || elem_local == "fldSimple" {
+                        let (open_xml, header_key, child_xml) = if elem_local == "hyperlink" {
+                            (
+                                open.to_owned(),
+                                hyperlink_header_digest(part_path, open, rels)?,
+                                inner,
+                            )
+                        } else {
+                            let (fld_data, rest) = split_leading_fld_data(part_path, inner)?;
+                            let owd = match fld_data {
+                                Some(d) => concat_parts(&[open, d]),
+                                None => open.to_owned(),
+                            };
+                            (owd.clone(), canonical_fragment_digest(&owd), rest)
+                        };
+                        let children = parse_node_seq(part_path, child_xml, rels, pkg)?;
+                        let mut cbuf = [0u8; 64];
+                        cbuf[..32].copy_from_slice(header_key.as_bytes());
+                        cbuf[32..].copy_from_slice(children.content_digest().as_bytes());
+                        seq.nodes.push(InlineNode::Container {
+                            open_xml,
+                            close_xml: close.to_owned(),
+                            raw_xml: full.to_owned(),
+                            header_key,
+                            content_key: Sha256Digest::of(&cbuf),
+                            children,
+                        });
+                    } else {
+                        push_opaque_node(
+                            &mut seq,
+                            part_path,
+                            elem_local,
+                            full,
                             std::mem::take(&mut elem_ids),
                             rels,
                             pkg,
@@ -612,8 +690,91 @@ fn parse_comment_inline(
             _ => {}
         }
     }
+    Ok(seq)
+}
 
-    Ok(ParsedCommentInline { content, markers })
+fn push_opaque_node(
+    seq: &mut NodeSeq,
+    part_path: &str,
+    loc: &str,
+    raw: &str,
+    embedded_comment_ids: Vec<String>,
+    rels: &RelLookup,
+    pkg: &mut Package<'_>,
+) -> EditResult<()> {
+    let key = if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
+        Sha256Digest::of(loc.as_bytes())
+    } else {
+        canonical_xml_digest(part_path, raw, Some((rels, pkg)))?
+    };
+    seq.nodes.push(InlineNode::Opaque {
+        raw_xml: raw.to_owned(),
+        key,
+        embedded_comment_ids,
+    });
+    Ok(())
+}
+
+fn hyperlink_header_digest(
+    part_path: &str,
+    open_tag: &str,
+    rels: &RelLookup,
+) -> EditResult<Sha256Digest> {
+    let mut scanner = Scanner::new(open_tag.as_bytes());
+    let tok = read_token(&mut scanner, part_path)?;
+    let body = open_tag.get(tok.body.clone()).unwrap_or_default();
+    let (qname, _) = xml_scan::split_name(body);
+    let (_, target) = parse_hyperlink_target(part_path, body, tok.body.start, qname.len(), rels);
+    let mut buf = String::new();
+    append_canonical_tag(
+        &mut buf,
+        "hyperlink",
+        body,
+        qname.len(),
+        &["id", "paraId", "textId"],
+        &["rsid"],
+        false,
+    );
+    buf.push('\0');
+    append_hyperlink_target(&mut buf, &target);
+    Ok(Sha256Digest::of(buf.as_bytes()))
+}
+
+fn parse_run_into_seq(
+    part_path: &str,
+    run_xml: &str,
+    embedded_ids: Vec<String>,
+    rels: &RelLookup,
+    pkg: &mut Package<'_>,
+    seq: &mut NodeSeq,
+) -> EditResult<()> {
+    match parse_run_common(part_path, run_xml)? {
+        ParsedRun::CommentRef(id) => {
+            seq.push_marker(id, KIND_REF, run_xml.to_owned());
+            Ok(())
+        }
+        ParsedRun::Plain {
+            rpr_xml,
+            rpr_key,
+            parts,
+        } => {
+            for (is_text, val) in parts {
+                if is_text {
+                    seq.push_text(&rpr_xml, rpr_key, &val);
+                } else {
+                    let key = canonical_fragment_digest(&val);
+                    seq.nodes.push(InlineNode::Leaf {
+                        rpr_xml: rpr_xml.clone(),
+                        rpr_key,
+                        raw_xml: val,
+                        key,
+                    });
+                }
+            }
+            Ok(())
+        }
+        _ => push_opaque_node(seq, part_path, "r", run_xml, embedded_ids, rels, pkg),
+    }
 }
 
 fn comment_boundary_kind(loc: &str) -> Option<u8> {
@@ -622,83 +783,4 @@ fn comment_boundary_kind(loc: &str) -> Option<u8> {
         "commentRangeEnd" => Some(KIND_END),
         _ => None,
     }
-}
-
-#[inline(never)]
-fn canonical_chunk_digest(
-    part_path: &str,
-    xml: &str,
-    rels: &RelLookup,
-    pkg: &mut Package<'_>,
-) -> EditResult<Sha256Digest> {
-    let mut out = String::with_capacity(xml.len());
-    let mut scanner = Scanner::new(xml.as_bytes());
-    let mut depth = 0usize;
-    let mut skip_depth: Option<usize> = None;
-    loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
-        let body = xml.get(token.body.clone()).unwrap_or_default();
-        let body_start = token.body.start;
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start | Kind::Empty => {
-                let is_start = token.kind == Kind::Start;
-                let (qname, _) = xml_scan::split_name(body);
-                let loc = local(qname);
-                if skip_depth.is_none()
-                    && matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr")
-                {
-                    if is_start {
-                        skip_depth = Some(depth);
-                    }
-                } else if skip_depth.is_none() {
-                    if loc == "hyperlink" {
-                        let (_, target) =
-                            parse_hyperlink_target(part_path, body, body_start, qname.len(), rels);
-                        out.push_str("<hyperlink ");
-                        append_hyperlink_target(&mut out, &target);
-                        out.push('>');
-                        if !is_start {
-                            out.push_str("</>");
-                        }
-                    } else if loc == "blip" {
-                        out.push_str("<blip:");
-                        if let Some((embed, _)) = find_attr(body, body_start, qname.len(), "embed")
-                            && let Some(target) =
-                                rels.internal_path(part_path, decode_xml_attr(embed).as_ref())
-                            && let Some(bytes) = pkg.read_entry(&target)?
-                        {
-                            out.push_str(&Sha256Digest::of(&bytes).to_string());
-                        }
-                        out.push('>');
-                        if !is_start {
-                            out.push_str("</>");
-                        }
-                    } else {
-                        append_std_tag(&mut out, loc, body, qname.len(), is_start);
-                    }
-                }
-                if is_start {
-                    depth += 1;
-                }
-            }
-            Kind::End => {
-                depth = depth.saturating_sub(1);
-                if skip_depth == Some(depth) {
-                    skip_depth = None;
-                } else if skip_depth.is_none() {
-                    out.push_str("</>");
-                }
-            }
-            Kind::Text | Kind::CData if skip_depth.is_none() => {
-                out.push_str(&xml_scan::normalize_text(body));
-            }
-            Kind::Reference if skip_depth.is_none() => push_xml_ref(&mut out, body),
-            _ => {}
-        }
-    }
-    Ok(Sha256Digest::of(out.as_bytes()))
 }

@@ -1,11 +1,13 @@
-use std::collections::HashMap;
+use std::ops::Range;
 
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
-use super::super::error::{DocxEditError, EditResult};
+use super::super::error::EditResult;
 use super::super::index::PartKind;
-use super::inspect::{Container, ParaMeta, SkeletonItem, decode_xml_attr, find_attr, local};
+use super::inspect::{
+    Container, ParaMeta, SkeletonItem, decode_xml_attr, find_attr, local, read_token,
+};
 
 #[derive(Debug)]
 enum Frame {
@@ -28,6 +30,7 @@ struct ContainerBuilder {
     stack: Vec<Frame>,
     current_top_segment: Option<usize>,
     segment_counter: usize,
+    next_para: usize,
 }
 
 impl ContainerBuilder {
@@ -51,6 +54,7 @@ impl ContainerBuilder {
             stack: Vec::new(),
             current_top_segment: None,
             segment_counter: 0,
+            next_para: 0,
         }
     }
 
@@ -74,21 +78,16 @@ impl ContainerBuilder {
         idx
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "token handler takes XML slice metadata and paragraph lookup tables"
-    )]
     fn on_start_or_empty(
         &mut self,
         source: &str,
         body: &str,
         body_start: usize,
-        start: usize,
-        end: usize,
+        span: Range<usize>,
         is_start: bool,
-        para_index_by_start: &HashMap<usize, usize>,
         paragraphs: &mut [ParaMeta],
     ) {
+        let (start, end) = (span.start, span.end);
         let (qname, _) = xml_scan::split_name(body);
         let loc = local(qname);
         let depth = self.stack.len();
@@ -135,7 +134,15 @@ impl ContainerBuilder {
         let in_entry = matches!(self.stack.last(), Some(Frame::Entry { .. }));
 
         if loc == "p" && (in_top || in_cell || in_entry) {
-            if let Some(&p_idx) = para_index_by_start.get(&start) {
+            while self.next_para < paragraphs.len()
+                && paragraphs[self.next_para].range.start < start
+            {
+                self.next_para += 1;
+            }
+            if self.next_para < paragraphs.len() && paragraphs[self.next_para].range.start == start
+            {
+                let p_idx = self.next_para;
+                self.next_para += 1;
                 let container_idx = if in_top {
                     if let Some(seg) = self.current_top_segment {
                         seg
@@ -243,10 +250,10 @@ impl ContainerBuilder {
                 }
             }
             Frame::Table { rows } => {
-                let shape = rows
-                    .into_iter()
-                    .map(|row| row.into_iter().map(|_| 1usize).collect())
-                    .collect();
+                let mut shape = Vec::with_capacity(rows.len());
+                for row in rows {
+                    shape.push(vec![1usize; row.len()]);
+                }
                 self.skeleton.push(SkeletonItem::Table(shape));
             }
             Frame::Opaque { start: o_start } => {
@@ -263,16 +270,13 @@ pub(super) fn build_containers(
     source: &str,
     part_path: &str,
     kind: PartKind,
-    para_index_by_start: &HashMap<usize, usize>,
     paragraphs: &mut [ParaMeta],
 ) -> EditResult<(Vec<SkeletonItem>, Vec<Container>)> {
     let mut builder = ContainerBuilder::new(kind);
     let mut scanner = Scanner::new(source.as_bytes());
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
+        let token = read_token(&mut scanner, part_path)?;
         let end = scanner.position();
         let body = source.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
@@ -282,10 +286,8 @@ pub(super) fn build_containers(
                 source,
                 body,
                 body_start,
-                start,
-                end,
+                start..end,
                 token.kind == Kind::Start,
-                para_index_by_start,
                 paragraphs,
             ),
             Kind::End => builder.on_end(source, start, end),

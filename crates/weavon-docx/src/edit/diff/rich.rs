@@ -1,56 +1,43 @@
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::attribution::Attribution;
-use super::super::error::{DocxEditError, EditResult};
-use super::super::index::{FreshIds, Package};
-use super::super::output::{concat_parts, push_parts, push_xml_text_preserve_cr};
+use super::super::error::EditResult;
+use super::super::index::FreshIds;
+use super::super::insert::push_text_elem;
+use super::super::output::{concat_parts, push_parts};
 use super::super::scan::WordPrefix;
-use super::comment_inline::{CommentDiffCtx, diff_comment_bearing_inline};
-use super::comments::{CommentBinder, carry_missing_namespaces, own_bindings, ref_bindings};
-use super::inspect::{ParaMeta, RelLookup, local};
-use super::media::MediaBinder;
-use super::numbering::NumberingBinder;
+use super::DiffCtx;
+use super::comment_emit::{CommentDiffCtx, diff_comment_bearing_inline};
+use super::comment_story::StoryCommentPlan;
+use super::comments::{carry_missing_namespaces, own_bindings, ref_bindings};
+use super::inspect::{NsPair, ParaMeta, RelLookup, local, read_token, slice_utf8, splice_str};
 use super::plan::lcs_pairs;
 use super::render::{build_ppr_with_change, first_tag_name, push_tracked_wrap, split_paragraph};
 use super::rich_atoms::{
     InlineAtom, append_tracked_simple_field, parse_inline_atoms, to_deleted_runs,
 };
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "diffs rich inline paragraph content (formatting, math, links, fields, comments) across both packages"
-)]
 #[inline(never)]
 pub(super) fn render_rich_modified_paragraph(
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
+    ctx: &mut DiffCtx<'_, '_, '_>,
     old_part_idx: usize,
     new_part_idx: usize,
     old_meta: &ParaMeta,
     new_meta: &ParaMeta,
-    word_level: bool,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    media: &mut MediaBinder,
-    numbering: &mut NumberingBinder,
-    comments: &mut CommentBinder,
+    story_comments: &mut StoryCommentPlan,
 ) -> EditResult<String> {
-    let old_part_path = old_pkg.parts[old_part_idx].path.clone();
-    let old_raw = std::str::from_utf8(
-        old_pkg.parts[old_part_idx]
-            .bytes
-            .get(old_meta.range.clone())
-            .unwrap_or_default(),
-    )
-    .map_err(|_| DocxEditError::verify_box(Some(&old_part_path), "old paragraph not UTF-8"))?
+    let old_part_path = ctx.old_pkg.parts[old_part_idx].path.clone();
+    let old_raw = slice_utf8(
+        &ctx.old_pkg.parts[old_part_idx].bytes,
+        old_meta.range.clone(),
+        &old_part_path,
+    )?
     .to_owned();
-    let new_raw = std::str::from_utf8(
-        new_pkg.parts[new_part_idx]
-            .bytes
-            .get(new_meta.range.clone())
-            .unwrap_or_default(),
-    )
-    .map_err(|_| DocxEditError::verify_box(Some(&old_part_path), "new paragraph not UTF-8"))?
+    let new_raw = slice_utf8(
+        &ctx.new_pkg.parts[new_part_idx].bytes,
+        new_meta.range.clone(),
+        &old_part_path,
+    )?
     .to_owned();
 
     let (old_open, old_ppr_xml, old_inner, old_close) = split_paragraph(&old_part_path, &old_raw)?;
@@ -66,12 +53,12 @@ pub(super) fn render_rich_modified_paragraph(
         (old_open.to_owned(), old_close.to_owned())
     };
     let (_, _, new_inner, _) = split_paragraph(&old_part_path, &new_raw)?;
-    let word = old_pkg.parts[old_part_idx]
+    let word = ctx.old_pkg.parts[old_part_idx]
         .tree
         .word_prefix(old_meta.range.start, "w");
 
     let ppr_changed = old_meta.ppr_digest != new_meta.ppr_digest
-        || numbering.num_id_changes(
+        || ctx.numbering.num_id_changes(
             old_meta.style.num_id.as_deref(),
             new_meta.style.num_id.as_deref(),
         );
@@ -79,27 +66,25 @@ pub(super) fn render_rich_modified_paragraph(
         old_ppr_xml.to_owned()
     } else {
         build_ppr_with_change(
-            &old_pkg.parts[old_part_idx],
-            &new_pkg.parts[new_part_idx],
+            ctx,
+            old_part_idx,
+            new_part_idx,
             old_meta,
             new_meta,
             old_ppr_xml,
             &word,
-            attribution,
-            ids,
-            numbering,
         )?
     };
 
-    let old_rels = RelLookup::load(old_pkg, &old_part_path)?;
-    let new_rels = RelLookup::load(new_pkg, &old_part_path)?;
+    let old_rels = RelLookup::load(ctx.old_pkg, &old_part_path)?;
+    let new_rels = RelLookup::load(ctx.new_pkg, &old_part_path)?;
     let new_bindings = own_bindings(
-        new_pkg.parts[new_part_idx]
+        ctx.new_pkg.parts[new_part_idx]
             .tree
             .bindings(new_meta.range.start),
     );
     let old_bindings = own_bindings(
-        old_pkg.parts[old_part_idx]
+        ctx.old_pkg.parts[old_part_idx]
             .tree
             .bindings(old_meta.range.start),
     );
@@ -107,36 +92,40 @@ pub(super) fn render_rich_modified_paragraph(
     let old_bind_refs = ref_bindings(&old_bindings);
 
     let inner_out = if old_meta.has_comment_range || new_meta.has_comment_range {
-        let ctx = CommentDiffCtx {
+        let cctx = CommentDiffCtx {
             part_path: &old_part_path,
             old_inner,
             new_inner,
             old_rels: &old_rels,
             new_rels: &new_rels,
             word: &word,
-            attribution,
             new_bindings: &new_bind_refs,
             old_bindings: &old_bind_refs,
         };
-        diff_comment_bearing_inline(&ctx, ids, old_pkg, new_pkg, media, comments)?
+        diff_comment_bearing_inline(ctx, &cctx, story_comments)?
     } else {
-        let old_atoms =
-            parse_inline_atoms(&old_part_path, old_inner, &old_rels, old_pkg, word_level)?;
-        let new_atoms =
-            parse_inline_atoms(&old_part_path, new_inner, &new_rels, new_pkg, word_level)?;
-        diff_inline_atoms(
+        let old_atoms = parse_inline_atoms(
             &old_part_path,
-            &old_atoms,
-            &new_atoms,
-            &word,
-            attribution,
-            ids,
-            old_pkg,
-            new_pkg,
-            media,
-            &new_bind_refs,
-            &old_bind_refs,
-        )?
+            old_inner,
+            &old_rels,
+            ctx.old_pkg,
+            ctx.options.word_level,
+        )?;
+        let new_atoms = parse_inline_atoms(
+            &old_part_path,
+            new_inner,
+            &new_rels,
+            ctx.new_pkg,
+            ctx.options.word_level,
+        )?;
+        let mut emit = RichEmit {
+            part_path: &old_part_path,
+            word: &word,
+            new_bindings: &new_bind_refs,
+            old_bindings: &old_bind_refs,
+            ctx,
+        };
+        emit.diff_inline_atoms(&old_atoms, &new_atoms)?
     };
 
     Ok(concat_parts(&[&old_open, &ppr_out, &inner_out, &old_close]))
@@ -146,7 +135,6 @@ pub(super) fn wrap_inline_xml_tracked(
     path: &str,
     inner_xml: &str,
     tag: &str,
-    convert_to_del_text: bool,
     word: &WordPrefix,
     attribution: &Attribution,
     ids: &mut FreshIds,
@@ -155,31 +143,24 @@ pub(super) fn wrap_inline_xml_tracked(
         path,
         inner_xml,
         tag,
-        convert_to_del_text,
         word,
         attribution,
         ids,
-        &[],
-        &[],
+        NsPair(&[], &[]),
     )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "wraps top-level paragraph inline items in ECMA-376 valid tracked changes"
-)]
 #[inline(never)]
 pub(super) fn wrap_inline_xml_tracked_with_ns(
     path: &str,
     inner_xml: &str,
     tag: &str,
-    convert_to_del_text: bool,
     word: &WordPrefix,
     attribution: &Attribution,
     ids: &mut FreshIds,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
+    ns: NsPair<'_>,
 ) -> EditResult<String> {
+    let convert_to_del_text = tag == "del";
     let mut scanner = Scanner::new(inner_xml.as_bytes());
     let mut depth = 0usize;
     let mut elem_start = 0usize;
@@ -200,9 +181,7 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
 
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = inner_xml.get(token.body).unwrap_or_default();
         match token.kind {
@@ -228,13 +207,11 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                             "",
                             convert_to_del_text,
                             word,
-                            new_bindings,
-                            old_bindings,
+                            ns,
                             &mut run_batch,
                         )?;
                     } else {
-                        let carried =
-                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
+                        let carried = carry_missing_namespaces(path, raw, ns.0, ns.1)?;
                         if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
                             flush_batch(&mut run_batch, &mut out, ids)?;
                             out.push_str(&carried);
@@ -255,8 +232,8 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                         let open_carried = carry_missing_namespaces(
                             path,
                             &concat_parts(&[open_raw, close_raw]),
-                            new_bindings,
-                            old_bindings,
+                            ns.0,
+                            ns.1,
                         )?;
                         let (open_part, close_part) = open_carried
                             .rsplit_once("</")
@@ -267,12 +244,10 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                             path,
                             child_raw,
                             tag,
-                            convert_to_del_text,
                             word,
                             attribution,
                             ids,
-                            new_bindings,
-                            old_bindings,
+                            ns,
                         )?;
                         push_parts(&mut out, &[open_part, &inner_tracked, close_part]);
                     } else if elem_local == "fldSimple" {
@@ -282,14 +257,12 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                             &inner_xml[elem_open_end..start],
                             convert_to_del_text,
                             word,
-                            new_bindings,
-                            old_bindings,
+                            ns,
                             &mut run_batch,
                         )?;
                     } else {
                         let raw = &inner_xml[elem_start..end];
-                        let carried =
-                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
+                        let carried = carry_missing_namespaces(path, raw, ns.0, ns.1)?;
                         let transformed = if convert_to_del_text {
                             to_deleted_runs(path, &carried)?
                         } else {
@@ -306,102 +279,6 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
     Ok(out)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "renders word-level and inline-level tracked changes across old and new inline atoms"
-)]
-#[inline(never)]
-fn diff_inline_atoms(
-    part_path: &str,
-    old_atoms: &[InlineAtom],
-    new_atoms: &[InlineAtom],
-    word: &WordPrefix,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
-    media: &mut MediaBinder,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
-) -> EditResult<String> {
-    let matches = lcs_pairs(old_atoms.len(), new_atoms.len(), |i, j| {
-        old_atoms[i].same(&new_atoms[j])
-    });
-
-    let mut out = String::with_capacity(256);
-    let mut oi = 0usize;
-    let mut ni = 0usize;
-    let mut m_idx = 0usize;
-    while m_idx <= matches.len() {
-        let (om, nm) = if m_idx < matches.len() {
-            matches[m_idx]
-        } else {
-            (old_atoms.len(), new_atoms.len())
-        };
-        if oi < om {
-            emit_atom_hunk(
-                part_path,
-                &old_atoms[oi..om],
-                AtomMode::Delete,
-                word,
-                attribution,
-                ids,
-                old_pkg,
-                new_pkg,
-                media,
-                &[],
-                &[],
-                &mut out,
-            )?;
-        }
-        if ni < nm {
-            emit_atom_hunk(
-                part_path,
-                &new_atoms[ni..nm],
-                AtomMode::Insert,
-                word,
-                attribution,
-                ids,
-                old_pkg,
-                new_pkg,
-                media,
-                new_bindings,
-                old_bindings,
-                &mut out,
-            )?;
-        }
-        if m_idx == matches.len() {
-            break;
-        }
-        let keep_start = om;
-        let mut keep_len = 1usize;
-        while m_idx + keep_len < matches.len()
-            && matches[m_idx + keep_len].0 == om + keep_len
-            && matches[m_idx + keep_len].1 == nm + keep_len
-        {
-            keep_len += 1;
-        }
-        emit_atom_hunk(
-            part_path,
-            &old_atoms[keep_start..keep_start + keep_len],
-            AtomMode::Keep,
-            word,
-            attribution,
-            ids,
-            old_pkg,
-            new_pkg,
-            media,
-            &[],
-            &[],
-            &mut out,
-        )?;
-        oi = om + keep_len;
-        ni = nm + keep_len;
-        m_idx += keep_len;
-    }
-    Ok(out)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AtomMode {
     Keep,
@@ -409,317 +286,298 @@ enum AtomMode {
     Insert,
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "emits coalesced runs, math, links, fields, and images for keep/del/ins hunks"
-)]
-#[inline(never)]
-fn emit_atom_hunk(
-    part_path: &str,
-    atoms: &[InlineAtom],
-    mode: AtomMode,
-    word: &WordPrefix,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    old_pkg: &mut Package<'_>,
-    new_pkg: &mut Package<'_>,
-    media: &mut MediaBinder,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
-    out: &mut String,
-) -> EditResult<()> {
-    let tag = match mode {
-        AtomMode::Keep => "",
-        AtomMode::Delete => "del",
-        AtomMode::Insert => "ins",
-    };
-    let mut run_batch = String::new();
-    let mut idx = 0usize;
+struct RichEmit<'a, 'b, 'o, 'n> {
+    part_path: &'a str,
+    word: &'a WordPrefix,
+    new_bindings: &'a [(&'a str, &'a str)],
+    old_bindings: &'a [(&'a str, &'a str)],
+    ctx: &'a mut DiffCtx<'b, 'o, 'n>,
+}
 
-    while idx < atoms.len() {
-        match &atoms[idx] {
-            InlineAtom::Text { .. } | InlineAtom::Tab { .. } | InlineAtom::Br { .. } => {
-                idx = emit_text_run_group(
-                    part_path,
-                    atoms,
-                    idx,
-                    mode,
-                    word,
-                    new_bindings,
-                    old_bindings,
-                    &mut run_batch,
-                )?;
+impl RichEmit<'_, '_, '_, '_> {
+    fn push_xml_for_mode(&self, mode: AtomMode, xml: &str, dst: &mut String) -> EditResult<()> {
+        if mode == AtomMode::Insert && !xml.is_empty() {
+            dst.push_str(&carry_missing_namespaces(
+                self.part_path,
+                xml,
+                self.new_bindings,
+                self.old_bindings,
+            )?);
+        } else {
+            dst.push_str(xml);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn diff_inline_atoms(
+        &mut self,
+        old_atoms: &[InlineAtom],
+        new_atoms: &[InlineAtom],
+    ) -> EditResult<String> {
+        let matches = lcs_pairs(old_atoms.len(), new_atoms.len(), &|i, j| {
+            old_atoms[i].same(&new_atoms[j])
+        });
+
+        let mut out = String::with_capacity(256);
+        let (mut oi, mut ni, mut m_idx) = (0usize, 0usize, 0usize);
+        while m_idx <= matches.len() {
+            let (om, nm) = if m_idx < matches.len() {
+                matches[m_idx]
+            } else {
+                (old_atoms.len(), new_atoms.len())
+            };
+            if oi < om {
+                self.emit_atom_hunk(&old_atoms[oi..om], AtomMode::Delete, &mut out)?;
             }
-            InlineAtom::Math { raw_xml, .. } => {
-                if mode == AtomMode::Insert {
-                    run_batch.push_str(&carry_missing_namespaces(
-                        part_path,
-                        raw_xml,
-                        new_bindings,
-                        old_bindings,
-                    )?);
-                } else {
-                    run_batch.push_str(raw_xml);
-                }
-                idx += 1;
+            if ni < nm {
+                self.emit_atom_hunk(&new_atoms[ni..nm], AtomMode::Insert, &mut out)?;
             }
-            InlineAtom::Image {
-                raw_xml,
-                embed_val_range,
-                target_path,
-                digest,
-            } => {
-                if mode == AtomMode::Insert {
-                    let rid =
-                        media.bind_image(old_pkg, new_pkg, part_path, target_path, *digest)?;
-                    let rewritten = concat_parts(&[
-                        &raw_xml[..embed_val_range.start],
-                        &rid,
-                        &raw_xml[embed_val_range.end..],
-                    ]);
-                    run_batch.push_str(&carry_missing_namespaces(
-                        part_path,
-                        &rewritten,
-                        new_bindings,
-                        old_bindings,
-                    )?);
-                } else {
-                    run_batch.push_str(raw_xml);
-                }
-                idx += 1;
+            if m_idx == matches.len() {
+                break;
             }
-            InlineAtom::Hyperlink {
-                open_tag,
-                close_tag,
-                rid_val_range,
-                target,
-                inner_xml,
-                ..
-            } => {
-                flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)?;
-                let mut open = open_tag.clone();
-                if mode == AtomMode::Insert
-                    && let Some(range) = rid_val_range
-                    && let Some(rid) = media.bind_hyperlink(old_pkg, part_path, target)?
-                {
-                    open = concat_parts(&[&open[..range.start], &rid, &open[range.end..]]);
+            let mut keep_len = 1usize;
+            while m_idx + keep_len < matches.len()
+                && matches[m_idx + keep_len].0 == om + keep_len
+                && matches[m_idx + keep_len].1 == nm + keep_len
+            {
+                keep_len += 1;
+            }
+            self.emit_atom_hunk(&old_atoms[om..om + keep_len], AtomMode::Keep, &mut out)?;
+            oi = om + keep_len;
+            ni = nm + keep_len;
+            m_idx += keep_len;
+        }
+        Ok(out)
+    }
+
+    #[inline(never)]
+    fn emit_atom_hunk(
+        &mut self,
+        atoms: &[InlineAtom],
+        mode: AtomMode,
+        out: &mut String,
+    ) -> EditResult<()> {
+        let tag = match mode {
+            AtomMode::Keep => "",
+            AtomMode::Delete => "del",
+            AtomMode::Insert => "ins",
+        };
+        let mut run_batch = String::new();
+        let mut idx = 0usize;
+
+        while idx < atoms.len() {
+            match &atoms[idx] {
+                InlineAtom::Text { .. } | InlineAtom::Leaf { .. } => {
+                    idx = self.emit_text_run_group(atoms, idx, mode, &mut run_batch)?;
                 }
-                emit_container_atom(
-                    part_path,
-                    open,
+                InlineAtom::Math { raw_xml, .. } => {
+                    self.push_xml_for_mode(mode, raw_xml, &mut run_batch)?;
+                    idx += 1;
+                }
+                InlineAtom::Image {
+                    raw_xml,
+                    embed_val_range,
+                    target_path,
+                    digest,
+                } => {
+                    if mode == AtomMode::Insert {
+                        let rid = self.ctx.media.bind_image(
+                            self.ctx.old_pkg,
+                            self.ctx.new_pkg,
+                            self.part_path,
+                            target_path,
+                            *digest,
+                        )?;
+                        let rewritten = splice_str(raw_xml, embed_val_range.clone(), &rid);
+                        self.push_xml_for_mode(mode, &rewritten, &mut run_batch)?;
+                    } else {
+                        run_batch.push_str(raw_xml);
+                    }
+                    idx += 1;
+                }
+                InlineAtom::Hyperlink {
+                    open_tag,
+                    close_tag,
+                    rid_val_range,
+                    target,
+                    inner_xml,
+                    ..
+                } => {
+                    self.flush_atom_batch(&mut run_batch, mode, tag, out)?;
+                    let mut open = open_tag.clone();
+                    if mode == AtomMode::Insert
+                        && let Some(range) = rid_val_range
+                        && let Some(rid) = self.ctx.media.bind_hyperlink(
+                            self.ctx.old_pkg,
+                            self.part_path,
+                            target,
+                        )?
+                    {
+                        open = splice_str(&open, range.clone(), &rid);
+                    }
+                    self.emit_container_atom(open, close_tag, inner_xml, mode, out)?;
+                    idx += 1;
+                }
+                InlineAtom::SimpleField {
+                    open_tag,
                     close_tag,
                     inner_xml,
-                    mode,
-                    word,
-                    attribution,
-                    ids,
-                    new_bindings,
-                    old_bindings,
-                    out,
-                )?;
-                idx += 1;
-            }
-            InlineAtom::SimpleField {
-                open_tag,
-                close_tag,
-                inner_xml,
-                ..
-            } => {
-                if mode == AtomMode::Keep {
-                    flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)?;
-                    push_parts(out, &[open_tag, inner_xml, close_tag]);
-                } else {
-                    append_tracked_simple_field(
-                        part_path,
-                        open_tag,
-                        inner_xml,
-                        mode == AtomMode::Delete,
-                        word,
-                        if mode == AtomMode::Insert {
-                            new_bindings
+                    ..
+                } => {
+                    if mode == AtomMode::Keep {
+                        self.flush_atom_batch(&mut run_batch, mode, tag, out)?;
+                        push_parts(out, &[open_tag, inner_xml, close_tag]);
+                    } else {
+                        let ns = if mode == AtomMode::Insert {
+                            NsPair(self.new_bindings, self.old_bindings)
                         } else {
-                            &[]
-                        },
-                        if mode == AtomMode::Insert {
-                            old_bindings
-                        } else {
-                            &[]
-                        },
-                        &mut run_batch,
-                    )?;
+                            NsPair(&[], &[])
+                        };
+                        append_tracked_simple_field(
+                            self.part_path,
+                            open_tag,
+                            inner_xml,
+                            mode == AtomMode::Delete,
+                            self.word,
+                            ns,
+                            &mut run_batch,
+                        )?;
+                    }
+                    idx += 1;
                 }
-                idx += 1;
-            }
-            InlineAtom::Bookmark { raw_xml } => {
-                if mode == AtomMode::Keep {
-                    flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)?;
-                    out.push_str(raw_xml);
+                InlineAtom::Bookmark { raw_xml } => {
+                    if mode == AtomMode::Keep {
+                        self.flush_atom_batch(&mut run_batch, mode, tag, out)?;
+                        out.push_str(raw_xml);
+                    }
+                    idx += 1;
                 }
-                idx += 1;
             }
         }
+        self.flush_atom_batch(&mut run_batch, mode, tag, out)
     }
-    flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)
-}
 
-fn flush_atom_batch(
-    batch: &mut String,
-    mode: AtomMode,
-    tag: &str,
-    word: &WordPrefix,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    out: &mut String,
-) -> EditResult<()> {
-    if batch.is_empty() {
-        return Ok(());
+    fn flush_atom_batch(
+        &mut self,
+        batch: &mut String,
+        mode: AtomMode,
+        tag: &str,
+        out: &mut String,
+    ) -> EditResult<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        if mode == AtomMode::Keep {
+            out.push_str(batch);
+        } else {
+            push_tracked_wrap(
+                out,
+                tag,
+                batch,
+                self.word,
+                &self.ctx.options.attribution,
+                self.ctx.ids,
+            )?;
+        }
+        batch.clear();
+        Ok(())
     }
-    if mode == AtomMode::Keep {
-        out.push_str(batch);
-    } else {
-        push_tracked_wrap(out, tag, batch, word, attribution, ids)?;
-    }
-    batch.clear();
-    Ok(())
-}
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "coalesces consecutive text/tab/break atoms sharing one run property key"
-)]
-fn emit_text_run_group(
-    part_path: &str,
-    atoms: &[InlineAtom],
-    mut idx: usize,
-    mode: AtomMode,
-    word: &WordPrefix,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
-    run_batch: &mut String,
-) -> EditResult<usize> {
-    let (rpr_xml, group_key) = match &atoms[idx] {
-        InlineAtom::Text {
-            rpr_xml, rpr_key, ..
-        }
-        | InlineAtom::Tab { rpr_xml, rpr_key }
-        | InlineAtom::Br {
-            rpr_xml, rpr_key, ..
-        } => (rpr_xml.as_str(), rpr_key.as_str()),
-        _ => return Ok(idx),
-    };
-    let group_rpr = if mode == AtomMode::Insert && !rpr_xml.is_empty() {
-        carry_missing_namespaces(part_path, rpr_xml, new_bindings, old_bindings)?
-    } else {
-        rpr_xml.to_owned()
-    };
-    push_parts(run_batch, &["<", &word.prefix, "r>", &group_rpr]);
-    let mut text_acc = String::new();
-    let flush_text = |acc: &mut String, dst: &mut String| {
-        if acc.is_empty() {
-            return;
-        }
-        let t_name = if mode == AtomMode::Delete {
-            "delText"
-        } else {
-            "t"
-        };
-        let preserve = acc
-            .chars()
-            .next()
-            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-            || acc
-                .chars()
-                .next_back()
-                .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
-        let sp = if preserve {
-            " xml:space=\"preserve\""
-        } else {
-            ""
-        };
-        push_parts(dst, &["<", &word.prefix, t_name, sp, ">"]);
-        push_xml_text_preserve_cr(acc, dst);
-        push_parts(dst, &["</", &word.prefix, t_name, ">"]);
-        acc.clear();
-    };
-    while idx < atoms.len() {
-        match &atoms[idx] {
+    fn emit_text_run_group(
+        &self,
+        atoms: &[InlineAtom],
+        mut idx: usize,
+        mode: AtomMode,
+        run_batch: &mut String,
+    ) -> EditResult<usize> {
+        let (rpr_xml, group_key) = match &atoms[idx] {
             InlineAtom::Text {
-                rpr_key: k, text, ..
-            } if k == group_key => {
-                text_acc.push_str(text);
-                idx += 1;
+                rpr_xml, rpr_key, ..
             }
-            InlineAtom::Tab { rpr_key: k, .. } if k == group_key => {
-                flush_text(&mut text_acc, run_batch);
-                push_parts(run_batch, &["<", &word.prefix, "tab/>"]);
-                idx += 1;
+            | InlineAtom::Leaf {
+                rpr_xml, rpr_key, ..
+            } => (rpr_xml.as_str(), *rpr_key),
+            _ => return Ok(idx),
+        };
+        push_parts(run_batch, &["<", &self.word.prefix, "r>"]);
+        self.push_xml_for_mode(mode, rpr_xml, run_batch)?;
+        let mut text_acc = String::new();
+        let flush_text = |acc: &mut String, dst: &mut String| {
+            if acc.is_empty() {
+                return;
             }
-            InlineAtom::Br {
-                rpr_key: k,
-                raw_tag,
-                ..
-            } if k == group_key => {
-                flush_text(&mut text_acc, run_batch);
-                run_batch.push_str(raw_tag);
-                idx += 1;
+            let t_name = if mode == AtomMode::Delete {
+                "delText"
+            } else {
+                "t"
+            };
+            push_text_elem(&self.word.prefix, t_name, acc, dst);
+            acc.clear();
+        };
+        while idx < atoms.len() {
+            match &atoms[idx] {
+                InlineAtom::Text {
+                    rpr_key: k, text, ..
+                } if *k == group_key => {
+                    text_acc.push_str(text);
+                    idx += 1;
+                }
+                InlineAtom::Leaf {
+                    rpr_key: k,
+                    raw_tag,
+                    ..
+                } if *k == group_key => {
+                    flush_text(&mut text_acc, run_batch);
+                    self.push_xml_for_mode(mode, raw_tag, run_batch)?;
+                    idx += 1;
+                }
+                _ => break,
             }
-            _ => break,
         }
+        flush_text(&mut text_acc, run_batch);
+        push_parts(run_batch, &["</", &self.word.prefix, "r>"]);
+        Ok(idx)
     }
-    flush_text(&mut text_acc, run_batch);
-    push_parts(run_batch, &["</", &word.prefix, "r>"]);
-    Ok(idx)
-}
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "emits hyperlink wrapper with ECMA-376 tracked child markup"
-)]
-fn emit_container_atom(
-    part_path: &str,
-    mut open: String,
-    close_tag: &str,
-    inner_xml: &str,
-    mode: AtomMode,
-    word: &WordPrefix,
-    attribution: &Attribution,
-    ids: &mut FreshIds,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
-    out: &mut String,
-) -> EditResult<()> {
-    if mode == AtomMode::Insert {
-        let combined = carry_missing_namespaces(
-            part_path,
-            &concat_parts(&[&open, close_tag]),
-            new_bindings,
-            old_bindings,
-        )?;
-        if let Some((o, _)) = combined.rsplit_once("</") {
-            open = o.to_owned();
+    fn emit_container_atom(
+        &mut self,
+        mut open: String,
+        close_tag: &str,
+        inner_xml: &str,
+        mode: AtomMode,
+        out: &mut String,
+    ) -> EditResult<()> {
+        if mode == AtomMode::Insert {
+            let combined = carry_missing_namespaces(
+                self.part_path,
+                &concat_parts(&[&open, close_tag]),
+                self.new_bindings,
+                self.old_bindings,
+            )?;
+            if let Some((o, _)) = combined.rsplit_once("</") {
+                open = o.to_owned();
+            }
         }
-    }
-    match mode {
-        AtomMode::Keep => push_parts(out, &[&open, inner_xml, close_tag]),
-        AtomMode::Delete => {
-            let marked =
-                wrap_inline_xml_tracked(part_path, inner_xml, "del", true, word, attribution, ids)?;
-            push_parts(out, &[&open, &marked, close_tag]);
-        }
-        AtomMode::Insert => {
+        if mode == AtomMode::Keep {
+            push_parts(out, &[&open, inner_xml, close_tag]);
+        } else {
+            let (tag, ns) = if mode == AtomMode::Delete {
+                ("del", NsPair(&[], &[]))
+            } else {
+                ("ins", NsPair(self.new_bindings, self.old_bindings))
+            };
             let marked = wrap_inline_xml_tracked_with_ns(
-                part_path,
+                self.part_path,
                 inner_xml,
-                "ins",
-                false,
-                word,
-                attribution,
-                ids,
-                new_bindings,
-                old_bindings,
+                tag,
+                self.word,
+                &self.ctx.options.attribution,
+                self.ctx.ids,
+                ns,
             )?;
             push_parts(out, &[&open, &marked, close_tag]);
         }
+        Ok(())
     }
-    Ok(())
 }

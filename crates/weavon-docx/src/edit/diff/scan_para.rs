@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_core::revision::Sha256Digest;
@@ -6,11 +5,11 @@ use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
-use super::super::output::concat_parts;
+use super::super::output::{concat_parts, push_parts};
 use super::inspect::{
     CommentRangeMeta, HyperlinkSpan, HyperlinkTarget, ParaImage, ParaMeta, RelLookup, StyleSig,
-    append_canonical_tag, append_hyperlink_target, append_std_tag, decode_xml_attr, find_attr,
-    local, parse_hyperlink_target, push_xml_ref,
+    append_canonical_tag, append_hyperlink_target, append_std_tag, comment_id_attr,
+    decode_xml_attr, find_attr, local, parse_hyperlink_target, push_digest_hex, push_xml_ref,
 };
 use super::numbering::{EffectiveNum, NumberingIndex};
 
@@ -57,7 +56,8 @@ struct ParaScanState {
     has_ref_or_object: bool,
     has_existing_revision: bool,
     has_comment_range: bool,
-    has_raw_t_ws: bool,
+    has_run_ws_elem: bool,
+    ws_buf: String,
     inline_buf: String,
     struct_buf: String,
     last_plain_rpr: Option<String>,
@@ -102,10 +102,33 @@ impl ParaScanState {
             has_ref_or_object: false,
             has_existing_revision: false,
             has_comment_range: false,
-            has_raw_t_ws: false,
+            has_run_ws_elem: false,
+            ws_buf: String::new(),
             inline_buf: String::new(),
             struct_buf: String::new(),
             last_plain_rpr: None,
+        }
+    }
+
+    fn record_fld_char(
+        &mut self,
+        body: &str,
+        body_start: usize,
+        name_len: usize,
+        start: usize,
+        end: usize,
+    ) {
+        self.has_complex_field = true;
+        if let Some((val, _)) = find_attr(body, body_start, name_len, "fldCharType") {
+            match decode_xml_attr(val).as_ref() {
+                "begin" => self.fld_char_starts.push(start),
+                "end" => {
+                    if let Some(fld_start) = self.fld_char_starts.pop() {
+                        self.fields.push(fld_start..end);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -129,13 +152,11 @@ impl ParaScanState {
     }
 
     #[inline(never)]
-    fn push_comment_tag(&mut self, prefix: &str, id: &str, is_start: bool) {
-        let mut tag = String::with_capacity(prefix.len() + id.len() + 4);
-        tag.push_str(prefix);
-        tag.push_str(id);
-        tag.push('>');
+    fn push_comment_tag(&mut self, loc: &str, id: &str, is_start: bool) {
+        let mut tag = String::with_capacity(loc.len() * 2 + id.len() + 10);
+        push_parts(&mut tag, &["<", loc, " id:", id, ">"]);
         if !is_start {
-            tag.push_str("</>");
+            push_parts(&mut tag, &["</", loc, ">"]);
         }
         self.push_both(&tag);
     }
@@ -341,36 +362,14 @@ impl ParaScanState {
                     self.t_depth += 1;
                 }
             }
-            "tab" => {
+            "tab" | "br" | "cr" => {
                 run.has_text = true;
-                run.body_buf.push('\t');
+                self.has_run_ws_elem = true;
                 self.text_offset += 1;
-            }
-            "br" | "cr" => {
-                run.has_text = true;
-                run.body_buf.push('\n');
-                self.text_offset += 1;
-            }
-            "delText" | "instrText" => {
-                run.has_text = true;
-                run.is_plain_text_run = false;
+                let before = run.body_buf.len();
+                run.body_buf.push('\x03');
                 append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
-            }
-            "fldChar" => {
-                run.is_plain_text_run = false;
-                self.has_complex_field = true;
-                if let Some((val, _)) = find_attr(body, body_start, name_len, "fldCharType") {
-                    match decode_xml_attr(val).as_ref() {
-                        "begin" => self.fld_char_starts.push(run.start),
-                        "end" => {
-                            if let Some(fld_start) = self.fld_char_starts.pop() {
-                                self.fields.push(fld_start..end);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
+                self.ws_buf.push_str(&run.body_buf[before..]);
             }
             "drawing" => {
                 run.has_drawing = true;
@@ -390,20 +389,24 @@ impl ParaScanState {
             }
             "commentReference" => {
                 run.is_plain_text_run = false;
-                let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| decode_xml_attr(v))
-                    .unwrap_or_default();
-                run.body_buf.push_str("<commentReference id:");
-                run.body_buf.push_str(&id);
-                run.body_buf.push('>');
+                let id = comment_id_attr(body, body_start, name_len).unwrap_or_default();
+                push_parts(&mut run.body_buf, &["<commentReference id:", &id, ">"]);
                 if !is_start {
-                    run.body_buf.push_str("</>");
+                    run.body_buf.push_str("</commentReference>");
                 }
             }
             _ => {
-                if !run.has_drawing {
+                let is_fld = loc == "fldChar";
+                if matches!(loc, "delText" | "instrText") {
+                    run.has_text = true;
+                }
+                if is_fld || !run.has_drawing {
                     run.is_plain_text_run = false;
+                    let run_start = run.start;
                     append_std_tag(&mut run.body_buf, loc, body, name_len, is_start);
+                    if is_fld {
+                        self.record_fld_char(body, body_start, name_len, run_start, end);
+                    }
                 }
             }
         }
@@ -443,7 +446,7 @@ impl ParaScanState {
                 append_hyperlink_target(&mut tag, &target);
                 tag.push('>');
                 if !is_start {
-                    tag.push_str("</>");
+                    tag.push_str("</hyperlink>");
                 }
                 self.push_both(&tag);
                 if is_start {
@@ -458,22 +461,13 @@ impl ParaScanState {
                 }
             }
             "commentRangeStart" => {
-                let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| decode_xml_attr(v))
-                    .unwrap_or_default();
-                self.open_comments
-                    .push((id.as_ref().to_owned(), self.text_offset));
-                self.push_comment_tag("<commentRangeStart id:", &id, is_start);
+                let id = comment_id_attr(body, body_start, name_len).unwrap_or_default();
+                self.open_comments.push((id.clone(), self.text_offset));
+                self.push_comment_tag("commentRangeStart", &id, is_start);
             }
             "commentRangeEnd" => {
-                let id = find_attr(body, body_start, name_len, "id")
-                    .map(|(v, _)| decode_xml_attr(v))
-                    .unwrap_or_default();
-                if let Some(pos) = self
-                    .open_comments
-                    .iter()
-                    .rposition(|(cid, _)| cid == id.as_ref())
-                {
+                let id = comment_id_attr(body, body_start, name_len).unwrap_or_default();
+                if let Some(pos) = self.open_comments.iter().rposition(|(cid, _)| *cid == id) {
                     let (cid, start_text) = self.open_comments.remove(pos);
                     self.comments.push(CommentRangeMeta {
                         id: cid,
@@ -481,29 +475,18 @@ impl ParaScanState {
                         end_text: self.text_offset,
                     });
                 }
-                self.push_comment_tag("<commentRangeEnd id:", &id, is_start);
+                self.push_comment_tag("commentRangeEnd", &id, is_start);
             }
             "drawing" => {
                 self.has_complex_drawing = true;
                 self.push_both(if is_start {
                     "<drawing>"
                 } else {
-                    "<drawing></>"
+                    "<drawing></drawing>"
                 });
             }
             "fldChar" => {
-                self.has_complex_field = true;
-                if let Some((val, _)) = find_attr(body, body_start, name_len, "fldCharType") {
-                    match decode_xml_attr(val).as_ref() {
-                        "begin" => self.fld_char_starts.push(start),
-                        "end" => {
-                            if let Some(fld_start) = self.fld_char_starts.pop() {
-                                self.fields.push(fld_start..end);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                self.record_fld_char(body, body_start, name_len, start, end);
                 self.push_canonical_tag(loc, body, name_len, is_start);
             }
             "fldData" => {
@@ -529,8 +512,11 @@ impl ParaScanState {
                 return;
             }
             if self.t_depth > 0 {
-                if text.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
-                    self.has_raw_t_ws = true;
+                for b in text.bytes() {
+                    if matches!(b, b'\n' | b'\t') {
+                        self.ws_buf.push('\x04');
+                        self.ws_buf.push(char::from(b));
+                    }
                 }
                 run.body_buf.push_str(text);
                 self.text_offset += text.len();
@@ -554,7 +540,7 @@ impl ParaScanState {
         end: usize,
         rels: &RelLookup,
         package: &mut Package<'_>,
-        media_digests: &mut HashMap<String, Sha256Digest>,
+        media_digests: &mut Vec<(String, Sha256Digest)>,
     ) -> EditResult<()> {
         self.depth = self.depth.saturating_sub(1);
         if self.nested_p_depth == Some(self.depth) {
@@ -577,7 +563,7 @@ impl ParaScanState {
                 self.numpr_depth = None;
             }
             if loc != "numId" {
-                self.ppr_buf.push_str("</>");
+                push_parts(&mut self.ppr_buf, &["</", loc, ">"]);
             }
             return Ok(());
         }
@@ -598,7 +584,7 @@ impl ParaScanState {
                 return Ok(());
             }
             if run.rpr_depth.is_some() {
-                run.rpr_key.push_str("</>");
+                push_parts(&mut run.rpr_key, &["</", loc, ">"]);
                 return Ok(());
             }
             if run.depth == self.depth {
@@ -616,22 +602,26 @@ impl ParaScanState {
                     return Ok(());
                 };
                 if has_drawing {
-                    match (has_text, blip) {
-                        (false, Some((embed_value_range, rel_id))) => {
-                            if let Some(target_path) = rels.internal_path(part_path, &rel_id) {
-                                let digest = if let Some(&cached) = media_digests.get(&target_path)
-                                {
-                                    cached
-                                } else if let Some(img_bytes) = package.read_entry(&target_path)? {
-                                    let d = Sha256Digest::of(&img_bytes);
-                                    media_digests.insert(target_path.clone(), d);
+                    let mut complex_tag = Some("<img:complex>");
+                    if !has_text && let Some((embed_value_range, rel_id)) = blip {
+                        if let Some(target_path) = rels.internal_path(part_path, &rel_id) {
+                            let cached = media_digests
+                                .iter()
+                                .find(|(p, _)| *p == target_path)
+                                .map(|&(_, d)| d);
+                            let digest = match cached {
+                                Some(d) => Some(d),
+                                None => package.read_entry(&target_path)?.map(|bytes| {
+                                    let d = Sha256Digest::of(&bytes);
+                                    media_digests.push((target_path.clone(), d));
                                     d
-                                } else {
-                                    self.has_complex_drawing = true;
-                                    self.push_both("<img:missing>");
-                                    return Ok(());
-                                };
-                                let marker = concat_parts(&["<img:", &digest.to_string(), ">"]);
+                                }),
+                            };
+                            if let Some(digest) = digest {
+                                complex_tag = None;
+                                let mut marker = String::from("<img:");
+                                push_digest_hex(&mut marker, &digest);
+                                marker.push('>');
                                 self.push_both(&marker);
                                 self.images.push(ParaImage {
                                     run_range: r_start..end,
@@ -640,14 +630,15 @@ impl ParaScanState {
                                     digest,
                                 });
                             } else {
-                                self.has_complex_drawing = true;
-                                self.push_both("<img:unresolved>");
+                                complex_tag = Some("<img:missing>");
                             }
+                        } else {
+                            complex_tag = Some("<img:unresolved>");
                         }
-                        _ => {
-                            self.has_complex_drawing = true;
-                            self.push_both("<img:complex>");
-                        }
+                    }
+                    if let Some(tag) = complex_tag {
+                        self.has_complex_drawing = true;
+                        self.push_both(tag);
                     }
                 } else if is_plain_text_run {
                     if !body_buf.is_empty() {
@@ -665,8 +656,11 @@ impl ParaScanState {
                 }
                 return Ok(());
             }
-            if !run.has_drawing && !run.is_plain_text_run && loc != "t" {
-                run.body_buf.push_str("</>");
+            if !run.has_drawing && matches!(loc, "tab" | "br" | "cr") {
+                push_parts(&mut run.body_buf, &["</", loc, ">"]);
+                push_parts(&mut self.ws_buf, &["</", loc, ">"]);
+            } else if !run.has_drawing && !run.is_plain_text_run && loc != "t" {
+                push_parts(&mut run.body_buf, &["</", loc, ">"]);
             }
             return Ok(());
         }
@@ -692,7 +686,9 @@ impl ParaScanState {
             });
         }
         if !matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
-            self.push_both("</>");
+            let mut close = String::with_capacity(loc.len() + 3);
+            push_parts(&mut close, &["</", loc, ">"]);
+            self.push_both(&close);
         }
         Ok(())
     }
@@ -713,7 +709,7 @@ pub(super) fn scan_paragraph(
     rels: &RelLookup,
     numbering: &NumberingIndex,
     package: &mut Package<'_>,
-    media_digests: &mut HashMap<String, Sha256Digest>,
+    media_digests: &mut Vec<(String, Sha256Digest)>,
 ) -> EditResult<ParaMeta> {
     let slice = source.get(content.clone()).unwrap_or_default();
     let base = content.start;
@@ -762,7 +758,7 @@ pub(super) fn scan_paragraph(
         EffectiveNum::ExplicitZero => state.ppr_buf.push_str("\0num:0"),
         EffectiveNum::Defined(d) => {
             state.ppr_buf.push_str("\0num:");
-            state.ppr_buf.push_str(&d.to_string());
+            push_digest_hex(&mut state.ppr_buf, d);
         }
         EffectiveNum::Unresolved(id) => {
             state.ppr_buf.push_str("\0num:unresolved:");
@@ -796,6 +792,7 @@ pub(super) fn scan_paragraph(
         has_ref_or_object: state.has_ref_or_object,
         has_existing_revision: state.has_existing_revision,
         has_comment_range: state.has_comment_range,
-        has_raw_t_ws: state.has_raw_t_ws,
+        has_run_ws_elem: state.has_run_ws_elem,
+        ws_digest: Sha256Digest::of(state.ws_buf.as_bytes()),
     })
 }

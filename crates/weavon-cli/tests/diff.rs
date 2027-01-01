@@ -1156,7 +1156,13 @@ fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
         );
     }
     assert!(
-        cmt_doc.contains("<w:t>Keep</w:t></w:r><w:commentRangeEnd"),
+        !cmt_doc.contains("<w:delText"),
+        "moving a comment must not delete unchanged text: {cmt_doc}"
+    );
+    assert!(
+        cmt_doc.contains(
+            r#"<w:commentRangeStart w:id="2"/></w:ins><w:r><w:t>Keep</w:t></w:r><w:ins "#
+        ) && cmt_doc.contains(r#"<w:commentRangeEnd w:id="2"/>"#),
         "{cmt_doc}"
     );
     assert_eq!(read_md(&work, "cmt-out.docx", "accept"), "Keep the draft.");
@@ -1866,5 +1872,7 @@ fn redact_deep_scrub_refuses_unchecked_custom_xml_parts() {
     assert!(msg.contains("customXml/item1.xml"), "{msg}");
 }
 
+#[path = "diff/story_and_xml_invariants.rs"]
+mod story_and_xml_invariants;
 #[path = "diff/xml_and_comments.rs"]
 mod xml_and_comments;

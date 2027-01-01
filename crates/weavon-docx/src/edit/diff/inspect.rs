@@ -1,14 +1,15 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_archive::opc::{Relationship, rels_part_for, resolve_target};
 use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
-use weavon_core::shared::xml_scan::{self, Attributes};
+use weavon_core::shared::xml_scan::{self, Attributes, Scanner, Token};
 
 use super::super::error::{DocxEditError, EditResult};
-use super::super::index::Package;
+use super::super::index::{Package, PartKind};
+use super::super::output::{Budget, Sink};
+use super::super::publish::PartEdit;
 use super::super::scan::NodeKind;
 use super::containers::build_containers;
 use super::numbering::{EffectiveNum, NumberingIndex};
@@ -95,12 +96,18 @@ pub(super) struct ParaMeta {
     pub(super) has_ref_or_object: bool,
     pub(super) has_existing_revision: bool,
     pub(super) has_comment_range: bool,
-    pub(super) has_raw_t_ws: bool,
+    pub(super) has_run_ws_elem: bool,
+    pub(super) ws_digest: Sha256Digest,
 }
 
 impl ParaMeta {
-    pub(super) fn image_digests(&self) -> Vec<Sha256Digest> {
-        self.images.iter().map(|img| img.digest).collect()
+    pub(super) fn same_images(&self, other: &Self) -> bool {
+        self.images.len() == other.images.len()
+            && self
+                .images
+                .iter()
+                .zip(&other.images)
+                .all(|(a, b)| a.digest == b.digest)
     }
 }
 
@@ -118,7 +125,7 @@ pub(super) struct PartInspection {
 }
 
 pub(super) struct RelLookup {
-    by_id: HashMap<String, Relationship>,
+    rels: Vec<Relationship>,
 }
 
 impl RelLookup {
@@ -126,15 +133,15 @@ impl RelLookup {
         let rels = package
             .relationships(&rels_part_for(part_path))?
             .unwrap_or_default();
-        let mut by_id = HashMap::with_capacity(rels.len());
-        for rel in rels {
-            by_id.insert(rel.id.to_string(), rel);
-        }
-        Ok(Self { by_id })
+        Ok(Self { rels })
+    }
+
+    fn get(&self, id: &str) -> Option<&Relationship> {
+        self.rels.iter().rev().find(|rel| rel.id == id)
     }
 
     pub(super) fn hyperlink_target(&self, part_path: &str, id: &str) -> Option<(String, bool)> {
-        let rel = self.by_id.get(id)?;
+        let rel = self.get(id)?;
         if rel.external {
             Some((rel.target.to_string(), true))
         } else {
@@ -145,7 +152,7 @@ impl RelLookup {
     }
 
     pub(super) fn internal_path(&self, part_path: &str, id: &str) -> Option<String> {
-        let rel = self.by_id.get(id)?;
+        let rel = self.get(id)?;
         (!rel.external)
             .then(|| resolve_target(part_path, &rel.target))
             .flatten()
@@ -158,10 +165,12 @@ pub(super) fn inspect_part(
     numbering: &NumberingIndex,
 ) -> EditResult<PartInspection> {
     let (path, kind, bytes, tree) = {
-        let part = package
-            .parts
-            .get(part_idx)
-            .ok_or_else(|| DocxEditError::verify_box(None, "missing indexed part"))?;
+        let part = package.parts.get(part_idx).ok_or_else(|| {
+            DocxEditError::verify_box(
+                None,
+                crate::cold::get(crate::cold::DIFF_MISSING_INDEXED_PART),
+            )
+        })?;
         (
             part.path.clone(),
             part.kind,
@@ -170,27 +179,24 @@ pub(super) fn inspect_part(
         )
     };
     let rels = RelLookup::load(package, &path)?;
-    let source = std::str::from_utf8(&bytes)
-        .map_err(|error| DocxEditError::malformed(&path, error.valid_up_to(), "not UTF-8"))?;
+    let source = utf8_str(&bytes, &path)?;
 
-    let mut para_index_by_start: HashMap<usize, usize> = HashMap::new();
-    let mut node_to_para: HashMap<usize, usize> = HashMap::new();
+    let mut node_to_para: Vec<Option<usize>> = vec![None; tree.nodes.len()];
     let mut para_nodes = Vec::new();
     for (node_idx, node) in tree.nodes.iter().enumerate() {
         if node.kind == NodeKind::Paragraph {
             let p_idx = para_nodes.len();
-            para_index_by_start.insert(node.range.start, p_idx);
-            node_to_para.insert(node_idx, p_idx);
+            node_to_para[node_idx] = Some(p_idx);
             para_nodes.push((node_idx, node));
         }
     }
 
-    let mut media_digests: HashMap<String, Sha256Digest> = HashMap::new();
+    let mut media_digests: Vec<(String, Sha256Digest)> = Vec::new();
     let mut paragraphs = Vec::with_capacity(para_nodes.len());
     for (p_idx, (_, node)) in para_nodes.iter().enumerate() {
         let nested_in_para = node
             .enclosing_node
-            .and_then(|enc| node_to_para.get(&enc).copied());
+            .and_then(|enc| node_to_para.get(enc).copied().flatten());
         let meta = scan_paragraph(
             source,
             &path,
@@ -206,8 +212,7 @@ pub(super) fn inspect_part(
         paragraphs.push(meta);
     }
 
-    let (skeleton, containers) =
-        build_containers(source, &path, kind, &para_index_by_start, &mut paragraphs)?;
+    let (skeleton, containers) = build_containers(source, &path, kind, &mut paragraphs)?;
 
     Ok(PartInspection {
         skeleton,
@@ -359,7 +364,9 @@ pub(super) fn append_canonical_tag(
     }
     out.push('>');
     if !is_start {
-        out.push_str("</>");
+        out.push_str("</");
+        out.push_str(loc);
+        out.push('>');
     }
 }
 
@@ -402,16 +409,156 @@ pub(super) fn append_hyperlink_target(out: &mut String, target: &HyperlinkTarget
     }
 }
 
+#[inline(never)]
+pub(super) fn read_token(scanner: &mut Scanner<'_>, path: &str) -> EditResult<Token> {
+    let at = scanner.position();
+    scanner
+        .read()
+        .map_err(|e| DocxEditError::malformed(path, at, e.message()))
+}
+
+#[inline(never)]
+pub(super) fn utf8_str<'a>(bytes: &'a [u8], path: &str) -> EditResult<&'a str> {
+    std::str::from_utf8(bytes).map_err(|e| {
+        DocxEditError::malformed(
+            path,
+            e.valid_up_to(),
+            crate::cold::get(crate::cold::VER_NOT_UTF8),
+        )
+    })
+}
+
+#[inline(never)]
+pub(super) fn slice_utf8<'a>(
+    bytes: &'a [u8],
+    range: Range<usize>,
+    path: &str,
+) -> EditResult<&'a str> {
+    utf8_str(bytes.get(range).unwrap_or_default(), path)
+}
+
+#[inline(never)]
+pub(super) fn has_str(list: &[String], id: &str) -> bool {
+    list.iter().any(|item| item == id)
+}
+
+#[inline(never)]
+pub(super) fn add_unique_str(list: &mut Vec<String>, id: String) {
+    if !has_str(list, &id) {
+        list.push(id);
+    }
+}
+
+#[inline(never)]
+pub(super) fn kv_get<'a>(list: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    list.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+#[inline(never)]
+pub(super) fn kv_set(list: &mut Vec<(String, String)>, key: String, val: String) {
+    if let Some((_, slot)) = list.iter_mut().find(|(k, _)| *k == key) {
+        *slot = val;
+    } else {
+        list.push((key, val));
+    }
+}
+
+#[inline(never)]
+pub(super) fn comment_id_attr(body: &str, body_start: usize, name_len: usize) -> Option<String> {
+    find_attr(body, body_start, name_len, "id").map(|(v, _)| decode_xml_attr(v).into_owned())
+}
+
+#[inline(never)]
+pub(super) fn splice_str(s: &str, range: Range<usize>, val: &str) -> String {
+    super::super::output::concat_parts(&[
+        s.get(..range.start).unwrap_or_default(),
+        val,
+        s.get(range.end..).unwrap_or_default(),
+    ])
+}
+
+#[inline(never)]
+pub(super) fn push_digest_hex(out: &mut String, digest: &Sha256Digest) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &b in digest.as_bytes() {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0xf)]));
+    }
+}
+
+#[inline(never)]
+pub(super) fn apply_str_edits(xml: &str, edits: Vec<(Range<usize>, String)>) -> String {
+    if edits.is_empty() {
+        return xml.to_owned();
+    }
+    let mut out = String::with_capacity(xml.len() + 16);
+    let mut cursor = 0usize;
+    for (range, val) in edits {
+        if range.start >= cursor && range.end <= xml.len() {
+            out.push_str(xml.get(cursor..range.start).unwrap_or_default());
+            out.push_str(&val);
+            cursor = range.end;
+        }
+    }
+    out.push_str(xml.get(cursor..).unwrap_or_default());
+    out
+}
+
+#[inline(never)]
+pub(super) fn expand_empty_tag(xml: &str, slash: usize, name: &str, child: &str) -> String {
+    super::super::output::concat_parts(&[
+        xml.get(..slash).unwrap_or_default(),
+        ">",
+        child,
+        "</",
+        name,
+        ">",
+        xml.get(slash + 2..).unwrap_or_default(),
+    ])
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NsPair<'a>(
+    pub(super) &'a [(&'a str, &'a str)],
+    pub(super) &'a [(&'a str, &'a str)],
+);
+
+#[inline(never)]
+pub(super) fn push_part_edit<'p>(
+    edits: &mut Vec<PartEdit<'p>>,
+    budget: &mut Budget,
+    path: String,
+    kind: PartKind,
+    source_bytes: Option<&'p [u8]>,
+    raw: &[u8],
+) -> EditResult<()> {
+    let bytes = {
+        let mut out = budget.part(&path, &[]);
+        out.push(raw)?;
+        out.into_bytes()
+    };
+    edits.push(PartEdit {
+        path,
+        kind,
+        source_bytes,
+        base: &[],
+        bytes,
+        origins: Vec::new(),
+    });
+    Ok(())
+}
+
 #[cold]
 #[inline(never)]
-pub(super) fn patch_err(path: &str, detail: &str) -> Box<DocxEditError> {
-    patch_err_parts(path, &[detail])
+pub(super) fn patch_err_cold(path: &str, slot: usize) -> Box<DocxEditError> {
+    patch_err_parts(path, &[crate::cold::get(slot)])
 }
 
 #[cold]
 #[inline(never)]
 pub(super) fn patch_err_parts(path: &str, parts: &[&str]) -> Box<DocxEditError> {
-    let mut detail = String::from("Cannot patch Word comparison: ");
+    let mut detail = String::from(crate::cold::get(crate::cold::DIFF_ERR_PREFIX));
+    detail.push(' ');
     for part in parts {
         detail.push_str(part);
     }

@@ -10,8 +10,9 @@ use super::super::output::{push_parts, push_xml_text_preserve_cr};
 use super::super::scan::WordPrefix;
 use super::comments::carry_missing_namespaces;
 use super::inspect::{
-    HyperlinkTarget, RelLookup, append_hyperlink_target, append_std_tag, decode_xml_attr,
-    find_attr, local, parse_hyperlink_target, patch_err, patch_err_parts, push_xml_ref,
+    HyperlinkTarget, NsPair, RelLookup, append_hyperlink_target, append_std_tag, decode_xml_attr,
+    find_attr, local, parse_hyperlink_target, patch_err_cold, patch_err_parts, push_digest_hex,
+    push_xml_ref, read_token,
 };
 use super::plan::tokenize;
 
@@ -19,17 +20,14 @@ use super::plan::tokenize;
 pub(super) enum InlineAtom {
     Text {
         rpr_xml: String,
-        rpr_key: String,
+        rpr_key: Sha256Digest,
         text: String,
     },
-    Tab {
+    Leaf {
         rpr_xml: String,
-        rpr_key: String,
-    },
-    Br {
-        rpr_xml: String,
-        rpr_key: String,
+        rpr_key: Sha256Digest,
         raw_tag: String,
+        key: Sha256Digest,
     },
     Math {
         raw_xml: String,
@@ -75,19 +73,18 @@ impl InlineAtom {
                     ..
                 },
             ) => a_k == b_k && a_t == b_t,
-            (Self::Tab { rpr_key: a, .. }, Self::Tab { rpr_key: b, .. }) => a == b,
             (
-                Self::Br {
+                Self::Leaf {
                     rpr_key: a_k,
-                    raw_tag: a_t,
+                    key: a_key,
                     ..
                 },
-                Self::Br {
+                Self::Leaf {
                     rpr_key: b_k,
-                    raw_tag: b_t,
+                    key: b_key,
                     ..
                 },
-            ) => a_k == b_k && a_t == b_t,
+            ) => a_k == b_k && a_key == b_key,
             (Self::Math { key: a, .. }, Self::Math { key: b, .. })
             | (Self::Hyperlink { key: a, .. }, Self::Hyperlink { key: b, .. })
             | (Self::SimpleField { key: a, .. }, Self::SimpleField { key: b, .. }) => a == b,
@@ -114,9 +111,7 @@ pub(super) fn parse_inline_atoms(
     let mut elem_local = "";
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
+        let token = read_token(&mut scanner, part_path)?;
         let end = scanner.position();
         let body = inner_xml.get(token.body).unwrap_or_default();
         match token.kind {
@@ -130,77 +125,36 @@ pub(super) fn parse_inline_atoms(
                 }
                 depth += 1;
             }
-            Kind::Empty => {
-                if depth == 0 {
-                    let (qname, _) = xml_scan::split_name(body);
-                    let loc = local(qname);
-                    if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
-                        atoms.push(InlineAtom::Bookmark {
-                            raw_xml: inner_xml[start..end].to_owned(),
-                        });
-                    } else if loc == "fldSimple" {
-                        let raw = &inner_xml[start..end];
-                        atoms.push(InlineAtom::SimpleField {
-                            open_tag: raw.to_owned(),
-                            close_tag: String::new(),
-                            inner_xml: String::new(),
-                            key: canonical_fragment_digest(raw),
-                        });
-                    } else if loc == "r" {
-                        continue;
-                    } else {
-                        return Err(patch_err_parts(
-                            part_path,
-                            &["unsupported inline element ", loc],
-                        ));
-                    }
-                }
+            Kind::Empty if depth == 0 => {
+                let (qname, _) = xml_scan::split_name(body);
+                let raw = &inner_xml[start..end];
+                push_top_atom(
+                    part_path,
+                    local(qname),
+                    (raw, raw, "", ""),
+                    rels,
+                    pkg,
+                    word_level,
+                    &mut atoms,
+                )?;
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    let full = &inner_xml[elem_start..end];
-                    match elem_local {
-                        "r" => parse_run_atoms(part_path, full, rels, pkg, word_level, &mut atoms)?,
-                        "oMath" | "oMathPara" => {
-                            let key = canonical_fragment_digest(full);
-                            atoms.push(InlineAtom::Math {
-                                raw_xml: full.to_owned(),
-                                key,
-                            });
-                        }
-                        "hyperlink" => {
-                            let open = &inner_xml[elem_start..elem_open_end];
-                            let inner = &inner_xml[elem_open_end..start];
-                            let close = &inner_xml[start..end];
-                            atoms.push(parse_hyperlink_atom(
-                                part_path, elem_start, open, inner, close, rels,
-                            )?);
-                        }
-                        "fldSimple" => {
-                            let open = &inner_xml[elem_start..elem_open_end];
-                            let inner = &inner_xml[elem_open_end..start];
-                            let close = &inner_xml[start..end];
-                            let key = canonical_fragment_digest(full);
-                            atoms.push(InlineAtom::SimpleField {
-                                open_tag: open.to_owned(),
-                                close_tag: close.to_owned(),
-                                inner_xml: inner.to_owned(),
-                                key,
-                            });
-                        }
-                        "bookmarkStart" | "bookmarkEnd" | "proofErr" => {
-                            atoms.push(InlineAtom::Bookmark {
-                                raw_xml: full.to_owned(),
-                            });
-                        }
-                        other => {
-                            return Err(patch_err_parts(
-                                part_path,
-                                &["unsupported inline element ", other],
-                            ));
-                        }
-                    }
+                    push_top_atom(
+                        part_path,
+                        elem_local,
+                        (
+                            &inner_xml[elem_start..end],
+                            &inner_xml[elem_start..elem_open_end],
+                            &inner_xml[elem_open_end..start],
+                            &inner_xml[start..end],
+                        ),
+                        rels,
+                        pkg,
+                        word_level,
+                        &mut atoms,
+                    )?;
                 }
             }
             _ => {}
@@ -209,18 +163,60 @@ pub(super) fn parse_inline_atoms(
     Ok(atoms)
 }
 
+#[inline(never)]
+fn push_top_atom(
+    part_path: &str,
+    loc: &str,
+    xml: (&str, &str, &str, &str),
+    rels: &RelLookup,
+    pkg: &mut Package<'_>,
+    word_level: bool,
+    atoms: &mut Vec<InlineAtom>,
+) -> EditResult<()> {
+    let (full, open, inner, close) = xml;
+    let is_paired = !close.is_empty();
+    match loc {
+        "r" if is_paired => parse_run_atoms(part_path, full, rels, pkg, word_level, atoms)?,
+        "r" => {}
+        "oMath" | "oMathPara" if is_paired => atoms.push(InlineAtom::Math {
+            raw_xml: full.to_owned(),
+            key: canonical_fragment_digest(full),
+        }),
+        "hyperlink" if is_paired => {
+            atoms.push(parse_hyperlink_atom(part_path, open, inner, close, rels)?);
+        }
+        "fldSimple" => atoms.push(InlineAtom::SimpleField {
+            open_tag: open.to_owned(),
+            close_tag: close.to_owned(),
+            inner_xml: inner.to_owned(),
+            key: canonical_fragment_digest(full),
+        }),
+        "bookmarkStart" | "bookmarkEnd" | "proofErr" => atoms.push(InlineAtom::Bookmark {
+            raw_xml: full.to_owned(),
+        }),
+        other => {
+            return Err(patch_err_parts(
+                part_path,
+                &[
+                    crate::cold::get(crate::cold::DIFF_UNSUPPORTED_INLINE),
+                    " ",
+                    other,
+                ],
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_hyperlink_atom(
     part_path: &str,
-    elem_start: usize,
     open: &str,
     inner: &str,
     close: &str,
     rels: &RelLookup,
 ) -> EditResult<InlineAtom> {
     let mut open_scan = Scanner::new(open.as_bytes());
-    let tok = open_scan
-        .read()
-        .map_err(|e| DocxEditError::malformed(part_path, elem_start, e.message()))?;
+    let tok = read_token(&mut open_scan, part_path)?;
     let obody = open.get(tok.body.clone()).unwrap_or_default();
     let (qname, _) = xml_scan::split_name(obody);
     let (rid_val_range, target) =
@@ -228,7 +224,7 @@ fn parse_hyperlink_atom(
     let mut key_buf = String::from("link:");
     append_hyperlink_target(&mut key_buf, &target);
     key_buf.push('\0');
-    key_buf.push_str(&canonical_fragment_digest(inner).to_string());
+    push_digest_hex(&mut key_buf, &canonical_fragment_digest(inner));
     Ok(InlineAtom::Hyperlink {
         open_tag: open.to_owned(),
         close_tag: close.to_owned(),
@@ -236,6 +232,166 @@ fn parse_hyperlink_atom(
         target,
         inner_xml: inner.to_owned(),
         key: Sha256Digest::of(key_buf.as_bytes()),
+    })
+}
+
+pub(super) enum ParsedRun<'a> {
+    Plain {
+        rpr_xml: String,
+        rpr_key: Sha256Digest,
+        parts: Vec<(bool, String)>,
+    },
+    CommentRef(String),
+    Drawing {
+        has_other: bool,
+        blip: Option<(Range<usize>, String)>,
+    },
+    Unsupported(&'a str),
+    NonEmptyLeaf,
+}
+
+#[inline(never)]
+pub(super) fn parse_run_common<'a>(part_path: &str, run_xml: &'a str) -> EditResult<ParsedRun<'a>> {
+    let mut scanner = Scanner::new(run_xml.as_bytes());
+    let mut depth = 0usize;
+    let mut rpr_start: Option<usize> = None;
+    let mut rpr_xml = String::new();
+    let mut rpr_key = Sha256Digest::of(b"");
+    let mut in_t = false;
+    let mut t_buf = String::new();
+    let mut leaf_open: Option<usize> = None;
+    let mut has_drawing = false;
+    let mut blip: Option<(Range<usize>, String)> = None;
+    let mut has_non_drawing = false;
+    let mut only_ref: Option<String> = None;
+    let mut has_non_ref = false;
+    let mut unsupported: Option<&'a str> = None;
+    let mut non_empty_leaf = false;
+    let mut parts: Vec<(bool, String)> = Vec::new();
+
+    loop {
+        let start = scanner.position();
+        let token = read_token(&mut scanner, part_path)?;
+        let end = scanner.position();
+        let body = run_xml.get(token.body.clone()).unwrap_or_default();
+        let body_start = token.body.start;
+        match token.kind {
+            Kind::Eof => break,
+            Kind::Start | Kind::Empty => {
+                let is_start = token.kind == Kind::Start;
+                let (qname, _) = xml_scan::split_name(body);
+                let loc = local(qname);
+                if leaf_open.is_some() {
+                    if unsupported.is_none() {
+                        unsupported = Some(loc);
+                    }
+                } else if depth == 1 {
+                    match loc {
+                        "rPr" => {
+                            if is_start {
+                                rpr_start = Some(start);
+                            } else {
+                                rpr_xml = run_xml[start..end].to_owned();
+                                rpr_key = canonical_fragment_digest(&rpr_xml);
+                            }
+                        }
+                        "commentReference" => {
+                            if let Some((raw_id, _)) =
+                                find_attr(body, body_start, qname.len(), "id")
+                                && only_ref.is_none()
+                            {
+                                only_ref = Some(decode_xml_attr(raw_id).into_owned());
+                            } else {
+                                has_non_ref = true;
+                            }
+                            if unsupported.is_none() {
+                                unsupported = Some(loc);
+                            }
+                        }
+                        "t" => {
+                            has_non_drawing = true;
+                            has_non_ref = true;
+                            if is_start {
+                                in_t = true;
+                                t_buf.clear();
+                            }
+                        }
+                        "tab" | "br" | "cr" => {
+                            has_non_drawing = true;
+                            has_non_ref = true;
+                            if is_start {
+                                leaf_open = Some(start);
+                            } else {
+                                parts.push((false, run_xml[start..end].to_owned()));
+                            }
+                        }
+                        "drawing" if is_start => {
+                            has_drawing = true;
+                            has_non_ref = true;
+                        }
+                        other => {
+                            has_non_drawing = true;
+                            has_non_ref = true;
+                            if unsupported.is_none() {
+                                unsupported = Some(other);
+                            }
+                        }
+                    }
+                } else if has_drawing
+                    && loc == "blip"
+                    && let Some((embed, range)) = find_attr(body, body_start, qname.len(), "embed")
+                {
+                    blip = Some((range, decode_xml_attr(embed).into_owned()));
+                }
+                if is_start {
+                    depth += 1;
+                }
+            }
+            Kind::End => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 {
+                    if let Some(rs) = rpr_start.take() {
+                        rpr_xml = run_xml[rs..end].to_owned();
+                        rpr_key = canonical_fragment_digest(&rpr_xml);
+                    } else if in_t {
+                        in_t = false;
+                        if !t_buf.is_empty() {
+                            parts.push((true, std::mem::take(&mut t_buf)));
+                        }
+                    } else if let Some(ls) = leaf_open.take() {
+                        parts.push((false, run_xml[ls..end].to_owned()));
+                    }
+                }
+            }
+            Kind::Text | Kind::CData if in_t => t_buf.push_str(&xml_scan::normalize_text(body)),
+            Kind::Reference if in_t => push_xml_ref(&mut t_buf, body),
+            Kind::Text | Kind::CData if leaf_open.is_some() && !body.is_empty() => {
+                non_empty_leaf = true;
+            }
+            Kind::Reference if leaf_open.is_some() => non_empty_leaf = true,
+            _ => {}
+        }
+    }
+
+    if !has_non_ref && let Some(id) = only_ref {
+        return Ok(ParsedRun::CommentRef(id));
+    }
+    if let Some(loc) = unsupported {
+        return Ok(ParsedRun::Unsupported(loc));
+    }
+    if non_empty_leaf {
+        return Ok(ParsedRun::NonEmptyLeaf);
+    }
+    if has_drawing {
+        return Ok(ParsedRun::Drawing {
+            has_other: has_non_drawing,
+            blip,
+        });
+    }
+    Ok(ParsedRun::Plain {
+        rpr_xml,
+        rpr_key,
+        parts,
     })
 }
 
@@ -248,181 +404,178 @@ fn parse_run_atoms(
     word_level: bool,
     out: &mut Vec<InlineAtom>,
 ) -> EditResult<()> {
-    let mut scanner = Scanner::new(run_xml.as_bytes());
+    let parsed = parse_run_common(part_path, run_xml)?;
+    match parsed {
+        ParsedRun::Plain {
+            rpr_xml,
+            rpr_key,
+            parts,
+        } => {
+            for (is_text, val) in parts {
+                if is_text {
+                    if !word_level {
+                        out.push(InlineAtom::Text {
+                            rpr_xml: rpr_xml.clone(),
+                            rpr_key,
+                            text: val,
+                        });
+                    } else {
+                        for span in tokenize(&val) {
+                            out.push(InlineAtom::Text {
+                                rpr_xml: rpr_xml.clone(),
+                                rpr_key,
+                                text: val[span].to_owned(),
+                            });
+                        }
+                    }
+                } else {
+                    let key = canonical_fragment_digest(&val);
+                    out.push(InlineAtom::Leaf {
+                        rpr_xml: rpr_xml.clone(),
+                        rpr_key,
+                        raw_tag: val,
+                        key,
+                    });
+                }
+            }
+            Ok(())
+        }
+        ParsedRun::Drawing { has_other, blip } => {
+            if has_other {
+                return Err(patch_err_cold(
+                    part_path,
+                    crate::cold::DIFF_MIXED_TEXT_DRAWING,
+                ));
+            }
+            let Some((embed_val_range, rid)) = blip else {
+                return Err(patch_err_cold(part_path, crate::cold::DIFF_DRAWING_NO_REL));
+            };
+            let Some(target_path) = rels.internal_path(part_path, &rid) else {
+                return Err(patch_err_cold(
+                    part_path,
+                    crate::cold::DIFF_DRAWING_UNRESOLVED,
+                ));
+            };
+            let img_bytes = pkg
+                .read_entry(&target_path)?
+                .ok_or_else(|| DocxEditError::missing_part(&target_path))?;
+            let digest = Sha256Digest::of(&img_bytes);
+            out.push(InlineAtom::Image {
+                raw_xml: run_xml.to_owned(),
+                embed_val_range,
+                target_path,
+                digest,
+            });
+            Ok(())
+        }
+        ParsedRun::CommentRef(_) | ParsedRun::Unsupported(_) => {
+            let loc = match parsed {
+                ParsedRun::Unsupported(l) => l,
+                _ => "commentReference",
+            };
+            Err(patch_err_parts(
+                part_path,
+                &[
+                    crate::cold::get(crate::cold::DIFF_UNSUPPORTED_RUN),
+                    " ",
+                    loc,
+                ],
+            ))
+        }
+        ParsedRun::NonEmptyLeaf => Err(patch_err_cold(part_path, crate::cold::DIFF_NON_EMPTY_LEAF)),
+    }
+}
+
+#[inline(never)]
+pub(super) fn canonical_xml_digest(
+    part_path: &str,
+    xml: &str,
+    mut resolve: Option<(&RelLookup, &mut Package<'_>)>,
+) -> EditResult<Sha256Digest> {
+    let mut out = String::with_capacity(xml.len());
+    let mut scanner = Scanner::new(xml.as_bytes());
     let mut depth = 0usize;
-    let mut rpr_start: Option<usize> = None;
-    let mut rpr_xml = String::new();
-    let mut rpr_key = String::new();
-    let mut in_t = false;
-    let mut t_buf = String::new();
-    let mut has_drawing = false;
-    let mut blip: Option<(Range<usize>, String)> = None;
-    let mut has_non_drawing_content = false;
-
-    let push_text_tokens = |text: &str, rpr_xml: &str, rpr_key: &str, out: &mut Vec<InlineAtom>| {
-        if text.is_empty() {
-            return;
-        }
-        if !word_level {
-            out.push(InlineAtom::Text {
-                rpr_xml: rpr_xml.to_owned(),
-                rpr_key: rpr_key.to_owned(),
-                text: text.to_owned(),
-            });
-            return;
-        }
-        for span in tokenize(text) {
-            out.push(InlineAtom::Text {
-                rpr_xml: rpr_xml.to_owned(),
-                rpr_key: rpr_key.to_owned(),
-                text: text[span].to_owned(),
-            });
-        }
-    };
-
+    let mut skip_depth: Option<usize> = None;
     loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(part_path, start, e.message()))?;
-        let end = scanner.position();
-        let body = run_xml.get(token.body.clone()).unwrap_or_default();
+        let token = if resolve.is_some() {
+            read_token(&mut scanner, part_path)?
+        } else {
+            match scanner.read() {
+                Ok(t) => t,
+                Err(_) => break,
+            }
+        };
+        let body = xml.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
         match token.kind {
             Kind::Eof => break,
-            Kind::Start => {
+            Kind::Start | Kind::Empty => {
+                let is_start = token.kind == Kind::Start;
                 let (qname, _) = xml_scan::split_name(body);
                 let loc = local(qname);
-                if depth == 1 {
-                    match loc {
-                        "rPr" => rpr_start = Some(start),
-                        "t" => {
-                            in_t = true;
-                            t_buf.clear();
-                            has_non_drawing_content = true;
-                        }
-                        "drawing" => has_drawing = true,
-                        other => {
-                            return Err(patch_err_parts(
-                                part_path,
-                                &["unsupported run element ", other],
-                            ));
-                        }
-                    }
-                } else if has_drawing
-                    && loc == "blip"
-                    && let Some((embed, range)) = find_attr(body, body_start, qname.len(), "embed")
+                if resolve.is_some()
+                    && skip_depth.is_none()
+                    && matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr")
                 {
-                    blip = Some((range, decode_xml_attr(embed).into_owned()));
+                    if is_start {
+                        skip_depth = Some(depth);
+                    }
+                } else if skip_depth.is_none() {
+                    if loc == "hyperlink"
+                        && let Some((rels, _)) = resolve.as_ref()
+                    {
+                        let (_, target) =
+                            parse_hyperlink_target(part_path, body, body_start, qname.len(), rels);
+                        out.push_str("<hyperlink ");
+                        append_hyperlink_target(&mut out, &target);
+                        out.push('>');
+                        if !is_start {
+                            out.push_str("</hyperlink>");
+                        }
+                    } else if loc == "blip"
+                        && let Some((rels, pkg)) = resolve.as_mut()
+                    {
+                        out.push_str("<blip:");
+                        if let Some((embed, _)) = find_attr(body, body_start, qname.len(), "embed")
+                            && let Some(target) =
+                                rels.internal_path(part_path, decode_xml_attr(embed).as_ref())
+                            && let Some(bytes) = pkg.read_entry(&target)?
+                        {
+                            push_digest_hex(&mut out, &Sha256Digest::of(&bytes));
+                        }
+                        out.push('>');
+                        if !is_start {
+                            out.push_str("</blip>");
+                        }
+                    } else {
+                        append_std_tag(&mut out, loc, body, qname.len(), is_start);
+                    }
                 }
-                depth += 1;
-            }
-            Kind::Empty => {
-                let (qname, _) = xml_scan::split_name(body);
-                let loc = local(qname);
-                if depth == 1 {
-                    match loc {
-                        "rPr" => {
-                            rpr_xml = run_xml[start..end].to_owned();
-                            rpr_key = canonical_fragment_digest(&rpr_xml).to_string();
-                        }
-                        "t" => has_non_drawing_content = true,
-                        "tab" => {
-                            has_non_drawing_content = true;
-                            out.push(InlineAtom::Tab {
-                                rpr_xml: rpr_xml.clone(),
-                                rpr_key: rpr_key.clone(),
-                            });
-                        }
-                        "br" | "cr" => {
-                            has_non_drawing_content = true;
-                            out.push(InlineAtom::Br {
-                                rpr_xml: rpr_xml.clone(),
-                                rpr_key: rpr_key.clone(),
-                                raw_tag: run_xml[start..end].to_owned(),
-                            });
-                        }
-                        other => {
-                            return Err(patch_err_parts(
-                                part_path,
-                                &["unsupported run element ", other],
-                            ));
-                        }
-                    }
-                } else if has_drawing
-                    && loc == "blip"
-                    && let Some((embed, range)) = find_attr(body, body_start, qname.len(), "embed")
-                {
-                    blip = Some((range, decode_xml_attr(embed).into_owned()));
+                if is_start {
+                    depth += 1;
                 }
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
-                if depth == 1 {
-                    if let Some(rs) = rpr_start.take() {
-                        rpr_xml = run_xml[rs..end].to_owned();
-                        rpr_key = canonical_fragment_digest(&rpr_xml).to_string();
-                    } else if in_t {
-                        in_t = false;
-                        push_text_tokens(&t_buf, &rpr_xml, &rpr_key, out);
-                        t_buf.clear();
-                    }
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                } else if skip_depth.is_none() {
+                    let loc = local(xml_scan::end_name(body));
+                    push_parts(&mut out, &["</", loc, ">"]);
                 }
             }
-            Kind::Text | Kind::CData if in_t => t_buf.push_str(&xml_scan::normalize_text(body)),
-            Kind::Reference if in_t => push_xml_ref(&mut t_buf, body),
+            Kind::Text | Kind::CData if skip_depth.is_none() => {
+                out.push_str(&xml_scan::normalize_text(body));
+            }
+            Kind::Reference if skip_depth.is_none() => push_xml_ref(&mut out, body),
             _ => {}
         }
     }
-
-    if has_drawing {
-        if has_non_drawing_content {
-            return Err(patch_err(part_path, "mixed text and drawing run"));
-        }
-        let Some((embed_val_range, rid)) = blip else {
-            return Err(patch_err(part_path, "drawing without image relationship"));
-        };
-        let Some(target_path) = rels.internal_path(part_path, &rid) else {
-            return Err(patch_err(part_path, "unresolved drawing image"));
-        };
-        let img_bytes = pkg
-            .read_entry(&target_path)?
-            .ok_or_else(|| DocxEditError::missing_part(&target_path))?;
-        let digest = Sha256Digest::of(&img_bytes);
-        out.push(InlineAtom::Image {
-            raw_xml: run_xml.to_owned(),
-            embed_val_range,
-            target_path,
-            digest,
-        });
-    }
-    Ok(())
+    Ok(Sha256Digest::of(out.as_bytes()))
 }
 
-fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
-    let mut out = String::with_capacity(xml.len());
-    let mut scanner = Scanner::new(xml.as_bytes());
-    while let Ok(token) = scanner.read() {
-        let body = xml.get(token.body).unwrap_or_default();
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start | Kind::Empty => {
-                let (qname, _) = xml_scan::split_name(body);
-                append_std_tag(
-                    &mut out,
-                    local(qname),
-                    body,
-                    qname.len(),
-                    token.kind == Kind::Start,
-                );
-            }
-            Kind::End => out.push_str("</>"),
-            Kind::Text | Kind::CData => out.push_str(&xml_scan::normalize_text(body)),
-            Kind::Reference => push_xml_ref(&mut out, body),
-            _ => {}
-        }
-    }
-    Sha256Digest::of(out.as_bytes())
+pub(super) fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
+    canonical_xml_digest("", xml, None).unwrap_or_else(|_| Sha256Digest::of(b""))
 }
 
 pub(super) fn to_deleted_runs(path: &str, xml: &str) -> EditResult<String> {
@@ -431,10 +584,7 @@ pub(super) fn to_deleted_runs(path: &str, xml: &str) -> EditResult<String> {
     let mut out = String::with_capacity(xml.len() + 16);
     let mut cursor = 0usize;
     loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let body = xml.get(token.body.clone()).unwrap_or_default();
         match token.kind {
             Kind::Eof => break,
@@ -489,7 +639,7 @@ fn deleted_run_local(loc: &str) -> Option<&'static str> {
     }
 }
 
-fn split_leading_fld_data<'a>(
+pub(super) fn split_leading_fld_data<'a>(
     path: &str,
     inner_xml: &'a str,
 ) -> EditResult<(Option<&'a str>, &'a str)> {
@@ -498,9 +648,7 @@ fn split_leading_fld_data<'a>(
     let mut data_start: Option<usize> = None;
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = inner_xml.get(token.body).unwrap_or_default();
         match token.kind {
@@ -542,10 +690,6 @@ fn split_leading_fld_data<'a>(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "converts a simple field into complex field runs inside a tracked revision"
-)]
 #[inline(never)]
 pub(super) fn append_tracked_simple_field(
     path: &str,
@@ -553,14 +697,11 @@ pub(super) fn append_tracked_simple_field(
     inner_xml: &str,
     convert_to_del_text: bool,
     word: &WordPrefix,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
+    ns: NsPair<'_>,
     run_batch: &mut String,
 ) -> EditResult<()> {
     let mut open_scan = Scanner::new(open_tag.as_bytes());
-    let tok = open_scan
-        .read()
-        .map_err(|e| DocxEditError::malformed(path, 0, e.message()))?;
+    let tok = read_token(&mut open_scan, path)?;
     let body = open_tag.get(tok.body.clone()).unwrap_or_default();
     let (qname, _) = xml_scan::split_name(body);
     let instr_raw = find_attr(body, tok.body.start, qname.len(), "instr")
@@ -584,7 +725,7 @@ pub(super) fn append_tracked_simple_field(
         }
     }
     if let Some(data_xml) = fld_data {
-        let carried = carry_missing_namespaces(path, data_xml, new_bindings, old_bindings)?;
+        let carried = carry_missing_namespaces(path, data_xml, ns.0, ns.1)?;
         push_parts(run_batch, &[">", &carried, "</", p, "fldChar></", p, "r>"]);
     } else {
         push_parts(run_batch, &["/><", "/", p, "r>"]);
@@ -604,33 +745,26 @@ pub(super) fn append_tracked_simple_field(
     push_parts(run_batch, &["</", p, instr_elem, "></", p, "r>"]);
 
     if !result_xml.trim().is_empty() {
-        push_parts(
-            run_batch,
-            &[
-                "<",
-                p,
-                "r><",
-                p,
-                "fldChar ",
-                p,
-                "fldCharType=\"separate\"/></",
-                p,
-                "r>",
-            ],
-        );
+        push_fld_char_empty(p, "separate", run_batch);
         append_tracked_field_inner(
-            path,
+            &TrackedFieldCtx {
+                path,
+                convert_to_del_text,
+                word,
+                ns,
+            },
             result_xml,
-            convert_to_del_text,
-            word,
-            new_bindings,
-            old_bindings,
             run_batch,
         )?;
     }
 
+    push_fld_char_empty(p, "end", run_batch);
+    Ok(())
+}
+
+fn push_fld_char_empty(p: &str, kind: &str, out: &mut String) {
     push_parts(
-        run_batch,
+        out,
         &[
             "<",
             p,
@@ -638,21 +772,18 @@ pub(super) fn append_tracked_simple_field(
             p,
             "fldChar ",
             p,
-            "fldCharType=\"end\"/></",
+            "fldCharType=\"",
+            kind,
+            "\"/></",
             p,
             "r>",
         ],
     );
-    Ok(())
 }
 
 fn append_tracked_field_inner(
-    path: &str,
+    ctx: &TrackedFieldCtx<'_>,
     inner_xml: &str,
-    convert_to_del_text: bool,
-    word: &WordPrefix,
-    new_bindings: &[(&str, &str)],
-    old_bindings: &[(&str, &str)],
     run_batch: &mut String,
 ) -> EditResult<()> {
     let mut scanner = Scanner::new(inner_xml.as_bytes());
@@ -663,9 +794,7 @@ fn append_tracked_field_inner(
 
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, ctx.path)?;
         let end = scanner.position();
         let body = inner_xml.get(token.body).unwrap_or_default();
         match token.kind {
@@ -683,34 +812,14 @@ fn append_tracked_field_inner(
                 if depth == 0 {
                     let (qname, _) = xml_scan::split_name(body);
                     let raw = &inner_xml[start..end];
-                    append_tracked_field_child(
-                        &TrackedFieldCtx {
-                            path,
-                            convert_to_del_text,
-                            word,
-                            new_bindings,
-                            old_bindings,
-                        },
-                        local(qname),
-                        raw,
-                        raw,
-                        "",
-                        false,
-                        run_batch,
-                    )?;
+                    append_tracked_field_child(ctx, local(qname), raw, raw, "", false, run_batch)?;
                 }
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     append_tracked_field_child(
-                        &TrackedFieldCtx {
-                            path,
-                            convert_to_del_text,
-                            word,
-                            new_bindings,
-                            old_bindings,
-                        },
+                        ctx,
                         elem_local,
                         &inner_xml[elem_start..end],
                         &inner_xml[elem_start..elem_open_end],
@@ -730,8 +839,7 @@ struct TrackedFieldCtx<'a> {
     path: &'a str,
     convert_to_del_text: bool,
     word: &'a WordPrefix,
-    new_bindings: &'a [(&'a str, &'a str)],
-    old_bindings: &'a [(&'a str, &'a str)],
+    ns: NsPair<'a>,
 }
 
 #[inline(never)]
@@ -751,21 +859,13 @@ fn append_tracked_field_child(
             inner,
             ctx.convert_to_del_text,
             ctx.word,
-            ctx.new_bindings,
-            ctx.old_bindings,
+            ctx.ns,
             run_batch,
         ),
-        "hyperlink" => Err(patch_err(
-            ctx.path,
-            "simple field contains a hyperlink inside a tracked revision",
-        )),
-        "fldData" => Err(patch_err(
-            ctx.path,
-            "simple field contains misplaced or duplicate field data",
-        )),
+        "hyperlink" => Err(patch_err_cold(ctx.path, crate::cold::DIFF_FIELD_HYPERLINK)),
+        "fldData" => Err(patch_err_cold(ctx.path, crate::cold::DIFF_FIELD_DATA_BAD)),
         _ => {
-            let carried =
-                carry_missing_namespaces(ctx.path, full_xml, ctx.new_bindings, ctx.old_bindings)?;
+            let carried = carry_missing_namespaces(ctx.path, full_xml, ctx.ns.0, ctx.ns.1)?;
             if is_paired && ctx.convert_to_del_text {
                 run_batch.push_str(&to_deleted_runs(ctx.path, &carried)?);
             } else {

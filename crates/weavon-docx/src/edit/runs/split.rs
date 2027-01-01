@@ -7,10 +7,10 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 use super::super::attribution::Attribution;
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, PackagePart};
-use super::super::insert::push_text;
-use super::super::output::{Sink, concat_parts, push_parts, push_u64, push_xml_text_preserve_cr};
+use super::super::insert::{push_literal_text, push_text, push_text_elem};
+use super::super::output::{Sink, concat_parts, push_parts, push_u64};
 use super::super::scan::{PartTree, WordPrefix};
-use super::{Cut, Cuts, Runs, XML_SPACE, element, is_symbol};
+use super::{Cut, Cuts, InsertText, Runs, element, is_symbol};
 
 #[derive(Clone, Copy)]
 pub(in crate::edit) enum Markup<'a> {
@@ -441,7 +441,7 @@ impl Writer<'_, '_> {
         else {
             return Ok(());
         };
-        if std::mem::replace(done, true) || cut.insert.is_empty() {
+        if std::mem::replace(done, true) || cut.insert.as_text().is_empty() {
             return Ok(());
         }
         let id = self.ids.take()?;
@@ -462,7 +462,11 @@ impl Writer<'_, '_> {
                 None => state.out.push_str(self.text(props.range.clone())),
             }
         }
-        push_text(prefix, cut.insert, &mut state.out);
+        match cut.insert {
+            InsertText::Plain(text) => push_text(prefix, text, &mut state.out),
+            InsertText::Literal(text) => push_literal_text(prefix, text, &mut state.out),
+            InsertText::RunXml { xml, .. } => state.out.push_str(xml),
+        }
         push_parts(
             &mut state.out,
             &["</", prefix, "r></", &head.word.prefix, "ins>"],
@@ -501,18 +505,7 @@ impl Writer<'_, '_> {
             _ => "t",
         };
         let text = text.get(sub.clone()).unwrap_or_default();
-        let spaced = [text.chars().next(), text.chars().next_back()]
-            .iter()
-            .flatten()
-            .any(|ch| XML_SPACE.contains(ch));
-        let space = if spaced {
-            " xml:space=\"preserve\""
-        } else {
-            ""
-        };
-        push_parts(&mut state.out, &["<", prefix, name, space, ">"]);
-        push_xml_text_preserve_cr(text, &mut state.out);
-        push_parts(&mut state.out, &["</", prefix, name, ">"]);
+        push_text_elem(prefix, name, text, &mut state.out);
     }
 
     fn text(&self, range: Range<usize>) -> &str {

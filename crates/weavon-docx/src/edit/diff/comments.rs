@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
-
 use weavon_archive::xml::escape_xml_attr;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
-use super::super::error::{DocxEditError, EditResult};
+use super::super::error::EditResult;
 use super::super::index::{FreshIds, Package, PartKind, index_part};
 use super::super::output::{Budget, Sink, concat_parts, push_parts, push_u64};
 use super::super::publish::{Origin, PartEdit};
 use super::super::scan::{STRICT_WORD_URI, WORD_URI};
-use super::inspect::{decode_xml_attr, find_attr, local, patch_err_parts};
+use super::inspect::{
+    comment_id_attr, kv_get, kv_set, local, patch_err_parts, read_token, utf8_str,
+};
 use super::media::{MediaBinder, insert_before_root_close};
 use super::numbering::rewrite_first_attr;
 
@@ -16,7 +16,7 @@ const COMMENTS_PART: &str = "word/comments.xml";
 
 pub(super) struct CommentBinder {
     part_path: String,
-    new_comments: BTreeMap<String, String>,
+    new_comments: Vec<(String, String)>,
     added_xml: Vec<String>,
     new_bindings: Vec<(String, String)>,
 }
@@ -46,10 +46,14 @@ impl CommentBinder {
         ids: &mut FreshIds,
         part_path: &str,
     ) -> EditResult<u32> {
-        let Some(raw) = self.new_comments.get(new_comment_id) else {
+        let Some(raw) = kv_get(&self.new_comments, new_comment_id) else {
             return Err(patch_err_parts(
                 part_path,
-                &["comment ", new_comment_id, " is missing from comments part"],
+                &[
+                    "comment ",
+                    new_comment_id,
+                    crate::cold::get(crate::cold::DIFF_COMMENT_MISSING),
+                ],
             ));
         };
         let fresh = ids.take()?;
@@ -124,41 +128,29 @@ impl CommentBinder {
             return Ok(());
         }
 
-        let existing_idx = old_pkg
+        let (path, source_bytes, base, raw_bytes, origins) = if let Some(part_idx) = old_pkg
             .parts
             .iter()
-            .position(|p| p.path.eq_ignore_ascii_case(&self.part_path));
-        if let Some(part_idx) = existing_idx {
+            .position(|p| p.path.eq_ignore_ascii_case(&self.part_path))
+        {
             let part = &old_pkg.parts[part_idx];
             let path = part.path.clone();
-            let (updated_bytes, paras) =
-                append_comments_xml(&source_id, &path, &part.bytes, &joined)?;
+            let (updated, paras) = append_comments_xml(&source_id, &path, &part.bytes, &joined)?;
             let base = old_pkg.paragraphs(part);
-            let mut origins: Vec<Origin> = base
-                .iter()
-                .enumerate()
-                .map(|(at, p)| Origin {
+            let mut origins = Vec::with_capacity(paras.len());
+            for (at, p) in base.iter().enumerate() {
+                origins.push(Origin {
                     source_paragraph: Some(at),
                     text_sha256: p.text_sha256,
-                })
-                .collect();
+                });
+            }
             push_new_origins(&mut origins, paras.get(base.len()..).unwrap_or_default());
-            let mut out = budget.part(&path, &part.bytes);
-            out.push(&updated_bytes)?;
-            let bytes = out.into_bytes();
-            edits.push(PartEdit {
-                path,
-                kind: PartKind::Comments,
-                source_bytes: Some(&part.bytes),
-                base,
-                bytes,
-                origins,
-            });
+            (path, Some(part.bytes.as_slice()), base, updated, origins)
         } else {
             let strict = old_pkg.main_part()?.tree.strict;
             let w_uri = if strict { STRICT_WORD_URI } else { WORD_URI };
             let xml = concat_parts(&[
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+                crate::cold::get(crate::cold::XML_DECL_STANDALONE),
                 "<w:comments xmlns:w=\"",
                 w_uri,
                 "\">",
@@ -170,24 +162,25 @@ impl CommentBinder {
                 index_part(&source_id, &self.part_path, PartKind::Comments, &raw_bytes)?;
             let mut origins = Vec::with_capacity(paras.len());
             push_new_origins(&mut origins, &paras);
-            let mut out = budget.part(&self.part_path, &[]);
-            out.push(&raw_bytes)?;
-            let bytes = out.into_bytes();
-            edits.push(PartEdit {
-                path: self.part_path,
-                kind: PartKind::Comments,
-                source_bytes: None,
-                base: &[],
-                bytes,
-                origins,
-            });
-        }
+            (self.part_path, None, &[][..], raw_bytes, origins)
+        };
+        let mut out = budget.part(&path, source_bytes.unwrap_or_default());
+        out.push(&raw_bytes)?;
+        let bytes = out.into_bytes();
+        edits.push(PartEdit {
+            path,
+            kind: PartKind::Comments,
+            source_bytes,
+            base,
+            bytes,
+            origins,
+        });
         Ok(())
     }
 }
 
 struct ParsedComments {
-    entries: BTreeMap<String, String>,
+    entries: Vec<(String, String)>,
     bindings: Vec<(String, String)>,
 }
 
@@ -198,8 +191,7 @@ fn append_comments_xml(
     bytes: &[u8],
     joined: &str,
 ) -> EditResult<(Vec<u8>, Vec<super::super::index::DocxParagraph>)> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|e| DocxEditError::malformed(path, e.valid_up_to(), "not UTF-8"))?;
+    let text = utf8_str(bytes, path)?;
     let updated = insert_before_root_close(path, text, joined)?.into_bytes();
     let (_, paras) = index_part(source_id, path, PartKind::Comments, &updated)?;
     Ok((updated, paras))
@@ -254,23 +246,20 @@ fn parse_comments_part_with_bindings(
             Some(bytes) => (fallback_path.to_owned(), bytes, Vec::new()),
             None => {
                 return Ok(ParsedComments {
-                    entries: BTreeMap::new(),
+                    entries: Vec::new(),
                     bindings: Vec::new(),
                 });
             }
         },
     };
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|e| DocxEditError::malformed(&path, e.valid_up_to(), "not UTF-8"))?;
-    let mut map = BTreeMap::new();
+    let text = utf8_str(&bytes, &path)?;
+    let mut map = Vec::new();
     let mut scanner = Scanner::new(text.as_bytes());
     let mut depth = 0usize;
     let mut cur: Option<(usize, String)> = None;
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(&path, start, e.message()))?;
+        let token = read_token(&mut scanner, &path)?;
         let end = scanner.position();
         let body = text.get(token.body.clone()).unwrap_or_default();
         let body_start = token.body.start;
@@ -280,13 +269,12 @@ fn parse_comments_part_with_bindings(
                 let (qname, _) = xml_scan::split_name(body);
                 if depth == 1
                     && local(qname) == "comment"
-                    && let Some((id, _)) = find_attr(body, body_start, qname.len(), "id")
+                    && let Some(id) = comment_id_attr(body, body_start, qname.len())
                 {
-                    let id = decode_xml_attr(id).into_owned();
                     if token.kind == Kind::Start {
                         cur = Some((start, id));
                     } else {
-                        map.insert(id, text[start..end].to_owned());
+                        kv_set(&mut map, id, text[start..end].to_owned());
                     }
                 }
                 if token.kind == Kind::Start {
@@ -298,7 +286,7 @@ fn parse_comments_part_with_bindings(
                 if depth == 1
                     && let Some((c_start, id)) = cur.take()
                 {
-                    map.insert(id, text[c_start..end].to_owned());
+                    kv_set(&mut map, id, text[c_start..end].to_owned());
                 }
             }
             _ => {}
@@ -334,10 +322,7 @@ pub(super) fn carry_missing_namespaces(
     }
 
     loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let body = xml.get(token.body.clone()).unwrap_or_default();
         match token.kind {
             Kind::Eof => break,

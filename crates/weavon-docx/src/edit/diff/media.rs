@@ -1,30 +1,26 @@
-use std::collections::{BTreeMap, HashMap};
-
 use weavon_archive::media::{hashed_media_path, mime_from_extension};
 use weavon_archive::opc::{parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{XmlOptions, escape_xml_attr, parse};
 use weavon_archive::zip::ArchiveLimits;
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{Package, PartKind, xml_limits};
-use super::super::output::{Budget, Sink, concat_parts, push_parts, push_u64};
+use super::super::output::{Budget, concat_parts, push_parts, push_u64};
 use super::super::publish::PartEdit;
-use super::inspect::HyperlinkTarget;
+use super::inspect::{
+    HyperlinkTarget, expand_empty_tag, kv_get, kv_set, push_part_edit, read_token, utf8_str,
+};
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
-const RELATIONSHIPS_URI: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-const IMAGE_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-const HYPERLINK_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
 pub(super) struct MediaBinder {
     limits: ArchiveLimits,
-    existing_by_digest: HashMap<Sha256Digest, String>,
+    existing_by_digest: Vec<(Sha256Digest, String)>,
     added_media: Vec<(String, Vec<u8>)>,
-    part_rels: BTreeMap<String, PartRelsState>,
+    part_rels: Vec<(String, PartRelsState)>,
     added_extensions: Vec<(String, String)>,
     added_overrides: Vec<(String, String)>,
     existing_content_types: Option<Vec<u8>>,
@@ -35,21 +31,26 @@ struct PartRelsState {
     part_dir: String,
     source_bytes: Option<Vec<u8>>,
     used_ids: Vec<String>,
-    by_target: HashMap<String, String>,
-    by_hyperlink: HashMap<(bool, String), String>,
+    by_target: Vec<(String, String)>,
+    by_hyperlink: Vec<(bool, String, String)>,
     added_xml: Vec<String>,
     next_id: u64,
 }
 
 impl MediaBinder {
     pub(super) fn new(old_pkg: &mut Package<'_>, limits: ArchiveLimits) -> EditResult<Self> {
-        let mut existing_by_digest = HashMap::new();
+        let mut existing_by_digest = Vec::new();
         for name in old_pkg.entry_names() {
             let lower = name.to_ascii_lowercase();
             if lower.starts_with("word/media/")
                 && let Some(bytes) = old_pkg.read_entry(&name)?
             {
-                existing_by_digest.insert(Sha256Digest::of(&bytes), name);
+                let digest = Sha256Digest::of(&bytes);
+                if let Some((_, slot)) = existing_by_digest.iter_mut().find(|(d, _)| *d == digest) {
+                    *slot = name;
+                } else {
+                    existing_by_digest.push((digest, name));
+                }
             }
         }
         let existing_content_types = old_pkg.read_entry(CONTENT_TYPES)?;
@@ -57,7 +58,7 @@ impl MediaBinder {
             limits,
             existing_by_digest,
             added_media: Vec::new(),
-            part_rels: BTreeMap::new(),
+            part_rels: Vec::new(),
             added_extensions: Vec::new(),
             added_overrides: Vec::new(),
             existing_content_types,
@@ -69,57 +70,62 @@ impl MediaBinder {
         old_pkg: &mut Package<'_>,
         part_path: &str,
     ) -> EditResult<&mut PartRelsState> {
-        if !self.part_rels.contains_key(part_path) {
-            let rels_path = rels_part_for(part_path);
-            let source_bytes = old_pkg.read_entry(&rels_path)?;
-            let mut used_ids = Vec::new();
-            let mut by_target = HashMap::new();
-            let mut by_hyperlink = HashMap::new();
-            if let Some(bytes) = &source_bytes {
-                let text = std::str::from_utf8(bytes).map_err(|e| {
-                    DocxEditError::malformed(&rels_path, e.valid_up_to(), "not UTF-8")
-                })?;
-                let doc = parse(text, &xml_limits(self.limits), XmlOptions::default())
-                    .map_err(|e| DocxEditError::malformed(&rels_path, 0, &e.to_string()))?;
-                for rel in parse_relationships(&doc) {
-                    used_ids.push(rel.id.to_string());
-                    if !rel.external
-                        && rel.kind.ends_with("/image")
-                        && let Some(resolved) = resolve_target(part_path, &rel.target)
+        if let Some(pos) = self.part_rels.iter().position(|(k, _)| k == part_path) {
+            return Ok(&mut self.part_rels[pos].1);
+        }
+        let rels_path = rels_part_for(part_path);
+        let source_bytes = old_pkg.read_entry(&rels_path)?;
+        let mut used_ids = Vec::new();
+        let mut by_target: Vec<(String, String)> = Vec::new();
+        let mut by_hyperlink: Vec<(bool, String, String)> = Vec::new();
+        if let Some(bytes) = &source_bytes {
+            let text = utf8_str(bytes, &rels_path)?;
+            let doc = parse(text, &xml_limits(self.limits), XmlOptions::default())
+                .map_err(|e| DocxEditError::malformed(&rels_path, 0, &e.to_string()))?;
+            for rel in parse_relationships(&doc) {
+                used_ids.push(rel.id.to_string());
+                if !rel.external
+                    && rel.kind.ends_with("/image")
+                    && let Some(resolved) = resolve_target(part_path, &rel.target)
+                {
+                    kv_set(&mut by_target, resolved, rel.id.to_string());
+                } else if rel.kind.ends_with("/hyperlink") {
+                    let key_target = if rel.external {
+                        rel.target.to_string()
+                    } else {
+                        resolve_target(part_path, &rel.target)
+                            .unwrap_or_else(|| rel.target.to_string())
+                    };
+                    if let Some((_, _, slot)) = by_hyperlink
+                        .iter_mut()
+                        .find(|(e, t, _)| *e == rel.external && *t == key_target)
                     {
-                        by_target.insert(resolved, rel.id.to_string());
-                    } else if rel.kind.ends_with("/hyperlink") {
-                        let key_target = if rel.external {
-                            rel.target.to_string()
-                        } else {
-                            resolve_target(part_path, &rel.target)
-                                .unwrap_or_else(|| rel.target.to_string())
-                        };
-                        by_hyperlink.insert((rel.external, key_target), rel.id.to_string());
+                        *slot = rel.id.to_string();
+                    } else {
+                        by_hyperlink.push((rel.external, key_target, rel.id.to_string()));
                     }
                 }
             }
-            let part_dir = part_path
-                .rsplit_once('/')
-                .map_or("", |(dir, _)| dir)
-                .to_owned();
-            self.part_rels.insert(
-                part_path.to_owned(),
-                PartRelsState {
-                    rels_path,
-                    part_dir,
-                    source_bytes,
-                    used_ids,
-                    by_target,
-                    by_hyperlink,
-                    added_xml: Vec::new(),
-                    next_id: 1,
-                },
-            );
         }
-        self.part_rels
-            .get_mut(part_path)
-            .ok_or_else(|| DocxEditError::verify_box(Some(part_path), "missing rels state"))
+        let part_dir = part_path
+            .rsplit_once('/')
+            .map_or("", |(dir, _)| dir)
+            .to_owned();
+        let idx = self.part_rels.len();
+        self.part_rels.push((
+            part_path.to_owned(),
+            PartRelsState {
+                rels_path,
+                part_dir,
+                source_bytes,
+                used_ids,
+                by_target,
+                by_hyperlink,
+                added_xml: Vec::new(),
+                next_id: 1,
+            },
+        ));
+        Ok(&mut self.part_rels[idx].1)
     }
 
     pub(super) fn bind_hyperlink(
@@ -132,8 +138,11 @@ impl MediaBinder {
             return Ok(None);
         };
         let state = self.ensure_rels(old_pkg, part_path)?;
-        let key = (target.external, target_str.clone());
-        if let Some(existing) = state.by_hyperlink.get(&key) {
+        if let Some((_, _, existing)) = state
+            .by_hyperlink
+            .iter()
+            .find(|(e, t, _)| *e == target.external && t == target_str)
+        {
             return Ok(Some(existing.clone()));
         }
         let rid = next_rel_id(state);
@@ -142,25 +151,16 @@ impl MediaBinder {
         } else {
             relative_target(&state.part_dir, target_str)
         };
-        let mut entry = String::new();
-        push_parts(
-            &mut entry,
-            &[
-                "<Relationship Id=\"",
-                &rid,
-                "\" Type=\"",
-                HYPERLINK_REL_TYPE,
-                "\" Target=\"",
-            ],
+        push_rel_xml(
+            state,
+            &rid,
+            crate::cold::get(crate::cold::REL_HYPERLINK),
+            &written_target,
+            target.external,
         );
-        escape_xml_attr(&written_target, &mut entry);
-        if target.external {
-            entry.push_str("\" TargetMode=\"External\"/>");
-        } else {
-            entry.push_str("\"/>");
-        }
-        state.by_hyperlink.insert(key, rid.clone());
-        state.added_xml.push(entry);
+        state
+            .by_hyperlink
+            .push((target.external, target_str.clone(), rid.clone()));
         Ok(Some(rid))
     }
 
@@ -174,16 +174,7 @@ impl MediaBinder {
         let state = self.ensure_rels(old_pkg, part_path)?;
         let rid = next_rel_id(state);
         let relative = relative_target(&state.part_dir, dest_part);
-        let entry = concat_parts(&[
-            "<Relationship Id=\"",
-            &rid,
-            "\" Type=\"",
-            rel_type,
-            "\" Target=\"",
-            &relative,
-            "\"/>",
-        ]);
-        state.added_xml.push(entry);
+        push_rel_xml(state, &rid, rel_type, &relative, false);
         Ok(rid)
     }
 
@@ -206,7 +197,9 @@ impl MediaBinder {
         new_target_path: &str,
         digest: Sha256Digest,
     ) -> EditResult<String> {
-        let target_in_old = if let Some(existing) = self.existing_by_digest.get(&digest) {
+        let target_in_old = if let Some((_, existing)) =
+            self.existing_by_digest.iter().find(|(d, _)| *d == digest)
+        {
             existing.clone()
         } else {
             let bytes = new_pkg
@@ -234,46 +227,34 @@ impl MediaBinder {
                     self.added_extensions.push((ext_lower, mime.to_owned()));
                 }
             }
-            self.existing_by_digest.insert(digest, dest.clone());
+            self.existing_by_digest.push((digest, dest.clone()));
             self.added_media.push((dest.clone(), bytes));
             dest
         };
 
         let state = self.ensure_rels(old_pkg, part_path)?;
-        if let Some(existing_rid) = state.by_target.get(&target_in_old) {
-            return Ok(existing_rid.clone());
+        if let Some(existing_rid) = kv_get(&state.by_target, &target_in_old) {
+            return Ok(existing_rid.to_owned());
         }
         let rid = next_rel_id(state);
         let relative = relative_target(&state.part_dir, &target_in_old);
-        let entry = concat_parts(&[
-            "<Relationship Id=\"",
+        push_rel_xml(
+            state,
             &rid,
-            "\" Type=\"",
-            IMAGE_REL_TYPE,
-            "\" Target=\"",
+            crate::cold::get(crate::cold::REL_IMAGE),
             &relative,
-            "\"/>",
-        ]);
-        state.by_target.insert(target_in_old, rid.clone());
-        state.added_xml.push(entry);
+            false,
+        );
+        state.by_target.push((target_in_old, rid.clone()));
         Ok(rid)
     }
 
-    pub(super) fn into_edits<'p>(self, budget: &mut Budget) -> EditResult<Vec<PartEdit<'p>>> {
+    pub(super) fn into_edits<'p>(mut self, budget: &mut Budget) -> EditResult<Vec<PartEdit<'p>>> {
         let mut edits = Vec::new();
         for (path, bytes) in self.added_media {
-            let mut out = budget.part(&path, &[]);
-            out.push(&bytes)?;
-            let bytes = out.into_bytes();
-            edits.push(PartEdit {
-                path,
-                kind: PartKind::Binary,
-                source_bytes: None,
-                base: &[],
-                bytes,
-                origins: Vec::new(),
-            });
+            push_part_edit(&mut edits, budget, path, PartKind::Binary, None, &bytes)?;
         }
+        self.part_rels.sort_cold_by(|a, b| a.0.cmp(&b.0));
         for (_, state) in self.part_rels {
             if state.added_xml.is_empty() {
                 continue;
@@ -281,17 +262,15 @@ impl MediaBinder {
             let joined = state.added_xml.concat();
             let (source_bytes, bytes) = match state.source_bytes {
                 Some(ref orig) => {
-                    let text = std::str::from_utf8(orig).map_err(|e| {
-                        DocxEditError::malformed(&state.rels_path, e.valid_up_to(), "not UTF-8")
-                    })?;
+                    let text = utf8_str(orig, &state.rels_path)?;
                     let updated = insert_before_root_close(&state.rels_path, text, &joined)?;
-                    (Some(()), updated.into_bytes())
+                    (Some(&[][..]), updated.into_bytes())
                 }
                 None => {
                     let xml = concat_parts(&[
-                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+                        crate::cold::get(crate::cold::XML_DECL_STANDALONE),
                         "<Relationships xmlns=\"",
-                        RELATIONSHIPS_URI,
+                        crate::cold::get(crate::cold::REL_NS_PACKAGE),
                         "\">",
                         &joined,
                         "</Relationships>",
@@ -299,69 +278,89 @@ impl MediaBinder {
                     (None, xml.into_bytes())
                 }
             };
-            let mut out = budget.part(&state.rels_path, &[]);
-            out.push(&bytes)?;
-            let bytes = out.into_bytes();
-            edits.push(PartEdit {
-                path: state.rels_path,
-                kind: PartKind::Other,
-                source_bytes: source_bytes.map(|()| &[][..]),
-                base: &[],
-                bytes,
-                origins: Vec::new(),
-            });
+            push_part_edit(
+                &mut edits,
+                budget,
+                state.rels_path,
+                PartKind::Other,
+                source_bytes,
+                &bytes,
+            )?;
         }
         if (!self.added_extensions.is_empty() || !self.added_overrides.is_empty())
             && let Some(ct_bytes) = self.existing_content_types
         {
-            let text = std::str::from_utf8(&ct_bytes).map_err(|e| {
-                DocxEditError::malformed(CONTENT_TYPES, e.valid_up_to(), "not UTF-8")
-            })?;
+            let text = utf8_str(&ct_bytes, CONTENT_TYPES)?;
             let lower = text.to_ascii_lowercase();
             let mut inserts = String::new();
-            for (ext, mime) in &self.added_extensions {
-                let needle1 = concat_parts(&["extension=\"", ext, "\""]);
-                let needle2 = concat_parts(&["extension='", ext, "'"]);
-                if !lower.contains(&needle1) && !lower.contains(&needle2) {
-                    inserts.push_str(&concat_parts(&[
-                        "<Default Extension=\"",
-                        ext,
-                        "\" ContentType=\"",
-                        mime,
-                        "\"/>",
-                    ]));
-                }
-            }
-            for (part_name, mime) in &self.added_overrides {
-                let part_lower = part_name.to_ascii_lowercase();
-                let needle1 = concat_parts(&["partname=\"", &part_lower, "\""]);
-                let needle2 = concat_parts(&["partname='", &part_lower, "'"]);
-                if !lower.contains(&needle1) && !lower.contains(&needle2) {
-                    inserts.push_str(&concat_parts(&[
-                        "<Override PartName=\"",
-                        part_name,
-                        "\" ContentType=\"",
-                        mime,
-                        "\"/>",
-                    ]));
+            for (tag, attr, attr_l, items) in [
+                ("Default", "Extension", "extension", &self.added_extensions),
+                ("Override", "PartName", "partname", &self.added_overrides),
+            ] {
+                for (val, mime) in items {
+                    let val_l = val.to_ascii_lowercase();
+                    if !lower.contains(&concat_parts(&[attr_l, "=\"", &val_l, "\""]))
+                        && !lower.contains(&concat_parts(&[attr_l, "='", &val_l, "'"]))
+                    {
+                        push_parts(
+                            &mut inserts,
+                            &[
+                                "<",
+                                tag,
+                                " ",
+                                attr,
+                                "=\"",
+                                val,
+                                "\" ContentType=\"",
+                                mime,
+                                "\"/>",
+                            ],
+                        );
+                    }
                 }
             }
             if !inserts.is_empty() {
                 let updated = insert_before_root_close(CONTENT_TYPES, text, &inserts)?;
-                let mut out = budget.part(CONTENT_TYPES, &[]);
-                out.push(updated.as_bytes())?;
-                edits.push(PartEdit {
-                    path: CONTENT_TYPES.to_owned(),
-                    kind: PartKind::Other,
-                    source_bytes: Some(&[]),
-                    base: &[],
-                    bytes: out.into_bytes(),
-                    origins: Vec::new(),
-                });
+                push_part_edit(
+                    &mut edits,
+                    budget,
+                    CONTENT_TYPES.to_owned(),
+                    PartKind::Other,
+                    Some(&[]),
+                    updated.as_bytes(),
+                )?;
             }
         }
         Ok(edits)
     }
+}
+
+#[inline(never)]
+fn push_rel_xml(
+    state: &mut PartRelsState,
+    rid: &str,
+    rel_type: &str,
+    target: &str,
+    external: bool,
+) {
+    let mut entry = String::new();
+    push_parts(
+        &mut entry,
+        &[
+            "<Relationship Id=\"",
+            rid,
+            "\" Type=\"",
+            rel_type,
+            "\" Target=\"",
+        ],
+    );
+    escape_xml_attr(target, &mut entry);
+    entry.push_str(if external {
+        "\" TargetMode=\"External\"/>"
+    } else {
+        "\"/>"
+    });
+    state.added_xml.push(entry);
 }
 
 fn next_rel_id(state: &mut PartRelsState) -> String {
@@ -396,25 +395,21 @@ pub(super) fn insert_before_root_close(path: &str, text: &str, insert: &str) -> 
     let mut depth = 0usize;
     loop {
         let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let token = read_token(&mut scanner, path)?;
         let end = scanner.position();
         let body = text.get(token.body).unwrap_or_default();
         match token.kind {
             Kind::Eof => break,
-            Kind::Start => {
+            Kind::Start | Kind::Empty => {
                 if depth == 0 {
                     let (qname, _) = xml_scan::split_name(body);
                     root_name = Some(qname.to_owned());
+                    if token.kind == Kind::Empty {
+                        root_empty_slash = Some(end.saturating_sub(2));
+                    }
                 }
-                depth += 1;
-            }
-            Kind::Empty => {
-                if depth == 0 {
-                    let (qname, _) = xml_scan::split_name(body);
-                    root_name = Some(qname.to_owned());
-                    root_empty_slash = Some(end.saturating_sub(2));
+                if token.kind == Kind::Start {
+                    depth += 1;
                 }
             }
             Kind::End => {
@@ -427,22 +422,18 @@ pub(super) fn insert_before_root_close(path: &str, text: &str, insert: &str) -> 
         }
     }
     if let Some(at) = root_end_start {
-        let mut out = String::with_capacity(text.len() + insert.len());
-        out.push_str(text.get(..at).unwrap_or_default());
-        out.push_str(insert);
-        out.push_str(text.get(at..).unwrap_or_default());
-        Ok(out)
+        Ok(concat_parts(&[
+            text.get(..at).unwrap_or_default(),
+            insert,
+            text.get(at..).unwrap_or_default(),
+        ]))
     } else if let (Some(slash), Some(name)) = (root_empty_slash, root_name) {
-        let mut out = String::with_capacity(text.len() + insert.len() + name.len() + 4);
-        out.push_str(text.get(..slash).unwrap_or_default());
-        out.push('>');
-        out.push_str(insert);
-        out.push_str("</");
-        out.push_str(&name);
-        out.push('>');
-        out.push_str(text.get(slash + 2..).unwrap_or_default());
-        Ok(out)
+        Ok(expand_empty_tag(text, slash, &name, insert))
     } else {
-        Err(DocxEditError::malformed(path, 0, "missing root element"))
+        Err(DocxEditError::malformed(
+            path,
+            0,
+            crate::cold::get(crate::cold::DIFF_MISSING_ROOT_ELEM),
+        ))
     }
 }

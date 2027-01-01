@@ -139,3 +139,59 @@ SCAN_CDATA_CLOSE	the text has ]]> outside a CDATA section
 SCAN_TEXT_OUTSIDE	the part has text outside the root element
 SCAN_INVALID_ATTR	the attribute is not valid
 SCAN_INVALID_ATTR_VAL	the attribute value is not valid
+REL_NUMBERING	http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering
+REL_NUMBERING_STRICT	http://purl.oclc.org/ooxml/officeDocument/relationships/numbering
+MIME_NUMBERING	application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml
+REL_NS_PACKAGE	http://schemas.openxmlformats.org/package/2006/relationships
+REL_IMAGE	http://schemas.openxmlformats.org/officeDocument/2006/relationships/image
+REL_HYPERLINK	http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink
+DIFF_ERR_PREFIX	Cannot patch Word comparison:
+DIFF_REMOVED_PART	 was removed in the new document
+DIFF_ADDED_PART	 was added in the new document
+DIFF_STRUCTURAL_LAYOUT	structural layout (tables, entries, or sections) changed in
+DIFF_INS_UNSUPPORTED	inserted paragraph contains unsupported fields, sections, or review markup
+DIFF_DEL_NESTED	cannot delete a paragraph with nested text boxes
+DIFF_COMMENT_NESTED	comment range crosses a nested paragraph boundary
+DIFF_INS_EMPTY_NESTED	cannot insert into an empty nested paragraph
+DIFF_SPAN_SEGMENT	changed span is not in one segment
+DIFF_DEL_UNSUPPORTED	deleted paragraph contains unsupported fields, sections, drawings, or review markup
+DIFF_OVERLAP_FIELD	edit overlaps a Word field
+DIFF_OVERLAP_XML	overlapping XML edits
+DIFF_COMMENT_UNBALANCED	comment range markers are not balanced across views
+DIFF_STYLE_NUM_CHANGED	paragraph style or numbering changed
+DIFF_INLINE_STRUCT_NESTED	inline structure changed in nested paragraph
+DIFF_DRAWING_CHANGED	inline drawing or image changed
+DIFF_OVERLAP_REV	edit overlaps an existing tracked revision
+DIFF_OVERLAP_COMPLEX_FIELD	edit overlaps a complex Word field
+DIFF_UNSUPPORTED_MARKUP	paragraph contains unsupported drawing, footnote, or object markup
+DIFF_OVERLAP_COMMENT	edit overlaps an existing comment range
+DIFF_CROSS_HYPERLINK	edit crosses a hyperlink boundary
+DIFF_NESTED_TBOX_STRUCT	nested text box paragraph structure changed
+DIFF_WS_PROTECTED	break or tab element changed beside protected markup
+DIFF_SPAN_NESTED	changed span crosses a nested paragraph boundary
+DIFF_SPAN_NO_XML	changed span has no XML range
+DIFF_SECT_OR_PPR_CHANGE	paragraph section properties or existing property revision changed
+DIFF_MIXED_TEXT_DRAWING	mixed text and drawing run
+DIFF_DRAWING_NO_REL	drawing without image relationship
+DIFF_DRAWING_UNRESOLVED	unresolved drawing image
+DIFF_NON_EMPTY_LEAF	non-empty content inside empty run element
+DIFF_FIELD_HYPERLINK	simple field contains a hyperlink inside a tracked revision
+DIFF_FIELD_DATA_BAD	simple field contains misplaced or duplicate field data
+DIFF_PIC_BULLET	picture bullet numbering is unsupported
+DIFF_NUM_MISSING	numbering definition for numId
+DIFF_UNSUPPORTED_INLINE	unsupported inline element
+DIFF_UNSUPPORTED_RUN	unsupported run element
+DIFF_COMMENT_MISSING	 is missing from comments part
+DIFF_MISSING_SOURCE_PART	missing source part
+DIFF_MISSING_INDEXED_PART	missing indexed part
+DIFF_MISSING_NUM_ENTRY	missing numbering entry
+DIFF_MISSING_ABS_REF	missing abstractNumId reference
+DIFF_MISSING_ABS_DEF	missing abstractNum definition
+DIFF_MISSING_NUM_ATTR	missing numbering identifier attribute
+DIFF_MISSING_NUM_ID	missing w:numId
+DIFF_MISSING_NUM_ROOT	missing numbering root
+DIFF_DEL_PARA_TEXT	cannot mark deleted paragraph text
+DIFF_DEL_PARA_UTF8	deleted paragraph not UTF-8
+DIFF_MALFORMED_PARA	malformed paragraph
+DIFF_MISSING_PARA_ELEM	missing paragraph element
+DIFF_MISSING_ROOT_ELEM	missing root element

@@ -9,6 +9,7 @@ use weavon_ast::SortCold as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::error::{DocxEditError, EditResult};
+use super::insert::push_literal_text;
 use super::output::Sink;
 
 /// The characters that an application can drop at the ends of a text
@@ -36,10 +37,25 @@ struct Segment {
     run_text_start: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum InsertText<'a> {
+    Plain(&'a str),
+    Literal(&'a str),
+    RunXml { text: &'a str, xml: &'a str },
+}
+
+impl<'a> InsertText<'a> {
+    pub(super) fn as_text(self) -> &'a str {
+        match self {
+            Self::Plain(t) | Self::Literal(t) | Self::RunXml { text: t, .. } => t,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Cut<'a> {
     range: Range<usize>,
-    insert: &'a str,
+    insert: InsertText<'a>,
 }
 
 pub(super) struct Cuts<'a>(Vec<Cut<'a>>);
@@ -167,6 +183,15 @@ impl Runs {
         range: Range<usize>,
         insert: &'a str,
     ) -> Option<Cut<'a>> {
+        self.cut_with(at, range, InsertText::Plain(insert))
+    }
+
+    pub(super) fn cut_with<'a>(
+        &self,
+        at: usize,
+        range: Range<usize>,
+        insert: InsertText<'a>,
+    ) -> Option<Cut<'a>> {
         let own = self.paragraphs.get(at)?;
         let segment = own
             .segments
@@ -177,6 +202,100 @@ impl Runs {
             range: start..start + range.len(),
             insert,
         })
+    }
+
+    #[inline(never)]
+    fn visit_span_pieces(
+        &self,
+        part: &[u8],
+        at: usize,
+        range: Range<usize>,
+        visit: &mut dyn FnMut(&RunPiece, Range<usize>, bool),
+    ) -> Option<()> {
+        let own = self.paragraphs.get(at)?;
+        let segment = own
+            .segments
+            .iter()
+            .find(|segment| segment.own.start <= range.start && range.end <= segment.own.end)?;
+        let start = segment.run_text_start + range.start - segment.own.start;
+        let end = start + range.len();
+        let pieces = self.run_text.pieces();
+        let first = pieces.partition_point(|piece| piece.text.end <= start);
+        for piece in pieces.get(first..).unwrap_or_default() {
+            if piece.text.start >= end {
+                break;
+            }
+            let sub_start = start.max(piece.text.start);
+            let sub_end = end.min(piece.text.end);
+            if sub_start < sub_end {
+                visit(piece, sub_start..sub_end, is_symbol(part, piece));
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn render_run_children(
+        &self,
+        part: &[u8],
+        at: usize,
+        range: Range<usize>,
+        prefix: &str,
+    ) -> Option<String> {
+        let text = self.run_text.text();
+        let mut out = String::new();
+        self.visit_span_pieces(part, at, range, &mut |piece, sub, sym| {
+            if sym {
+                if let Some(raw) = part
+                    .get(piece.xml_bytes.clone())
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                {
+                    out.push_str(raw);
+                }
+            } else if let Some(slice) = text.get(sub) {
+                push_literal_text(prefix, slice, &mut out);
+            }
+        })?;
+        Some(out)
+    }
+
+    pub(super) fn ws_kinds_in_span(
+        &self,
+        part: &[u8],
+        at: usize,
+        range: Range<usize>,
+    ) -> Option<Vec<u8>> {
+        let text = self.run_text.text();
+        let mut kinds = Vec::new();
+        self.visit_span_pieces(part, at, range, &mut |piece, sub, sym| {
+            if sym {
+                kinds.push(1);
+                if let Some(raw) = part.get(piece.xml_bytes.clone())
+                    && let Ok(token) = Scanner::new(raw).read()
+                    && let Some(body) = raw.get(token.body)
+                    && let Ok(body_str) = std::str::from_utf8(body)
+                {
+                    let (qname, _) = xml_scan::split_name(body_str);
+                    let loc = qname.rsplit_once(':').map_or(qname, |(_, l)| l);
+                    kinds.extend_from_slice(loc.as_bytes());
+                    let mut attrs = Attributes::new(body_str, qname.len());
+                    while let Ok(Some(attr)) = attrs.read() {
+                        kinds.push(3);
+                        kinds.extend_from_slice(attr.name.as_bytes());
+                        kinds.push(b'=');
+                        kinds.extend_from_slice(attr.value.as_bytes());
+                    }
+                }
+                kinds.push(0);
+            } else if let Some(slice) = text.get(sub) {
+                for b in slice.bytes() {
+                    if matches!(b, b'\n' | b'\t') {
+                        kinds.push(2);
+                        kinds.push(b);
+                    }
+                }
+            }
+        })?;
+        Some(kinds)
     }
 
     pub(super) fn xml_range(&self, cut: &Cut<'_>) -> Option<Range<usize>> {
@@ -217,7 +336,7 @@ impl Runs {
                             break;
                         }
                         edited.push_str(text.get(at..cut.range.start).unwrap_or_default());
-                        edited.push_str(cut.insert);
+                        edited.push_str(cut.insert.as_text());
                         at = cut.range.end;
                     }
                     edited.push_str(text.get(at..range.end).unwrap_or_default());
@@ -413,7 +532,10 @@ fn piece_cuts<'a>(pieces: &[RunPiece], cuts: &[Cut<'a>]) -> Vec<PieceCut<'a>> {
             touched.push(PieceCut {
                 piece: at,
                 range: cut.range.start.max(piece.text.start)..cut.range.end.min(piece.text.end),
-                insert: piece.text.contains(&cut.range.start).then_some(cut.insert),
+                insert: piece
+                    .text
+                    .contains(&cut.range.start)
+                    .then_some(cut.insert.as_text()),
             });
         }
     }
