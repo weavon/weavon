@@ -24,13 +24,9 @@ from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
 
+import lazy_link
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/bench"))
-
-import lazy_link  # noqa: E402
-import speed_profile  # noqa: E402
-import suite  # noqa: E402
-
 RATE = 8000
 START_RUNS, CONVERSION_RUNS = 4000, 200
 MODES = (["--compat=pandoc"], [])
@@ -57,6 +53,10 @@ def function_samples(profile: dict, program: str, starts: list[int]) -> Counter[
 
 
 def record(samply: str, program: Path) -> list[str]:
+    sys.path.insert(0, str(ROOT / "tools/bench"))
+    import speed_profile
+    import suite
+
     symbols = lazy_link.code_symbols(program)
     starts = list(symbols)
     conversions = [("-f", "markdown", "-t", "html", "/dev/null")]
