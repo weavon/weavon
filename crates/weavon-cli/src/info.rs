@@ -32,7 +32,7 @@ fn extension_order_pos(name: &str) -> Option<usize> {
         .position(|item| item == name)
 }
 
-const COPYRIGHT: &str = "Copyright (C) 2026 The Weavon contributors.\n\
+const COPYRIGHT: &str = "Copyright (C) 2026-2027 The Weavon contributors.\n\
 This is free software; licensed under MIT OR Apache-2.0. There is no\n\
 warranty, not even for merchantability or fitness for a particular purpose.\n";
 
@@ -444,7 +444,9 @@ mod tests {
             ] {
                 assert!(!text.contains("MacFarlane"));
                 assert!(text.ends_with(COPYRIGHT));
-                assert!(COPYRIGHT.starts_with("Copyright (C) 2026 The Weavon contributors.\n"));
+                assert!(
+                    COPYRIGHT.starts_with("Copyright (C) 2026-2027 The Weavon contributors.\n")
+                );
             }
         }
     }

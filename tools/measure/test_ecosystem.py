@@ -1384,5 +1384,57 @@ class CanonicalFormsTest(unittest.TestCase):
             self.assertEqual(len(hits), len(samples), hits)
 
 
+COPYRIGHT_NOTICE_FILES = (
+    "LICENSE-MIT",
+    "plugins/vscode/LICENSE",
+    "crates/weavon-cli/src/info.rs",
+)
+COPYRIGHT_YEAR_RE = re.compile(
+    r"Copyright \([cC]\) (\d{4}(?:-\d{4})?) The Weavon contributors\b"
+)
+
+
+def copyright_year_mismatches(root: Path) -> list[str]:
+    years: dict[str, str] = {}
+    problems: list[str] = []
+    for rel in COPYRIGHT_NOTICE_FILES:
+        text = (root / rel).read_text(encoding="utf-8")
+        matches = sorted(set(COPYRIGHT_YEAR_RE.findall(text)))
+        if len(matches) != 1:
+            problems.append(f"{rel}: expected 1 copyright year notice, found {matches}")
+        else:
+            years[rel] = matches[0]
+    if len(set(years.values())) > 1:
+        summary = ", ".join(f"{rel}={year}" for rel, year in years.items())
+        problems.append(f"copyright year mismatch: {summary}")
+    return problems
+
+
+class LicenseCopyrightYearTest(unittest.TestCase):
+    """Project license files and CLI --version output share one copyright year range."""
+
+    def test_project_copyright_years_stay_in_sync(self):
+        self.assertEqual(copyright_year_mismatches(ROOT), [])
+
+    def test_copyright_year_checker_detects_drift(self):
+        for drifted in COPYRIGHT_NOTICE_FILES:
+            with self.subTest(drifted=drifted), tempfile.TemporaryDirectory() as tmp:
+                temp_root = Path(tmp)
+                for rel in COPYRIGHT_NOTICE_FILES:
+                    dst = temp_root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    text = (ROOT / rel).read_text(encoding="utf-8")
+                    if rel == drifted:
+                        text = COPYRIGHT_YEAR_RE.sub(
+                            lambda m: m.group(0).replace(m.group(1), "2026"),
+                            text,
+                        )
+                    dst.write_text(text, encoding="utf-8")
+                problems = copyright_year_mismatches(temp_root)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("copyright year mismatch:", problems[0])
+                self.assertIn(f"{drifted}=2026", problems[0])
+
+
 if __name__ == "__main__":
     unittest.main()
