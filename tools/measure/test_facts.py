@@ -51,6 +51,7 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "CHANGELOG.md",
         *(f"changelog.d/{f.name}" for f in sorted((ROOT / "changelog.d").glob("*.md"))),
         "README.md",
+        "PRIVACY.md",
         "CITATION.cff",
         "Dockerfile",
         "action.yml",
@@ -1521,6 +1522,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             "spec/facts-allowlist.json",
             "docs/SERVER.md",
             "Cargo.toml",
+            "PRIVACY.md",
             "tools/measure/test_facts.py",
         ):
             self.assertIn(required_path, pages)

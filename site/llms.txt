@@ -31,6 +31,7 @@
 - [Compatibility](https://weavon.org/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
 - [Proof](https://weavon.org/proof.html) links each conformance, speed, and memory number to its result file and to the command that writes it, and shows the checks that have no run yet as pending.
 - [Install](https://weavon.org/install.html) covers one-line installers, Homebrew, Scoop, mise, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, Vim, and the pandoc link.
+- [Privacy](https://weavon.org/privacy.html) explains what Weavon reads, when optional network requests happen, what stays on your computer, and how weavon.org works.
 - [Pandoc in Rust](https://weavon.org/pandoc-rust.html) explains the Rust architecture, provenance, safety, and drop-in migration.
 - [Weavon vs Carta](https://weavon.org/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc](https://weavon.org/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.

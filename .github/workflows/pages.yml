@@ -35,6 +35,7 @@ on:
       - "assets/**"
       - "install.sh"
       - "install.ps1"
+      - "PRIVACY.md"
       - "README.md"
       - "scripts/gate.py"
       - ".github/workflows/pages.yml"

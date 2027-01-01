@@ -738,6 +738,8 @@ boundary.
 sandbox also applies to Typst and Org include directives. The HTML writer is
 not a sanitizer, so raw HTML in the input goes to the output, as in Pandoc.
 [`SECURITY.md`](SECURITY.md) tells you how to report a vulnerability.
+[`PRIVACY.md`](PRIVACY.md) explains what Weavon reads, when it uses the network,
+and what stays on your computer.
 
 ## Implementation and provenance
 

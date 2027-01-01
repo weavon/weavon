@@ -82,6 +82,7 @@ FOOTER_PROJECT = [
     (D.IDEAS_URL, "Ideas"),
     (D.ISSUES_URL, "Issues"),
     (INTEGRATIONS, "Integrations"),
+    ("./privacy.html", "Privacy"),
 ]
 
 FOOTER_PRIMARY = FOOTER_PRODUCT + FOOTER_PROJECT
@@ -1313,6 +1314,21 @@ def tech_article(page: str, spec: dict) -> dict:
     }
 
 
+def web_page(page: str, spec: dict) -> dict:
+    return {
+        "@type": "WebPage",
+        "@id": f"{canonical(page)}#webpage",
+        "name": fill(spec["title"]),
+        "description": fill(spec["description"]),
+        "url": canonical(page),
+        "inLanguage": "en",
+        "dateModified": D.SITE_DATE,
+        "publisher": {"@id": ORG_ID},
+        "isPartOf": {"@id": SITE_ID},
+        "about": {"@id": SOFTWARE_ID},
+    }
+
+
 def how_to(page: str, spec: dict) -> dict:
     howto = spec["howto"]
     return {
@@ -1428,6 +1444,8 @@ def render_article(page: str, spec: dict) -> str:
     for kind in spec["graph"]:
         if kind == "TechArticle":
             graph.append(tech_article(page, spec))
+        elif kind == "WebPage":
+            graph.append(web_page(page, spec))
         elif kind == "HowTo":
             graph.append(how_to(page, spec))
         elif kind == "BreadcrumbList":
@@ -1985,6 +2003,133 @@ def render_embedded_pdf() -> str:
     return render_article("embedded-pdf.html", spec)
 
 
+_PRIVACY_INLINE_RE = re.compile(
+    r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^)\s]+)\)"
+)
+_PRIVACY_FORBIDDEN_PLAIN_RE = re.compile(r"[`*\[\]<>]")
+_PRIVACY_FORBIDDEN_BLOCK_RE = re.compile(
+    r"^(?:[ \t]|#|```|~~~|>|\||---|===|\*\*\*|\d+\.\s|!\[)"
+)
+
+
+def _privacy_slug(heading: str) -> str:
+    slug = re.sub(r"[^a-z0-9 -]", "", heading.lower()).strip().replace(" ", "-")
+    slug = re.sub(r"-+", "-", slug)
+    if not slug:
+        raise ValueError(f"empty heading slug for {heading!r}")
+    return slug
+
+
+def _render_privacy_inline(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    for match in _PRIVACY_INLINE_RE.finditer(text):
+        plain_chunk = text[pos : match.start()]
+        if _PRIVACY_FORBIDDEN_PLAIN_RE.search(plain_chunk):
+            raise ValueError(f"unexpected Markdown syntax in PRIVACY.md text: {plain_chunk!r}")
+        parts.append(escape(plain_chunk, quote=False))
+        code_text, bold_text, link_label, link_url = match.groups()
+        if code_text is not None:
+            parts.append(f"<code>{escape(code_text, quote=False)}</code>")
+        elif bold_text is not None:
+            if _PRIVACY_FORBIDDEN_PLAIN_RE.search(bold_text):
+                raise ValueError(f"unexpected Markdown syntax inside bold text: {bold_text!r}")
+            parts.append(f"<strong>{escape(bold_text, quote=False)}</strong>")
+        else:
+            if not link_url.startswith("https://"):
+                raise ValueError(f"PRIVACY.md links must use https://, got {link_url!r}")
+            if _PRIVACY_FORBIDDEN_PLAIN_RE.search(link_label):
+                raise ValueError(f"unexpected Markdown syntax inside link label: {link_label!r}")
+            parts.append(f'<a href="{escape(link_url, quote=True)}">{escape(link_label, quote=False)}</a>')
+        pos = match.end()
+    tail = text[pos:]
+    if _PRIVACY_FORBIDDEN_PLAIN_RE.search(tail):
+        raise ValueError(f"unexpected Markdown syntax in PRIVACY.md text: {tail!r}")
+    parts.append(escape(tail, quote=False))
+    return "".join(parts)
+
+
+def parse_privacy_markdown(markdown: str) -> tuple[str, str]:
+    lines = markdown.splitlines()
+    idx = 0
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if idx >= len(lines) or not lines[idx].startswith("# "):
+        raise ValueError("PRIVACY.md must start with a single '# ' title heading")
+    title = lines[idx][2:].strip()
+    if not title or _PRIVACY_FORBIDDEN_PLAIN_RE.search(title):
+        raise ValueError(f"invalid PRIVACY.md title heading: {title!r}")
+    idx += 1
+
+    intro_blocks: list[str] = []
+    sections: list[tuple[str, str, list[str]]] = []
+    seen_slugs: set[str] = set()
+    current_blocks = intro_blocks
+
+    while idx < len(lines):
+        line = lines[idx]
+        if not line.strip():
+            idx += 1
+            continue
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            if not heading or _PRIVACY_FORBIDDEN_PLAIN_RE.search(heading):
+                raise ValueError(f"invalid PRIVACY.md section heading: {heading!r}")
+            slug = _privacy_slug(heading)
+            if slug in seen_slugs:
+                raise ValueError(f"duplicate PRIVACY.md section slug: {slug!r}")
+            seen_slugs.add(slug)
+            current_blocks = []
+            sections.append((slug, heading, current_blocks))
+            idx += 1
+            continue
+        if line.startswith("- "):
+            items: list[str] = []
+            while idx < len(lines) and lines[idx].startswith("- "):
+                item_text = lines[idx][2:].strip()
+                if not item_text:
+                    raise ValueError(f"empty bullet item on line {idx + 1} of PRIVACY.md")
+                items.append(f"<li>{_render_privacy_inline(item_text)}</li>")
+                idx += 1
+            if idx < len(lines) and lines[idx].strip():
+                raise ValueError(f"unexpected continuation line after bullet list on line {idx + 1}: {lines[idx]!r}")
+            current_blocks.append('<ul class="prose">\n' + "\n".join(items) + "\n</ul>")
+            continue
+        if _PRIVACY_FORBIDDEN_BLOCK_RE.match(line):
+            raise ValueError(f"unsupported Markdown construct on line {idx + 1} of PRIVACY.md: {line!r}")
+        para_lines: list[str] = []
+        while idx < len(lines) and lines[idx].strip():
+            cur = lines[idx]
+            if cur.startswith("- ") or _PRIVACY_FORBIDDEN_BLOCK_RE.match(cur):
+                raise ValueError(f"unsupported Markdown construct on line {idx + 1} of PRIVACY.md: {cur!r}")
+            para_lines.append(cur.strip())
+            idx += 1
+        current_blocks.append(f'<p class="prose">{_render_privacy_inline(" ".join(para_lines))}</p>')
+
+    if not sections:
+        raise ValueError("PRIVACY.md must contain at least one '## ' section")
+    html_parts: list[str] = []
+    if intro_blocks:
+        html_parts.append("<div>\n" + "\n".join(intro_blocks) + "\n</div>")
+    for slug, heading, blocks in sections:
+        if not blocks:
+            raise ValueError(f"empty PRIVACY.md section: {heading!r}")
+        body_html = "\n".join(blocks)
+        html_parts.append(
+            f'<section id="{slug}" aria-labelledby="{slug}-title">\n'
+            f'<h2 id="{slug}-title">{escape(heading, quote=False)}</h2>\n'
+            f"{body_html}\n"
+            "</section>"
+        )
+    return title, "\n".join(html_parts)
+
+
+def render_privacy() -> str:
+    title, body = parse_privacy_markdown((ROOT / "PRIVACY.md").read_text(encoding="utf-8"))
+    spec = {**site_copy.PRIVACY, "h1": escape(title, quote=False), "body": body}
+    return render_article("privacy.html", spec)
+
+
 def render_404() -> str:
     links = "".join(
         f'<li><a href="{href}"><span>{label}</span>{icons.icon("arrow")}</a></li>' for href, label in FOOTER_PRODUCT
@@ -2041,6 +2186,7 @@ PAGES = [
     "playground.html",
     "dashboard.html",
     "proof.html",
+    "privacy.html",
 ]
 
 CRAWLERS = [
@@ -2215,6 +2361,7 @@ def _render_outputs(repo: dict) -> dict[str, str | bytes]:
         "proof.html": proof,
         "playground.html": render_playground(),
         "embedded-pdf.html": render_embedded_pdf(),
+        "privacy.html": render_privacy(),
         "404.html": render_404(),
     }
     for page, spec in site_copy.ARTICLES.items():

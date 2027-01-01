@@ -77,6 +77,7 @@ EXPECTED_PAGES = {
     "playground.html": "Weavon playground, convert documents in your browser",
     "dashboard.html": "Weavon compatibility report for Pandoc 3.15",
     "proof.html": "Weavon proof, each number with its result file and command",
+    "privacy.html": "Weavon privacy policy",
 }
 
 EXPECTED_GRAPHS = {
@@ -107,6 +108,7 @@ EXPECTED_GRAPHS = {
     "playground.html": ["WebApplication", "BreadcrumbList"],
     "dashboard.html": ["Dataset", "BreadcrumbList"],
     "proof.html": ["TechArticle", "Dataset", "BreadcrumbList"],
+    "privacy.html": ["WebPage", "BreadcrumbList"],
 }
 
 FAQ_COUNTS = {
@@ -170,6 +172,7 @@ FOOTER = [
     (IDEAS, "Ideas"),
     (ISSUES, "Issues"),
     (f"{REPO}/blob/main/docs/INTEGRATIONS.md", "Integrations"),
+    ("./privacy.html", "Privacy"),
 ]
 
 HEADER_NAV = [
@@ -831,7 +834,8 @@ class SiteSeoTests(unittest.TestCase):
                 for tag, ref in page.refs:
                     if tag in ("img", "iframe", "script", "source", "video", "audio"):
                         self.assertFalse(re.match(r"^(https?:)?//", ref), ref)
-                self.assertIsNone(TRACKERS.search(raw))
+                tracker_scan = re.sub(r"<code\b[^>]*>.*?</code>", "", raw, flags=re.DOTALL) if name == "privacy.html" else raw
+                self.assertIsNone(TRACKERS.search(tracker_scan))
         home_css = (SITE / "home.css").read_text(encoding="utf-8")
         self.assertNotIn("@import", home_css)
         self.assertNotIn("@font-face", home_css)
@@ -1469,6 +1473,110 @@ class SiteSeoTests(unittest.TestCase):
         changes = re.search(r'<section id="v02-vs-v03".*?</section>', page, re.S)[0]
         self.assertIn(f"Weavon {source}", changes)
         self.assertNotIn(source, page.replace(changes, ""))
+
+    def test_privacy_policy_parity_and_links(self) -> None:
+        md = (ROOT / "PRIVACY.md").read_text(encoding="utf-8")
+        plain_lines: list[str] = []
+        expected_headings: list[str] = []
+        expected_links: list[tuple[str, str]] = []
+        for line in md.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("# "):
+                plain_lines.append(stripped[2:].strip())
+                continue
+            if stripped.startswith("## "):
+                heading = stripped[3:].strip()
+                expected_headings.append(heading)
+                plain_lines.append(heading)
+                continue
+            if stripped.startswith("- "):
+                stripped = stripped[2:].strip()
+            for label, url in re.findall(r"\[([^\]\n]+)\]\(([^)\s]+)\)", stripped):
+                expected_links.append((url, label))
+            text = re.sub(r"`([^`\n]+)`", r"\1", stripped)
+            text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
+            text = re.sub(r"\[([^\]\n]+)\]\([^)\s]+\)", r"\1", text)
+            plain_lines.append(text)
+
+        class PrivacyArticleExtractor(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__(convert_charrefs=True)
+                self.chunks: list[str] = []
+                self.headings: list[str] = []
+                self.links: list[tuple[str, str]] = []
+                self._in_h1 = False
+                self._article_depth = 0
+                self._h2: list[str] | None = None
+                self._link_href: str | None = None
+                self._link_text: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                a = {k: v or "" for k, v in attrs}
+                if tag == "h1":
+                    self._in_h1 = True
+                elif tag == "div" and "article" in a.get("class", "").split():
+                    self._article_depth = 1
+                elif self._article_depth > 0:
+                    if tag == "div":
+                        self._article_depth += 1
+                    elif tag == "h2":
+                        self._h2 = []
+                    elif tag == "a":
+                        self._link_href = a.get("href", "")
+                        self._link_text = []
+
+            def handle_endtag(self, tag: str) -> None:
+                if tag == "h1":
+                    self._in_h1 = False
+                    self.chunks.append(" ")
+                elif self._article_depth > 0:
+                    if tag == "div":
+                        self._article_depth -= 1
+                    elif tag == "h2" and self._h2 is not None:
+                        self.headings.append(normalize("".join(self._h2)))
+                        self._h2 = None
+                        self.chunks.append(" ")
+                    elif tag == "a" and self._link_href is not None:
+                        self.links.append((self._link_href, normalize("".join(self._link_text))))
+                        self._link_href = None
+                        self._link_text = []
+                    elif tag in ("p", "li"):
+                        self.chunks.append(" ")
+
+            def handle_data(self, data: str) -> None:
+                if self._in_h1 or self._article_depth > 0:
+                    self.chunks.append(data)
+                if self._h2 is not None:
+                    self._h2.append(data)
+                if self._link_href is not None:
+                    self._link_text.append(data)
+
+        raw, page = parse("privacy.html")
+        extractor = PrivacyArticleExtractor()
+        extractor.feed(raw)
+        extractor.close()
+
+        self.assertEqual(normalize("".join(extractor.chunks)), normalize(" ".join(plain_lines)))
+        self.assertEqual(extractor.headings, expected_headings)
+        self.assertEqual(extractor.links, expected_links)
+        self.assertIn(("./privacy.html", "Privacy"), page.footer_links)
+        self.assertIn("(PRIVACY.md)", (ROOT / "README.md").read_text(encoding="utf-8"))
+        winget_locale = (ROOT / "packaging/winget/Weavon.Weavon.locale.en-US.yaml").read_text(encoding="utf-8")
+        self.assertIn("PrivacyUrl: https://weavon.org/privacy.html", winget_locale)
+
+    def test_privacy_markdown_renderer_rejects_unexpected_syntax(self) -> None:
+        build_site = importlib.import_module("build_site")
+        for label, bad_md in (
+            ("non-https link", "# Policy\n\n## Section\n\nSee [site](http://example.com).\n"),
+            ("h3 heading", "# Policy\n\n## Section\n\n### Subsection\n\nText.\n"),
+            ("raw html", "# Policy\n\n## Section\n\nHello <script>alert(1)</script>.\n"),
+            ("single asterisk", "# Policy\n\n## Section\n\nHello *world*.\n"),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    build_site.parse_privacy_markdown(bad_md)
 
     def test_generator_output_is_in_sync(self) -> None:
         spec = importlib.util.spec_from_file_location("build_site", ROOT / "tools/site/build_site.py")
