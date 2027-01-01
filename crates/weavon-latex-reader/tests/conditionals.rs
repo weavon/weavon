@@ -7,10 +7,12 @@ mod support;
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use weavon_core::{
         CancelToken, CompatMode, Context, Error, FormatSpec, Reader, ReaderOptions, Sources,
+        TextReader,
     };
 
     use crate::asserts::{assert_err, assert_ok};
@@ -386,11 +388,7 @@ mod tests {
         read_format("latex", input, stop)
     }
 
-    fn read_format(
-        format: &str,
-        input: &str,
-        stop: impl FnOnce(&mut Context),
-    ) -> Result<usize, Error> {
+    fn latex_reader(format: &str) -> (Arc<dyn TextReader>, ReaderOptions) {
         let Some(Reader::Text(reader)) = weavon_latex_reader::reader("latex") else {
             unreachable!("the reader exists");
         };
@@ -398,6 +396,15 @@ mod tests {
         options.extensions = FormatSpec::parse(format)
             .extensions()
             .expect("the extensions of the format");
+        (reader, options)
+    }
+
+    fn read_format(
+        format: &str,
+        input: &str,
+        stop: impl FnOnce(&mut Context),
+    ) -> Result<usize, Error> {
+        let (reader, options) = latex_reader(format);
         let mut context = Context::pure();
         stop(&mut context);
         let doc = reader.read(&Sources::from_text(input), &options, &mut context)?;
@@ -468,17 +475,19 @@ mod tests {
         }
     }
 
-    fn least_delay(
+    fn least_delay<T>(
         limit: Duration,
         margin: Duration,
-        read: impl Fn(Duration) -> Result<usize, Error>,
+        read: impl Fn(Option<Instant>) -> Result<T, Error>,
     ) -> Duration {
         let mut least = Duration::MAX;
         for _ in 0..20 {
             let begin = Instant::now();
-            let result = read(limit);
+            let result = read(begin.checked_add(limit));
             let time = begin.elapsed();
-            if time < limit || result == Err(Error::Timeout) {
+            let timed_out = matches!(result, Err(Error::Timeout));
+            drop(result);
+            if time < limit || timed_out {
                 least = least.min(time.saturating_sub(limit));
             }
             if least < margin {
@@ -497,14 +506,24 @@ mod tests {
         deadlines_ms: &[u64],
         shapes: &[(&str, &str, &str)],
     ) {
+        let (reader, options) = latex_reader("latex");
         for &(start, part, end) in shapes {
             let text = format!("{start}{}{end}", part.repeat(size / part.len()));
+            let sources = Sources::from_text(text);
             let shape = (start, part.get(..20).unwrap_or(part), end);
-            assert_eq!(read_until(&text, 0), Err(Error::Timeout), "{shape:?}");
+            let mut zero = Context::pure();
+            zero.set_deadline(Some(Instant::now()));
+            assert_eq!(
+                reader.read(&sources, &options, &mut zero),
+                Err(Error::Timeout),
+                "{shape:?}"
+            );
             if std::env::var_os("WEAVON_TIMING").is_some() {
                 for &millis in deadlines_ms {
-                    let delay = least_delay(Duration::from_millis(millis), margin, |_| {
-                        read_until(&text, millis)
+                    let delay = least_delay(Duration::from_millis(millis), margin, |deadline| {
+                        let mut context = Context::pure();
+                        context.set_deadline(deadline);
+                        reader.read(&sources, &options, &mut context)
                     });
                     assert!(delay < margin, "{shape:?} {millis} ms: {delay:?}");
                 }
@@ -558,6 +577,60 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_around_the_full_tabular_read_time_does_not_exceed_the_margin() {
+        let (reader, options) = latex_reader("latex");
+        let single_row = Sources::from_text(format!(
+            "\\begin{{tabular}}{{l}}{}\\end{{tabular}}",
+            "a ".repeat(2 << 20)
+        ));
+        let two_rows = Sources::from_text(format!(
+            "\\begin{{tabular}}{{l}}{}\\\\{}\\end{{tabular}}",
+            "a ".repeat(1 << 20),
+            "a ".repeat(1 << 20),
+        ));
+        for (label, sources) in [("single_row", &single_row), ("two_rows", &two_rows)] {
+            let mut zero = Context::pure();
+            zero.set_deadline(Some(Instant::now()));
+            assert_eq!(
+                reader.read(sources, &options, &mut zero),
+                Err(Error::Timeout),
+                "{label}"
+            );
+            let mut plain = Context::pure();
+            assert_eq!(
+                reader
+                    .read(sources, &options, &mut plain)
+                    .map(|d| d.blocks.len()),
+                Ok(1),
+                "{label}"
+            );
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                let full = (0..3)
+                    .map(|_| {
+                        let mut context = Context::pure();
+                        let begin = Instant::now();
+                        let result = reader.read(sources, &options, &mut context);
+                        let elapsed = begin.elapsed();
+                        drop(result);
+                        elapsed
+                    })
+                    .min()
+                    .unwrap_or_default();
+                let margin = Duration::from_millis(10);
+                for part in 8..=20 {
+                    let limit = full * part / 16;
+                    let delay = least_delay(limit, margin, |deadline| {
+                        let mut context = Context::pure();
+                        context.set_deadline(deadline);
+                        reader.read(sources, &options, &mut context)
+                    });
+                    assert!(delay < margin, "{label} {part}/16 ({limit:?}): {delay:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_stop_ends_each_long_scan_soon() {
         let spaces = " ".repeat(16_380) + "\n";
         let tabs = "\t".repeat(16_380) + "\n";
@@ -583,30 +656,32 @@ mod tests {
             (raw, 8, "\\def\\x ", "a ", "{}"),
         ];
         for (format, megabytes, start, unit, end) in shapes {
-            let text = format!(
+            let (reader, options) = latex_reader(format);
+            let sources = Sources::from_text(format!(
                 "{start}{}{end}",
                 unit.repeat((megabytes << 20) / unit.len())
-            );
-            let read = |limit: Option<Duration>| {
-                let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
-                read_format(format, &text, |context| {
-                    context.set_compat_mode(CompatMode::Pandoc);
-                    context.set_deadline(deadline);
-                })
+            ));
+            let read = |deadline: Option<Instant>| {
+                let mut context = Context::pure();
+                context.set_compat_mode(CompatMode::Pandoc);
+                context.set_deadline(deadline);
+                reader.read(&sources, &options, &mut context)
             };
             let shape = (start, unit.get(..4).unwrap_or(unit));
-            let stopped = read(Some(Duration::ZERO));
+            let stopped = read(Some(Instant::now()));
             assert_eq!(stopped, Err(Error::Timeout), "{shape:?}");
             if std::env::var_os("WEAVON_TIMING").is_some() {
                 let time = |_| {
                     let begin = Instant::now();
-                    let _ = read(None);
-                    begin.elapsed()
+                    let result = read(None);
+                    let elapsed = begin.elapsed();
+                    drop(result);
+                    elapsed
                 };
                 let full = (0..3).map(time).min().unwrap_or_default();
                 let margin = (full / 16).max(Duration::from_millis(5));
                 for part in 1..16 {
-                    let delay = least_delay(full * part / 16, margin, |limit| read(Some(limit)));
+                    let delay = least_delay(full * part / 16, margin, read);
                     assert!(delay < margin, "{shape:?} {part}/16: {delay:?}");
                 }
             }

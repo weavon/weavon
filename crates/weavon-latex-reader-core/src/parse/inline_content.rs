@@ -12,7 +12,7 @@ mod words;
 pub use blocks::RETURNED_BLOCKS;
 pub use blocks::add_blocks;
 use fast_run::{FastRun, LastInline};
-pub use fast_table::{is_env_word, skip_table_ws};
+pub use fast_table::{discard_plain_rows, is_env_word, skip_table_ws};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
 pub use plain_scan::{
     plain_cell_inlines, push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
