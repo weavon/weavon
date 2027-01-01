@@ -503,8 +503,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
             } else if report || warn_native {
                 let raw = self.stop_record();
-                if warn_native && skipped_prose::substantive_skipped_latex(&raw).is_some() {
-                    skipped_for_warn.push((raw.clone(), warn_origin.flatten()));
+                if warn_native && let Some(command) = skipped_prose::substantive_skipped_latex(&raw)
+                {
+                    skipped_for_warn.push((command.into(), warn_origin.flatten()));
                 }
                 if report {
                     let pos = self.position_of_next();
@@ -565,11 +566,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     #[cold]
     #[inline(never)]
     fn flush_skipped_warnings(&mut self, skipped: &[(Text, Option<Origin>)]) {
-        for (raw, origin) in skipped {
+        for (command, origin) in skipped {
             let pos = origin
                 .map(|origin| self.origin_pos(origin))
                 .unwrap_or_else(|| self.position_of_next());
-            skipped_prose::warn_substantive_skipped_latex(raw, &pos, self.context);
+            skipped_prose::emit_substantive_skipped_latex(command, &pos, self.context);
         }
     }
 

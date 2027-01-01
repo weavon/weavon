@@ -9,6 +9,10 @@ const NON_PROSE_INNER_ARGS: &[u8] = b"|includegraphics|label|ref|eqref|pageref|a
 const NON_PROSE_SKIPPED: &[u8] = b"|bibliographystyle|bibliography|addbibresource|typeout|message|ClassWarning|PackageWarning|hypersetup|geometry|captionsetup|lstset|tikzset|pgfplotsset|usetikzlibrary|index|addcontentsline|markboth|markright|fancyhead|fancyfoot|hyphenation|citenum|citen|onlinecite|pdfbookmark|DeclareMathOperator|newtheorem|newcommand|renewcommand|providecommand|def|edef|gdef|xdef|graphicspath|tikz|draw|node|path|fill|shade|clip|coordinate|pgfdeclarelayer|pgfsetlayers|";
 const FILE_EXTS: &[u8] = b"|png|jpg|jpeg|pdf|eps|svg|tex|bib|sty|cls|bst|csv|tsv|dat|gif|webp|bmp|tif|tiff|tikz|pgf|mp4|mov|webm|";
 
+/// The fewest letters of a substantive text. A character of a script without
+/// spaces counts as 3 letters, which is the number of its bytes or less.
+const LEAST_PROSE_CHARS: usize = 35;
+
 #[cold]
 #[inline(never)]
 fn in_pipe_list(list: &[u8], needle: &[u8]) -> bool {
@@ -96,14 +100,20 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
         .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
         .count();
     let command = rest.get(..name_len)?;
-    if command.is_empty() || in_pipe_list(NON_PROSE_SKIPPED, command.as_bytes()) {
-        return None;
-    }
     let after_name = &rest[name_len..];
-    if !after_name.as_bytes().contains(&b'{') {
+    let bytes = after_name.as_bytes();
+    if command.is_empty() || !bytes.contains(&b'{') {
         return None;
     }
     let content_command = in_pipe_list(CONTENT_COMMANDS, command.as_bytes());
+    // A shorter text is only substantive with a command or a blank line in it.
+    if !content_command
+        && bytes.len() < LEAST_PROSE_CHARS
+        && !bytes.iter().any(|b| matches!(b, b'\\' | b'\n'))
+        || in_pipe_list(NON_PROSE_SKIPPED, command.as_bytes())
+    {
+        return None;
+    }
     let mut brace_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut in_comment = false;
@@ -112,7 +122,6 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
     let mut non_space_chars = 0usize;
     let mut seen_non_ws_in_group = false;
     let mut blank_line_seen = false;
-    let bytes = after_name.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         let b = bytes[i];
@@ -217,18 +226,17 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                     }
                     i = end;
                 }
+                let effective_words = prose_words + non_space_chars / 2;
+                let effective_chars = prose_chars + non_space_chars * 3;
+                if (content_command && (prose_words >= 3 || non_space_chars >= 6))
+                    || (effective_words >= 6 && effective_chars >= LEAST_PROSE_CHARS)
+                {
+                    return Some(command);
+                }
             }
         }
     }
-    let effective_words = prose_words + non_space_chars / 2;
-    let effective_chars = prose_chars + non_space_chars * 3;
-    if (content_command && (prose_words >= 3 || non_space_chars >= 6))
-        || (effective_words >= 6 && effective_chars >= 35)
-    {
-        Some(command)
-    } else {
-        None
-    }
+    None
 }
 
 #[cold]
