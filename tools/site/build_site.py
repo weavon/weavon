@@ -27,8 +27,10 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from html import escape
+from datetime import date
+from html import escape, unescape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -82,6 +84,7 @@ FOOTER_PROJECT = [
     (D.IDEAS_URL, "Ideas"),
     (D.ISSUES_URL, "Issues"),
     (INTEGRATIONS, "Integrations"),
+    ("./privacy.html", "Privacy"),
 ]
 
 FOOTER_PRIMARY = FOOTER_PRODUCT + FOOTER_PROJECT
@@ -1313,6 +1316,21 @@ def tech_article(page: str, spec: dict) -> dict:
     }
 
 
+def web_page(page: str, spec: dict) -> dict:
+    return {
+        "@type": "WebPage",
+        "@id": f"{canonical(page)}#webpage",
+        "name": fill(spec["title"]),
+        "description": fill(spec["description"]),
+        "url": canonical(page),
+        "inLanguage": "en",
+        "dateModified": spec.get("date_modified", D.SITE_DATE),
+        "publisher": {"@id": ORG_ID},
+        "isPartOf": {"@id": SITE_ID},
+        "about": {"@id": SOFTWARE_ID},
+    }
+
+
 def how_to(page: str, spec: dict) -> dict:
     howto = spec["howto"]
     return {
@@ -1372,7 +1390,7 @@ SECTION_RE = re.compile(r'<section id="([A-Za-z0-9-]+)"[^>]*>\s*<h2[^>]*>(.*?)</
 
 def toc_label(title: str) -> str:
     """A short chapter label: the section title without markup."""
-    return re.sub(r"<[^>]+>", "", re.sub(r'<span class="h-count.*?</span>', "", title)).strip()
+    return unescape(re.sub(r"<[^>]+>", "", re.sub(r'<span class="h-count.*?</span>', "", title))).strip()
 
 
 def toc_html(chapters: list[tuple[str, str]]) -> str:
@@ -1421,13 +1439,15 @@ def article_main(spec: dict, body: str, lead: str = "") -> str:
 
 
 def render_article(page: str, spec: dict) -> str:
-    body = fill(spec.get("body", ""))
+    body = spec.get("body", "") if spec.get("raw_body") else fill(spec.get("body", ""))
     if "howto" in spec:
         body = body.replace("<!--steps-->", steps_html(spec["howto"]["steps"]))
     graph: list[dict] = []
     for kind in spec["graph"]:
         if kind == "TechArticle":
             graph.append(tech_article(page, spec))
+        elif kind == "WebPage":
+            graph.append(web_page(page, spec))
         elif kind == "HowTo":
             graph.append(how_to(page, spec))
         elif kind == "BreadcrumbList":
@@ -1985,6 +2005,186 @@ def render_embedded_pdf() -> str:
     return render_article("embedded-pdf.html", spec)
 
 
+_PRIVACY_INLINE_RE = re.compile(
+    r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^)\s]+)\)"
+)
+_PRIVACY_FORBIDDEN_PLAIN_RE = re.compile(r"[`*\[\]<>_~]")
+_PRIVACY_FORBIDDEN_BLOCK_RE = re.compile(
+    r"^(?:[ \t]|#|```|~~~|>|\||---|===|\*\*\*|\+\s|\d+\.\s|!\[)"
+)
+_PRIVACY_UPDATED_RE = re.compile(r"^Last updated ([1-9]\d?) ([A-Z][a-z]+) (\d{4})\.$")
+_PRIVACY_MONTHS = {
+    "January": 1,
+    "February": 2,
+    "March": 3,
+    "April": 4,
+    "May": 5,
+    "June": 6,
+    "July": 7,
+    "August": 8,
+    "September": 9,
+    "October": 10,
+    "November": 11,
+    "December": 12,
+}
+
+
+def _privacy_slug(heading: str) -> str:
+    slug = re.sub(r"[^a-z0-9 -]", "", heading.lower()).strip().replace(" ", "-")
+    slug = re.sub(r"-+", "-", slug)
+    if not slug:
+        raise ValueError(f"empty heading slug for {heading!r}")
+    return slug
+
+
+def _parse_privacy_updated_date(text: str) -> str:
+    match = _PRIVACY_UPDATED_RE.fullmatch(text)
+    if not match:
+        raise ValueError(f"PRIVACY.md must open with 'Last updated <D> <Month> <YYYY>.', got {text!r}")
+    day_str, month_name, year_str = match.groups()
+    month = _PRIVACY_MONTHS.get(month_name)
+    if month is None:
+        raise ValueError(f"invalid month in PRIVACY.md updated date: {text!r}")
+    return date(int(year_str), month, int(day_str)).isoformat()
+
+
+def _validate_privacy_url(url: str) -> None:
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError(f"PRIVACY.md link URL contains whitespace or control characters: {url!r}")
+    parsed = urlsplit(url)
+    _ = parsed.port
+    hostname = parsed.hostname
+    if parsed.scheme != "https" or not parsed.netloc or not hostname or "." not in hostname or not all(hostname.split(".")):
+        raise ValueError(f"PRIVACY.md links must use a valid https:// URL with a dotted host, got {url!r}")
+
+
+def _render_privacy_inline(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    for match in _PRIVACY_INLINE_RE.finditer(text):
+        plain_chunk = text[pos : match.start()]
+        if _PRIVACY_FORBIDDEN_PLAIN_RE.search(plain_chunk):
+            raise ValueError(f"unexpected Markdown syntax in PRIVACY.md text: {plain_chunk!r}")
+        parts.append(escape(plain_chunk, quote=False))
+        code_text, bold_text, link_label, link_url = match.groups()
+        if code_text is not None:
+            parts.append(f"<code>{escape(code_text, quote=False)}</code>")
+        elif bold_text is not None:
+            if _PRIVACY_FORBIDDEN_PLAIN_RE.search(bold_text):
+                raise ValueError(f"unexpected Markdown syntax inside bold text: {bold_text!r}")
+            parts.append(f"<strong>{escape(bold_text, quote=False)}</strong>")
+        else:
+            _validate_privacy_url(link_url)
+            if _PRIVACY_FORBIDDEN_PLAIN_RE.search(link_label):
+                raise ValueError(f"unexpected Markdown syntax inside link label: {link_label!r}")
+            parts.append(f'<a href="{escape(link_url, quote=True)}">{escape(link_label, quote=False)}</a>')
+        pos = match.end()
+    tail = text[pos:]
+    if _PRIVACY_FORBIDDEN_PLAIN_RE.search(tail):
+        raise ValueError(f"unexpected Markdown syntax in PRIVACY.md text: {tail!r}")
+    parts.append(escape(tail, quote=False))
+    return "".join(parts)
+
+
+def parse_privacy_markdown(markdown: str) -> tuple[str, str, str]:
+    lines = markdown.splitlines()
+    idx = 0
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if idx >= len(lines) or not lines[idx].startswith("# "):
+        raise ValueError("PRIVACY.md must start with a single '# ' title heading")
+    title = lines[idx][2:].strip()
+    if not title or _PRIVACY_FORBIDDEN_PLAIN_RE.search(title):
+        raise ValueError(f"invalid PRIVACY.md title heading: {title!r}")
+    idx += 1
+
+    intro_blocks: list[str] = []
+    sections: list[tuple[str, str, list[str]]] = []
+    seen_ids: set[str] = set()
+    current_blocks = intro_blocks
+    updated_iso: str | None = None
+
+    while idx < len(lines):
+        line = lines[idx]
+        if not line.strip():
+            idx += 1
+            continue
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            if not heading or _PRIVACY_FORBIDDEN_PLAIN_RE.search(heading):
+                raise ValueError(f"invalid PRIVACY.md section heading: {heading!r}")
+            slug = _privacy_slug(heading)
+            title_id = f"{slug}-title"
+            if slug in seen_ids or title_id in seen_ids:
+                raise ValueError(f"duplicate PRIVACY.md HTML id for heading {heading!r}: {slug!r}")
+            seen_ids.update((slug, title_id))
+            current_blocks = []
+            sections.append((slug, heading, current_blocks))
+            idx += 1
+            continue
+        if line.startswith("- "):
+            items: list[str] = []
+            while idx < len(lines) and lines[idx].startswith("- "):
+                item_text = lines[idx][2:].strip()
+                if not item_text:
+                    raise ValueError(f"empty bullet item on line {idx + 1} of PRIVACY.md")
+                items.append(f"<li>{_render_privacy_inline(item_text)}</li>")
+                idx += 1
+            if idx < len(lines) and lines[idx].strip():
+                raise ValueError(f"unexpected continuation line after bullet list on line {idx + 1}: {lines[idx]!r}")
+            current_blocks.append('<ul class="prose">\n' + "\n".join(items) + "\n</ul>")
+            continue
+        if _PRIVACY_FORBIDDEN_BLOCK_RE.match(line):
+            raise ValueError(f"unsupported Markdown construct on line {idx + 1} of PRIVACY.md: {line!r}")
+        para_lines: list[str] = []
+        while idx < len(lines) and lines[idx].strip():
+            cur = lines[idx]
+            if cur.startswith("- ") or _PRIVACY_FORBIDDEN_BLOCK_RE.match(cur):
+                raise ValueError(f"unsupported Markdown construct on line {idx + 1} of PRIVACY.md: {cur!r}")
+            para_lines.append(cur.strip())
+            idx += 1
+        para_text = " ".join(para_lines)
+        if current_blocks is intro_blocks and not intro_blocks:
+            updated_iso = _parse_privacy_updated_date(para_text)
+        current_blocks.append(f'<p class="prose">{_render_privacy_inline(para_text)}</p>')
+
+    if updated_iso is None:
+        raise ValueError("PRIVACY.md must open with 'Last updated <D> <Month> <YYYY>.'")
+    if not sections:
+        raise ValueError("PRIVACY.md must contain at least one '## ' section")
+    html_parts: list[str] = []
+    if intro_blocks:
+        html_parts.append("<div>\n" + "\n".join(intro_blocks) + "\n</div>")
+    for slug, heading, blocks in sections:
+        if not blocks:
+            raise ValueError(f"empty PRIVACY.md section: {heading!r}")
+        body_html = "\n".join(blocks)
+        html_parts.append(
+            f'<section id="{slug}" aria-labelledby="{slug}-title">\n'
+            f'<h2 id="{slug}-title">{escape(heading, quote=False)}</h2>\n'
+            f"{body_html}\n"
+            "</section>"
+        )
+    return title, updated_iso, "\n".join(html_parts)
+
+
+def render_privacy_markdown(markdown: str) -> tuple[str, str]:
+    title, updated_iso, body = parse_privacy_markdown(markdown)
+    spec = {
+        **site_copy.PRIVACY,
+        "h1": escape(title, quote=False),
+        "body": body,
+        "raw_body": True,
+        "date_modified": updated_iso,
+    }
+    return render_article("privacy.html", spec), updated_iso
+
+
+def render_privacy(root: Path = ROOT) -> str:
+    html_page, _ = render_privacy_markdown((root / "PRIVACY.md").read_text(encoding="utf-8"))
+    return html_page
+
+
 def render_404() -> str:
     links = "".join(
         f'<li><a href="{href}"><span>{label}</span>{icons.icon("arrow")}</a></li>' for href, label in FOOTER_PRODUCT
@@ -2041,6 +2241,7 @@ PAGES = [
     "playground.html",
     "dashboard.html",
     "proof.html",
+    "privacy.html",
 ]
 
 CRAWLERS = [
@@ -2068,9 +2269,11 @@ def robots_txt() -> str:
     return "\n".join(lines) + "\n"
 
 
-def sitemap_xml() -> str:
+def sitemap_xml(page_dates: dict[str, str] | None = None) -> str:
+    dates = page_dates or {}
     urls = "".join(
-        f"  <url>\n    <loc>{canonical(page)}</loc>\n    <lastmod>{D.SITE_DATE}</lastmod>\n  </url>\n" for page in PAGES
+        f"  <url>\n    <loc>{canonical(page)}</loc>\n    <lastmod>{dates.get(page, D.SITE_DATE)}</lastmod>\n  </url>\n"
+        for page in PAGES
     )
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
 
@@ -2193,20 +2396,21 @@ def hosted_installer(name: str) -> bytes:
 # Main
 
 
-def outputs() -> dict[str, str | bytes]:
+def outputs(root: Path = ROOT) -> dict[str, str | bytes]:
     global _ACTIVE_REPO
-    repo = D.load_repo_facts(ROOT)
+    repo = D.load_repo_facts(root)
     _ACTIVE_REPO = repo
     try:
-        return _render_outputs(repo)
+        return _render_outputs(repo, root)
     finally:
         _ACTIVE_REPO = None
 
 
-def _render_outputs(repo: dict) -> dict[str, str | bytes]:
+def _render_outputs(repo: dict, root: Path = ROOT) -> dict[str, str | bytes]:
     latest = latest_json(repo)
     bench = benchmarks_json()
     proof = render_proof()
+    privacy_html, privacy_updated = render_privacy_markdown((root / "PRIVACY.md").read_text(encoding="utf-8"))
     files: dict[str, str | bytes] = {
         "CNAME": "weavon.org\n",
         "index.html": render_index(bench),
@@ -2215,6 +2419,7 @@ def _render_outputs(repo: dict) -> dict[str, str | bytes]:
         "proof.html": proof,
         "playground.html": render_playground(),
         "embedded-pdf.html": render_embedded_pdf(),
+        "privacy.html": privacy_html,
         "404.html": render_404(),
     }
     for page, spec in site_copy.ARTICLES.items():
@@ -2237,7 +2442,7 @@ def _render_outputs(repo: dict) -> dict[str, str | bytes]:
             "llms.txt": fill(site_copy.LLMS_TXT),
             "llms-full.txt": fill(site_copy.llms_full(latest, bench)),
             "robots.txt": robots_txt(),
-            "sitemap.xml": sitemap_xml(),
+            "sitemap.xml": sitemap_xml({"privacy.html": privacy_updated}),
             "feed.xml": feed_xml(),
             "manifest.webmanifest": manifest(),
             f"{INDEXNOW_KEY}.txt": INDEXNOW_KEY,

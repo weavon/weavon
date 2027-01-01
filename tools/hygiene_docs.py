@@ -116,7 +116,7 @@ def page_anchors(page: Path) -> set[str]:
 def public_page(rel: str) -> bool:
     if rel.startswith("site/"):
         return rel.endswith((".html", ".md")) or rel in {"site/llms.txt", "site/llms-full.txt"}
-    return rel in {"README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md"} or (
+    return rel in {"README.md", "AGENTS.md", "CONTRIBUTING.md", "PRIVACY.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md"} or (
         rel.endswith(".md")
         and rel.startswith((
             "docs/",

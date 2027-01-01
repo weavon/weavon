@@ -1168,6 +1168,14 @@ NOT_FOUND = {
     "text": "The link may be old, or the address may have a typing error. Pick one of the core pages below.",
 }
 
+PRIVACY = {
+    "title": "Weavon privacy policy",
+    "description": "How Weavon handles your documents, optional network requests, local files, and browser conversions on weavon.org.",
+    "crumb": "Privacy",
+    "graph": ["WebPage", "BreadcrumbList"],
+    "og_type": "website",
+}
+
 ARTICLES = {
     "better-pandoc.html": BETTER_PANDOC,
     "pandoc-replacement.html": PANDOC_REPLACEMENT,
@@ -1230,6 +1238,7 @@ LLMS_TXT = f"""# Weavon
 - [Compatibility]({D.SITE_URL}/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
 - [Proof]({D.SITE_URL}/proof.html) links each conformance, speed, and memory number to its result file and to the command that writes it, and shows the checks that have no run yet as pending.
 - [Install]({D.SITE_URL}/install.html) covers one-line installers, Homebrew, Scoop, mise, Cargo, GitHub Actions, Docker, pre-commit, Python, Node.js, VS Code, Neovim, Vim, and the pandoc link.
+- [Privacy]({D.SITE_URL}/privacy.html) explains what Weavon reads, when optional network requests happen, what stays on your computer, and how weavon.org works.
 - [Pandoc in Rust]({D.SITE_URL}/pandoc-rust.html) explains the Rust architecture, provenance, safety, and drop-in migration.
 - [Weavon vs Carta]({D.SITE_URL}/weavon-vs-carta.html) compares the scope of Weavon and Carta 0.0.16.
 - [Weavon vs ferrodoc]({D.SITE_URL}/weavon-vs-ferrodoc.html) compares the scope of Weavon and ferrodoc 1.0.1.

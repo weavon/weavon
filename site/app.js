@@ -166,6 +166,7 @@ const PALETTE_PAGES = [
   ["./pandoc-server-rust.html", "HTTP server"],
   ["./pandoc-wasm-browser.html", "Browser WebAssembly"],
   ["./pandoc-python-node-bindings.html", "Python and Node"],
+  ["./privacy.html", "Privacy"],
   ["https://github.com/weavon/weavon", "GitHub"],
 ];
 

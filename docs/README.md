@@ -18,6 +18,7 @@ first.
 | [Rust upgrade guide](UPGRADE-0.4.md) | Migrate Rust callers from 0.3.x to 0.4.0 |
 | [Changelog](../CHANGELOG.md) | Changes by release |
 | [Security policy](../SECURITY.md) | Vulnerability reporting, response times, and security boundaries |
+| [Privacy policy](../PRIVACY.md) | What Weavon reads, optional network requests, local files, and weavon.org |
 | [Governance](../GOVERNANCE.md) | Roles, decisions, and maintainer rules |
 | [`../AGENTS.md`](../AGENTS.md) | Rules, setup, checks, and repository map for AI coding tools and new contributors |
 
