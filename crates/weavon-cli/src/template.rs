@@ -69,7 +69,16 @@ impl<'a> TemplateFiles<'a> {
             let bytes = if context.compat_mode().is_compat() {
                 weavon::Host::read_file_limited(&mut weavon::NativeHost, path, max_bytes)?
             } else {
-                weavon::read_regular_nofollow_file(std::path::Path::new(path), Some(max_bytes))?
+                weavon::read_regular_nofollow_file(std::path::Path::new(path), Some(max_bytes))
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::PermissionDenied
+                            && error.raw_os_error().is_none()
+                        {
+                            std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+                        } else {
+                            error
+                        }
+                    })?
             };
             if let Some(depfile) = self.depfile {
                 depfile.record(path);
@@ -108,9 +117,7 @@ impl<'a> TemplateFiles<'a> {
         let canon_parent = std::fs::canonicalize(parent)?;
         let folder = root.open_folder(&canon_parent)?;
         let bytes = folder.read_file(name, max_bytes)?;
-        if self.native
-            && let Some(depfile) = self.depfile
-        {
+        if let Some(depfile) = self.depfile {
             depfile.record(candidate);
         }
         Ok(bytes)

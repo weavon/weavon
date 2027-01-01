@@ -540,6 +540,10 @@
       1,
       "The MCP search sorts names before visiting them."
     ],
+    "crates/weavon-server/src/preview/host.rs": [
+      2,
+      "The preview host delegates directory listings to the sorted scoped hosts."
+    ],
     "crates/weavon-typeset/src/font/system.rs": [
       1,
       "Font selection uses the sorted host listing before applying its limit."
@@ -665,6 +669,10 @@
     "crates/weavon-server/src/lsp/workspace.rs": [
       1,
       "The editor rechecks recent files to account for coarse timestamps."
+    ],
+    "crates/weavon-server/src/preview/host.rs": [
+      1,
+      "The preview host delegates clock access to the scoped document host."
     ],
     "crates/weavon/src/cache/cached_host.rs": [
       1,
@@ -799,6 +807,10 @@
     "crates/weavon-server/src/preview/connection.rs": [
       1,
       "Each preview connection needs its own token."
+    ],
+    "crates/weavon-server/src/preview/host.rs": [
+      1,
+      "The preview host forwards random byte requests to the scoped document host."
     ],
     "crates/weavon-server/src/worker.rs": [
       1,

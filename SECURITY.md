@@ -51,7 +51,7 @@ The `--sandbox` option restricts file and network access during conversion.
 In native mode, `--sandbox` refuses external non-Wasm JSON filters and
 external `wasmtime` fallback while keeping in-process `.wasm` filters and
 sandboxed Lua filters available. In `--compat=pandoc`, filters run outside
-the sandbox to match <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+the sandbox to match Pandoc.
 External PDF engines and native external filters outside `--sandbox` still
 run external programs, so use only filters and engines that you trust. For a
 public service, also isolate Weavon at the operating system level, for

@@ -2094,7 +2094,7 @@ mod tests {
 
         let abs_secret = std::fs::canonicalize(&secret).unwrap();
         let abs_csv = std::fs::canonicalize(&secret_csv).unwrap();
-        let mut negative_cases: Vec<(&str, &str, String)> = vec![
+        let negative_cases: Vec<(&str, &str, String)> = vec![
             (
                 "rel.rst",
                 "rst",
@@ -2172,46 +2172,50 @@ mod tests {
                 "markdown+x_include",
                 format!("# Title\n\n!include {}\n", abs_secret.display()),
             ),
-        ];
-        #[cfg(unix)]
-        negative_cases.extend([
+            #[cfg(unix)]
             (
                 "sym.rst",
                 "rst",
                 "Title\n=====\n\n.. include:: link.txt\n".to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym_csv.rst",
                 "rst",
                 "Title\n=====\n\n.. csv-table::\n   :file: link.csv\n".to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym.org",
                 "org",
                 "* Title\n\n#+INCLUDE: \"link.txt\"\n".to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym.typ",
                 "typst",
                 "= Title\n\n#include \"link.typ\"\n".to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym.adoc",
                 "asciidoc",
                 "= Title\n\ninclude::link.txt[]\n".to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym.tex",
                 "latex",
                 "\\documentclass{article}\n\\begin{document}\n\\input{link.txt}\n\\end{document}\n"
                     .to_owned(),
             ),
+            #[cfg(unix)]
             (
                 "sym.md",
                 "markdown+x_include",
                 "# Title\n\n!include link.txt\n".to_owned(),
             ),
-        ]);
+        ];
 
         for (name, from, body) in &negative_cases {
             let doc = docs.join(name);

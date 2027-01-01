@@ -849,28 +849,17 @@ fn reject_shebangless_script(path: &str, label: &str) -> Result<()> {
     let mut header = [0u8; 4];
     let n = file.read(&mut header).unwrap_or(0);
     let magic = u32::from_be_bytes(header);
-    let valid = (n >= 2 && header[0] == b'#' && header[1] == b'!')
-        || (n == 4
-            && matches!(
-                magic,
-                0x7f45_4c46
-                    | 0xfeed_face
-                    | 0xfeed_facf
-                    | 0xcefa_edfe
-                    | 0xcffa_edfe
-                    | 0xcafe_babe
-                    | 0xbeba_feca
-                    | 0xcafe_babf
-                    | 0xbfba_feca
-            ));
-    if valid {
-        Ok(())
-    } else {
-        Err(failure(
-            label,
-            cold!("executable format error (missing #! shebang)").to_owned(),
-        ))
+    let is_bin = n == 4
+        && (magic == 0x7f45_4c46
+            || matches!(magic & !1, 0xfeed_face | 0xcafe_babe)
+            || matches!(magic, 0xcefa_edfe | 0xcffa_edfe | 0xbeba_feca | 0xbfba_feca));
+    if (n >= 2 && header[..2] == *b"#!") || is_bin {
+        return Ok(());
     }
+    Err(failure(
+        label,
+        cold!("executable format error (missing #! shebang)").to_owned(),
+    ))
 }
 
 /// Starts the filter program or its interpreter.
@@ -885,6 +874,9 @@ fn start(
     let label = found.label.as_str();
     #[cfg(unix)]
     if context.compat_mode().is_native() {
+        context
+            .check_program(&found.program)
+            .map_err(|error| failure(label, error.to_string()))?;
         reject_shebangless_script(&found.file, label)?;
     }
     match run_program(context, &found.program, args, input, environment) {
