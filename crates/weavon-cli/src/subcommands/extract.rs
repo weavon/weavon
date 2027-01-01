@@ -290,8 +290,8 @@ fn read_document(
         return Err(opt_err!("Extract the archive with 7z first."));
     }
     let mut envelope_facts = envelope.then(|| Facts::of_input(bytes, name));
-    let (argv, max_pages) = match ocr {
-        Some(ocr) => ocr,
+    let (argv, max_pages, scrub_env) = match ocr {
+        Some((argv, max_pages)) => (argv, max_pages, false),
         None => {
             let start = context.diagnostics().len();
             let (doc, format) = load_scanned(bytes, name, &load, envelope_facts.as_mut(), context)?;
@@ -309,7 +309,7 @@ fn read_document(
                 });
             };
             context.truncate_diagnostics(start);
-            (argv, usize::MAX)
+            (argv, usize::MAX, true)
         }
     };
     let format = match load.from {
@@ -333,6 +333,7 @@ fn read_document(
         deadline,
         limits: context.limits,
         cancel: context.cancel_token().cloned(),
+        scrub_env,
         host: Context::new(NativeHost.boxed()),
         batch: Vec::new().into_iter(),
         facts: envelope_facts.as_mut(),
@@ -480,6 +481,7 @@ impl PdfPageFallback for InstalledOcr<'_> {
                     .unwrap_or_else(|| Instant::now() + Duration::from_secs(600)),
                 limits: self.limits,
                 cancel: self.cancel.clone(),
+                scrub_env: true,
                 host: Context::new(NativeHost.boxed()),
                 batch: Vec::new().into_iter(),
                 facts: None,
@@ -499,6 +501,31 @@ impl PdfPageFallback for Scans {
     }
 }
 
+#[inline(never)]
+fn keep_ocr_var(name: &str) -> bool {
+    name.starts_with("WEAVON_OCR_")
+        || crate::filter::matches_env_list(
+            name,
+            cold!("PATH HOME TMPDIR TEMP TMP LANG TZ SYSTEMROOT WINDIR"),
+        )
+}
+
+#[inline(never)]
+fn ocr_env(
+    scrub_env: bool,
+    host: &mut Context,
+    extra: &[(&str, String)],
+) -> Vec<(Text, Option<Text>)> {
+    if scrub_env {
+        crate::filter::clean_child_environment(host.host(), keep_ocr_var, extra)
+    } else {
+        extra
+            .iter()
+            .map(|(k, v)| ((*k).into_text(), Some(v.as_str().into_text())))
+            .collect()
+    }
+}
+
 struct Ocr<'a> {
     argv: Vec<Text>,
     pages_left: usize,
@@ -508,6 +535,7 @@ struct Ocr<'a> {
     deadline: Instant,
     limits: Limits,
     cancel: Option<CancelToken>,
+    scrub_env: bool,
     host: Context,
     batch: std::vec::IntoIter<String>,
     facts: Option<&'a mut Facts>,
@@ -542,11 +570,12 @@ impl Ocr<'_> {
             input.extend_from_slice(&page);
         }
         self.argv.push("--batch".into());
+        let environment = ocr_env(self.scrub_env, &mut self.host, &[]);
         let output = self.host.host().run_process_until(
             &ProcessRequest {
                 program: &self.argv[0],
                 arguments: &self.argv[1..],
-                environment: &[],
+                environment: &environment,
                 input: &input,
                 working_directory: None,
                 max_stdout_bytes: Some((pages.len().min(64) as u64) << 20),
@@ -580,24 +609,13 @@ impl Ocr<'_> {
                 }
             };
         self.pages_left -= 1;
-        let environment = [
-            (
-                "WEAVON_OCR_PAGE".into_text(),
-                Some(number.to_string().into_text()),
-            ),
-            (
-                "WEAVON_OCR_WIDTH_PT".into_text(),
-                Some(page.width_pt.to_string().into_text()),
-            ),
-            (
-                "WEAVON_OCR_HEIGHT_PT".into_text(),
-                Some(page.height_pt.to_string().into_text()),
-            ),
-            (
-                "WEAVON_OCR_IMAGE_COUNT".into_text(),
-                Some(page.image_count.to_string().into_text()),
-            ),
+        let extra = [
+            ("WEAVON_OCR_PAGE", number.to_string()),
+            ("WEAVON_OCR_WIDTH_PT", page.width_pt.to_string()),
+            ("WEAVON_OCR_HEIGHT_PT", page.height_pt.to_string()),
+            ("WEAVON_OCR_IMAGE_COUNT", page.image_count.to_string()),
         ];
+        let environment = ocr_env(self.scrub_env, &mut self.host, &extra);
         let request = ProcessRequest {
             program,
             arguments,

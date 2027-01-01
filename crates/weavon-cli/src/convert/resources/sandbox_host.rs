@@ -35,6 +35,8 @@ pub struct SandboxHost {
     font_packs: HashSet<String>,
     extract_media: Option<String>,
     current_folder_only: bool,
+    allow_external_filters: bool,
+    has_wasm_filter: bool,
 }
 
 pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
@@ -165,16 +167,24 @@ impl SandboxHost {
                     .unwrap_or_else(|| weavon::citations_lock::DEFAULT_LOCKFILE.to_owned()),
             );
         }
-        // `--sandbox` does not limit filters: each place of the filter search is permitted.
+        let allow_external_filters = mode.is_compat();
+        let mut has_wasm_filter = false;
         let path_variable = std::env::var("PATH").unwrap_or_default();
         for filter in &settings.filters {
             if let Filter::Json(path) = filter {
-                permitted.extend(crate::filter::candidates_with_extra(
-                    path,
-                    data_dir,
-                    &extra_data_dirs,
-                    &path_variable,
-                ));
+                let wasm = crate::filter::is_wasm(path);
+                if wasm {
+                    has_wasm_filter = true;
+                }
+                if allow_external_filters || wasm {
+                    permitted.extend(crate::filter::candidates_with_extra_for_mode(
+                        path,
+                        data_dir,
+                        &extra_data_dirs,
+                        &path_variable,
+                        allow_external_filters || wasm,
+                    ));
+                }
             }
         }
         let permitted_urls: HashSet<String> = inputs
@@ -193,6 +203,8 @@ impl SandboxHost {
                 .collect(),
             extract_media: settings.extract_media.clone(),
             current_folder_only: settings.native.current_folder_only,
+            allow_external_filters,
+            has_wasm_filter,
         }
     }
 
@@ -379,7 +391,9 @@ impl weavon::Host for SandboxHost {
     /// readers and writers see no environment (oracle: `SOURCE_DATE_EPOCH`
     /// gives no `pdf-trailer-id`).
     fn environment_variable(&mut self, name: &str) -> Option<weavon::Text> {
-        if crate::filter::ENVIRONMENT_VARIABLES.contains(&name) {
+        if self.allow_external_filters && crate::filter::ENVIRONMENT_VARIABLES.contains(&name)
+            || self.has_wasm_filter && name == "PATH"
+        {
             weavon::Host::environment_variable(&mut self.filter_host, name)
         } else {
             None
@@ -394,6 +408,12 @@ impl weavon::Host for SandboxHost {
 
     /// Sets a variable of the environment of a filter.
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> std::io::Result<()> {
+        if !self.allow_external_filters {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                cold!("environment changes are not permitted in sandbox mode"),
+            ));
+        }
         weavon::Host::set_environment_variable(&mut self.filter_host, name, value)
     }
 
@@ -404,6 +424,7 @@ impl weavon::Host for SandboxHost {
         arguments: &[weavon::Text],
         input: &[u8],
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process(&mut self.filter_host, program, arguments, input)
     }
 
@@ -413,6 +434,7 @@ impl weavon::Host for SandboxHost {
         &mut self,
         request: &weavon::ProcessRequest<'_>,
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process_with(&mut self.filter_host, request)
     }
 
@@ -424,7 +446,22 @@ impl weavon::Host for SandboxHost {
         deadline: Option<std::time::Instant>,
         cancel: Option<&weavon::CancelToken>,
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process_until(&mut self.filter_host, request, deadline, cancel)
+    }
+}
+
+impl SandboxHost {
+    #[inline(never)]
+    fn check_external_filters(&self) -> std::io::Result<()> {
+        if self.allow_external_filters {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                cold!("external processes are not permitted in sandbox mode"),
+            ))
+        }
     }
 }
 
@@ -714,5 +751,40 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn native_sandbox_host_refuses_external_filter_processes() {
+        let mut settings = Settings::default();
+        settings.native.mode = weavon::CompatMode::Native;
+        settings.sandbox = true;
+        settings
+            .filters
+            .push(crate::settings::Filter::Json("./evil.sh".to_owned()));
+        let mut host = SandboxHost::new(&settings, &[], "");
+        assert!(!host.is_permitted("./evil.sh"));
+        let err = weavon::Host::run_process(&mut host, "/bin/sh", &[], b"").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        let req = weavon::ProcessRequest {
+            program: "/bin/sh",
+            arguments: &[],
+            input: b"",
+            working_directory: None,
+            environment: &[],
+            max_stdout_bytes: None,
+            max_stderr_bytes: None,
+        };
+        assert_eq!(
+            weavon::Host::run_process_with(&mut host, &req)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            weavon::Host::run_process_until(&mut host, &req, None, None)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
     }
 }

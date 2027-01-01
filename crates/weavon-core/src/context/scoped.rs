@@ -393,18 +393,15 @@ impl Host for ScopedNativeHost {
         }
         // With a deadline or cancel token, the child leads a new process
         // group, so `stop` can kill each grandchild process too.
-        let group_leader = effective_deadline.is_some() || cancel.is_some();
+        let group_leader = effective_deadline.is_some()
+            || cancel.is_some()
+            || request.max_stdout_bytes.is_some()
+            || request.max_stderr_bytes.is_some();
         #[cfg(unix)]
         if group_leader {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
-        let changes = self.env_overrides.iter().chain(request.environment.iter());
-        for (name, value) in changes {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
+        super::native::apply_environment(&mut command, &self.env_overrides, request.environment);
         run_command(command, request, effective_deadline, cancel, group_leader)
     }
 

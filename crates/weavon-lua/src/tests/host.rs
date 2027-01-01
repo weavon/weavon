@@ -404,6 +404,41 @@ fn filter_files_give_the_results_and_errors_of_pandoc() {
     }
 }
 
+#[test]
+fn apply_filter_files_bounds_script_size_and_refuses_sandbox_symlinks() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-lua-filter-bounds-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("big.lua");
+    std::fs::write(&big, format!("-- {}\nreturn {{}}\n", "x".repeat(4096))).unwrap();
+    let mut doc = Pandoc::default();
+    let mut ctx = Context::pure();
+    ctx.limits.max_input_size = 512;
+    let err =
+        crate::apply_filter_files(&mut doc, &[big.to_str().unwrap()], &environment(), &mut ctx)
+            .unwrap_err();
+    assert_eq!(err.exit_code(), 83, "{err}");
+
+    #[cfg(unix)]
+    {
+        let small = dir.join("small.lua");
+        let link = dir.join("link.lua");
+        std::fs::write(&small, "return {}\n").unwrap();
+        std::os::unix::fs::symlink(&small, &link).unwrap();
+        let mut env = environment();
+        env.mode = crate::Mode::Sandboxed;
+        let mut ctx = Context::pure();
+        let err = crate::apply_filter_files(&mut doc, &[link.to_str().unwrap()], &env, &mut ctx)
+            .unwrap_err();
+        assert_eq!(err.exit_code(), 83, "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Runs the ignored test `name` of this binary in a child process with the
 /// extra environment variable `WEAVON_LUA_CHILD`, so that a test can set
 /// environment bytes and read the standard error of the filter without a

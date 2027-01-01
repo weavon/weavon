@@ -221,6 +221,12 @@ fn scan_filters(
         });
         doc = match filter {
             Filter::Json(path) => {
+                if context.is_sandboxed()
+                    && context.compat_mode().is_native()
+                    && !crate::filter::is_wasm(path)
+                {
+                    return Err(crate::filter::sandbox_external_filter_error(path));
+                }
                 crate::native::run_step(settings.native.guards(path), context, |context| {
                     crate::filter::run(
                         path,
