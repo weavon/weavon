@@ -1534,3 +1534,228 @@ fn col_specs_value_provenance_survives_reuse_swaps_overwrites_reboxing_and_deref
     assert_pair("struct-clone-auto", &copy_rows[0], 26.15, 441.85);
     assert_pair("struct-to-vec-explicit", &copy_rows[1], 234.0, 234.0);
 }
+
+#[test]
+fn footnote_tables_preserve_auto_widths_without_repeating_headers_or_clipping() {
+    let bin = env!("CARGO_BIN_EXE_weavon");
+    let dir = std::env::temp_dir().join(format!("weavon-footnote-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let cell = "many simple words in this cell ".repeat(8);
+    let single_md = format!(
+        "# Title\n\nFootnote[^1].\n\n[^1]: Note\n\n    | L | R |\n    | --- | --- |\n    | X | {cell}EndBravo |\n"
+    );
+    let mixed_md = format!(
+        "# Title\n\nFootnote[^1].\n\n[^1]: Note\n\n\
+         \x20   | L | R |\n\
+         \x20   | --- | --- |\n\
+         \x20   | X | {cell}EndAlpha |\n\n\
+         \x20   Between\n\n\
+         \x20   | L | R |\n\
+         \x20   | --- | --------- |\n\
+         \x20   | X | {cell}EndBravo |\n"
+    );
+    std::fs::write(dir.join("single.md"), &single_md).unwrap();
+    std::fs::write(dir.join("mixed.md"), &mixed_md).unwrap();
+
+    let assert_pair = |label: &str, row: &[f64], w0: f64, w1: f64| {
+        assert_eq!(row.len(), 2, "{label}: expected 2 columns, got {row:?}");
+        assert!(
+            (row[0] - w0).abs() < 0.5 && (row[1] - w1).abs() < 0.5,
+            "{label}: expected [{w0}, {w1}], got {row:?}"
+        );
+    };
+    let min_y = |pdf: &[u8]| {
+        pdf_text_origins(pdf)
+            .into_iter()
+            .map(|(_, y)| y)
+            .fold(f64::INFINITY, f64::min)
+    };
+    let min_body_y = |pdf: &[u8]| {
+        let body = inflate_pdf_streams(pdf);
+        let needle = "BT 0.1 0.1 0.12 rg ";
+        body.match_indices(needle)
+            .filter_map(|(at, _)| {
+                let (coords, _) = body[at + needle.len()..].split_once(" Td ")?;
+                let y: f64 = coords.split_whitespace().nth(1)?.parse().ok()?;
+                Some(y)
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let full_text = |pdf: &[u8]| {
+        let surface = weavon_pdf::extract_pdf_audit_surface(pdf).unwrap();
+        surface
+            .page_texts
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    for (label, input, extra_args, expected_rows, markers, expected_many, margin_floor) in [
+        (
+            "single-book",
+            "single.md",
+            vec!["--pdf-preset=book"],
+            vec![(14.30, 287.70)],
+            vec!["EndBravo"],
+            8usize,
+            Some(54.0),
+        ),
+        (
+            "single-default",
+            "single.md",
+            vec![],
+            vec![(14.60, 431.40)],
+            vec!["EndBravo"],
+            8usize,
+            None,
+        ),
+        (
+            "mixed-book",
+            "mixed.md",
+            vec!["--pdf-preset=book"],
+            vec![(14.30, 287.70), (75.50, 226.50)],
+            vec!["EndAlpha", "EndBravo"],
+            16usize,
+            Some(54.0),
+        ),
+    ] {
+        let out_name = format!("{label}.pdf");
+        let out = std::process::Command::new(bin)
+            .current_dir(&dir)
+            .env("SOURCE_DATE_EPOCH", "1700000000")
+            .arg(input)
+            .args(&extra_args)
+            .args(["-o", &out_name])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{label} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let pdf = std::fs::read(dir.join(&out_name)).unwrap();
+        let rows = all_header_rect_rows(&pdf);
+        assert_eq!(
+            rows.len(),
+            expected_rows.len(),
+            "{label}: expected {} header row(s), got {}: {rows:?}",
+            expected_rows.len(),
+            rows.len()
+        );
+        for (idx, (w0, w1)) in expected_rows.iter().enumerate() {
+            assert_pair(&format!("{label}-row-{idx}"), &rows[idx], *w0, *w1);
+        }
+        let lowest = min_y(&pdf);
+        let lowest_body = min_body_y(&pdf);
+        if let Some(floor) = margin_floor {
+            assert!(
+                lowest > floor,
+                "{label}: lowest text baseline {lowest:.2} pt fell at or below {floor} pt"
+            );
+        } else {
+            assert!(
+                lowest > 0.0,
+                "{label}: lowest text baseline {lowest:.2} pt fell at or below 0 pt"
+            );
+            assert!(
+                lowest_body > 72.0,
+                "{label}: lowest body/note baseline {lowest_body:.2} pt fell at or below 72 pt"
+            );
+        }
+        let text = full_text(&pdf);
+        for marker in markers {
+            assert!(
+                text.contains(marker),
+                "{label}: missing marker {marker} in extracted text"
+            );
+        }
+        assert_eq!(
+            text.matches("many").count(),
+            expected_many,
+            "{label}: expected {expected_many} occurrences of 'many'"
+        );
+    }
+
+    for (label, chapter, expected_rows, markers) in [
+        (
+            "book-single",
+            &single_md,
+            vec![(14.30, 287.70)],
+            vec!["EndBravo"],
+        ),
+        (
+            "book-mixed",
+            &mixed_md,
+            vec![(14.30, 287.70), (75.50, 226.50)],
+            vec!["EndAlpha", "EndBravo"],
+        ),
+    ] {
+        let book_dir = dir.join(label);
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(
+            book_dir.join("weavon.yaml"),
+            "title: Example\nchapters:\n  - a.md\n  - b.md\ntargets:\n  - pdf\n",
+        )
+        .unwrap();
+        std::fs::write(book_dir.join("a.md"), chapter).unwrap();
+        std::fs::write(book_dir.join("b.md"), "# End\n\nEndMarker\n").unwrap();
+        let mut pdfs = Vec::new();
+        for pass in 0..2 {
+            let out = std::process::Command::new(bin)
+                .current_dir(&book_dir)
+                .env("SOURCE_DATE_EPOCH", "1700000000")
+                .args(["build", "--config", "weavon.yaml", "--diagnostics=json"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{label} pass {pass} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            let expected_cache = if pass == 0 {
+                "\"ast\":{\"hits\":0,\"misses\":2}"
+            } else {
+                "\"ast\":{\"hits\":2,\"misses\":0}"
+            };
+            assert!(
+                stdout.contains(expected_cache),
+                "{label} pass {pass}: expected {expected_cache}, got {stdout}"
+            );
+            let pdf = std::fs::read(book_dir.join("dist/book.pdf")).unwrap();
+            let rows = all_header_rect_rows(&pdf);
+            assert_eq!(
+                rows.len(),
+                expected_rows.len(),
+                "{label} pass {pass}: expected {} header row(s), got {}: {rows:?}",
+                expected_rows.len(),
+                rows.len()
+            );
+            for (idx, (w0, w1)) in expected_rows.iter().enumerate() {
+                assert_pair(&format!("{label}-{pass}-row-{idx}"), &rows[idx], *w0, *w1);
+            }
+            let lowest = min_y(&pdf);
+            assert!(
+                lowest > 54.0,
+                "{label} pass {pass}: lowest text baseline {lowest:.2} pt fell at or below 54 pt"
+            );
+            let text = full_text(&pdf);
+            for marker in &markers {
+                assert!(
+                    text.contains(marker),
+                    "{label} pass {pass}: missing {marker}"
+                );
+            }
+            pdfs.push(pdf);
+        }
+        assert_eq!(
+            pdfs[0], pdfs[1],
+            "{label}: cold and warm cached book builds must be byte-identical"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

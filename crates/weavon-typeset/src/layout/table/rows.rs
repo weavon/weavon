@@ -14,7 +14,6 @@ pub(in crate::layout) struct TableRow {
 pub(in crate::layout) struct Repeat<'a> {
     pub(super) head: &'a [TableRow],
     pub(super) foot: &'a [TableRow],
-    /// The height of `head`.
     pub(super) head_reserve: f64,
     /// The height of `foot`.
     pub(super) reserve: f64,
@@ -62,6 +61,10 @@ impl Layout<'_, '_> {
         geometry: &TableGeometry<'_>,
         repeat: &Repeat<'_>,
     ) -> Result<()> {
+        if self.foot.in_note() {
+            let whole: Part = row.cells.cells.iter().map(|c| 0..c.lines.len()).collect();
+            return self.table_segment(row, geometry, &whole);
+        }
         let full_page =
             (self.top() - self.bottom() - 2.0 * self.reserved_bottom_pad()).max(geometry.lh);
         let page = (full_page - repeat.head_reserve - repeat.reserve).max(geometry.lh);
@@ -155,7 +158,7 @@ impl Layout<'_, '_> {
         }
         if !geometry.word {
             let room = room - geometry.pad.y();
-            let count = (room / geometry.lh).floor().max(0.0) as usize;
+            let count = ((room + 0.01) / geometry.lh).floor().max(0.0) as usize;
             let end = |cell: &CellLayout, from: usize| (from + count).min(cell.lines.len());
             return cells.map(|(cell, &from)| from..end(cell, from)).collect();
         }
@@ -245,8 +248,12 @@ impl Layout<'_, '_> {
         repeat: &Repeat<'_>,
         least: f64,
     ) -> Result<f64> {
+        let before = (self.page, self.col);
         self.repeated_rows(repeat.foot, geometry)?;
         self.new_page()?;
+        if (self.page, self.col) == before {
+            return Ok((self.y - self.content_bottom() - repeat.reserve).max(geometry.lh));
+        }
         if self.at_short_top() {
             let rows = repeat.head.iter();
             let head: f64 = rows.map(|row| self.row_height(row, geometry)).sum();

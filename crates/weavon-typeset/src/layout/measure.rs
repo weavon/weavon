@@ -560,10 +560,11 @@ impl<'d> Layout<'d, '_> {
             let page_lines = ((self.top()
                 - self.bottom()
                 - 2.0 * (self.reserved_bottom_pad() + extra_pad)
-                - pads)
+                - pads
+                + 0.01)
                 / table_lh)
                 .floor();
-            return Ok(if height <= page_lines * table_lh {
+            return Ok(if height <= page_lines * table_lh + 0.01 {
                 height + pads
             } else {
                 table_lh + pads
