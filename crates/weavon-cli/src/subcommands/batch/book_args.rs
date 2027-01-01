@@ -61,6 +61,7 @@ fn parse_key_value_arg(raw: &str) -> (String, String) {
     }
 }
 
+#[inline(never)]
 pub(super) fn scan_build_args(arguments: &[String]) -> Result<BookCli> {
     let mut cli = BookCli::default();
     let mut iter = arguments.iter();
@@ -97,6 +98,7 @@ fn next_val(
     }
 }
 
+#[inline(never)]
 fn scan_long_option(
     cli: &mut BookCli,
     name: &str,
@@ -239,6 +241,7 @@ fn scan_long_option(
 
 /// A short option can have an attached value, as in `-j4`, `-fgfm` and
 /// `-Mtitle=Draft`.
+#[inline(never)]
 fn scan_short_option(
     cli: &mut BookCli,
     arg: &str,
@@ -317,6 +320,7 @@ fn scan_short_option(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn load_raw_book_config(
     cli: &BookCli,
     host: &mut dyn weavon::Host,
@@ -346,6 +350,7 @@ fn parse_inline_bool(flag: &str, inline: Option<&str>) -> Result<bool> {
     }
 }
 
+#[inline(never)]
 pub(super) fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     let project_dir = config
         .config_path
@@ -365,6 +370,7 @@ pub(super) fn resolve_book_pdf_css_paths(config: &mut ResolvedConfig) {
     }
 }
 
+#[inline(never)]
 pub(super) fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> Result<Applied> {
     let name = loaded.name().to_owned();
     let applied = loaded.apply_trust();
@@ -382,6 +388,7 @@ pub(super) fn apply_book_trust_policy(loaded: crate::native::config::Loaded) -> 
     }
 }
 
+#[inline(never)]
 pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     let ExtendedConfig {
         base,
@@ -469,6 +476,7 @@ pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCli) {
     if let Some(from) = &cli.from {
         config.from = Some(from.clone());
@@ -527,6 +535,7 @@ pub(super) fn apply_book_cli_overrides(config: &mut ResolvedConfig, cli: &BookCl
     }
 }
 
+#[inline(never)]
 pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<TargetConfig>> {
     let mut requested: Vec<String> = Vec::new();
     for raw in &cli.targets {
@@ -619,4 +628,68 @@ pub(super) fn resolve_targets(cli: &BookCli, config: &ResolvedConfig) -> Result<
         return Err(opt_err!("weavon build: no targets selected."));
     }
     Ok(selected)
+}
+
+#[inline(never)]
+pub(super) fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> {
+    if !config.base.chapters.is_empty() {
+        if !cli.positionals.is_empty() {
+            return Err(opt_err!(
+                "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
+                cli.positionals[0]
+            ));
+        }
+        Ok(config.base.chapters.clone())
+    } else if !cli.positionals.is_empty() {
+        Ok(cli.positionals.clone())
+    } else if !config.input_files.is_empty() {
+        Ok(config.input_files.clone())
+    } else {
+        Err(opt_err!(
+            "weavon build: no chapters or input files declared in weavon.yaml."
+        ))
+    }
+}
+
+/// The output folder of a book and its real path. The command line names
+/// any folder, and `weavon.yaml` names a folder inside the project. The
+/// check comes before any folder is made, cleaned or written.
+#[inline(never)]
+pub(super) fn book_output_root(
+    cli: &BookCli,
+    config: &ResolvedConfig,
+    project_dir: &str,
+    canonical_project_root: &Path,
+) -> Result<(String, PathBuf)> {
+    Ok(match &cli.output_dir {
+        Some(dir) => {
+            let root = resolve_real_path(&weavon::os_path::decode(dir))
+                .map_err(|error| crate::io_error(dir, "canonicalize", &error))?;
+            (dir.clone(), root)
+        }
+        None => {
+            let raw = config
+                .output_dir
+                .clone()
+                .unwrap_or_else(|| join(project_dir, "dist"));
+            let root =
+                ensure_within_root(canonical_project_root, Path::new(&raw), "output-dir", &raw)?;
+            (raw, root)
+        }
+    })
+}
+
+pub(super) fn book_persistent_cache(
+    cli: &BookCli,
+    project_dir: &str,
+) -> Option<Arc<PersistentCache>> {
+    if cli.sandbox || cli.no_cache {
+        None
+    } else {
+        let dir = cli
+            .cache_dir
+            .clone()
+            .unwrap_or_else(|| join(project_dir, DEFAULT_CACHE_DIR));
+        PersistentCache::open(&dir).map(Arc::new)
+    }
 }
