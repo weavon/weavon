@@ -318,6 +318,28 @@ class LazyLink(unittest.TestCase):
         self.assertLess(tables(CARGO_PROFILE_DIST_DEBUG=""), tables(CARGO_PROFILE_DIST_DEBUG="true"))
         self.assertEqual(unit.read_bytes(), before)
 
+    def test_two_object_files_with_the_same_name_both_reach_the_program(self) -> None:
+        *arguments, _, _, program = self.arguments("")
+        sources = {
+            "main": "int foo(void);\nint bar(void);\nint main(void) { return foo() + bar(); }\n",
+            "a/unit": "int foo(void) { return 4; }\n",
+            "b/unit": "int bar(void) { return 5; }\n",
+        }
+        objects = []
+        for name, source in sources.items():
+            unit = self.folder / f"{name}.o"
+            unit.parent.mkdir(exist_ok=True)
+            subprocess.run(["cc", "-c", "-x", "c", "-", "-o", str(unit)], input=source, text=True, check=True)
+            objects.append(str(unit))
+        self.assertEqual(lazy_link.main([*arguments, *objects, "-o", program]), 0)
+        self.assertEqual(self.run_program().returncode, 9)
+
+    def test_a_toolchain_without_objcopy_links_the_object_files_as_they_are(self) -> None:
+        unit = self.folder / "unit.o"
+        unit.touch()
+        arguments = [f"-fuse-ld={self.folder / 'bin/gcc-ld/ld64.lld'}", str(unit)]
+        self.assertEqual(lazy_link.without_unwind_tables(arguments, self.folder), arguments)
+
     def test_a_name_in_the_list_has_no_part_that_changes_from_build_to_build(self) -> None:
         drop = "__RINvNtCs9f9OP0tojmh_4core3ptr9drop_glueNtNtCsabc_6weavon4main5ThingE"
         changing = {

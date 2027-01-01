@@ -179,15 +179,21 @@ def link(arguments: list[str], functions: dict[str, str], order: Iterable[str] =
 
 
 def without_unwind_tables(arguments: list[str], folder: Path) -> list[str]:
-    """The arguments with a copy in `folder` of each object file. A build with debug information keeps its objects."""
+    """The arguments with a copy in `folder` of each object file.
+
+    A build with debug information and a toolchain without `rust-objcopy` keep their objects.
+    """
     linker = next((flag.removeprefix("-fuse-ld=") for flag in arguments if flag.startswith("-fuse-ld=")), None)
     if linker is None or os.environ.get("CARGO_PROFILE_DIST_DEBUG") == "true":
         return arguments
-    command = [str(Path(linker).parents[1] / "rust-objcopy"), "-R", "__TEXT,__eh_frame", "-R", "__LD,__compact_unwind"]
+    objcopy = Path(linker).parents[1] / "rust-objcopy"
+    if not objcopy.is_file():
+        return arguments
+    command = [str(objcopy), "-R", "__TEXT,__eh_frame", "-R", "__LD,__compact_unwind"]
     result = []
-    for argument in arguments:
+    for index, argument in enumerate(arguments):
         if argument.endswith(".o") and Path(argument).is_file():
-            copy = folder / Path(argument).name
+            copy = folder / f"{index}-{Path(argument).name}"
             subprocess.run([*command, argument, str(copy)], check=True)
             argument = str(copy)
         result.append(argument)
