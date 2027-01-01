@@ -223,6 +223,11 @@ impl ClosesTables {
         self.of(conditionals).input.borrow().is_empty()
     }
 
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn input_capacity(&self, conditionals: Conditionals) -> usize {
+        self.of(conditionals).input.borrow().capacity()
+    }
+
     /// Keeps the input places below `kept`, and removes the places of
     /// `pending`.
     pub fn truncate(&mut self, kept: usize) {
@@ -518,7 +523,87 @@ impl<'a, 'c> Parser<'a, 'c> {
         let first_input = self.input_place(self.raw_position());
         let mut input = table.input.borrow_mut();
         let wanted = if place > inputs { first_input } else { place };
+        let needed = wanted + 1;
+        if input.capacity() < needed {
+            if self.late.get() || wanted >= DEADLINE_STEPS && self.is_late() {
+                return Closes::default();
+            }
+            let target = if wanted >= DEADLINE_STEPS {
+                inputs + 1
+            } else {
+                needed
+            };
+            let additional = target - input.len();
+            input.reserve_exact(additional);
+        }
         while input.len() <= wanted {
+            if self.skips.is_empty() {
+                if input.is_empty() {
+                    if self.count_scan() {
+                        return Closes::default();
+                    }
+                    input.push(Closes::default());
+                    continue;
+                }
+                let start = input.len();
+                let stop = needed.min(start + DEADLINE_STEPS);
+                let mut prev = input.copy_at(start - 1);
+                let mut at = start;
+                let mut hit_cond = false;
+                let tokens = &self.tokens;
+                while at < stop {
+                    let tok = tokens.copy_at(inputs - at);
+                    if conditionals == Conditionals::Evaluated
+                        && tok.tag() == KindTag::Word
+                        && self.conditional_word(&tok).is_some()
+                    {
+                        hit_cond = true;
+                        break;
+                    }
+                    let next = match tok.literal_tag() {
+                        KindTag::Other if tok.raw_payload() == u32::from(b']') => Closes {
+                            live: prev.live + 1,
+                            bracket: NonZeroU32::new(at as u32),
+                            brace: prev.brace,
+                        },
+                        KindTag::Close => Closes {
+                            live: prev.live + 1,
+                            bracket: prev.bracket,
+                            brace: NonZeroU32::new(at as u32),
+                        },
+                        KindTag::Open => {
+                            let after = prev
+                                .brace
+                                .map_or(prev, |brace| input.copy_at(brace.get() as usize - 1));
+                            Closes {
+                                live: prev.live + 1,
+                                ..after
+                            }
+                        }
+                        _ => Closes {
+                            live: prev.live + 1,
+                            ..prev
+                        },
+                    };
+                    prev = next;
+                    input.push(next);
+                    at += 1;
+                }
+                let done = at - start;
+                if done > 0 {
+                    let prev_scanned = self.scanned.get();
+                    let now_scanned = prev_scanned + done;
+                    self.scanned.set(now_scanned);
+                    if (prev_scanned + 1) / DEADLINE_STEPS != (now_scanned + 1) / DEADLINE_STEPS
+                        && self.is_late()
+                    {
+                        return Closes::default();
+                    }
+                }
+                if !hit_cond {
+                    continue;
+                }
+            }
             let at = input.len();
             if self.count_scan() {
                 return Closes::default();
@@ -553,7 +638,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             return input.copy_at(place);
         }
         let mut pending = table.pending.borrow_mut();
-        for index in pending.len()..place - inputs {
+        let needed_pending = place - inputs;
+        if pending.capacity() < needed_pending {
+            if self.late.get() || needed_pending >= DEADLINE_STEPS && self.is_late() {
+                return Closes::default();
+            }
+            let additional = needed_pending - pending.len();
+            pending.reserve_exact(additional);
+        }
+        for index in pending.len()..needed_pending {
             if self.count_scan() {
                 return Closes::default();
             }

@@ -129,7 +129,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.skip_word_spaces();
         }
         if star {
-            self.take_raw_star(&mut Vec::new());
+            self.take_raw_star(None);
             self.unrecorded(|parser| parser.skip_overlay(false));
         }
         let result = (self.cold.raw_inline_suffix)(self);
@@ -173,27 +173,33 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Reads the star of an unknown command into `consumed`. As in Pandoc,
     /// the spaces, line ends and comments after the star are not in the raw
     /// text.
-    pub fn take_raw_star(&mut self, consumed: &mut Vec<Tok>) {
-        self.take_raw(consumed);
+    pub fn take_raw_star(&mut self, mut consumed: Option<&mut Vec<Tok>>) {
+        self.take_raw(consumed.as_deref_mut());
         self.unrecorded(|parser| {
             parser.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
         });
     }
 
-    pub fn take_raw(&mut self, consumed: &mut Vec<Tok>) {
-        if let Some(tok) = self.bump() {
-            consumed.push(tok);
+    pub fn take_raw(&mut self, consumed: Option<&mut Vec<Tok>>) {
+        if let Some(tok) = self.bump()
+            && let Some(out) = consumed
+        {
+            out.push(tok);
         }
     }
 
-    pub fn take_raw_while(&mut self, consumed: &mut Vec<Tok>, keep: impl Fn(&Tok) -> bool) {
+    pub fn take_raw_while(
+        &mut self,
+        mut consumed: Option<&mut Vec<Tok>>,
+        keep: impl Fn(&Tok) -> bool,
+    ) {
         let mut steps = 0usize;
         while self.peek_raw().is_some_and(&keep) {
             steps += 1;
             if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
                 break;
             }
-            self.take_raw(consumed);
+            self.take_raw(consumed.as_deref_mut());
         }
     }
 

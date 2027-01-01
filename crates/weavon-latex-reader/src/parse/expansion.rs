@@ -3,8 +3,8 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
-fn visit_arc_slice(
-    tokens: &mut Arc<[Tok]>,
+fn visit_arc_tokens(
+    tokens: &mut Arc<Vec<Tok>>,
     only_if_source_or_code: bool,
     visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
 ) -> Result<(), SpanLimit> {
@@ -13,9 +13,7 @@ fn visit_arc_slice(
             .iter()
             .any(|tok| tok.span.is_source() || matches!(tok.kind(), Kind::InlineCode(_)))
     {
-        let mut owned = tokens.to_vec();
-        visit(&mut owned)?;
-        *tokens = owned.into();
+        visit(Arc::make_mut(tokens).as_mut_slice())?;
     }
     Ok(())
 }
@@ -37,7 +35,7 @@ fn visit_macro_tokens(
     if let Some(signature) = &mut m.signature {
         Arc::make_mut(signature).visit_tokens_mut(visit)?;
     }
-    visit_arc_slice(&mut m.body, only_if_source_or_code, visit)?;
+    visit_arc_tokens(&mut m.body, only_if_source_or_code, visit)?;
     if let Some(delimiters) = &mut m.delimiters {
         let delimiters = Arc::make_mut(delimiters);
         for chunk in &mut delimiters.chunks {

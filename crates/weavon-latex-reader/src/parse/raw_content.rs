@@ -100,34 +100,39 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// star, and each option and argument group. Returns the source text.
     pub(super) fn unknown_command_raw(&mut self) -> R<Text> {
         self.start_record();
-        self.unknown_command_tokens(&mut Vec::new())?;
+        self.unknown_command_tokens(None)?;
         Ok(self.stop_record())
     }
 
     /// Consumes an unknown command and keeps its tokens in `consumed`. As in
     /// Pandoc, a star comes first. Then overlays such as `<2>` and options
     /// in brackets come in any order, then a dimension, then groups.
-    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
-        self.take_raw(consumed);
-        let (space, holds_spaces) = consumed.last().map_or((false, false), |tok| {
+    pub(super) fn unknown_command_tokens(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> R<()> {
+        let first = self.bump();
+        let (space, holds_spaces) = first.as_ref().map_or((false, false), |tok| {
             let text = self.tok_text_cow(tok);
             (
                 self.space_after_expanded(&text),
                 text.ends_with([' ', '\t']),
             )
         });
+        if let Some(tok) = first
+            && let Some(out) = consumed.as_deref_mut()
+        {
+            out.push(tok);
+        }
         if space {
             self.recorders.push_str(" ");
         }
         // A word such as `\bgroup ` that holds its spaces takes no more.
         if !holds_spaces {
-            self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+            self.take_raw_while(consumed.as_deref_mut(), |tok| tok.tag() == KindTag::Space);
             if self.late.get() {
                 return Err(Stop::Late);
             }
         }
         if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
-            self.take_raw_star(consumed);
+            self.take_raw_star(consumed.as_deref_mut());
             if self.late.get() {
                 return Err(Stop::Late);
             }
@@ -140,7 +145,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
                         return Err(Stop::Late);
                     }
-                    self.take_raw(consumed);
+                    self.take_raw(consumed.as_deref_mut());
                 }
                 continue;
             }
@@ -157,15 +162,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
                     return Err(Stop::Late);
                 }
-                self.take_raw(consumed);
+                self.take_raw(consumed.as_deref_mut());
             }
-            self.take_option(&mut |tok| consumed.push(tok))?;
-            self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
+            if let Some(out) = consumed.as_deref_mut() {
+                self.take_option(&mut |tok| out.push(tok))?;
+            } else {
+                self.skip_bracket_tokens()?;
+            }
+            self.take_raw_while(consumed.as_deref_mut(), |tok| is_option_space(tok.tag()));
             if self.late.get() {
                 return Err(Stop::Late);
             }
         }
-        self.consume_raw_dimension(Some(consumed));
+        self.consume_raw_dimension(consumed.as_deref_mut());
         let mut group_steps = 0usize;
         while self
             .peek_raw()
@@ -181,8 +190,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Err(Stop::Late);
                 }
                 let tag = tok.literal_tag();
-                if let Some(tok) = self.bump() {
-                    consumed.push(tok);
+                if let Some(tok) = self.bump()
+                    && let Some(out) = consumed.as_deref_mut()
+                {
+                    out.push(tok);
                 }
                 match tag {
                     KindTag::Open => nesting += 1,
@@ -209,9 +220,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(false)
     }
 
-    pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
+    pub(super) fn take_raw_flag(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> Option<Text> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
-        self.take_raw(consumed);
+        self.take_raw(consumed.as_deref_mut());
         self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
         Some(weavon_ast::join_text!(r"\def\if", current, r"{\if", value, "}").into())
     }
@@ -237,7 +248,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.tokens_until_close_or_end_checked()?;
         } else {
-            self.unknown_command_tokens(&mut Vec::new())?;
+            self.unknown_command_tokens(None)?;
         }
         Ok(self.stop_record())
     }
@@ -311,6 +322,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.option_end_ahead(gap).is_some()
             };
             if !closed {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             }
             self.skip_bracket_tokens()?;
@@ -380,6 +394,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // A rewind keeps the tokens in the input, where the caches of the
         // scans ahead stay valid.
         let snapshot = self.pending.is_empty().then(|| self.snapshot()).flatten();
+        let need_consumed = raw_tex || snapshot.is_none();
         let start_bumps = self.bumps;
         let origins = self.pending_origins.clone();
         let flags = self.flags.clone();
@@ -409,63 +424,69 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         })
                 });
             let first = consumed.len();
+            let cmd_start_pos = self.position;
             let warn_origin = warn_native.then(|| self.peek_raw().map(|tok| self.tok_origin(tok)));
             if raw_tex || report || warn_native {
                 self.start_record();
             }
-            self.raw_block_tokens(&mut consumed)?;
+            self.raw_block_tokens(need_consumed.then_some(&mut consumed))?;
             if chain_safe {
-                let cmd_tokens = consumed.at(first..);
-                let mut has_inner_cmd = false;
-                let mut has_bracket = false;
-                let mut has_break = false;
-                let mut brace_depth = 0usize;
-                let mut unbalanced_brace = false;
-                let mut expanded_len = 0usize;
-                for (i, tok) in cmd_tokens.iter().skip(1).enumerate() {
-                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
-                        return Err(Stop::Late);
-                    }
-                    if tok.tag() == KindTag::Word
-                        || tok.is_group_word()
-                        || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
-                    {
-                        has_inner_cmd = true;
-                    }
-                    match tok.literal_tag() {
-                        KindTag::Open => brace_depth += 1,
-                        KindTag::Close => {
-                            if brace_depth == 0 {
-                                unbalanced_brace = true;
-                            } else {
-                                brace_depth -= 1;
-                            }
-                        }
-                        KindTag::Newline | KindTag::Par | KindTag::Comment => {
-                            has_break = true;
-                        }
-                        _ if brace_depth == 0 && tok.is_other('[') => {
-                            has_bracket = true;
-                        }
-                        _ => {}
-                    }
-                    expanded_len += tok.bump_count();
-                }
-                if has_inner_cmd
-                    && (!cmd_plain_unknown
-                        || brace_depth != 0
-                        || unbalanced_brace
-                        || (has_bracket && (has_break || expanded_len >= MAX_OPTION_TOKENS)))
-                {
-                    chain_safe = false;
-                }
-                if chain_safe
-                    && self.pending.is_empty()
+                if self.pending.is_empty()
                     && self.skips.is_empty()
                     && self.flags.is_empty()
                     && self.toggles.is_empty()
                 {
-                    safe_end = self.position;
+                    let cmd_tokens = if need_consumed {
+                        consumed.at(first..)
+                    } else {
+                        self.tokens.at(cmd_start_pos..self.position)
+                    };
+                    let mut has_inner_cmd = false;
+                    let mut has_bracket = false;
+                    let mut has_break = false;
+                    let mut brace_depth = 0usize;
+                    let mut unbalanced_brace = false;
+                    let mut expanded_len = 0usize;
+                    for (i, tok) in cmd_tokens.iter().skip(1).enumerate() {
+                        if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                            return Err(Stop::Late);
+                        }
+                        if tok.tag() == KindTag::Word
+                            || tok.is_group_word()
+                            || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
+                        {
+                            has_inner_cmd = true;
+                        }
+                        match tok.literal_tag() {
+                            KindTag::Open => brace_depth += 1,
+                            KindTag::Close => {
+                                if brace_depth == 0 {
+                                    unbalanced_brace = true;
+                                } else {
+                                    brace_depth -= 1;
+                                }
+                            }
+                            KindTag::Newline | KindTag::Par | KindTag::Comment => {
+                                has_break = true;
+                            }
+                            _ if brace_depth == 0 && tok.is_other('[') => {
+                                has_bracket = true;
+                            }
+                            _ => {}
+                        }
+                        expanded_len += tok.bump_count();
+                    }
+                    if has_inner_cmd
+                        && (!cmd_plain_unknown
+                            || brace_depth != 0
+                            || unbalanced_brace
+                            || (has_bracket && (has_break || expanded_len >= MAX_OPTION_TOKENS)))
+                    {
+                        chain_safe = false;
+                    }
+                    if chain_safe {
+                        safe_end = self.position;
+                    }
                 } else {
                     chain_safe = false;
                 }
@@ -491,7 +512,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
             if !self.native_features && !self.flags.is_empty() {
-                while let Some(raw) = self.take_raw_flag(&mut consumed) {
+                while let Some(raw) = self.take_raw_flag(need_consumed.then_some(&mut consumed)) {
                     chain_safe = false;
                     if raw_tex {
                         raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
@@ -553,7 +574,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// Takes the next command of an attempt to read raw blocks.
-    fn raw_block_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
+    fn raw_block_tokens(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> R<()> {
         let name = self.peek_raw().and_then(|tok| self.tok_word(tok));
         let takes_glue = matches!(name, Some("hskip" | "vskip"));
         let takes_nothing = name
@@ -561,11 +582,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !takes_glue && !takes_nothing {
             return self.unknown_command_tokens(consumed);
         }
-        self.take_raw(consumed);
+        self.take_raw(consumed.as_deref_mut());
         if takes_glue {
             self.split_text_runs();
             for _ in 0..self.glue_tokens_ahead().unwrap_or(0) {
-                self.take_raw(consumed);
+                self.take_raw(consumed.as_deref_mut());
             }
         } else {
             self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);

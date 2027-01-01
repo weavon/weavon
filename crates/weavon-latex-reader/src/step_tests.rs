@@ -542,3 +542,73 @@ fn cancelled_tabular_and_open_conditional_option_stop_without_returning_ok() {
     .expect("open option ok");
     assert!(doc.blocks.is_empty());
 }
+
+#[test]
+fn unclosed_option_closes_table_avoids_doubling_over_allocation_and_stops_when_cancelled() {
+    use weavon_latex_reader_core::parse::{Conditionals, DEADLINE_STEPS, PLAIN_SCANS};
+
+    let input = format!("\\foo[{}", "a.".repeat(2 * DEADLINE_STEPS));
+    let mut context = Context::pure();
+    let parser = new_parser(&input, options("latex").extensions, &mut context).expect("parser");
+    assert_eq!(parser.option_end_ahead(1), None);
+    assert!(
+        parser.closes.input_capacity(Conditionals::Evaluated) <= parser.tokens.len() + 1,
+        "closes table over-allocated {} for {} tokens",
+        parser.closes.input_capacity(Conditionals::Evaluated),
+        parser.tokens.len()
+    );
+
+    let token = weavon_core::CancelToken::new();
+    let mut cancel_ctx = Context::pure();
+    cancel_ctx.set_cancel_token(Some(token.clone()));
+    let parser = new_parser(&input, options("latex").extensions, &mut cancel_ctx).expect("parser");
+    token.cancel();
+    assert_eq!(parser.option_end_ahead(1), None);
+    assert!(parser.late.get());
+    assert_eq!(parser.closes.input_capacity(Conditionals::Evaluated), 0);
+
+    let err = crate::read(
+        &weavon_core::Sources::from_text(&input),
+        &options("latex"),
+        &mut cancel_ctx,
+    )
+    .expect_err("cancelled unclosed option");
+    assert_eq!(err, weavon_core::Error::Cancelled);
+
+    let mut expired = Context::pure();
+    expired.set_deadline(Some(std::time::Instant::now()));
+    let err = crate::read(
+        &weavon_core::Sources::from_text(&input),
+        &options("latex"),
+        &mut expired,
+    )
+    .expect_err("expired unclosed option");
+    assert_eq!(err, weavon_core::Error::Timeout);
+
+    let mixed = format!(
+        "\\foo[{}{{a]b}}\\iffalse ]\\fi {}]tail",
+        "a.".repeat(DEADLINE_STEPS),
+        "a.".repeat(DEADLINE_STEPS)
+    );
+    let mut fast_ctx = Context::pure();
+    let fast_doc = crate::read(
+        &weavon_core::Sources::from_text(&mixed),
+        &options("latex"),
+        &mut fast_ctx,
+    )
+    .expect("fast scan");
+    PLAIN_SCANS.set(true);
+    let mut plain_ctx = Context::pure();
+    let plain_doc = crate::read(
+        &weavon_core::Sources::from_text(&mixed),
+        &options("latex"),
+        &mut plain_ctx,
+    )
+    .expect("plain scan");
+    PLAIN_SCANS.set(false);
+    assert_eq!(fast_doc.blocks, plain_doc.blocks);
+    assert_eq!(
+        fast_doc.blocks,
+        vec![Block::Para(vec![Inline::Str("tail".into())])]
+    );
+}

@@ -9,7 +9,7 @@ pub struct Macro {
     pub parameters: usize,
     pub default: Option<Vec<Tok>>,
     pub signature: Option<Arc<Signature>>,
-    pub body: Arc<[Tok]>,
+    pub body: Arc<Vec<Tok>>,
     pub delimiters: Option<Arc<Delimiters>>,
     /// True when a `\usepackage` file defined the macro.
     pub from_package: bool,
@@ -112,7 +112,7 @@ impl Parser<'_, '_> {
         *fuel = fuel.checked_sub(tokens + 1).ok_or(())?;
         self.scanned.set(self.scanned.get() + tokens);
         let mut opened = None;
-        for tok in &*definition.body {
+        for tok in definition.body.iter() {
             let opens = if tok.is_other(']') {
                 return Err(());
             } else if let Some(definition) = self.simple_macro(tok) {
