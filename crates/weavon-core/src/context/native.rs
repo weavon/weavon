@@ -658,13 +658,14 @@ fn run_process_inner(
         || request.max_stderr_bytes.is_some();
     let mut child = launch(request, own_group)?;
     let collector = PipeCollector::new(2);
+    let truncate_stderr = crate::host::is_stderr_truncated();
     spawn_pipe_reader(
         0,
         child
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stdout_bytes,
+        PipeLimit::fail(request.max_stdout_bytes),
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
         collector.clone(),
@@ -675,7 +676,11 @@ fn run_process_inner(
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stderr_bytes,
+        if truncate_stderr {
+            PipeLimit::truncate(request.max_stderr_bytes)
+        } else {
+            PipeLimit::fail(request.max_stderr_bytes)
+        },
         "Standard error",
         None,
         collector.clone(),
@@ -756,7 +761,7 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 pub(super) use super::native_pipe::{
-    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
+    PipeCollector, PipeLimit, PipeRecv, read_process_pipe, spawn_pipe_reader,
 };
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.

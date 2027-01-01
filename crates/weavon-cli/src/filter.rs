@@ -271,6 +271,7 @@ fn on_path(name: &str, context: &mut Context) -> bool {
 /// cannot start, which `ENOEXEC` (8) marks for a file without a `#!` line.
 const NOT_EXECUTABLE_FORMAT: i32 = 8;
 
+#[cold]
 #[inline(never)]
 pub(crate) fn sandbox_external_filter_error(path: &str) -> weavon::error::BoxError {
     failure(
@@ -505,18 +506,26 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
 
 const MAX_FILTER_STDERR: u64 = 1 << 20;
 
+#[cold]
 #[inline(never)]
 pub(crate) fn matches_env_list(name: &str, list: &str) -> bool {
-    if name.len() >= 3 && name.as_bytes()[..3].eq_ignore_ascii_case(b"LC_") {
-        return true;
-    }
-    list.split(' ').any(|key| {
-        if cfg!(windows) {
-            name.eq_ignore_ascii_case(key)
-        } else {
-            name == key
+    let lc = cold!(
+        "LC_ALL LC_COLLATE LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC \
+         LC_TIME LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT \
+         LC_IDENTIFICATION"
+    );
+    for group in [lc, list] {
+        for key in group.split(' ') {
+            if if cfg!(windows) {
+                name.eq_ignore_ascii_case(key)
+            } else {
+                name == key
+            } {
+                return true;
+            }
         }
-    })
+    }
+    false
 }
 
 #[inline(never)]
@@ -533,6 +542,7 @@ fn keep_native_child_var(name: &str) -> bool {
     )
 }
 
+#[cold]
 #[inline(never)]
 pub(crate) fn clean_child_environment(
     host: &mut dyn weavon::Host,
@@ -821,6 +831,7 @@ mod wasm {
 }
 
 #[cfg(unix)]
+#[cold]
 #[inline(never)]
 fn reject_shebangless_script(path: &str, label: &str) -> Result<()> {
     use std::io::Read as _;
@@ -928,6 +939,7 @@ fn run_program(
 ) -> std::io::Result<weavon::ProcessOutput> {
     let deadline = context.deadline();
     let cancel = context.cancel_token().cloned();
+    let native = context.compat_mode().is_native();
     let request = weavon::ProcessRequest {
         program,
         arguments,
@@ -935,8 +947,9 @@ fn run_program(
         working_directory: None,
         environment,
         max_stdout_bytes: Some(context.limits.max_output_size),
-        max_stderr_bytes: Some(MAX_FILTER_STDERR),
+        max_stderr_bytes: native.then_some(MAX_FILTER_STDERR),
     };
+    let _truncate = native.then(weavon::host::truncate_stderr_guard);
     context
         .host()
         .run_process_until(&request, deadline, cancel.as_ref())

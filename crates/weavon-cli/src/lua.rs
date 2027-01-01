@@ -206,28 +206,18 @@ fn sandbox_basename(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Host used for Lua scripts in native `--sandbox` mode: exposes no host
-/// environment variables, no host working directory, no processes, and only
-/// regular files explicitly passed as document inputs (by sanitized basename).
 #[cfg(feature = "lua")]
 const MAX_SANDBOX_STD_STREAM_BYTES: usize = 16 << 20;
 
 #[cfg(feature = "lua")]
-#[inline(never)]
+#[inline]
 fn read_sandbox_regular(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
-    let target = std::path::Path::new(path);
-    weavon::read_regular_nofollow_file(target, max_bytes).map_err(|error| {
-        if std::fs::symlink_metadata(target).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                say!("{}: symbolic links are not permitted", path),
-            )
-        } else {
-            error
-        }
-    })
+    crate::convert::resources::sandbox_host::read_regular_file_nofollow(path, max_bytes)
 }
 
+/// Host used for Lua scripts in native `--sandbox` mode: exposes no host
+/// environment variables, no host working directory, no processes, and only
+/// regular files explicitly passed as document inputs (by sanitized basename).
 #[cfg(feature = "lua")]
 struct LuaSandboxHost {
     inputs: Vec<(String, String)>,

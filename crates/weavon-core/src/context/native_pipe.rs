@@ -89,11 +89,28 @@ impl Drop for PipeDropGuard {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum PipeLimit {
+    Unbounded,
+    FailAt(u64),
+    TruncateAt(u64),
+}
+
+impl PipeLimit {
+    pub(super) fn fail(limit: Option<u64>) -> Self {
+        limit.map_or(Self::Unbounded, Self::FailAt)
+    }
+
+    pub(super) fn truncate(limit: Option<u64>) -> Self {
+        limit.map_or(Self::Unbounded, Self::TruncateAt)
+    }
+}
+
 #[inline(never)]
 pub(super) fn spawn_pipe_reader(
     index: usize,
     pipe: Option<Box<dyn io::Read + Send>>,
-    limit: Option<u64>,
+    limit: PipeLimit,
     name: &'static str,
     activity: Option<(Instant, Arc<AtomicU64>)>,
     collector: PipeCollector,
@@ -115,10 +132,31 @@ pub(super) fn spawn_pipe_reader(
     });
 }
 
+#[cold]
+#[inline(never)]
+fn pipe_too_large(name: &str, limit: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn apply_truncation_note(bytes: &mut Vec<u8>, limit: u64) {
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    let note = weavon_ast::join_text!("\n[Standard error truncated after ", limit, " bytes]\n");
+    let note_bytes = note.as_bytes();
+    if limit_usize >= note_bytes.len() {
+        bytes.truncate(limit_usize - note_bytes.len());
+        bytes.extend_from_slice(note_bytes);
+    }
+}
+
 #[inline(never)]
 pub(super) fn read_process_pipe(
     pipe: Option<&mut dyn io::Read>,
-    limit: Option<u64>,
+    limit: PipeLimit,
     name: &str,
     activity: Option<(Instant, Arc<AtomicU64>)>,
 ) -> io::Result<Vec<u8>> {
@@ -127,6 +165,7 @@ pub(super) fn read_process_pipe(
         return Ok(bytes);
     };
     let mut chunk = [0u8; 16384];
+    let mut truncated = false;
     loop {
         match pipe.read(&mut chunk) {
             Ok(0) => break,
@@ -135,20 +174,37 @@ pub(super) fn read_process_pipe(
                     let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                     last_ms.store(elapsed, Ordering::Relaxed);
                 }
-                if let Some(limit) = limit {
-                    let new_len = (bytes.len() as u64).saturating_add(n as u64);
-                    if new_len > limit {
-                        return Err(io::Error::new(
-                            io::ErrorKind::FileTooLarge,
-                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
-                        ));
+                match limit {
+                    PipeLimit::Unbounded => bytes.extend_from_slice(chunk.at(..n)),
+                    PipeLimit::FailAt(limit) => {
+                        let new_len = (bytes.len() as u64).saturating_add(n as u64);
+                        if new_len > limit {
+                            return Err(pipe_too_large(name, limit));
+                        }
+                        bytes.extend_from_slice(chunk.at(..n));
+                    }
+                    PipeLimit::TruncateAt(limit) => {
+                        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+                        if bytes.len() < limit {
+                            let take = n.min(limit - bytes.len());
+                            bytes.extend_from_slice(chunk.at(..take));
+                            if take < n {
+                                truncated = true;
+                            }
+                        } else {
+                            truncated = true;
+                        }
                     }
                 }
-                bytes.extend_from_slice(chunk.at(..n));
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         }
+    }
+    if let PipeLimit::TruncateAt(limit) = limit
+        && truncated
+    {
+        apply_truncation_note(&mut bytes, limit);
     }
     Ok(bytes)
 }
@@ -165,5 +221,24 @@ mod tests {
             PipeRecv::Item(0, Ok(bytes)) => assert_eq!(bytes, b"ok"),
             _ => panic!("expected pipe item"),
         }
+    }
+
+    #[test]
+    fn truncate_pipe_limit_drains_excess_and_bounds_retained_bytes() {
+        let data = vec![b'e'; 4096];
+        let mut cursor = io::Cursor::new(data);
+        let out = read_process_pipe(
+            Some(&mut cursor),
+            PipeLimit::TruncateAt(128),
+            "Standard error",
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 128);
+        assert!(
+            String::from_utf8_lossy(&out)
+                .ends_with("\n[Standard error truncated after 128 bytes]\n")
+        );
+        assert_eq!(cursor.position(), 4096);
     }
 }

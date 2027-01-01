@@ -1096,25 +1096,49 @@ fn inline_svg_rejects_uppercase_data_uri_and_active_svg_markup() -> Result<()> {
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject><body onload=\"alert(1)\"/></foreignObject></svg>".as_slice(),
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"javascript:alert(1)\"><rect/></a></svg>".as_slice(),
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><animate attributeName=\"href\" values=\"javascript:alert(1)\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;img src=x onerror=alert(1)&gt;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&#60;img src=x onerror=alert(1)&#62;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&#x3c;img src=x onerror=alert(1)&#x3e;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style><![CDATA[<img src=x onerror=alert(1)>]]></style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;svg onload=alert(1)&gt;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><STYLE>&lt;img src=x onerror=alert(1)&gt;</STYLE></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE>&lt;img src=x onerror=alert(1)&gt;</svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style><!-- </style><img src=x onerror=alert(1)> --></style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><xmp><!-- </xmp><img src=x onerror=alert(1)> --></xmp></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noembed><!-- </noembed><img src=x onerror=alert(1)> --></noembed></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noframes><!-- </noframes><img src=x onerror=alert(1)> --></noframes></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noscript><!-- </noscript><img src=x onerror=alert(1)> --></noscript></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><textarea><!-- </textarea><img src=x onerror=alert(1)> --></textarea></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><title><!-- </title><img src=x onerror=alert(1)> --></title></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><title><style><!-- </style><img src=x onerror=alert(1)> --></style></title></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- <img src=x onerror=alert(1)> --><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><feImage href=\"https://example.test/x.svg\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"https://example.test/x.svg#id\"/></svg>".as_slice(),
     ];
-    for (idx, svg) in active_svgs.iter().enumerate() {
-        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(weavon_core::CompatMode::Native);
-        ctx.media.insert(
-            "evil.svg",
-            MediaItem {
-                mime_type: "image/svg+xml".into(),
-                contents: svg.to_vec(),
-            },
-        );
-        let out = embed_resources(r#"<img class="inline-svg" src="evil.svg">"#, &mut ctx)?;
-        assert!(!out.contains("<svg"), "case {idx}: {out}");
-        assert!(!out.contains("<script"), "case {idx}: {out}");
-        assert!(!out.contains("onload="), "case {idx}: {out}");
-        assert!(!out.contains("javascript:"), "case {idx}: {out}");
-        assert!(
-            out.contains("src=\"data:image/svg+xml;base64,"),
-            "case {idx}: {out}"
-        );
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        for (idx, svg) in active_svgs.iter().enumerate() {
+            let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+            ctx.media.insert(
+                "evil.svg",
+                MediaItem {
+                    mime_type: "image/svg+xml".into(),
+                    contents: svg.to_vec(),
+                },
+            );
+            let out = embed_resources(r#"<img class="inline-svg" src="evil.svg">"#, &mut ctx)?;
+            assert!(!out.contains("<svg"), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("<script"), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("onload="), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("onerror="), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("javascript:"), "{mode:?} case {idx}: {out}");
+            assert!(
+                out.contains("src=\"data:image/svg+xml;base64,"),
+                "{mode:?} case {idx}: {out}"
+            );
+        }
     }
 
     let mut clean_ctx =
@@ -1123,11 +1147,23 @@ fn inline_svg_rejects_uppercase_data_uri_and_active_svg_markup() -> Result<()> {
         "ok.svg",
         MediaItem {
             mime_type: "image/svg+xml".into(),
-            contents: b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>".to_vec(),
+            contents: concat!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\">",
+                "<title>Box</title><desc>A box</desc>",
+                "<style>.b > rect { fill: red; }</style>",
+                "<!-- safe note -->",
+                "<defs><linearGradient id=\"g\"><stop offset=\"0\"/></linearGradient>",
+                "<filter id=\"f\"><feGaussianBlur stdDeviation=\"1\"/></filter></defs>",
+                "<g class=\"b\"><rect width=\"10\" height=\"10\" fill=\"url(#g)\"/></g>",
+                "</svg>"
+            )
+            .as_bytes()
+            .to_vec(),
         },
     );
     let clean_out = embed_resources(r#"<img class="inline-svg" src="ok.svg">"#, &mut clean_ctx)?;
     assert!(clean_out.contains("<svg"), "{clean_out}");
+    assert!(clean_out.contains("<feGaussianBlur"), "{clean_out}");
     Ok(())
 }
 

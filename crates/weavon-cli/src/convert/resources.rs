@@ -2,7 +2,7 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod media_write;
-mod sandbox_host;
+pub(crate) mod sandbox_host;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, is_separator};

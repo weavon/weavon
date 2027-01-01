@@ -452,6 +452,7 @@ impl weavon::Host for SandboxHost {
 }
 
 impl SandboxHost {
+    #[cold]
     #[inline(never)]
     fn check_external_filters(&self) -> std::io::Result<()> {
         if self.allow_external_filters {
@@ -554,108 +555,27 @@ fn is_macos_system_alias(_path: &Path) -> bool {
 
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`
 /// on Unix), bounded by `max_bytes` when given.
-fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-
-    #[cfg(unix)]
-    let mut file = {
-        use nix::fcntl::OFlag;
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        let open_nb = || {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC).bits())
-                .open(path)
-        };
-        #[cfg(target_os = "macos")]
-        let opened = {
-            let mut opened = open_nb();
-            if matches!(&opened, Err(err) if err.raw_os_error() == Some(93)) {
-                // Keep O_NONBLOCK on retry so a FIFO swapped in before open can never block.
-                for _ in 0..2 {
-                    opened = open_nb();
-                    if !matches!(&opened, Err(err) if err.raw_os_error() == Some(93)) {
-                        break;
-                    }
-                }
-            }
-            opened
-        };
-        #[cfg(not(target_os = "macos"))]
-        let opened = open_nb();
-        match opened {
-            Ok(file) => file,
-            Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    say!("{}: symbolic links are not permitted", path),
-                ));
-            }
-            Err(err) => return Err(err),
-        }
-    };
-
-    #[cfg(not(unix))]
-    let mut file = {
-        let lmeta = std::fs::symlink_metadata(path)?;
-        if lmeta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
+#[cold]
+#[inline(never)]
+pub(crate) fn read_regular_file_nofollow(
+    path: &str,
+    max_bytes: Option<usize>,
+) -> std::io::Result<Vec<u8>> {
+    let target = Path::new(path);
+    weavon::read_regular_nofollow_file(target, max_bytes).map_err(|error| {
+        if std::fs::symlink_metadata(target).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 say!("{}: symbolic links are not permitted", path),
-            ));
+            )
+        } else if error.kind() == std::io::ErrorKind::InvalidInput
+            && std::fs::symlink_metadata(target).is_ok_and(|meta| !meta.is_dir() && !meta.is_file())
+        {
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, error)
+        } else {
+            error
         }
-        if lmeta.is_dir() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::IsADirectory,
-                say!("{}: is a directory", path),
-            ));
-        }
-        if !lmeta.file_type().is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                say!("{}: not a regular file", path),
-            ));
-        }
-        std::fs::File::open(path)?
-    };
-
-    let meta = file.metadata()?;
-    if meta.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::IsADirectory,
-            say!("{}: is a directory", path),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            say!("{}: not a regular file", path),
-        ));
-    }
-    let mut bytes = Vec::new();
-    match max_bytes {
-        Some(max) => {
-            if meta.len() > max as u64 {
-                let mut msg = say!("{}: file is larger than ", path);
-                weavon_data::push_usize(&mut msg, max);
-                msg.push_str(" bytes");
-                return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
-            }
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            crate::read_at_most(&mut file, limit, &mut bytes)?;
-            if bytes.len() > max {
-                let mut msg = say!("{}: file is larger than ", path);
-                weavon_data::push_usize(&mut msg, max);
-                msg.push_str(" bytes");
-                return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
-            }
-        }
-        None => {
-            file.read_to_end(&mut bytes)?;
-        }
-    }
-    Ok(bytes)
+    })
 }
 
 #[cfg(test)]

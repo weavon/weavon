@@ -55,7 +55,30 @@ pub mod spine;
 /// Output helpers shared by Weavon's native hosts.
 #[doc(hidden)]
 pub mod host {
+    use std::cell::Cell;
+
     pub use crate::diagnostics::{command_hint, terminal_bytes};
+
+    thread_local! {
+        static TRUNCATE_STDERR: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub struct TruncateStderrGuard(bool);
+
+    impl Drop for TruncateStderrGuard {
+        fn drop(&mut self) {
+            TRUNCATE_STDERR.with(|flag| flag.set(self.0));
+        }
+    }
+
+    pub fn truncate_stderr_guard() -> TruncateStderrGuard {
+        let prev = TRUNCATE_STDERR.with(|flag| flag.replace(true));
+        TruncateStderrGuard(prev)
+    }
+
+    pub(crate) fn is_stderr_truncated() -> bool {
+        TRUNCATE_STDERR.with(Cell::get)
+    }
 }
 
 pub use bwt::decompress_bwt;

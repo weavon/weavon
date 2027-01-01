@@ -991,6 +991,9 @@ fn native_filter_scrubs_secrets_prefers_path_over_cwd_and_bounds_stderr() {
         .current_dir(&dir)
         .env_remove("WEAVON_COMPAT")
         .env("WEAVON_SECRET_TEST", "top-secret-value")
+        .env("LC_SECRET", "lc-secret-value")
+        .env("LC_ALL", "C")
+        .env("LC_CTYPE", "C")
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1004,6 +1007,12 @@ fn native_filter_scrubs_secrets_prefers_path_over_cwd_and_bounds_stderr() {
         !dumped.contains("WEAVON_SECRET_TEST") && !dumped.contains("top-secret-value"),
         "secret leaked into native filter environment:\n{dumped}"
     );
+    assert!(
+        !dumped.contains("LC_SECRET") && !dumped.contains("lc-secret-value"),
+        "non-locale LC_* secret leaked into native filter environment:\n{dumped}"
+    );
+    assert!(dumped.contains("LC_ALL=C"), "{dumped}");
+    assert!(dumped.contains("LC_CTYPE=C"), "{dumped}");
     assert!(dumped.contains("PANDOC_VERSION="), "{dumped}");
     assert!(dumped.contains("PANDOC_API_VERSION="), "{dumped}");
 
@@ -1070,9 +1079,9 @@ fn native_filter_scrubs_secrets_prefers_path_over_cwd_and_bounds_stderr() {
 
     write_executable(
         &dir.join("loud-stderr.sh"),
-        "#!/bin/sh\ndd if=/dev/zero bs=65536 count=32 2>/dev/null | tr '\\0' 'E' >&2\ncat\n",
+        "#!/bin/sh\ndd if=/dev/zero bs=60000 count=50 2>/dev/null | tr '\\0' 'E' >&2\ncat\n",
     );
-    let loud = Command::new(env!("CARGO_BIN_EXE_weavon"))
+    let loud_native = Command::new(env!("CARGO_BIN_EXE_weavon"))
         .args(["--filter", "./loud-stderr.sh", "in.md", "-t", "plain"])
         .current_dir(&dir)
         .env_remove("WEAVON_COMPAT")
@@ -1080,9 +1089,42 @@ fn native_filter_scrubs_secrets_prefers_path_over_cwd_and_bounds_stderr() {
         .output()
         .unwrap();
     assert!(
-        !loud.status.success(),
-        "filter writing >1 MiB to stderr must be rejected"
+        loud_native.status.success(),
+        "native filter writing 3 MB stderr should succeed: {}",
+        String::from_utf8_lossy(&loud_native.stderr)
     );
+    assert_eq!(String::from_utf8_lossy(&loud_native.stdout).trim(), "hello");
+    assert!(
+        loud_native.stderr.len() <= (1 << 20),
+        "native stderr exceeded 1 MiB: {}",
+        loud_native.stderr.len()
+    );
+    assert!(
+        String::from_utf8_lossy(&loud_native.stderr).contains("truncated after 1048576 bytes"),
+        "native stderr missing truncation notice"
+    );
+
+    let loud_compat = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "--compat=pandoc",
+            "--filter",
+            "./loud-stderr.sh",
+            "in.md",
+            "-t",
+            "plain",
+        ])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        loud_compat.status.success(),
+        "compat filter writing 3 MB stderr should succeed: {}",
+        String::from_utf8_lossy(&loud_compat.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&loud_compat.stdout).trim(), "hello");
+    assert_eq!(loud_compat.stderr.len(), 3_000_000);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1274,6 +1316,82 @@ fn cli_sandbox_blocks_svg_data_uri_style_breakout_and_js_email_breakout() {
     );
     let email_html = String::from_utf8_lossy(&email_out.stdout);
     assert!(!email_html.contains("x');/*break*/('"), "{email_html}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn epub_sandbox_inline_svg_falls_back_to_passive_img_in_native_and_compat() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-epub-svg-xss-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    fs::write(
+        dir.join("a.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;img src=x onerror=alert(1)&gt;</style></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noembed><!-- </noembed><img src=x onerror=alert(1)> --></noembed></desc></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("doc.md"),
+        "![](a.svg){.inline-svg}\n\n![](b.svg){.inline-svg}\n",
+    )
+    .unwrap();
+
+    let epub = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["doc.md", "--metadata", "title=T", "-o", "doc.epub"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        epub.status.success(),
+        "failed to build epub: {}",
+        String::from_utf8_lossy(&epub.stderr)
+    );
+
+    for args in [
+        &["--sandbox", "--embed-resources", "-t", "html", "doc.epub"][..],
+        &[
+            "--compat=pandoc",
+            "--sandbox",
+            "--embed-resources",
+            "-t",
+            "html",
+            "doc.epub",
+        ][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("WEAVON_COMPAT")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let html = String::from_utf8_lossy(&out.stdout);
+        assert!(!html.contains("<svg"), "{args:?}: {html}");
+        assert!(!html.contains("onerror=alert(1)"), "{args:?}: {html}");
+        assert!(!html.contains("<img src=x"), "{args:?}: {html}");
+        assert_eq!(
+            html.matches("src=\"data:image/svg+xml;base64,").count(),
+            2,
+            "{args:?}: {html}"
+        );
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

@@ -443,6 +443,7 @@ fn run_command(
     cancel: Option<&crate::CancelToken>,
     group_leader: bool,
 ) -> io::Result<ProcessOutput> {
+    let truncate_stderr = crate::host::is_stderr_truncated();
     let mut child = command.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         let input = request.input.to_vec();
@@ -458,7 +459,7 @@ fn run_command(
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stdout_bytes,
+        super::native::PipeLimit::fail(request.max_stdout_bytes),
         "Standard output",
         None,
         collector.clone(),
@@ -469,7 +470,11 @@ fn run_command(
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stderr_bytes,
+        if truncate_stderr {
+            super::native::PipeLimit::truncate(request.max_stderr_bytes)
+        } else {
+            super::native::PipeLimit::fail(request.max_stderr_bytes)
+        },
         "Standard error",
         None,
         collector.clone(),
