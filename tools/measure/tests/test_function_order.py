@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -30,6 +31,12 @@ class FunctionOrder(unittest.TestCase):
 
     def test_a_program_that_has_no_sample_gives_no_function(self) -> None:
         self.assertEqual(function_order.function_samples(PROFILE, "weavon-c", [MAIN]), {})
+
+    def test_the_reader_tools_import_after_function_order(self) -> None:
+        folders = [str(ROOT / "tools/readers"), str(ROOT / "tools/measure")]
+        code = f"import sys; sys.path[:0] = {folders!r}; import function_order, readers"
+        result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
