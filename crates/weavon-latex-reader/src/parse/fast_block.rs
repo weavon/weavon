@@ -111,7 +111,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 idx += 1;
             }
             if let Some(end_idx) = close_pos {
-                let body = Arc::from(self.tokens.at(body_start..end_idx));
+                let body = Arc::new(self.tokens.at(body_start..end_idx).to_vec());
                 let from_package = self.package_end.is_some();
                 let group_level = self.group_level;
                 self.define_macro(

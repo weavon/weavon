@@ -338,7 +338,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     Some("parbox") if open.is_empty() => {
                         if let Some(cell) = cells.last_mut() {
-                            self.unknown_command_tokens(cell)?;
+                            self.unknown_command_tokens(Some(cell))?;
                         }
                         continue;
                     }
