@@ -345,11 +345,27 @@ fn replace(
     let selection = text
         .get(range.clone())
         .ok_or_else(|| ToolError::option(cold!("The source range is invalid.")))?;
-    let replaced = match selection.matches(old).count() {
-        0 => return Err(no_match(scope)),
-        count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
-        count => count,
-    };
+    let replace_all = a.flag("replace_all");
+    const MIN_CHANGE_JSON_BYTES: u64 = 11;
+    let max_changes =
+        usize::try_from(cx.limits.max_output_size.saturating_add(1) / MIN_CHANGE_JSON_BYTES)
+            .unwrap_or(usize::MAX);
+    let mut replaced = 0usize;
+    for (number, _) in selection.match_indices(old).enumerate() {
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        replaced += 1;
+        if replace_all && replaced > max_changes {
+            return Err(over_limit("list of changes", cx));
+        }
+    }
+    if replaced == 0 {
+        return Err(no_match(scope));
+    }
+    if replaced > 1 && !replace_all {
+        return Err(ambiguous(scope, replaced));
+    }
     let size = new
         .len()
         .checked_mul(replaced)
@@ -2017,5 +2033,32 @@ mod tests {
         );
         assert_eq!(names(&root.join("shut")), ["a.md"]);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn edit_rejects_excessive_change_count_before_editing() {
+        let root = temp_root("edit-change-cap");
+        let content = "a".repeat(20_000);
+        std::fs::write(root.join("a.md"), &content).unwrap();
+        let server = McpServer::new(McpConfig {
+            root: Some(root.clone()),
+            allow_write: true,
+            max_input: MIB,
+            ..McpConfig::default()
+        })
+        .unwrap();
+        let tool = crate::mcp::tools::find("edit").unwrap();
+        let mut cx = server.context(None, tool);
+        cx.limits.max_output_size = 200;
+        let args = br#"{"path":"a.md","old":"a","new":"","replace_all":true,"dry_run":true}"#;
+        let tape = crate::rpc::parse(args).unwrap();
+        let err = server
+            .edit(crate::mcp::Args(Some(tape.root())), &mut cx)
+            .err()
+            .unwrap();
+        let reply = crate::mcp::tools::failure(err, crate::mcp::ProtocolVersion::LATEST);
+        assert!(reply.contains(r#""code":"E_LIMIT""#), "{reply}");
+        assert!(reply.contains("list of changes"), "{reply}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

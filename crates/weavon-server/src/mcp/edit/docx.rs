@@ -40,6 +40,13 @@ pub(super) fn replace(
         return Err(over_limit("edited file", cx));
     }
     let count = output.receipt.changes.len();
+    const MIN_DOCX_CHANGE_BYTES: u64 = 3;
+    let min_change_bytes = (count as u64)
+        .saturating_mul(MIN_DOCX_CHANGE_BYTES)
+        .saturating_sub(1);
+    if min_change_bytes > cx.limits.max_output_size {
+        return Err(over_limit("list of changes", cx));
+    }
     let mut changes_json = String::new();
     if count > 0 {
         edit.new = PROBE.to_string();
