@@ -5,6 +5,9 @@
 
 At the start of a program, dyld looks up each import. A conversion calls few of
 them, so `weavon` gets a stub that finds the function at its first call.
+
+The kernel loads a page of code at its first use. So the functions that
+`function_order.txt` names are next to each other at the start of the code.
 """
 
 from __future__ import annotations
@@ -12,12 +15,18 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_right
+from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 RESOLVER = Path(__file__).resolve().with_name("lazy_imports.c")
+ORDER = RESOLVER.with_name("function_order.txt")
+TEXT_START = 0x1_0000_0000
 
 HOT = {"memcpy", "memmove", "memcmp", "memset", "bzero", "strlen", "malloc", "free", "realloc"}
 RESOLVER_CALLS = {"dlopen", "dlsym", "__error", "write", "abort"}
@@ -105,12 +114,65 @@ def assembly(functions: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def link(arguments: list[str], functions: dict[str, str]) -> int:
+def stable_name(symbol: str) -> str:
+    """The symbol without the parts that change from build to build.
+
+    These are the hash of each crate, the suffixes of copies, and the crate at
+    the end that compiled a generic function.
+    """
+    path, dot, suffix = symbol.partition(".")
+    if not path.startswith("__R"):
+        return path if suffix.isdigit() else symbol
+    crates = list(re.finditer(r"Cs[0-9A-Za-z]+_(\d+)_?", path))
+    if crates and crates[-1].end() + int(crates[-1][1]) == len(path):
+        path = path[:crates[-1].start()]
+    return re.sub(r"Cs[0-9A-Za-z]+_", "C_", path)
+
+
+def code_symbols(program: Path) -> dict[int, list[str]]:
+    """The names at each address of the code, in the order of the addresses."""
+    listing = subprocess.run(["nm", "-n", str(program)], check=True, capture_output=True, text=True).stdout
+    symbols = defaultdict(list)
+    for address, name in re.findall(r"^([0-9a-f]{16}) [tT] (\S+)$", listing, flags=re.M):
+        symbols[int(address, 16)].append(name)
+    return symbols
+
+
+def ordered_symbols(program: Path, names: Iterable[str]) -> list[str]:
+    """The symbols of `program` with these stable names, each before the outlined functions that it calls first."""
+    symbols, code = code_symbols(program), program.read_bytes()
+    addresses, named = list(symbols), defaultdict(list)
+    for address, here in symbols.items():
+        for name in here:
+            named[stable_name(name)].append(address)
+    outlined = {address for address, here in symbols.items() if any(name.startswith("_OUTLINED_") for name in here)}
+    order = dict.fromkeys(address for name in names for address in named[name])
+    found: dict[int, None] = {}
+    for start in order:
+        waiting = [start]
+        while waiting:
+            function = waiting.pop()
+            if function in found:
+                continue
+            found[function] = None
+            after = bisect_right(addresses, function)
+            end = addresses[after] if after < len(addresses) else function
+            for (word,), at in zip(struct.iter_unpack("<I", code[function - TEXT_START:end - TEXT_START]), range(function, end, 4)):
+                if word & 0x7C00_0000 == 0x1400_0000:
+                    target = at + 4 * ((word & 0x3FF_FFFF ^ 0x200_0000) - 0x200_0000)
+                    if target in outlined:
+                        waiting.append(target)
+    return [name for address in found for name in symbols[address]]
+
+
+def link(arguments: list[str], functions: dict[str, str], order: Iterable[str] = ()) -> int:
     with tempfile.TemporaryDirectory(prefix="weavon-lazy-") as folder:
-        stubs = Path(folder) / "stubs.s"
+        stubs, listed = Path(folder) / "stubs.s", Path(folder) / "order.txt"
         stubs.write_text(assembly(functions), encoding="utf-8")
+        listed.write_text("".join(f"{name}\n" for name in order), encoding="utf-8")
         # A plain `-Oz` also goes to the linker, and lld refuses it.
-        return subprocess.run(["cc", *arguments, "-Xclang", "-Oz", str(RESOLVER), str(stubs)]).returncode
+        sources = ["-Xclang", "-Oz", str(RESOLVER), str(stubs)]
+        return subprocess.run(["cc", *arguments, f"-Wl,-order_file,{listed}", *sources]).returncode
 
 
 def linker_command(arguments: list[str]) -> list[str]:
@@ -138,7 +200,9 @@ def main(arguments: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix=".weavon-lazy-", dir=program.parent) as folder:
         linked = Path(folder) / program.name
         output = [*arguments, "-o", str(linked)]
-        code = link(output, {}) or link(output, deferred_functions(strong_imports(linked)))
+        code = link(output, {}) or link(
+            output, deferred_functions(strong_imports(linked)), ordered_symbols(linked, ORDER.read_text().split())
+        )
         if code == 0:
             linked.replace(program)
         return code
