@@ -109,13 +109,13 @@ pub(super) fn target_of(
     };
     let place = Place { page, object };
     if count > 1 {
-        let message = "there is more than one output intent with /S /GTS_PDFX";
+        let message = cold!("there is more than one output intent with /S /GTS_PDFX");
         check.report(PdfXRuleId::OutputIntent, place, message);
     }
     if text_of(doc, &intent, b"OutputConditionIdentifier")?
         .is_none_or(|text| text.trim().is_empty())
     {
-        let message = "the output intent has no /OutputConditionIdentifier";
+        let message = cold!("the output intent has no /OutputConditionIdentifier");
         check.report(PdfXRuleId::OutputCondition, place, message);
     }
     let Some((object, found)) = follow(doc, intent.get(b"DestOutputProfile"))? else {
@@ -129,7 +129,7 @@ pub(super) fn target_of(
                 profile: None,
             }));
         }
-        let message = "the output intent has no /DestOutputProfile";
+        let message = cold!("the output intent has no /DestOutputProfile");
         check.report(PdfXRuleId::OutputProfile, place, message);
         return Ok(Some(Target::default()));
     };
@@ -141,12 +141,12 @@ pub(super) fn target_of(
     let Some((bytes, header)) =
         bytes.and_then(|bytes| IccHeader::parse(&bytes).map(|header| (bytes, header)))
     else {
-        let message = "the output profile is not an ICC profile";
+        let message = cold!("the output profile is not an ICC profile");
         check.report(PdfXRuleId::OutputProfile, place, message);
         return Ok(Some(Target::default()));
     };
     if header.class != *b"prtr" {
-        let message = "the output profile is not a printer profile";
+        let message = cold!("the output profile is not a printer profile");
         check.report(PdfXRuleId::OutputProfile, place, message);
     }
     let process = header

@@ -13,11 +13,6 @@ pub fn lit(text: &str) -> Doc {
     literal(text)
 }
 
-/// Makes a document from static text without an allocation.
-pub fn lit_static(text: &'static str) -> Doc {
-    literal_static(text)
-}
-
 /// Makes a document from text in which a single space is a breakable space
 /// and each newline is a forced line break. A run of two or more spaces stays
 /// literal text, as in Pandoc.

@@ -19,40 +19,12 @@ const MAX_MACRO_DEPTH: usize = 16;
 pub(super) type Parsed<T> = Result<T, ParseError>;
 
 /// The operators, with the longer ones first.
-const SYMBOLS: [(&str, &str); 32] = [
-    ("<->", "<->"),
-    ("->", "->"),
-    ("<-", "<-"),
-    ("\u{2192}", "->"),
-    ("\u{2190}", "<-"),
-    ("\u{2194}", "<->"),
-    ("==", "=="),
-    ("+=", "+="),
-    ("-=", "-="),
-    ("*=", "*="),
-    ("/=", "/="),
-    ("=", "="),
-    ("+", "+"),
-    ("-", "-"),
-    ("*", "*"),
-    ("/", "/"),
-    ("(", "("),
-    (")", ")"),
-    ("[", "["),
-    ("]", "]"),
-    ("{", "{"),
-    ("}", "}"),
-    (",", ","),
-    ("<", "<"),
-    (">", ">"),
-    (":", ":"),
-    (".", "."),
-    ("%", "%"),
-    ("&rarr;", "->"),
-    ("&larr;", "<-"),
-    ("&leftrightarrow;", "<->"),
-    ("&harr;", "<->"),
-];
+const SYMBOLS: &str = concat!(
+    "<->\t<->\n->\t->\n<-\t<-\n\u{2192}\t->\n\u{2190}\t<-\n\u{2194}\t<->\n",
+    "==\t==\n+=\t+=\n-=\t-=\n*=\t*=\n/=\t/=\n=\t=\n+\t+\n-\t-\n*\t*\n/\t/\n",
+    "(\t(\n)\t)\n[\t[\n]\t]\n{\t{\n}\t}\n,\t,\n<\t<\n>\t>\n:\t:\n.\t.\n%\t%\n",
+    "&rarr;\t->\n&larr;\t<-\n&leftrightarrow;\t<->\n&harr;\t<->",
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Tok {
@@ -149,11 +121,14 @@ fn scan(source: &str, budget: &Budget) -> Parsed<Vec<Token>> {
                 word(&rest[..size])
             }
             _ => {
-                let Some((text, symbol)) = SYMBOLS.iter().find(|(text, _)| rest.starts_with(text))
+                let Some((text, symbol)) = SYMBOLS
+                    .split('\n')
+                    .filter_map(|row| row.split_once('\t'))
+                    .find(|(text, _)| rest.starts_with(text))
                 else {
                     return Err(ParseError::syntax(
                         line,
-                        weavon_ast::join_text!("the character '", c, "' is not expected"),
+                        say!("the character '{}' is not expected", c),
                     ));
                 };
                 skip_to(&mut chars, at + text.len());
@@ -242,7 +217,7 @@ fn number(text: &str, line: usize) -> Parsed<(Tok, usize)> {
             .find(|c: char| !c.is_ascii_hexdigit())
             .unwrap_or(hex.len());
         let value = u32::from_str_radix(&hex[..size], 16)
-            .map_err(|_| ParseError::syntax(line, "a hexadecimal number is not correct"))?;
+            .map_err(|_| ParseError::syntax(line, cold!("a hexadecimal number is not correct")))?;
         return Ok((Tok::Number(f64::from(value)), size + 2));
     }
     let whole = digits(text);
@@ -350,10 +325,9 @@ impl Expander<'_> {
         if depth >= MAX_MACRO_DEPTH {
             return Err(ParseError::syntax(
                 line,
-                weavon_ast::join_text!(
-                    "the macros call each other more than ",
-                    MAX_MACRO_DEPTH,
-                    " times (the macro limit)"
+                say!(
+                    "the macros call each other more than {} times (the macro limit)",
+                    MAX_MACRO_DEPTH
                 ),
             ));
         }
@@ -366,10 +340,9 @@ impl Expander<'_> {
         if self.work > MAX_TOKENS {
             return Err(ParseError::syntax(
                 line,
-                weavon_ast::join_text!(
-                    "the source has more than ",
-                    MAX_TOKENS,
-                    " words and signs (the token limit)"
+                say!(
+                    "the source has more than {} words and signs (the token limit)",
+                    MAX_TOKENS
                 ),
             ));
         }
@@ -380,10 +353,12 @@ impl Expander<'_> {
     fn define(&mut self, tokens: &[Token], at: usize, line: usize) -> Parsed<usize> {
         let error = |text: &str| Err(ParseError::syntax(line, text));
         let Some(Tok::Word(name)) = tokens.get(at).map(|token| &token.tok) else {
-            return error("'define' must have a name that starts with a small letter");
+            return error(cold!(
+                "'define' must have a name that starts with a small letter"
+            ));
         };
         if tokens.get(at + 1).map(|token| &token.tok) != Some(&Tok::Symbol("{")) {
-            return error("'define' must have a body in braces");
+            return error(cold!("'define' must have a body in braces"));
         }
         let start = at + 2;
         let mut level = 1;
@@ -400,7 +375,7 @@ impl Expander<'_> {
                 return Ok(index + 1);
             }
         }
-        error("a macro body has no closing brace")
+        error(cold!("a macro body has no closing brace"))
     }
 
     /// Reads the arguments of a call up to its closing parenthesis. An
@@ -437,7 +412,7 @@ impl Expander<'_> {
         }
         Err(ParseError::syntax(
             line,
-            "a macro call has no closing parenthesis",
+            cold!("a macro call has no closing parenthesis"),
         ))
     }
 }

@@ -126,7 +126,7 @@ impl StagedFile {
 
     pub(crate) fn publish_new(&self) -> Result<()> {
         std::fs::hard_link(&self.temporary, &self.target)
-            .map_err(|_| crate::app_err("Redaction requires a new output file."))
+            .map_err(|_| crate::app_err(cold!("Redaction requires a new output file.")))
     }
 
     pub(crate) fn publish(&mut self) -> Result<()> {

@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use weavon_archive::gather::Gather as _;
 use weavon_core::shared::{stringify_blocks, text_from};
 
-use weavon_ast::{Block, Meta, MetaValue, Pandoc, SortCold as _, is_name};
+use weavon_ast::{Block, Meta, MetaValue, Pandoc, SortColdFn as _, is_name};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result, byte_source::ByteSource};
 
 use budget::Budget;
@@ -321,7 +321,7 @@ fn overlapping_runs(content: &PageContent) -> Option<(&content::TextRun, &conten
                 && r.text.contains(char::is_alphanumeric)
         })
         .gather();
-    runs.sort_cold_by(|a, b| a.y.total_cmp(&b.y));
+    runs.sort_cold_fn(|a, b| a.y.total_cmp(&b.y));
     let mut rest = runs.as_mut_slice();
     while let Some(&first) = rest.first() {
         let count = rest
@@ -329,7 +329,7 @@ fn overlapping_runs(content: &PageContent) -> Option<(&content::TextRun, &conten
             .max(1);
         let (line, remaining) = rest.split_at_mut(count);
         rest = remaining;
-        line.sort_cold_by(|a, b| a.x.total_cmp(&b.x));
+        line.sort_cold_fn(|a, b| a.x.total_cmp(&b.x));
         let mut left = line[0];
         for &right in &line[1..] {
             let size = left.font_size.max(right.font_size);

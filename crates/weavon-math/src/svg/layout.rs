@@ -279,7 +279,7 @@ impl<'a> Layout<'a> {
                         merged.push_str(text);
                     }
                 }
-                let other = ctx.alphabet.map(|a| a.other);
+                let other = ctx.alphabet.map(Alphabet::other);
                 let b = self.glyph(&merged, other, false, ctx.s())?;
                 parts.push((Some(Atom::Ord), b));
                 i = end;
@@ -304,7 +304,7 @@ impl<'a> Layout<'a> {
             depth: ctx.depth + 1,
             ..ctx
         };
-        let other = ctx.alphabet.map(|a| a.other);
+        let other = ctx.alphabet.map(Alphabet::other);
         match exp {
             Exp::Num(n) => self.glyph(n, other, false, ctx.s()),
             Exp::Sym(sym, text) => self.sym(*sym, class, text, ctx),
@@ -330,7 +330,7 @@ impl<'a> Layout<'a> {
             Exp::Text(style, text) => self.text(*style, text, ctx),
             Exp::Styled(alphabet, items) => {
                 let effective = ctx.alphabet.map_or(*alphabet, |outer| {
-                    crate::render::compose_style(outer, alphabet)
+                    crate::render::compose_style(outer, *alphabet)
                 });
                 self.list(
                     items,
@@ -366,8 +366,8 @@ impl<'a> Layout<'a> {
         ctx: Ctx,
     ) -> Result<LayoutBox, Unsupported> {
         let s = ctx.s();
-        let ident = ctx.alphabet.map(|a| a.ident);
-        let other = ctx.alphabet.map(|a| a.other);
+        let ident = ctx.alphabet.map(Alphabet::ident);
+        let other = ctx.alphabet.map(Alphabet::other);
         match sym {
             Class::Ident => self.glyph(text, ident, text.chars().count() == 1, s),
             Class::Ord => self.glyph(text, ident, single_letter(text), s),
@@ -459,11 +459,11 @@ impl<'a> Layout<'a> {
 
     fn text(
         &mut self,
-        style: Option<&'static Alphabet>,
+        style: Option<Alphabet>,
         text: &str,
         ctx: Ctx,
     ) -> Result<LayoutBox, Unsupported> {
-        let variant = style.or(ctx.alphabet).map_or("normal", |a| a.other);
+        let variant = style.or(ctx.alphabet).map_or("normal", Alphabet::other);
         self.glyph(text, Some(variant), false, ctx.s())
     }
 

@@ -1,7 +1,7 @@
 //! Local, single-job processes from the signed pack store.
 
 use crate::pack_loader::{self, ocr};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 use weavon::WEAVON_VERSION;
+use weavon::ast::SortColdFn as _;
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
     FsPackStore, PackError, PackLimits, PackName, PackStore as _, RootKeyRing, SIGNATURE_LEN,
@@ -34,7 +35,7 @@ pub struct InstalledHost {
 }
 
 fn bad_pack() -> PackError {
-    PackError::InvalidManifest("Invalid native companion".into())
+    PackError::InvalidManifest(cold!("Invalid native companion").into())
 }
 
 fn check_pack(
@@ -128,7 +129,7 @@ impl InstalledHost {
         };
         let deadline = deadline(request)?;
         let mut fuel = budget(request);
-        let mut distinct = BTreeMap::new();
+        let mut distinct = HashMap::new();
         fuel.reserve(std::mem::size_of_val(stages))?;
         let mut uses = Vec::new();
         for &(coded, cap) in stages {
@@ -163,8 +164,10 @@ impl InstalledHost {
         let mut remaining = max
             .checked_sub(primary.len() as u64)
             .ok_or(Error::BodyLimit)?;
-        let mut decoded = Vec::with_capacity(distinct.len());
-        for (key, (coded, cap)) in distinct {
+        let mut ordered: Vec<_> = distinct.into_iter().collect();
+        ordered.sort_cold_fn(|(a, _), (b, _)| a.cmp(b));
+        let mut decoded = Vec::with_capacity(ordered.len());
+        for (key, (coded, cap)) in ordered {
             remaining = remaining
                 .checked_sub(records::RECORD_HEADER as u64)
                 .ok_or(Error::SuffixLimit)?;

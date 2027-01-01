@@ -327,12 +327,10 @@ impl AddressedDocument {
             [] => (false, "no whole block of the document"),
             _ => (true, "more than one block"),
         };
-        let message = weavon_ast::join_text!(
-            "the address `",
+        let message = say!(
+            "the address `{}` names {}; give the address of one block that `inspect` lists",
             address,
-            "` names ",
-            reason,
-            "; give the address of one block that `inspect` lists"
+            reason
         );
         Err(if ambiguous {
             SelectionError::Ambiguous(message)
@@ -345,10 +343,9 @@ impl AddressedDocument {
         let locator = locate(address)?;
         if address.contains('#') && Path::new(locator.path()) != Path::new(&self.revision.source_id)
         {
-            return Err(ExtractError::Address(weavon_ast::join_text!(
-                "the address `",
-                address,
-                "` names another file"
+            return Err(ExtractError::Address(say!(
+                "the address `{}` names another file",
+                address
             )));
         }
         Ok(locator.part().clone())
@@ -464,10 +461,9 @@ impl AddressedDocument {
             _ if count == 0 => Err(ExtractError::Address(
                 "the document has no blocks".to_owned(),
             )),
-            _ => Err(ExtractError::Address(weavon_ast::join_text!(
-                "the document has no block b",
+            _ => Err(ExtractError::Address(say!(
+                "the document has no block b{}; its blocks are b1 to b{}",
                 block,
-                "; its blocks are b1 to b",
                 count
             ))),
         }
@@ -716,7 +712,7 @@ impl ShieldFinding {
         let diagnostic = if self.is_incomplete() {
             Diagnostic::error(self.code, self.message.clone())
         } else {
-            let message = format!(
+            let message = say!(
                 "{} The rule {} found {}.",
                 self.message,
                 self.rule_id,
@@ -864,12 +860,7 @@ pub fn locate(address: &str) -> Result<Locator, ExtractError> {
     let parsed = parse_locator(path, at)
         .and_then(|(path, part)| Locator::new(path, part.ok_or(LocatorError::EmptyPart)?));
     parsed.map_err(|error: LocatorError| {
-        ExtractError::Address(weavon_ast::join_text!(
-            "the address `",
-            address,
-            "` is not valid. ",
-            error
-        ))
+        ExtractError::Address(say!("the address `{}` is not valid. {}", address, error))
     })
 }
 

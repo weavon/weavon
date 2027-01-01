@@ -10,8 +10,8 @@ use std::ops::{Deref, DerefMut};
 use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Table, Value};
-use weavon_ast::SortCold as _;
 use weavon_ast::Text;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_core::{
     Context, Error, Extension, Extensions, FormatId, FormatSpec, PathKind, PureHost, Reader,
     Source, Sources, Writer,
@@ -489,8 +489,8 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
             Value::String(text) => Ok(text.as_bytes().to_vec()),
             Value::Integer(_) | Value::Number(_) => Ok(cx.text(value)?.into_string().into_bytes()),
             Value::Table(_) => Err(PeekError::failure("all choices failed")),
-            other => Err(PeekError::throw(weavon_ast::join_text!(
-                "table expected, got ",
+            other => Err(PeekError::throw(say!(
+                "table expected, got {}",
                 described_type(cx.lua, other)
             ))),
         }
@@ -512,7 +512,7 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         let left = remaining
             .get()
             .checked_sub(bytes.len() as u64)
-            .ok_or_else(|| PeekError::throw("input exceeds the size limit".into()))?;
+            .ok_or_else(|| PeekError::throw(cold!("input exceeds the size limit").into()))?;
         remaining.set(left);
         Ok(bytes)
     };
@@ -523,8 +523,8 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         value @ (Value::String(_) | Value::Integer(_) | Value::Number(_)) => {
             Ok(vec![bounded_item(&value)?])
         }
-        value => Err(PeekError::throw(weavon_ast::join_text!(
-            "table expected, got ",
+        value => Err(PeekError::throw(say!(
+            "table expected, got {}",
             described_type(cx.lua, &value)
         ))),
     }
@@ -579,14 +579,14 @@ fn read_env(cx: &Cx, value: &Value, context: &mut Context) -> Peek<BTreeMap<Text
                             .with_context("retrieving key-value pair".into()));
                     }
                 };
-                remaining = remaining
-                    .checked_sub(bytes.len())
-                    .ok_or_else(|| PeekError::throw("input exceeds the size limit".into()))?;
+                remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                    PeekError::throw(cold!("input exceeds the size limit").into())
+                })?;
                 map_entries.push((normalize_env_path(&path), bytes));
             }
         }
     }
-    list_paths.sort_cold_by_key(|(idx, _)| *idx);
+    list_paths.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let mut files: BTreeMap<Text, Vec<u8>> = BTreeMap::new();
     for (_, path) in list_paths {
         populate_env_path(cx, context, &path, &mut files, &mut remaining, max_depth)?;
@@ -640,9 +640,9 @@ fn populate_env_path(
         }
         Ok(PathKind::Missing) => Err(crate::runtime::trigger_fatal(
             cx.lua,
-            weavon_ast::join_text!(
-                path,
-                ": withBinaryFile: does not exist (No such file or directory)"
+            say!(
+                "{}: withBinaryFile: does not exist (No such file or directory)",
+                path
             ),
         )),
         Ok(_) => Ok(()),
@@ -650,9 +650,9 @@ fn populate_env_path(
             if error.kind() == std::io::ErrorKind::NotFound {
                 return Err(crate::runtime::trigger_fatal(
                     cx.lua,
-                    weavon_ast::join_text!(
-                        path,
-                        ": withBinaryFile: does not exist (No such file or directory)"
+                    say!(
+                        "{}: withBinaryFile: does not exist (No such file or directory)",
+                        path
                     ),
                 ));
             }
@@ -681,10 +681,9 @@ fn from_spec(spec: &str) -> Peek<Flavored> {
         Some(_) => None,
     };
     if let Some(unexpected) = unexpected {
-        return Err(PeekError::throw(weavon_ast::join_text!(
-            "Error parsing format '",
+        return Err(PeekError::throw(say!(
+            "Error parsing format '{}': (line 1, column 1):\nunexpected {}",
             spec,
-            "': (line 1, column 1):\nunexpected ",
             unexpected
         )));
     }
@@ -748,7 +747,7 @@ fn from_table(cx: &Cx, table: &Table) -> Peek<Flavored> {
                 };
                 pairs.push((key_text, enable));
             }
-            pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+            pairs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             for (key_text, enable) in pairs {
                 let ext = checked_extension(&name, &key_text, supported)?;
                 if enable {

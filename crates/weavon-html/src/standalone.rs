@@ -11,7 +11,7 @@ mod page_title;
 
 use crate::Result;
 use std::cell::RefCell;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::CellExt as _;
 use weavon_core::shared::IntoText as _;
 
@@ -122,7 +122,7 @@ impl Html<'_> {
         let names: Vec<Val> = match meta.get("author") {
             Some(MetaValue::MetaList(items)) => {
                 let mut ranked: Vec<(u8, String)> = items.iter().filter_map(author_text).collect();
-                ranked.sort_cold_by_key(|(rank, _)| *rank);
+                ranked.sort_cold_fn(|a, b| a.0.cmp(&b.0));
                 ranked.into_iter().map(|(_, name)| text(name)).collect()
             }
             Some(single @ (MetaValue::MetaString(_) | MetaValue::MetaInlines(_))) => {

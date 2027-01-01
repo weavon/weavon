@@ -12,7 +12,7 @@ pub(crate) use budget::Budget;
 pub use budget::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 
 use mlua::{Lua, Table, Value};
-use weavon_ast::{Block, Inline, OrderedMap, SortCold as _, Text};
+use weavon_ast::{Block, Inline, OrderedMap, SortColdFn as _, Text};
 
 use crate::push;
 use crate::runtime;
@@ -200,14 +200,8 @@ impl PeekError {
     #[inline(never)]
     pub(crate) fn with_argument(mut self, parameter: &str, function: &str) -> Self {
         if let PeekErrorKind::Failure { context, .. } = self.0.as_mut() {
-            context.push(weavon_ast::join_text!(
-                "retrieving function argument ",
-                parameter
-            ));
-            context.push(weavon_ast::join_text!(
-                "retrieving arguments for function ",
-                function
-            ));
+            context.push(say!("retrieving function argument {}", parameter));
+            context.push(say!("retrieving arguments for function {}", function));
         }
         self
     }
@@ -215,19 +209,19 @@ impl PeekError {
     #[cold]
     #[inline(never)]
     pub(crate) fn with_index(self, index: usize) -> Self {
-        self.with_context(weavon_ast::join_text!("retrieving index ", index))
+        self.with_context(say!("retrieving index {}", index))
     }
 
     #[cold]
     #[inline(never)]
     fn with_raw_field(self, name: &str) -> Self {
-        self.with_context(weavon_ast::join_text!("retrieving raw field '", name, "'"))
+        self.with_context(say!("retrieving raw field '{}'", name))
     }
 
     #[cold]
     #[inline(never)]
     fn with_raw_index(self, index: usize) -> Self {
-        self.with_context(weavon_ast::join_text!("retrieving raw index '", index, "'"))
+        self.with_context(say!("retrieving raw index '{}'", index))
     }
 }
 
@@ -379,9 +373,9 @@ pub(crate) fn described_type(lua: &Lua, value: &Value) -> String {
 #[cold]
 #[inline(never)]
 pub(crate) fn mismatch(lua: &Lua, expected: &str, value: &Value) -> PeekError {
-    PeekError::failure(weavon_ast::join_text!(
+    PeekError::failure(say!(
+        "{} expected, got {}",
         expected,
-        " expected, got ",
         described_type(lua, value)
     ))
 }
@@ -498,11 +492,7 @@ impl<'a> Cx<'a> {
     }
 
     #[inline(never)]
-    fn for_each_list_item(
-        &self,
-        value: &Value,
-        visit: &mut dyn FnMut(&Value) -> Peek<()>,
-    ) -> Peek<()> {
+    fn for_each_list_item(&self, value: &Value, visit: &mut dyn VisitValue) -> Peek<()> {
         let mut read = || {
             let Value::Table(table) = value else {
                 return Err(mismatch(self.lua, "table", value));
@@ -511,7 +501,9 @@ impl<'a> Cx<'a> {
             self.charge(length, 0)?;
             for index in 1..=length {
                 let element = push::raw_get_index(table, index)?;
-                visit(&element).map_err(|error| error.with_index(index))?;
+                visit
+                    .visit(&element)
+                    .map_err(|error| error.with_index(index))?;
             }
             Ok(())
         };
@@ -520,12 +512,19 @@ impl<'a> Cx<'a> {
 
     /// Reads a list: a table whose items are at the indices 1 to its raw
     /// length.
+    #[inline(never)]
     pub(crate) fn list<T>(
         &self,
         value: &Value,
         item: fn(&Cx<'a>, &Value) -> Peek<T>,
     ) -> Peek<Vec<T>> {
-        self.list_with(value, &mut |element| item(self, element))
+        let mut items = Vec::new();
+        let mut visitor = |element: &Value| {
+            items.push(item(self, element)?);
+            Ok(())
+        };
+        self.for_each_list_item(value, &mut visitor)?;
+        Ok(items)
     }
 
     /// Reads a list with a function that keeps a state.
@@ -536,10 +535,11 @@ impl<'a> Cx<'a> {
         item: &mut dyn FnMut(&Value) -> Peek<T>,
     ) -> Peek<Vec<T>> {
         let mut items = Vec::new();
-        self.for_each_list_item(value, &mut |element| {
+        let mut visitor = |element: &Value| {
             items.push(item(element)?);
             Ok(())
-        })?;
+        };
+        self.for_each_list_item(value, &mut visitor)?;
         Ok(items)
     }
 
@@ -594,18 +594,14 @@ impl<'a> Cx<'a> {
     }
 
     #[inline(never)]
-    fn for_each_pair(
-        &self,
-        value: &Value,
-        visit: &mut dyn FnMut(&Value, &Value) -> Peek<()>,
-    ) -> Peek<()> {
+    fn for_each_pair(&self, value: &Value, visit: &mut dyn VisitPair) -> Peek<()> {
         let Value::Table(table) = value else {
             return Err(mismatch(self.lua, "table", value));
         };
         for pair in table.pairs::<Value, Value>() {
             self.charge(1, 0)?;
             let (k, v) = pair?;
-            retrieving("key-value pair", visit(&k, &v))?;
+            retrieving("key-value pair", visit.visit(&k, &v))?;
         }
         Ok(())
     }
@@ -613,12 +609,13 @@ impl<'a> Cx<'a> {
     #[inline(never)]
     pub(crate) fn text_pairs(&self, value: &Value) -> Peek<Vec<(Text, Text)>> {
         let mut pairs = Vec::new();
-        self.for_each_pair(value, &mut |k, v| {
+        let mut visitor = |k: &Value, v: &Value| {
             let k = retrieving("key", self.text(k))?;
             let v = retrieving("value", self.text(v))?;
             pairs.push((k, v));
             Ok(())
-        })?;
+        };
+        self.for_each_pair(value, &mut visitor)?;
         Ok(pairs)
     }
 
@@ -634,14 +631,15 @@ impl<'a> Cx<'a> {
         let all_positions = push::registry_table(self.lua, push::KEY_POSITIONS)?;
         let positions = push::raw_get_value_key(&all_positions, value)?;
         let mut entries = Vec::new();
-        self.for_each_pair(value, &mut |k, v| {
+        let mut visitor = |k: &Value, v: &Value| {
             let position = key_position(&positions, k)?;
             let k = retrieving("key", key(k))?;
             let v = retrieving("value", item(v))?;
             entries.push(((position, k), v));
             Ok(())
-        })?;
-        entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
+        };
+        self.for_each_pair(value, &mut visitor)?;
+        entries.sort_cold_fn(|(a, _), (b, _)| a.cmp(b));
         Ok(entries.into_iter().map(|((_, k), v)| (k, v)))
     }
 
@@ -702,7 +700,9 @@ impl<'a> Cx<'a> {
                 None => self.sinline(value),
             },
             Value::UserData(_) => or_else(self.sinline(value), || {
-                Err(PeekError::failure("object has no __toinline metamethod"))
+                Err(PeekError::failure(cold!(
+                    "object has no __toinline metamethod"
+                )))
             }),
             _ => Err(mismatch(self.lua, "Inline-ish", value)),
         };
@@ -723,7 +723,7 @@ impl<'a> Cx<'a> {
             _ => {
                 return Err(mismatch(
                     self.lua,
-                    "Inline, list of Inlines, or string",
+                    cold!("Inline, list of Inlines, or string"),
                     value,
                 ));
             }
@@ -773,7 +773,7 @@ impl<'a> Cx<'a> {
         let items = or_else(result, || {
             Err(mismatch(
                 self.lua,
-                "Block, list of Blocks, or compatible element",
+                cold!("Block, list of Blocks, or compatible element"),
                 value,
             ))
         })?;
@@ -809,17 +809,16 @@ impl<'a> Cx<'a> {
 #[cold]
 #[inline(never)]
 fn could_not_read(text: &str) -> PeekError {
-    PeekError::failure(weavon_ast::join_text!("Could not read: ", text))
+    PeekError::failure(say!("Could not read: {}", text))
 }
 
 /// Returns the message of the error for a value that is nested too deep.
 #[cold]
 #[inline(never)]
 pub(crate) fn depth_message(max_depth: usize) -> String {
-    weavon_ast::join_text!(
-        "the value is nested deeper than the limit of ",
-        max_depth,
-        " levels"
+    say!(
+        "the value is nested deeper than the limit of {} levels",
+        max_depth
     )
 }
 
@@ -940,5 +939,25 @@ impl Cx<'_> {
             rest = tail;
         }
         Ok(inlines)
+    }
+}
+
+trait VisitValue {
+    fn visit(&mut self, value: &Value) -> Peek<()>;
+}
+
+impl<F: FnMut(&Value) -> Peek<()>> VisitValue for F {
+    fn visit(&mut self, value: &Value) -> Peek<()> {
+        self(value)
+    }
+}
+
+trait VisitPair {
+    fn visit(&mut self, key: &Value, value: &Value) -> Peek<()>;
+}
+
+impl<F: FnMut(&Value, &Value) -> Peek<()>> VisitPair for F {
+    fn visit(&mut self, key: &Value, value: &Value) -> Peek<()> {
+        self(key, value)
     }
 }

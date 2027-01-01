@@ -19,7 +19,7 @@ mod tables;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use crate::Result;
 use weavon_archive::opc::resolve_target;
@@ -202,7 +202,7 @@ fn read_parts(
     let mut ref_pairs = std::mem::take(&mut conv.references);
     drop(conv);
     drop((parts, archive));
-    ref_pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    ref_pairs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let references: Vec<MetaValue> = ref_pairs.into_iter().map(|(_, v)| v).collect();
     let pre_metadata_len = blocks.len();
     let mut meta = if facts.has_meta_divs {
@@ -219,7 +219,7 @@ fn read_parts(
     }
     if meta.0.len() > 1 {
         let mut entries: Vec<_> = meta.0.into_iter().collect();
-        entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         meta.0 = entries.into_iter().collect();
     }
     if native && facts.has_tracked_changes {

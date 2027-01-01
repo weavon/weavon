@@ -138,12 +138,12 @@ impl Typst {
                 let text = quote(text);
                 style.map_or_else(
                     || weavon_ast::join_text!("upright(", text, ")"),
-                    |style| styled(style.other, &text),
+                    |style| styled(style.other(), &text),
                 )
             }
             Exp::Styled(style, items) => {
                 let body = self.list(items);
-                styled(style.other, &body)
+                styled(style.other(), &body)
             }
             Exp::Limits(body) | Exp::Display(_, body) => self.expression(body),
             Exp::Sized(size, body) => [
@@ -277,7 +277,15 @@ impl Typst {
     }
 
     fn accent(&self, body: &Exp, mark: &str) -> String {
-        let name = weavon_ast::match_name! { mark,
+        if matches!(mark, "⏜" | "⏝") {
+            let suffix = if mark == "⏜" {
+                "^paren.t"
+            } else {
+                "_paren.b"
+            };
+            return weavon_ast::join_text!("limits(", self.expression(body), ")", suffix);
+        }
+        let name = weavon_ast::map_name! { mark,
             "\u{0300}" => "grave",
             "\u{0301}" => "acute",
             "\u{0302}" => "hat",
@@ -297,17 +305,11 @@ impl Typst {
             "⏟" => "underbrace",
             "⎴" => "overbracket",
             "⎵" => "underbracket",
-            "⏜" | "⏝" => {
-                let suffix = if mark == "⏜" { "^paren.t" } else { "_paren.b" };
-                return weavon_ast::join_text!("limits(", self.expression(body), ")", suffix);
-            },
-            _ => "",
         };
         let value = self.expression(body);
-        if name.is_empty() {
-            format!("accent({value}, {})", accent_char(mark))
-        } else {
-            weavon_ast::join_text!(name, "(", value, ")")
+        match name {
+            Some(name) => weavon_ast::join_text!(name, "(", value, ")"),
+            None => format!("accent({value}, {})", accent_char(mark)),
         }
     }
 
@@ -494,23 +496,26 @@ fn unpaired_delimiter(text: &str) -> String {
 }
 
 fn styled(style: &str, body: &str) -> String {
-    let (open, close) = weavon_ast::match_name! { style,
-        "normal" => ("upright(", ")"),
-        "bold" => ("bold(", ")"),
-        "italic" => ("italic(", ")"),
-        "bold-italic" => ("bold(italic(", "))"),
-        "double-struck" => ("bb(", ")"),
-        "script" => ("cal(", ")"),
-        "bold-script" => ("bold(cal(", "))"),
-        "fraktur" => ("frak(", ")"),
-        "bold-fraktur" => ("bold(frak(", "))"),
-        "sans-serif" => ("sans(", ")"),
-        "sans-serif-italic" => ("italic(sans(", "))"),
-        "bold-sans-serif" => ("bold(sans(", "))"),
-        "sans-serif-bold-italic" => ("bold(italic(sans(", ")))"),
-        "monospace" => ("mono(", ")"),
-        _ => return body.into(),
+    let Some(pair) = weavon_ast::map_name!(
+        style,
+        "normal" => "upright(|)",
+        "bold" => "bold(|)",
+        "italic" => "italic(|)",
+        "bold-italic" => "bold(italic(|))",
+        "double-struck" => "bb(|)",
+        "script" => "cal(|)",
+        "bold-script" => "bold(cal(|))",
+        "fraktur" => "frak(|)",
+        "bold-fraktur" => "bold(frak(|))",
+        "sans-serif" => "sans(|)",
+        "sans-serif-italic" => "italic(sans(|))",
+        "bold-sans-serif" => "bold(sans(|))",
+        "sans-serif-bold-italic" => "bold(italic(sans(|)))",
+        "monospace" => "mono(|)",
+    ) else {
+        return body.into();
     };
+    let (open, close) = pair.split_once('|').unwrap_or(("", ""));
     [open, body, close].concat()
 }
 

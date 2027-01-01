@@ -146,7 +146,9 @@ pub(crate) fn convert(
 
     let max_input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     if params.text.len() > max_input {
-        return Err(crate::app_err("The input exceeds the conversion limit."));
+        return Err(crate::app_err(cold!(
+            "The input exceeds the conversion limit."
+        )));
     }
     let mut doc = match reader {
         Reader::Text(_) if from.name == FormatId::Csljson => {

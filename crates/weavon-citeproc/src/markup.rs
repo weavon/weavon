@@ -146,24 +146,6 @@ pub fn parse(text: &str, max_depth: usize) -> Result<Vec<Markup>, TooDeep> {
     parse_with_marks(text, DEFAULT_MARKS, max_depth)
 }
 
-/// Parses the markup of a text with the quotation marks of a locale
-/// (`parseCslJson locale`, the form of style text).
-///
-/// Groups deeper than `max_depth` give [`TooDeep`].
-pub fn parse_with_quotes(
-    text: &str,
-    quotes: &Quotes,
-    max_depth: usize,
-) -> Result<Vec<Markup>, TooDeep> {
-    let marks = [
-        &quotes.outer.0,
-        &quotes.outer.1,
-        &quotes.inner.0,
-        &quotes.inner.1,
-    ];
-    parse_with_marks(text, marks.map(String::as_str), max_depth)
-}
-
 /// The marks of [`Quotes`] in the order of its fields.
 pub(crate) type Marks<'a> = [&'a str; 4];
 

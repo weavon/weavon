@@ -262,7 +262,7 @@ impl ArchiveWriter {
         bytes: &[u8],
     ) -> Result<(), ArchiveError> {
         let name = std::str::from_utf8(source.name())
-            .map_err(|_| write_error("ZIP entry name is not valid UTF-8"))?;
+            .map_err(|_| write_error(cold!("ZIP entry name is not valid UTF-8")))?;
         let method = match source.method() {
             STORED => Method::Stored,
             DEFLATED => Method::Deflated,
@@ -334,7 +334,7 @@ impl ArchiveWriter {
     ) -> Result<(), ArchiveError> {
         let remaining = self.admit(name.as_bytes(), bytes.len() as u64)?;
         let name_len = u16::try_from(name.len())
-            .map_err(|_| write_error("ZIP entry name is longer than 65535 bytes"))?;
+            .map_err(|_| write_error(cold!("ZIP entry name is longer than 65535 bytes")))?;
         let uncompressed = bytes.len() as u64;
         let start = self.out.len();
         let mut record = Record {

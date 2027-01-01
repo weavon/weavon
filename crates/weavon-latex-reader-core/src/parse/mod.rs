@@ -939,10 +939,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             .map(|name| weavon_core::shared::text_from(&name))
     }
 
-    pub fn environment_name_ahead_of_argument(&self) -> Option<std::borrow::Cow<'a, str>> {
-        name_in_cow(self.ahead().take(64), self.input, &self.pool)
-    }
-
     #[inline]
     pub fn word_bytes_cannot_expand(&self, bytes: &[u8]) -> bool {
         if !self.flags.is_empty() {

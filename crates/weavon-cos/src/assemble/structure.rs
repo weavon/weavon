@@ -48,7 +48,7 @@ enum Kid {
 }
 
 fn invalid() -> Fault {
-    Fault::malformed(0, "invalid PDF structure tree")
+    Fault::malformed(0, cold!("invalid PDF structure tree"))
 }
 
 fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {

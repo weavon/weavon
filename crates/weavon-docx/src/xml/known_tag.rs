@@ -267,44 +267,41 @@ pub(super) fn classify_local_tag(bytes: &[u8]) -> KnownTag {
     }
 }
 
-const LONG_TAGS: &[(&[u8], KnownTag)] = &[
-    (b"fldChar", KnownTag::FldChar),
-    (b"delText", KnownTag::DelText),
-    (b"drawing", KnownTag::Drawing),
-    (b"tblGrid", KnownTag::TblGrid),
-    (b"framePr", KnownTag::FramePr),
-    (b"dstrike", KnownTag::DStrike),
-    (b"endnote", KnownTag::Endnote),
-    (b"moveFrom", KnownTag::MoveFrom),
-    (b"smartTag", KnownTag::SmartTag),
-    (b"footnote", KnownTag::Footnote),
-    (b"Fallback", KnownTag::Fallback),
-    (b"hyperlink", KnownTag::Hyperlink),
-    (b"instrText", KnownTag::InstrText),
-    (b"fldSimple", KnownTag::FldSimple),
-    (b"oMathPara", KnownTag::OMathPara),
-    (b"customXml", KnownTag::CustomXml),
-    (b"smallCaps", KnownTag::SmallCaps),
-    (b"vertAlign", KnownTag::VertAlign),
-    (b"highlight", KnownTag::Highlight),
-    (b"sdtContent", KnownTag::SdtContent),
-    (b"softHyphen", KnownTag::SoftHyphen),
-    (b"delInstrText", KnownTag::DelInstrText),
-    (b"bookmarkStart", KnownTag::BookmarkStart),
-    (b"noBreakHyphen", KnownTag::NoBreakHyphen),
-    (b"commentRangeEnd", KnownTag::CommentRangeEnd),
-    (b"endnoteReference", KnownTag::EndnoteReference),
-    (b"AlternateContent", KnownTag::AlternateContent),
-    (b"commentRangeStart", KnownTag::CommentRangeStart),
-    (b"footnoteReference", KnownTag::FootnoteReference),
-];
-
 #[inline(never)]
 fn classify_local_tag_long(bytes: &[u8]) -> KnownTag {
-    for &(name, tag) in LONG_TAGS {
-        if name.len() == bytes.len() && name == bytes {
-            return tag;
-        }
+    let Ok(name) = std::str::from_utf8(bytes) else {
+        return KnownTag::Other;
+    };
+    weavon_ast::match_name! { name,
+        "fldChar" => KnownTag::FldChar,
+        "delText" => KnownTag::DelText,
+        "drawing" => KnownTag::Drawing,
+        "tblGrid" => KnownTag::TblGrid,
+        "framePr" => KnownTag::FramePr,
+        "dstrike" => KnownTag::DStrike,
+        "endnote" => KnownTag::Endnote,
+        "moveFrom" => KnownTag::MoveFrom,
+        "smartTag" => KnownTag::SmartTag,
+        "footnote" => KnownTag::Footnote,
+        "Fallback" => KnownTag::Fallback,
+        "hyperlink" => KnownTag::Hyperlink,
+        "instrText" => KnownTag::InstrText,
+        "fldSimple" => KnownTag::FldSimple,
+        "oMathPara" => KnownTag::OMathPara,
+        "customXml" => KnownTag::CustomXml,
+        "smallCaps" => KnownTag::SmallCaps,
+        "vertAlign" => KnownTag::VertAlign,
+        "highlight" => KnownTag::Highlight,
+        "sdtContent" => KnownTag::SdtContent,
+        "softHyphen" => KnownTag::SoftHyphen,
+        "delInstrText" => KnownTag::DelInstrText,
+        "bookmarkStart" => KnownTag::BookmarkStart,
+        "noBreakHyphen" => KnownTag::NoBreakHyphen,
+        "commentRangeEnd" => KnownTag::CommentRangeEnd,
+        "endnoteReference" => KnownTag::EndnoteReference,
+        "AlternateContent" => KnownTag::AlternateContent,
+        "commentRangeStart" => KnownTag::CommentRangeStart,
+        "footnoteReference" => KnownTag::FootnoteReference,
+        _ => KnownTag::Other,
     }
-    KnownTag::Other
 }

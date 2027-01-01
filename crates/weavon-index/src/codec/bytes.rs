@@ -119,7 +119,7 @@ impl<'a> ByteReader<'a> {
     pub(crate) fn varint_u32(&mut self) -> Result<u32> {
         let value = self.varint()?;
         if value > u64::from(u32::MAX) {
-            return Err(self.corrupt("a number is larger than 32 bits"));
+            return Err(self.corrupt(cold!("a number is larger than 32 bits")));
         }
         Ok(value as u32)
     }
@@ -129,7 +129,7 @@ impl<'a> ByteReader<'a> {
         let len = usize::try_from(self.varint()?).unwrap_or(usize::MAX);
         let bytes = self.take(len)?;
         let Ok(text) = std::str::from_utf8(bytes) else {
-            return Err(self.corrupt("a text is not UTF-8"));
+            return Err(self.corrupt(cold!("a text is not UTF-8")));
         };
         Ok(text)
     }
@@ -137,7 +137,7 @@ impl<'a> ByteReader<'a> {
     pub(crate) fn count(&mut self, min_size: usize) -> Result<usize> {
         let count = self.u32()? as usize;
         if count.saturating_mul(min_size) > self.bytes.len() {
-            return Err(self.corrupt("a count is larger than the section can hold"));
+            return Err(self.corrupt(cold!("a count is larger than the section can hold")));
         }
         Ok(count)
     }
@@ -146,7 +146,7 @@ impl<'a> ByteReader<'a> {
         if self.bytes.is_empty() {
             Ok(())
         } else {
-            Err(self.corrupt("the section has bytes after its last value"))
+            Err(self.corrupt(cold!("the section has bytes after its last value")))
         }
     }
 }
@@ -180,7 +180,7 @@ fn long_varint(mut bytes: &[u8]) -> Result<(u64, &[u8]), &'static str> {
         }
         shift += 7;
     }
-    Err("a number is larger than 64 bits")
+    Err(cold!("a number is larger than 64 bits"))
 }
 
 #[cfg(test)]

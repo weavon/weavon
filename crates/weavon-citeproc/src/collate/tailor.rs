@@ -85,7 +85,7 @@ impl Table {
 
 #[cfg(feature = "cjk-collations")]
 pub(super) mod han {
-    use weavon_ast::SortCold as _;
+    use weavon_ast::SortColdFn as _;
 
     use super::super::{Element, Node, TAGS, Table, Tailoring, child_key};
 
@@ -132,7 +132,7 @@ pub(super) mod han {
                 }
             }
             self.children.extend(added);
-            self.children.sort_cold_by_key(|&(key, _)| key);
+            self.children.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         }
     }
 }

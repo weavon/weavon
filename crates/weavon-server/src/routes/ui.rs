@@ -11,19 +11,19 @@ fn ui_csp() -> &'static str {
     )
 }
 
-const TYPES: &[(&str, &str)] = &[
-    (".html", "text/html; charset=utf-8"),
-    (".js", "text/javascript; charset=utf-8"),
-    (".mjs", "text/javascript; charset=utf-8"),
-    (".css", "text/css; charset=utf-8"),
-    (".svg", "image/svg+xml"),
-    (".json", "application/json; charset=utf-8"),
-    (".wasm", "application/wasm"),
-    (".woff2", "font/woff2"),
-    (".png", "image/png"),
-    (".ico", "image/x-icon"),
-    (".txt", "text/plain; charset=utf-8"),
-];
+const TYPES: &str = concat!(
+    ".html\ttext/html; charset=utf-8\n",
+    ".js\ttext/javascript; charset=utf-8\n",
+    ".mjs\ttext/javascript; charset=utf-8\n",
+    ".css\ttext/css; charset=utf-8\n",
+    ".svg\timage/svg+xml\n",
+    ".json\tapplication/json; charset=utf-8\n",
+    ".wasm\tapplication/wasm\n",
+    ".woff2\tfont/woff2\n",
+    ".png\timage/png\n",
+    ".ico\timage/x-icon\n",
+    ".txt\ttext/plain; charset=utf-8",
+);
 
 pub(crate) fn same_origin(request: &Request) -> bool {
     let mut hosts = request.headers("host");
@@ -126,7 +126,11 @@ impl Directory {
         {
             return None;
         }
-        let mime = TYPES.iter().find(|(suffix, _)| path.ends_with(suffix))?.1;
+        let mime = TYPES
+            .split('\n')
+            .filter_map(|row| row.split_once('\t'))
+            .find(|(suffix, _)| path.ends_with(suffix))?
+            .1;
         let file = self.file(path)?;
         let meta = file.metadata().ok()?;
         if !meta.is_file() {

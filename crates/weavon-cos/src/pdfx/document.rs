@@ -20,7 +20,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         Ok(xmp) => xmp,
         Err(reason) => {
             let place = Place::object(catalog.get_ref(b"Metadata"));
-            let message = format!("the XMP metadata cannot be read ({reason})");
+            let message = say!("the XMP metadata cannot be read ({})", reason);
             check.report(PdfXRuleId::Unreadable, place, message);
             Xmp::default()
         }
@@ -33,7 +33,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         }
     }
     if id_strings != 2 {
-        let message = "the trailer has no /ID with two strings";
+        let message = cold!("the trailer has no /ID with two strings");
         check.report(PdfXRuleId::FileId, Place::DOCUMENT, message);
     }
     identification(check, &info, &xmp)?;
@@ -67,9 +67,11 @@ fn version(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         version == base
     };
     if !fits {
-        let message = format!(
-            "the file has PDF version {version}, and {} is based on PDF {base}",
-            check.profile
+        let message = say!(
+            "the file has PDF version {}, and {} is based on PDF {}",
+            version,
+            check.profile,
+            base
         );
         check.report(PdfXRuleId::PdfVersion, Place::DOCUMENT, message);
     }
@@ -95,7 +97,8 @@ fn identification(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<(
         check.report(PdfXRuleId::Identification, Place::DOCUMENT, message);
     }
     if check.profile == PdfXProfile::X1a2001 && conformance.as_deref() != Some("PDF/X-1a:2001") {
-        let message = "GTS_PDFXConformance in the information dictionary is not \"PDF/X-1a:2001\"";
+        let message =
+            cold!("GTS_PDFXConformance in the information dictionary is not \"PDF/X-1a:2001\"");
         check.report(PdfXRuleId::Identification, Place::DOCUMENT, message);
     }
     Ok(())
@@ -118,7 +121,7 @@ fn metadata(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<()> {
                 .get(namespace, local)
                 .is_some_and(|text| !text.is_empty());
         if !is_set && !in_xmp {
-            let message = format!("the metadata has no {}", show(key));
+            let message = say!("the metadata has no {}", show(key));
             check.report(PdfXRuleId::Metadata, Place::DOCUMENT, message);
         }
     }
@@ -138,10 +141,10 @@ fn trapped(check: &mut Check<'_, '_>, info: &Dict, xmp: &Xmp) -> Result<()> {
     };
     let xmp_ok = in_xmp.is_none_or(|value| is_stated(value.as_bytes()));
     if in_info.is_none() && in_xmp.is_none() {
-        let message = "the metadata has no /Trapped entry";
+        let message = cold!("the metadata has no /Trapped entry");
         check.report(PdfXRuleId::Trapped, Place::DOCUMENT, message);
     } else if !info_ok || !xmp_ok {
-        let message = "the /Trapped value is not the name /True or /False";
+        let message = cold!("the /Trapped value is not the name /True or /False");
         check.report(PdfXRuleId::Trapped, Place::DOCUMENT, message);
     }
     Ok(())
@@ -161,7 +164,7 @@ fn viewer_preferences(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         if let Some(Object::Name(name)) = value_of(check.doc, &preferences, key)?
             && !matches!(name.as_bytes(), b"MediaBox" | b"BleedBox")
         {
-            let message = format!(
+            let message = say!(
                 "the viewer preference {} is {}, not /MediaBox or /BleedBox",
                 show(key),
                 show(name.as_bytes())
@@ -201,7 +204,7 @@ fn optional_content(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let place = Place::object(catalog.get_ref(b"OCProperties"));
     let rule = PdfXRuleId::OptionalContent;
     if check.profile.is_opaque() {
-        let message = format!(
+        let message = say!(
             "the file has layers, which {} does not permit",
             check.profile
         );
@@ -212,17 +215,21 @@ fn optional_content(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         value_of(check.doc, &properties, b"OCGs")?,
         Some(Object::Array(_))
     ) {
-        check.report(rule, place, "/OCProperties has no /OCGs array");
+        check.report(rule, place, cold!("/OCProperties has no /OCGs array"));
     }
     let Some(default) = dict_of(check.doc, &properties, b"D")? else {
-        check.report(rule, place, "/OCProperties has no default configuration /D");
+        check.report(
+            rule,
+            place,
+            cold!("/OCProperties has no default configuration /D"),
+        );
         return Ok(());
     };
     // The default is `ON` (ISO 32000-1, Table 101).
     if let Some(state) = value_of(check.doc, &default, b"BaseState")?
         && state.as_name().is_none_or(|name| name.as_bytes() != b"ON")
     {
-        let message = "the /BaseState of the default configuration is not /ON";
+        let message = cold!("the /BaseState of the default configuration is not /ON");
         check.report(rule, place, message);
     }
     Ok(())

@@ -163,13 +163,15 @@ impl fmt::Display for FontError {
                 out.push_str(" is out of range");
             }
             Self::CompositeTooDeep => {
-                return f.write_str("composite glyphs are nested too deeply or make a cycle");
+                return f.write_str(cold!(
+                    "composite glyphs are nested too deeply or make a cycle"
+                ));
             }
             Self::TooManyComponents => {
-                return f.write_str("composite glyph has too many components");
+                return f.write_str(cold!("composite glyph has too many components"));
             }
             Self::UnsupportedOutline => {
-                return f.write_str("the font does not have TrueType outlines");
+                return f.write_str(cold!("the font does not have TrueType outlines"));
             }
             Self::Overflow(t) => {
                 out.push_str("table '");

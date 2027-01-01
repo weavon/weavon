@@ -129,25 +129,26 @@ pub enum LossCategory {
 impl LossCategory {
     /// Returns the kebab-case name, for example `raw-content`.
     pub fn as_str(self) -> &'static str {
-        match self {
-            LossCategory::RawContent => "raw-content",
-            LossCategory::Attributes => "attributes",
-            LossCategory::Table => "table",
-            LossCategory::Math => "math",
-            LossCategory::Note => "note",
-            LossCategory::Citation => "citation",
-            LossCategory::Figure => "figure",
-            LossCategory::Image => "image",
-            LossCategory::Formatting => "formatting",
-            LossCategory::Media => "media",
-            LossCategory::OfficeElement => "office-element",
-            LossCategory::TrackedChange => "tracked-change",
-            LossCategory::Comment => "comment",
-            LossCategory::Style => "style",
-            LossCategory::Font => "font",
-            LossCategory::Element => "element",
-            LossCategory::Other => "other",
-        }
+        const NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
+            "raw-content",
+            "attributes",
+            "table",
+            "math",
+            "note",
+            "citation",
+            "figure",
+            "image",
+            "formatting",
+            "media",
+            "office-element",
+            "tracked-change",
+            "comment",
+            "style",
+            "font",
+            "element",
+            "other",
+        ]);
+        NAMES.get(self as usize)
     }
 }
 
@@ -267,11 +268,15 @@ impl LossEvent {
 struct Rule {
     severity: LossSeverity,
     category: LossCategory,
-    text: &'static str,
+    text: crate::cold_text::MessageId,
 }
 
 impl Rule {
-    const fn new(severity: LossSeverity, category: LossCategory, text: &'static str) -> Rule {
+    const fn new(
+        severity: LossSeverity,
+        category: LossCategory,
+        text: crate::cold_text::MessageId,
+    ) -> Rule {
         Rule {
             severity,
             category,
@@ -281,7 +286,8 @@ impl Rule {
 
     #[inline(never)]
     fn event(&self, origin: LossOrigin, values: &[&str]) -> LossEvent {
-        let (code, message) = self.text.split_once('\0').unwrap_or((self.text, ""));
+        let raw = crate::cold_text::message(self.text);
+        let (code, message) = raw.split_once('\0').unwrap_or((raw, ""));
         let mut out = String::new();
         let mut values = values.iter();
         for (index, part) in message.split('\0').enumerate() {
@@ -612,43 +618,46 @@ fn fold_log_message(message: &LogMessage) -> Option<LossEvent> {
     let degraded = |category, text| Rule::new(LossSeverity::Degraded, category, text);
     let (rule, origin, subject) = match message {
         LogMessage::SkippedContent(skipped, _) => (
-            dropped(LossCategory::RawContent, "skipped-content\0\0"),
+            dropped(LossCategory::RawContent, text_id!("skipped-content\0\0")),
             Reader,
             Some(skipped.as_str()),
         ),
         LogMessage::IgnoredElement(name) => (
-            dropped(LossCategory::Element, "ignored-element\0\0"),
+            dropped(LossCategory::Element, text_id!("ignored-element\0\0")),
             Reader,
             Some(name.as_str()),
         ),
         LogMessage::UnexpectedXmlElement(name, _) => (
-            dropped(LossCategory::Element, "unexpected-element\0\0"),
+            dropped(LossCategory::Element, text_id!("unexpected-element\0\0")),
             Reader,
             Some(name.as_str()),
         ),
         LogMessage::DocxParserWarning(_) => (
-            degraded(LossCategory::OfficeElement, "docx-parser-warning\0\0"),
+            degraded(
+                LossCategory::OfficeElement,
+                text_id!("docx-parser-warning\0\0"),
+            ),
             Reader,
             None,
         ),
         LogMessage::CouldNotFetchResource(url, _) => (
-            dropped(LossCategory::Media, "resource-not-fetched\0\0"),
+            dropped(LossCategory::Media, text_id!("resource-not-fetched\0\0")),
             Writer,
             Some(url.as_str()),
         ),
         LogMessage::CouldNotDetermineImageSize(url, _)
         | LogMessage::CouldNotConvertImage(url, _) => (
-            degraded(LossCategory::Media, "image-not-converted\0\0"),
+            degraded(LossCategory::Media, text_id!("image-not-converted\0\0")),
             Writer,
             Some(url.as_str()),
         ),
         LogMessage::CouldNotConvertTexMath(tex, _) => (
-            degraded(LossCategory::Math, "tex-math-not-converted\0\0"),
+            degraded(LossCategory::Math, text_id!("tex-math-not-converted\0\0")),
             Writer,
             Some(tex.as_str()),
         ),
         LogMessage::MissingCharacter(character) => (
-            degraded(LossCategory::Font, "missing-character\0\0"),
+            degraded(LossCategory::Font, text_id!("missing-character\0\0")),
             Writer,
             Some(character.as_str()),
         ),

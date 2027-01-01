@@ -264,7 +264,7 @@ impl fmt::Display for RunTextError {
             RunTextError::Scope { scope, len } => {
                 f.write_str("the scope ")?;
                 fmt::Debug::fmt(scope, f)?;
-                f.write_str(" is not in a part of ")?;
+                f.write_str(cold!(" is not in a part of "))?;
                 fmt::Display::fmt(len, f)?;
                 f.write_str(" bytes")
             }
@@ -310,24 +310,24 @@ pub enum ReplaceError {
 impl fmt::Display for ReplaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ReplaceError::EmptyOld => f.write_str("the text to find is empty"),
+            ReplaceError::EmptyOld => f.write_str(cold!("the text to find is empty")),
             ReplaceError::InvalidChar { offset } => {
                 f.write_str(
-                    "the new text has a carriage return or a character that XML does not allow at byte ",
+                    cold!("the new text has a carriage return or a character that XML does not allow at byte "),
                 )?;
                 fmt::Display::fmt(offset, f)
             }
-            ReplaceError::PartChanged => {
-                f.write_str("the part is not the part that the run text came from")
-            }
-            ReplaceError::NoMatch => f.write_str("the text does not occur"),
+            ReplaceError::PartChanged => f.write_str(cold!(
+                "the part is not the part that the run text came from"
+            )),
+            ReplaceError::NoMatch => f.write_str(cold!("the text does not occur")),
             ReplaceError::ManyMatches { count, .. } => {
-                f.write_str("the text occurs ")?;
+                f.write_str(cold!("the text occurs "))?;
                 fmt::Display::fmt(count, f)?;
-                f.write_str(" times, not once")
+                f.write_str(cold!(" times, not once"))
             }
             ReplaceError::Conflict(error) => {
-                f.write_str("the edits overlap: ")?;
+                f.write_str(cold!("the edits overlap: "))?;
                 fmt::Display::fmt(error, f)
             }
         }

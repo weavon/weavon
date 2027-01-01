@@ -86,12 +86,6 @@ pub fn is_delimiter(byte: u8) -> bool {
     )
 }
 
-pub(crate) fn named<T: Copy>(name: &[u8], names: &[(&[u8], T)]) -> Option<T> {
-    names
-        .iter()
-        .find_map(|&(word, value)| (name == word).then_some(value))
-}
-
 pub(crate) fn is_regular(byte: u8) -> bool {
     !is_whitespace(byte) && !is_delimiter(byte)
 }
@@ -292,7 +286,7 @@ impl<'a> Lexer<'a> {
                 ParsePolicy::Repair if RAW => {
                     let word = self.regular_run(start, MAX_NUMBER_LEN)?;
                     if !word.iter().any(u8::is_ascii_digit) {
-                        return Err(malformed(start, "a number has no digits"));
+                        return Err(malformed(start, cold!("a number has no digits")));
                     }
                     let text = std::str::from_utf8(word).unwrap_or_default();
                     if let Ok(value) = text.parse() {
@@ -300,7 +294,7 @@ impl<'a> Lexer<'a> {
                     } else {
                         let value = text
                             .parse()
-                            .map_err(|_| malformed(start, "invalid number"))?;
+                            .map_err(|_| malformed(start, cold!("invalid number")))?;
                         Token::Real(value)
                     }
                 }
@@ -318,7 +312,7 @@ impl<'a> Lexer<'a> {
             }
             _ => match self.policy {
                 ParsePolicy::Strict => {
-                    return Err(malformed(start, "a delimiter that starts no token"));
+                    return Err(malformed(start, cold!("a delimiter that starts no token")));
                 }
                 ParsePolicy::Repair => Token::Keyword(self.since(start)),
             },
@@ -328,7 +322,10 @@ impl<'a> Lexer<'a> {
     pub(crate) fn operator(&mut self) -> Result<&'a [u8]> {
         let start = self.pos;
         if !self.bump().is_some_and(is_regular) {
-            return Err(malformed(start, "a content stream has no operator here"));
+            return Err(malformed(
+                start,
+                cold!("a content stream has no operator here"),
+            ));
         }
         self.regular_run(start, MAX_KEYWORD_LEN)
     }
@@ -341,7 +338,7 @@ impl<'a> Lexer<'a> {
         let room = max - (self.pos - start);
         self.take_while(room, is_regular);
         if self.pos - start == max && self.peek().is_some_and(is_regular) {
-            return Err(malformed(start, "a token is too long"));
+            return Err(malformed(start, cold!("a token is too long")));
         }
         Ok(self.since(start))
     }
@@ -354,12 +351,12 @@ impl<'a> Lexer<'a> {
             self.pos = start + run.len();
             return Err(malformed(
                 start,
-                "a number has bytes other than a sign, digits and one point",
+                cold!("a number has bytes other than a sign, digits and one point"),
             ));
         }
         match number {
             Token::Real(value) if !RAW && !value.is_finite() => {
-                Err(malformed(start, "a number is out of range"))
+                Err(malformed(start, cold!("a number is out of range")))
             }
             number => Ok(number),
         }
@@ -533,7 +530,7 @@ impl<'a> Lexer<'a> {
                 }
                 return Err(malformed(
                     start,
-                    "a hexadecimal string has a byte that is not a hex digit",
+                    cold!("a hexadecimal string has a byte that is not a hex digit"),
                 ));
             };
             match high.take() {
@@ -544,7 +541,7 @@ impl<'a> Lexer<'a> {
         if self.open_string == OpenString::Refuse {
             return Err(malformed(
                 start,
-                "a hexadecimal string has no closing bracket",
+                cold!("a hexadecimal string has no closing bracket"),
             ));
         }
         self.end_hex(bytes, high)

@@ -1,6 +1,5 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -23,26 +22,27 @@ use defaults::{
 use import::APP_PART;
 use layout::{LayoutPart, Placeholder, collect_namespace_prefixes};
 
-pub(super) const NAMESPACES: &str = concat!(
-    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
-    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" "#,
-    r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
-    r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
-    r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram""#
-);
+pub(super) fn namespaces() -> &'static str {
+    xml!(
+        r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram""#
+    )
+}
 pub(super) const TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const MIME: &str = "application/vnd.openxmlformats-officedocument.";
 pub(super) const DEFAULT_TABLE_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
-pub(super) const TREE: &str = concat!(
-    r#"<p:nvGrpSpPr><p:cNvPr id="1" name="" /><p:cNvGrpSpPr /><p:nvPr /></p:nvGrpSpPr>"#,
-    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0" /><a:ext cx="0" cy="0" />"#,
-    r#"<a:chOff x="0" y="0" /><a:chExt cx="0" cy="0" /></a:xfrm></p:grpSpPr>"#
-);
-const COLORS: &str = r#"<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink" />"#;
-pub(super) const COLOR_OVERRIDE: &str = "<p:clrMapOvr><a:masterClrMapping /></p:clrMapOvr>";
+pub(super) fn tree() -> &'static str {
+    xml!(
+        r#"<p:nvGrpSpPr><p:cNvPr id="1" name="" /><p:cNvGrpSpPr /><p:nvPr /></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0" /><a:ext cx="0" cy="0" /><a:chOff x="0" y="0" /><a:chExt cx="0" cy="0" /></a:xfrm></p:grpSpPr>"#
+    )
+}
+fn colors() -> &'static str {
+    xml!(
+        r#"<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink" />"#
+    )
+}
+pub(super) fn color_override() -> &'static str {
+    xml!("<p:clrMapOvr><a:masterClrMapping /></p:clrMapOvr>")
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Layout {
@@ -90,7 +90,7 @@ impl Layout {
                     weavon_core::shared::text_owned(weavon_data::wrap_debug_str(
                         "Couldn't find layout named ",
                         layout.name(),
-                        " in provided reference doc. Falling back to the default included with pandoc.",
+                        cold!(" in provided reference doc. Falling back to the default included with pandoc."),
                     )),
                 ));
             }
@@ -98,27 +98,17 @@ impl Layout {
     }
 
     fn name(self) -> &'static str {
-        [
-            "Title Slide",
-            "Title and Content",
-            "Section Header",
-            "Two Content",
-            "Comparison",
-            "Content with Caption",
-            "Blank",
-        ][self.index()]
+        "Title Slide\nTitle and Content\nSection Header\nTwo Content\nComparison\nContent with Caption\nBlank"
+            .split('\n')
+            .nth(self.index())
+            .unwrap_or_default()
     }
 
     fn kind(self) -> &'static str {
-        [
-            "title",
-            "obj",
-            "secHead",
-            "twoObj",
-            "twoTxTwoObj",
-            "objTx",
-            "blank",
-        ][self.index()]
+        "title obj secHead twoObj twoTxTwoObj objTx blank"
+            .split(' ')
+            .nth(self.index())
+            .unwrap_or_default()
     }
 
     fn placeholders(self) -> &'static [(&'static str, usize)] {
@@ -175,7 +165,7 @@ impl Bounds {
 }
 
 pub(super) struct Reference {
-    pub parts: BTreeMap<String, Vec<u8>>,
+    pub parts: HashMap<String, Vec<u8>>,
     pub overrides: HashMap<String, String>,
     pub defaults: HashMap<String, String>,
     pub main: PartXml,
@@ -322,7 +312,7 @@ impl Reference {
 
     pub(super) fn slide_group(&self, layout: Layout) -> &str {
         let group = &self.layout(layout).group;
-        if group.is_empty() { TREE } else { group }
+        if group.is_empty() { tree() } else { group }
     }
 
     pub(super) fn slide_namespaces(&self, layout: Layout, shapes: &str) -> String {
@@ -347,7 +337,7 @@ impl Reference {
                 result.push('"');
             }
         }
-        for declaration in NAMESPACES.split(' ').skip(3) {
+        for declaration in namespaces().split(' ').skip(3) {
             if let Some((prefix, _)) = declaration
                 .strip_prefix("xmlns:")
                 .and_then(|decl| decl.split_once('='))
@@ -370,7 +360,7 @@ impl Reference {
             ("xml", "application/xml"),
             (
                 "rels",
-                "application/vnd.openxmlformats-package.relationships+xml",
+                cold!("application/vnd.openxmlformats-package.relationships+xml"),
             ),
         ];
         let mut seen = HashSet::new();
@@ -461,11 +451,11 @@ impl Reference {
             "presentationml.notesMaster",
             weavon_data::concat_slices(&[
                 "<p:notesMaster ",
-                NAMESPACES,
+                namespaces(),
                 "><p:cSld><p:spTree>",
-                TREE,
+                tree(),
                 "</p:spTree></p:cSld>",
-                COLORS,
+                colors(),
                 "</p:notesMaster>",
             ]),
         );
@@ -506,7 +496,7 @@ impl Reference {
             self.overrides.insert(
                 path.into(),
                 weavon_data::concat3(
-                    "application/vnd.openxmlformats-officedocument.",
+                    cold!("application/vnd.openxmlformats-officedocument."),
                     kind,
                     "+xml",
                 ),
@@ -792,7 +782,7 @@ mod tests {
         assert!(shape.contains("<p:spPr />"));
         assert!(layout.group.is_empty());
         let mut ids = layout.shape_ids;
-        ids.sort_cold();
+        ids.sort();
         assert_eq!(ids, vec![2, 6]);
     }
 
@@ -809,8 +799,9 @@ mod tests {
                 offset + 1
             ));
         }
+        let namespaces = namespaces();
         let xml = format!(
-            r#"<p:presentation {NAMESPACES}><p:sldMasterIdLst>{master_entries}</p:sldMasterIdLst></p:presentation>"#
+            r#"<p:presentation {namespaces}><p:sldMasterIdLst>{master_entries}</p:sldMasterIdLst></p:presentation>"#
         );
         let budget = XmlBudget::default();
         *reference.main = budget

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use super::transfer::hex;
 use super::{charset, encoded_word};
@@ -210,7 +210,7 @@ impl Group<'_> {
             };
             join_sections(&[section], unknown_charsets)
         } else if !self.sections.is_empty() {
-            self.sections.sort_cold_by_key(|section| section.index);
+            self.sections.sort_cold_fn(|a, b| a.index.cmp(&b.index));
             self.sections.dedup_by_key(|section| section.index);
             join_sections(&self.sections, unknown_charsets)
         } else if matches!(self.name.as_str(), "name" | "filename") {
@@ -254,7 +254,7 @@ fn name_form(name: &str) -> Option<(&str, Form)> {
 fn params(text: &str, unknown_charsets: &mut Vec<String>) -> Vec<(String, String)> {
     let raw = raw_params(text);
     let mut groups: Vec<Group<'_>> = Vec::new();
-    let mut slots: BTreeMap<String, usize> = BTreeMap::new();
+    let mut slots: HashMap<String, usize> = HashMap::new();
     for Raw { name, value } in &raw {
         let Some((base, form)) = name_form(name) else {
             continue;

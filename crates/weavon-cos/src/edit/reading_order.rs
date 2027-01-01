@@ -109,14 +109,14 @@ pub(super) fn reorder(
             Step::Element(mut dict) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
+                    .ok_or_else(|| Fault::invalid(cold!("missing structure child")))?;
                 dict.set("K", std::mem::replace(&mut kid.value, Object::Null));
                 kid.value = Object::Dict(dict);
             }
             Step::Reference(original, holder) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
+                    .ok_or_else(|| Fault::invalid(cold!("missing structure child")))?;
                 if kid.changed && matches!(kid.value, Object::Array(_)) {
                     continue;
                 }

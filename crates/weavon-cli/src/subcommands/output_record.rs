@@ -32,7 +32,7 @@ use std::sync::Mutex;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::os_path::{decode, encode};
 
-use weavon::ast::SortCold as _;
+use weavon::ast::{SortCold as _, SortColdFn as _};
 
 use super::batch::{
     LockState, publish, remove_temporary_files, resolve_real_path, stage_output, stop_for_test,
@@ -242,11 +242,9 @@ impl OutputRecord {
             ));
         }
         if adopted {
-            note(&say!(
-                "adopting existing weavon output folder '{}' and recording generated files in {}",
-                display: self.root.display(),
-                RECORD_FILE
-            ));
+            note(
+                &say!("adopting existing weavon output folder '{}' and recording generated files in {}", display: self.root.display(), RECORD_FILE),
+            );
         }
         Ok(())
     }
@@ -432,7 +430,7 @@ impl OutputRecord {
             return Err(opt_err!("the record is a symbolic link"));
         }
         let mut entries: Vec<&Entry> = self.entries.values().collect_vec();
-        entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
+        entries.sort_cold_fn(|a, b| a.path.cmp(&b.path));
         let body: String = entries.into_iter().map(Entry::line).collect();
         write_state(&record, body.as_bytes())
     }

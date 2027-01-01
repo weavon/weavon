@@ -73,7 +73,7 @@ impl Pattern {
         };
         let node = parser.alternation()?;
         if parser.at != chars.len() {
-            return Err("the pattern has an unmatched `)`");
+            return Err(cold!("the pattern has an unmatched `)`"));
         }
         Ok(Pattern {
             program: compile(std::slice::from_ref(&node))?,
@@ -148,7 +148,7 @@ impl Parser<'_> {
     fn alternation(&mut self) -> Result<Node, &'static str> {
         self.depth += 1;
         if self.depth > MAX_NESTING {
-            return Err("the pattern nests more than 32 groups");
+            return Err(cold!("the pattern nests more than 32 groups"));
         }
         let mut branches = vec![self.sequence()?];
         while self.peek() == Some('|') {
@@ -181,12 +181,12 @@ impl Parser<'_> {
                 if self.peek() == Some('?') {
                     self.at += 1;
                     if self.next() != Some(':') {
-                        return Err("the pattern has a lookaround or a named group");
+                        return Err(cold!("the pattern has a lookaround or a named group"));
                     }
                 }
                 let inner = self.alternation()?;
                 if self.next() != Some(')') {
-                    return Err("the pattern has an unclosed `(`");
+                    return Err(cold!("the pattern has an unclosed `(`"));
                 }
                 Ok(inner)
             }
@@ -196,7 +196,7 @@ impl Parser<'_> {
             Some('^') => Ok(Node::Start),
             Some('$') => Ok(Node::End),
             Some('*' | '+' | '?' | '{') => {
-                Err("the pattern has a quantifier with nothing to repeat")
+                Err(cold!("the pattern has a quantifier with nothing to repeat"))
             }
             Some(c) => Ok(Node::Char(c)),
             None => Err("the pattern ends early"),
@@ -222,7 +222,7 @@ impl Parser<'_> {
                     Some(min)
                 };
                 if self.peek() != Some('}') || max.is_some_and(|max| max < min) {
-                    return Err("the pattern has a quantifier that is not valid");
+                    return Err(cold!("the pattern has a quantifier that is not valid"));
                 }
                 (min, max)
             }
@@ -233,7 +233,7 @@ impl Parser<'_> {
             self.at += 1;
         }
         if matches!(atom, Node::Start | Node::End | Node::Boundary(_)) {
-            return Err("the pattern repeats an assertion");
+            return Err(cold!("the pattern repeats an assertion"));
         }
         Ok(Node::Repeat {
             node: Box::new(atom),
@@ -250,7 +250,9 @@ impl Parser<'_> {
             self.at += 1;
         }
         if self.at == start || value > MAX_REPEAT {
-            return Err("the pattern has a repeat count that is not valid or above 256");
+            return Err(cold!(
+                "the pattern has a repeat count that is not valid or above 256"
+            ));
         }
         Ok(value)
     }
@@ -262,7 +264,7 @@ impl Parser<'_> {
         let mut first = true;
         loop {
             let low = match self.next() {
-                None => return Err("the pattern has an unclosed `[`"),
+                None => return Err(cold!("the pattern has an unclosed `[`")),
                 Some(']') if !first => break,
                 Some('\\') => match self.escape(true)? {
                     Node::Char(c) => c,
@@ -271,7 +273,7 @@ impl Parser<'_> {
                         first = false;
                         continue;
                     }
-                    _ => return Err("the pattern has a negated class inside a class"),
+                    _ => return Err(cold!("the pattern has a negated class inside a class")),
                 },
                 Some(c) => c,
             };
@@ -281,16 +283,16 @@ impl Parser<'_> {
                 match self.next() {
                     Some('\\') => match self.escape(true)? {
                         Node::Char(c) => c,
-                        _ => return Err("the pattern has a class range that is not valid"),
+                        _ => return Err(cold!("the pattern has a class range that is not valid")),
                     },
                     Some(c) => c,
-                    None => return Err("the pattern has an unclosed `[`"),
+                    None => return Err(cold!("the pattern has an unclosed `[`")),
                 }
             } else {
                 low
             };
             if high < low {
-                return Err("the pattern has a class range out of order");
+                return Err(cold!("the pattern has a class range out of order"));
             }
             ranges.push((low, high));
         }
@@ -347,13 +349,12 @@ impl Parser<'_> {
     fn hex(&mut self, digits: usize) -> Result<char, &'static str> {
         let mut value = 0u32;
         for _ in 0..digits {
-            let digit = self
-                .next()
-                .and_then(|c| c.to_digit(16))
-                .ok_or("the pattern has a hexadecimal escape that is not valid")?;
+            let digit = self.next().and_then(|c| c.to_digit(16)).ok_or(cold!(
+                "the pattern has a hexadecimal escape that is not valid"
+            ))?;
             value = value * 16 + digit;
         }
-        char::from_u32(value).ok_or("the pattern escapes a surrogate")
+        char::from_u32(value).ok_or(cold!("the pattern escapes a surrogate"))
     }
 }
 

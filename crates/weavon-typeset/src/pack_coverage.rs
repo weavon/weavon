@@ -1,7 +1,7 @@
 //! Exact Unicode scalar coverage of the pinned optional font packs.
 //!
 //! `data/pack_coverage.tsv` has the ranges of the pinned font `cmap` tables in
-//! `weavon_data::fonts::FONT_PACKS`. `W_PDF_GLYPH_MISSING` checks them
+//! `weavon_data::fonts::font_packs`. `W_PDF_GLYPH_MISSING` checks them
 //! before suggesting `weavon setup --fonts <pack>`, so a pack is never
 //! recommended for a code point it cannot supply.
 

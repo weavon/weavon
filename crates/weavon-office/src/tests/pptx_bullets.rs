@@ -29,7 +29,11 @@ fn deck(slide: &str, layout: &str, body_style: &str) -> Vec<u8> {
         ),
         (
             "ppt/slides/slide1.xml",
-            &format!("<p:sld {names}><p:cSld><p:spTree>{slide}</p:spTree></p:cSld></p:sld>"),
+            &say!(
+                "<p:sld {}><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sld>",
+                names,
+                slide
+            ),
         ),
         (
             "ppt/slides/_rels/slide1.xml.rels",
@@ -37,8 +41,10 @@ fn deck(slide: &str, layout: &str, body_style: &str) -> Vec<u8> {
         ),
         (
             "ppt/slideLayouts/slideLayout1.xml",
-            &format!(
-                "<p:sldLayout {names}><p:cSld><p:spTree>{layout}</p:spTree></p:cSld></p:sldLayout>"
+            &say!(
+                "<p:sldLayout {}><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sldLayout>",
+                names,
+                layout
             ),
         ),
         (
@@ -47,8 +53,10 @@ fn deck(slide: &str, layout: &str, body_style: &str) -> Vec<u8> {
         ),
         (
             "ppt/slideMasters/slideMaster1.xml",
-            &format!(
-                "<p:sldMaster {names}><p:txStyles><p:bodyStyle>{body_style}</p:bodyStyle></p:txStyles></p:sldMaster>"
+            &say!(
+                "<p:sldMaster {}><p:txStyles><p:bodyStyle>{}</p:bodyStyle></p:txStyles></p:sldMaster>",
+                names,
+                body_style
             ),
         ),
     ])

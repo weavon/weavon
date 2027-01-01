@@ -29,16 +29,28 @@ mod source;
 
 const LISTED: usize = 20;
 
+pub(super) trait SamePair {
+    fn same(&self, old: usize, new: usize) -> bool;
+}
+
+impl<F: Fn(usize, usize) -> bool> SamePair for F {
+    fn same(&self, old: usize, new: usize) -> bool {
+        self(old, new)
+    }
+}
+
 #[inline(never)]
 fn shortest_edits(
     old_len: usize,
     new_len: usize,
     limits: SearchLimits,
-    same: &dyn Fn(usize, usize) -> bool,
+    same: &dyn SamePair,
 ) -> Option<Vec<Edit>> {
     let mut go = || true;
     let mut budget = Budget::new(limits.max_work, &mut go);
-    myers(old_len, new_len, limits, &mut budget, same)
+    myers(old_len, new_len, limits, &mut budget, |x, y| {
+        same.same(x, y)
+    })
 }
 
 #[cold]
@@ -120,7 +132,11 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
             file = Side::read(bytes, &mut MediaNames::new(false))?;
             right_numbers = list_numbers(&file.doc) == list_numbers(&merged.document);
         }
-        write_regular_output(Some(ours), &file.bytes, "weavon git-setup: --merge needs")?;
+        write_regular_output(
+            Some(ours),
+            &file.bytes,
+            cold!("weavon git-setup: --merge needs"),
+        )?;
     }
     let mut missing = Unseen::missing(&unseen, &file.unseen());
     if !missing.contains(&source::COMMENTS)
@@ -161,7 +177,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         };
         push_lines(&mut message, texts.map(line));
     }
-    note(&weavon_data::concat3(path, ": ", &message));
+    note(&say!("{}: {}", display: path, message));
     Ok(i32::from(!merged.is_clean() || !checks.is_empty()))
 }
 
@@ -171,9 +187,7 @@ fn push_lines(text: &mut String, lines: impl ExactSizeIterator<Item = String>) {
         weavon_data::push_slices(text, &["\n  ", &line]);
     }
     if let Some(more @ 1..) = more {
-        text.push_str("\n  ");
-        weavon_data::push_usize(text, more);
-        text.push_str(" more.");
+        text.push_str(&say!("\n  {} more.", display: more));
     }
 }
 
@@ -228,7 +242,7 @@ fn docx_extensions() -> Extensions {
 fn conflict_text(conflicts: &[Conflict]) -> String {
     let count = match conflicts.len() {
         1 => "1 conflict".to_owned(),
-        count => weavon::ast::join_text!(count, " conflicts"),
+        count => say!("{} conflicts", display: count),
     };
     let mut text = say!(
         "{}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs.",

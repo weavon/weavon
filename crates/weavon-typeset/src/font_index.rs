@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::{Context, Host, PathKind, PathTimes};
 use weavon_font::{
     Collection, CoverageSummary, Face, FaceData, FaceStyle, FontLimits, ScriptId,
@@ -453,7 +453,7 @@ fn parse_fontconfig_file(
     for inc in includes {
         if context.host().path_kind(&inc, true).ok() == Some(PathKind::Directory) {
             if let Ok(mut names) = context.host().list_directory(&inc) {
-                names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
+                names.sort_cold_fn(|a, b| a.as_str().cmp(b.as_str()));
                 for name in names {
                     if name.ends_with(".conf") {
                         let child = weavon_ast::join_text!(inc.trim_end_matches('/'), "/", name);
@@ -687,7 +687,7 @@ impl FontIndex {
             ));
         }
 
-        scored.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        scored.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         let mut out = Vec::with_capacity(scored.len().min(limit));
         for (_, idx) in scored.into_iter().take(limit) {
             let Some(face) = self.faces.get(idx) else {

@@ -20,7 +20,7 @@ use weavon_archive::media::image_size_and_mime;
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Meta, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, text_from, text_owned};
-use weavon_core::{BinaryWriter, Context, Error, HtmlMathMethod, Term, WriterOptions};
+use weavon_core::{Context, Error, HtmlMathMethod, Term, WriterOptions};
 use weavon_data::{concat2, concat3, concat4, data_file, push2, push3};
 use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Template, Val};
@@ -38,21 +38,13 @@ const XHTML: &str = "application/xhtml+xml";
 const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 const IBOOKS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<display_options>\n  <platform name=\"*\">\n    <option name=\"specified-fonts\">true</option>\n  </platform>\n</display_options>\n";
 
-pub(crate) struct EpubWriter(pub EpubVersion);
-
-impl BinaryWriter for EpubWriter {
-    fn renders_template(&self) -> bool {
-        true
-    }
-
-    fn write(
-        &self,
-        doc: &Pandoc,
-        options: &WriterOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Vec<u8>> {
-        write(doc, options, context, self.0).map_err(Into::into)
-    }
+pub(crate) fn write_epub(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+    version: EpubVersion,
+) -> weavon_core::Result<Vec<u8>> {
+    write(doc, options, context, version).map_err(Into::into)
 }
 
 fn write(

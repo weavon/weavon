@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use weavon_core::shared::IntoText;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
@@ -10,9 +10,7 @@ use weavon_archive::xml::{XmlElement, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text};
-use weavon_core::{
-    BinaryReader, Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources,
-};
+use weavon_core::{Context, Error, Extension, MediaItem, Reader, ReaderOptions, Sources};
 
 use crate::book_xml::BookXml;
 use crate::{path, tree, xhtml};
@@ -21,17 +19,12 @@ const CONTAINER: &str = "META-INF/container.xml";
 const CONTAINER_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 
-pub(crate) struct EpubReader;
-
-impl BinaryReader for EpubReader {
-    fn read(
-        &self,
-        bytes: &[u8],
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Pandoc> {
-        read(bytes, options, context).map_err(Into::into)
-    }
+pub(crate) fn read_epub(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    read(bytes, options, context).map_err(Into::into)
 }
 
 #[derive(Default)]
@@ -154,7 +147,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
     let metadata = package.child_local("metadata");
     let items = manifest(&package);
     let mut by_id: Vec<(&str, &Item)> = items.iter().map(|item| (item.id, item)).gather();
-    by_id.sort_cold_by_key(|&(id, _)| id);
+    by_id.sort_cold_fn(|a, b| a.0.cmp(b.0));
     let spine: Vec<_> = package
         .child_local("spine")
         .into_iter()

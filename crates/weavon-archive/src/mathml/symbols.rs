@@ -63,34 +63,32 @@ pub(super) fn command_needs_space(previous: &str, next: &str) -> bool {
 }
 
 pub(super) fn mathvariant_cmd(variant: Option<&str>) -> Option<&'static str> {
-    weavon_ast::match_name! { variant?,
-        "bold" | "bold-italic" | "bold-sans-serif" | "sans-serif-bold-italic" => Some("\\mathbf"),
-        "italic" => Some("\\mathit"),
-        "double-struck" => Some("\\mathbb"),
-        "fraktur" | "bold-fraktur" => Some("\\mathfrak"),
-        "script" | "bold-script" => Some("\\mathcal"),
-        "sans-serif" | "sans-serif-italic" => Some("\\mathsf"),
-        "monospace" => Some("\\mathtt"),
-        _ => None,
+    weavon_ast::map_name! { variant?,
+        "bold" | "bold-italic" | "bold-sans-serif" | "sans-serif-bold-italic" => "\\mathbf",
+        "italic" => "\\mathit",
+        "double-struck" => "\\mathbb",
+        "fraktur" | "bold-fraktur" => "\\mathfrak",
+        "script" | "bold-script" => "\\mathcal",
+        "sans-serif" | "sans-serif-italic" => "\\mathsf",
+        "monospace" => "\\mathtt",
     }
 }
 
 pub(super) fn over_accent_cmd(s: &str) -> Option<&'static str> {
-    weavon_ast::match_name! { s,
-        "^" | "\u{0302}" | "\u{02C6}" => Some("\\hat"),
-        "\u{0303}" | "\u{02DC}" => Some("\\tilde"),
-        "\u{0304}" | "\u{203E}" => Some("\\bar"),
-        "\u{00AF}" | "\u{0305}" => Some("\\overline"),
-        "\u{0307}" => Some("\\dot"),
-        "\u{0308}" => Some("\\ddot"),
-        "\u{030C}" | "\u{02C7}" => Some("\\check"),
-        "\u{0301}" | "\u{00B4}" => Some("\\acute"),
-        "\u{0300}" | "`" => Some("\\grave"),
-        "\u{0306}" | "\u{02D8}" => Some("\\breve"),
-        "\u{20D7}" => Some("\\vec"),
-        "⏞" => Some("\\overbrace"),
-        "⎴" => Some("\\overbracket"),
-        _ => None,
+    weavon_ast::map_name! { s,
+        "^" | "\u{0302}" | "\u{02C6}" => "\\hat",
+        "\u{0303}" | "\u{02DC}" => "\\tilde",
+        "\u{0304}" | "\u{203E}" => "\\bar",
+        "\u{00AF}" | "\u{0305}" => "\\overline",
+        "\u{0307}" => "\\dot",
+        "\u{0308}" => "\\ddot",
+        "\u{030C}" | "\u{02C7}" => "\\check",
+        "\u{0301}" | "\u{00B4}" => "\\acute",
+        "\u{0300}" | "`" => "\\grave",
+        "\u{0306}" | "\u{02D8}" => "\\breve",
+        "\u{20D7}" => "\\vec",
+        "⏞" => "\\overbrace",
+        "⎴" => "\\overbracket",
     }
 }
 
@@ -106,7 +104,7 @@ pub(super) fn under_accent_cmd(s: &str) -> Option<&'static str> {
 /// Returns the TeX name of a fence character, for example `\langle` for `⟨`.
 /// An empty fence gives `.`, and any other character gives itself.
 pub fn tex_delim(d: &str) -> &str {
-    weavon_ast::match_name! { d,
+    weavon_ast::map_name! { d,
         "" => ".",
         "[" => "\\lbrack",
         "]" => "\\rbrack",
@@ -120,8 +118,8 @@ pub fn tex_delim(d: &str) -> &str {
         "⌋" => "\\rfloor",
         "⌈" => "\\lceil",
         "⌉" => "\\rceil",
-        other => other,
     }
+    .unwrap_or(d)
 }
 
 /// Returns `true` if `s` is the name of a TeX operator such as `sin` or `log`.
@@ -203,57 +201,61 @@ pub(super) fn styled_math_chars(s: &str, outer: Option<&str>) -> String {
 /// mathematical alphabet. An italic letter has no command. A command that
 /// starts with a brace makes a group, as in Pandoc.
 fn styled_letter(ch: char) -> Option<(Option<&'static str>, char)> {
-    // Each alphabet has the letters A to Z and then a to z.
-    const LETTERS: [(char, Option<&str>); 13] = [
-        ('𝐀', Some("\\mathbf")),
-        ('𝐴', None),
-        ('𝑨', Some("{\\mathbf")),
-        ('𝒜', Some("\\mathcal")),
-        ('𝓐', Some("{\\mathcal")),
-        ('𝔄', Some("{\\mathfrak")),
-        ('𝔸', Some("{\\mathbb")),
-        ('𝕬', Some("{\\mathfrak")),
-        ('𝖠', Some("\\mathsf")),
-        ('𝗔', Some("{\\mathbf")),
-        ('𝘈', Some("{\\mathsf")),
-        ('𝘼', Some("{\\mathbf")),
-        ('𝙰', Some("\\mathtt")),
+    const STYLES: weavon_ast::keyword::Column = weavon_ast::word_column!([
+        "\\mathbf",
+        "{\\mathbf",
+        "\\mathcal",
+        "{\\mathcal",
+        "{\\mathfrak",
+        "{\\mathbb",
+        "\\mathsf",
+        "{\\mathsf",
+        "\\mathtt",
+    ]);
+    const NONE: u8 = u8::MAX;
+    const LETTERS: [(char, u8); 13] = [
+        ('𝐀', 0),
+        ('𝐴', NONE),
+        ('𝑨', 1),
+        ('𝒜', 2),
+        ('𝓐', 3),
+        ('𝔄', 4),
+        ('𝔸', 5),
+        ('𝕬', 4),
+        ('𝖠', 6),
+        ('𝗔', 1),
+        ('𝘈', 7),
+        ('𝘼', 1),
+        ('𝙰', 8),
     ];
-    const DIGITS: [(char, Option<&str>); 5] = [
-        ('𝟎', Some("\\mathbf")),
-        ('𝟘', Some("{\\mathbb")),
-        ('𝟢', Some("\\mathsf")),
-        ('𝟬', Some("{\\mathbf")),
-        ('𝟶', Some("\\mathtt")),
-    ];
-    // Some letters have code points outside the main alphabet.
-    let (style, letter) = match ch {
-        'ℬ' => ("\\mathcal", 'B'),
-        'ℰ' => ("\\mathcal", 'E'),
-        'ℱ' => ("\\mathcal", 'F'),
-        'ℋ' => ("\\mathcal", 'H'),
-        'ℐ' => ("\\mathcal", 'I'),
-        'ℒ' => ("\\mathcal", 'L'),
-        'ℳ' => ("\\mathcal", 'M'),
-        'ℛ' => ("\\mathcal", 'R'),
-        'ℯ' => ("{\\mathcal", 'e'),
-        'ℊ' => ("{\\mathcal", 'g'),
-        'ℴ' => ("{\\mathcal", 'o'),
-        'ℭ' => ("{\\mathfrak", 'C'),
-        'ℌ' => ("{\\mathfrak", 'H'),
-        'ℨ' => ("{\\mathfrak", 'Z'),
-        'ℂ' => ("{\\mathbb", 'C'),
-        'ℍ' => ("{\\mathbb", 'H'),
-        'ℕ' => ("{\\mathbb", 'N'),
-        'ℙ' => ("{\\mathbb", 'P'),
-        'ℚ' => ("{\\mathbb", 'Q'),
-        'ℝ' => ("{\\mathbb", 'R'),
-        'ℤ' => ("{\\mathbb", 'Z'),
-        'ⅅ' => ("{\\mathbb", 'D'),
-        'ⅆ' => ("{\\mathbb", 'd'),
-        'ⅇ' => ("{\\mathbb", 'e'),
-        'ⅈ' => ("{\\mathbb", 'i'),
-        'ⅉ' => ("{\\mathbb", 'j'),
+    const DIGITS: [(char, u8); 5] = [('𝟎', 0), ('𝟘', 5), ('𝟢', 6), ('𝟬', 1), ('𝟶', 8)];
+    let (style, letter): (u8, char) = match ch {
+        'ℬ' => (2, 'B'),
+        'ℰ' => (2, 'E'),
+        'ℱ' => (2, 'F'),
+        'ℋ' => (2, 'H'),
+        'ℐ' => (2, 'I'),
+        'ℒ' => (2, 'L'),
+        'ℳ' => (2, 'M'),
+        'ℛ' => (2, 'R'),
+        'ℯ' => (3, 'e'),
+        'ℊ' => (3, 'g'),
+        'ℴ' => (3, 'o'),
+        'ℭ' => (4, 'C'),
+        'ℌ' => (4, 'H'),
+        'ℨ' => (4, 'Z'),
+        'ℂ' => (5, 'C'),
+        'ℍ' => (5, 'H'),
+        'ℕ' => (5, 'N'),
+        'ℙ' => (5, 'P'),
+        'ℚ' => (5, 'Q'),
+        'ℝ' => (5, 'R'),
+        'ℤ' => (5, 'Z'),
+        'ⅅ' => (5, 'D'),
+        'ⅆ' => (5, 'd'),
+        'ⅇ' => (5, 'e'),
+        'ⅈ' => (5, 'i'),
+        'ⅉ' => (5, 'j'),
         'ℎ' => return Some((None, 'h')),
         _ => {
             for (starts, length) in [(LETTERS.as_slice(), 52), (DIGITS.as_slice(), 10)] {
@@ -269,19 +271,15 @@ fn styled_letter(ch: char) -> Option<(Option<&'static str>, char)> {
                         (_, 26..) => ('a', offset - 26, true),
                         (_, offset) => ('A', offset, false),
                     };
-                    // Pandoc has no script small letters in its main alphabet.
-                    let style = if start == '𝒜' && small {
-                        Some("{\\mathcal")
-                    } else {
-                        style
-                    };
-                    return Some((style, char::from_u32(u32::from(base) + offset)?));
+                    let style = if start == '𝒜' && small { 3 } else { style };
+                    let text = (style != NONE).then(|| STYLES.get(usize::from(style)));
+                    return Some((text, char::from_u32(u32::from(base) + offset)?));
                 }
             }
             return None;
         }
     };
-    Some((Some(style), letter))
+    Some((Some(STYLES.get(usize::from(style))), letter))
 }
 
 pub(super) fn escape_tex_text(s: &str) -> String {

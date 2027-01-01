@@ -8,18 +8,21 @@ use weavon_layout::{split_edges, tape_to_doc};
 use super::Writer;
 use super::page::{Lead, Page};
 
-const ADMONITIONS: &[&str] = &[
-    "attention",
-    "caution",
-    "danger",
-    "error",
-    "hint",
-    "important",
-    "note",
-    "tip",
-    "warning",
-    "admonition",
-];
+fn is_admonition(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "attention"
+            | "caution"
+            | "danger"
+            | "error"
+            | "hint"
+            | "important"
+            | "note"
+            | "tip"
+            | "warning"
+            | "admonition"
+    )
+}
 
 /// The longest marker is a 64-bit number between parentheses.
 const MARKER_FILL: &str = "                                ";
@@ -127,7 +130,7 @@ impl Writer<'_> {
                 let (attr, mut content) = (&b.0, b.1.as_slice());
                 let name = attr.classes.first().map_or("", |class| class.as_str());
                 out.blankline();
-                if ADMONITIONS.contains(&name) {
+                if is_admonition(name) {
                     if let Some((Block::Div(title), rest)) = content.split_first()
                         && title.0.has_class("title")
                     {

@@ -137,7 +137,9 @@ fn filter_host(settings: &Settings, chapters: &[String], data_dir: &str) -> Box<
     if settings.sandbox {
         Box::new(SandboxHost::new(settings, chapters, data_dir))
     } else {
-        Box::new(ScopedNativeHost::new().with_network(crate::native_host(settings, &[])))
+        ScopedNativeHost::new()
+            .with_network(crate::native_host(settings, &[]))
+            .boxed()
     }
 }
 

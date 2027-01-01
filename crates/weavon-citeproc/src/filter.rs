@@ -20,7 +20,6 @@ pub use crate::loader::bibliography::{collect_references, unsupported_bibliograp
 use citations::{LOCATOR_NAMES, Visit, collect_citations, locator_terms, visit_citations};
 #[cfg(test)]
 use citations::{NoteLocation, Place, parse_locator};
-pub use citations::{PageLabel, biblatex_page_label};
 use notes::{MoveNotes, clean_quotes, note_citation};
 
 use weavon_ast::{
@@ -189,7 +188,7 @@ fn process_citations_inner(
         None => None,
     };
 
-    let terms = locator_terms(&locator_locale, &LOCATOR_NAMES);
+    let terms = locator_terms(&locator_locale, LOCATOR_NAMES.split('\n'));
     let (mut citations, places) = collect_citations(doc, &terms);
     let references = filter_cited_references(doc, ris_ids, references, &mut citations);
     resolve_aliases(&references, &mut citations);

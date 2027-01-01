@@ -186,11 +186,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
             } else if marker >= 0xf0 {
                 out.push("JPEG extension segment".to_owned());
             } else {
-                out.push(weavon_ast::join_text!(
-                    "JPEG APP",
-                    marker - 0xe0,
-                    " metadata segment"
-                ));
+                out.push(say!("JPEG APP{} metadata segment", marker - 0xe0));
             }
         } else {
             removed.push((start, pos));
@@ -328,7 +324,7 @@ fn scan_png(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8>
         if let Some(out) = leaks.as_deref_mut() {
             if !keep {
                 let name = std::str::from_utf8(&kind).unwrap_or("meta");
-                out.push(weavon_ast::join_text!("PNG ", name, " metadata chunk"));
+                out.push(say!("PNG {} metadata chunk", name));
             }
             if &kind == b"IEND" {
                 if !rest.is_empty() {
@@ -380,7 +376,7 @@ fn gif_extension_leak(label: u8, body: &[u8]) -> Option<&'static str> {
         }
         (0xfe, _) => Some("GIF comment extension"),
         (0xff, _) => Some("GIF application extension"),
-        (0xf9, _) => Some("GIF graphic control extension"),
+        (0xf9, _) => Some(cold!("GIF graphic control extension")),
         (0x01, _) => Some("GIF plain text extension"),
         _ => Some("GIF unknown extension"),
     }

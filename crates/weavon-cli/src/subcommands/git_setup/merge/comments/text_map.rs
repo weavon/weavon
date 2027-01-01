@@ -5,7 +5,7 @@ use std::ops::{Range, RangeInclusive};
 
 use weavon::ast::align::{Edit, SpacelessTokens};
 
-use super::super::shortest_edits;
+use super::super::{SamePair, shortest_edits};
 use super::{Marker, SEARCH};
 
 pub(super) fn tokens(text: &str) -> Vec<&str> {
@@ -48,7 +48,7 @@ impl TextMap {
         Self::of_parts(parts, &same)
     }
 
-    fn of_parts([old, new]: [Vec<Part>; 2], same: &dyn Fn(usize, usize) -> bool) -> Option<Self> {
+    fn of_parts([old, new]: [Vec<Part>; 2], same: &dyn SamePair) -> Option<Self> {
         let edits = shortest_edits(old.len(), new.len(), SEARCH, same)?;
         let [mut old_parts, mut new_parts] = [old, new].map(Vec::into_iter);
         let (mut old_len, mut new_len) = (0, 0);

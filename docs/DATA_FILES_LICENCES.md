@@ -288,8 +288,8 @@ model weights. An OpenRAIL licence, or a different licence
 that limits the use or the users, is not permitted.
 
 The gate check `licence-packs` (`python3 -I tools/measure/licence_scan.py packs`)
-compares this table with `FONT_PACKS` in `crates/weavon-data/src/fonts.rs` and
-`OFFICE_FONTS` in `crates/weavon-data/src/fonts/office.rs`. It fails on a
+compares this table with `crates/weavon-data/data/font_packs.tsv` and
+`crates/weavon-data/data/office_fonts.tsv`. It fails on a
 licence that is not in the list. A pack with files under more than one licence
 has an SPDX `AND` expression, and each licence in it must be in the list. The
 kind of a pack is `font` or `weights`, and the check fails on a row of a

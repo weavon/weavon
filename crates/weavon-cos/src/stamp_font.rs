@@ -111,7 +111,9 @@ pub(crate) struct Lettering {
 }
 
 fn no_glyph() -> Fault {
-    Fault::invalid("the font has no glyph for a character of the stamp text")
+    Fault::invalid(cold!(
+        "the font has no glyph for a character of the stamp text"
+    ))
 }
 
 impl StampFont {
@@ -180,9 +182,9 @@ impl EmbeddedFont {
             .chain(&self.bbox)
             .chain(self.glyphs.values().map(|(_, width)| width));
         if self.program.is_empty() || !numbers.all(|value| value.is_finite()) {
-            return Err(Fault::invalid(
-                "the stamp font has no program or a number that is not finite",
-            ));
+            return Err(Fault::invalid(cold!(
+                "the stamp font has no program or a number that is not finite"
+            )));
         }
         let name = Name::from(self.tagged_name().as_str());
         let mut program = Dict::new();
@@ -282,11 +284,11 @@ impl EmbeddedFont {
 
 /// See ISO 32000-1, 9.10.3.
 fn to_unicode(by_glyph: &[(u16, char, f64)]) -> Vec<u8> {
-    let mut out = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
-        .to_vec();
+    let mut out = cold!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+    )
+    .as_bytes()
+    .to_vec();
     for block in by_glyph.chunks(100) {
         push_u64(&mut out, block.len() as u64);
         out.extend_from_slice(b" beginbfchar\n");
@@ -301,6 +303,8 @@ fn to_unicode(by_glyph: &[(u16, char, f64)]) -> Vec<u8> {
         }
         out.extend_from_slice(b"endbfchar\n");
     }
-    out.extend_from_slice(b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    out.extend_from_slice(
+        cold!("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n").as_bytes(),
+    );
     out
 }

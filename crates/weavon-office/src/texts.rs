@@ -1,10 +1,8 @@
 //! The packed texts of the messages and of the XML parts.
 
 use std::fmt::{self, Display, Write as _};
-use std::ops::Range;
 use std::sync::OnceLock;
 
-use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
@@ -15,72 +13,28 @@ const NEXT: char = '\u{1}';
 /// The place of the first value, which is `{0}` in the source.
 const FIRST: char = '\u{2}';
 
-/// Finds `text` in `table`. The text has one `{}` for each of the `values`.
-pub(crate) const fn id(table: &[&str], text: &str, values: usize) -> u16 {
-    let bytes = text.as_bytes();
-    let (mut at, mut holes) = (0, 0);
-    while at + 1 < bytes.len() {
-        if bytes[at] == b'{' && bytes[at + 1] == b'}' {
-            holes += 1;
-        }
-        at += 1;
-    }
-    assert!(holes == values, "each {{}} needs one value");
-    let mut id = 0;
-    while !same(table[id].as_bytes(), bytes) {
-        id += 1;
-    }
-    id as u16
+/// Returns the text at `index` of the messages, then the XML texts.
+fn text(index: usize) -> &'static str {
+    static PACK: OnceLock<String> = OnceLock::new();
+    static TEXTS: OnceLock<Vec<&str>> = OnceLock::new();
+    let texts = TEXTS.get_or_init(|| {
+        let pack = include_bytes!(concat!(env!("OUT_DIR"), "/texts.zlib"));
+        PACK.get_or_init(|| weavon_data::inflate_text(pack, 0))
+            .split('\0')
+            .collect()
+    });
+    texts.get(index).copied().unwrap_or_default()
 }
 
-const fn same(a: &[u8], b: &[u8]) -> bool {
-    let mut at = 0;
-    while at < a.len() && at < b.len() && a[at] == b[at] {
-        at += 1;
-    }
-    at == a.len() && at == b.len()
-}
-
-/// Unpacks the texts of a table. A pack has the number of literal codes, the
-/// byte of each literal code, the two parts of each other code, then the codes
-/// of the texts with a zero at the end of each text.
 #[cold]
 #[inline(never)]
-fn unpack(pack: &[u8]) -> Vec<&'static str> {
-    let literals = usize::from(*pack.at(0));
-    let pairs = 1 + literals;
-    let codes = pairs + 2 * (256 - literals);
-    let mut words: Vec<Range<usize>> = Vec::with_capacity(256);
-    let mut out = pack.at(1..pairs).to_vec();
-    for at in 0..literals {
-        words.push(at..at + 1);
-    }
-    for pair in pack.at(pairs..codes).as_chunks::<2>().0 {
-        let start = out.len();
-        for &code in pair {
-            out.extend_from_within(words.at(usize::from(code)).clone());
-        }
-        words.push(start..out.len());
-    }
-    let start = out.len();
-    for &code in pack.at(codes..) {
-        out.extend_from_within(words.at(usize::from(code)).clone());
-    }
-    let texts = String::from_utf8(out.split_off(start)).unwrap_or_default();
-    texts.leak().split('\0').gather()
-}
-
-fn message(id: u16) -> &'static str {
-    static TEXTS: OnceLock<Vec<&str>> = OnceLock::new();
-    let pack = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bin"));
-    TEXTS.get_or_init(|| unpack(pack)).at(usize::from(id))
+pub(crate) fn message(id: u16) -> &'static str {
+    text(usize::from(id))
 }
 
 /// The XML text `id`. The macro [`xml!`] calls it.
 pub(crate) fn xml(id: u16) -> &'static str {
-    static TEXTS: OnceLock<Vec<&str>> = OnceLock::new();
-    let pack = include_bytes!(concat!(env!("OUT_DIR"), "/xml.bin"));
-    TEXTS.get_or_init(|| unpack(pack)).at(usize::from(id))
+    text(MESSAGES.len() + usize::from(id))
 }
 
 fn fill(out: &mut String, mut text: &str, values: &[&dyn Display]) {
@@ -127,11 +81,12 @@ impl Display for Quoted<'_> {
 macro_rules! text_id {
     ($table:ident, $text:literal $(, $value:expr)*) => {
         const {
-            $crate::texts::id(
+            weavon_data::message_id(
                 $crate::texts::$table,
                 $text,
                 <[&str]>::len(&[$(stringify!($value)),*]),
             )
+            .0
         }
     };
 }
@@ -162,6 +117,13 @@ macro_rules! filled {
         fill!(&mut out, $text $(, $value)*);
         out
     }};
+}
+
+/// A constant cold message as `&'static str`.
+macro_rules! cold {
+    ($text:literal) => {
+        $crate::texts::message(text_id!(MESSAGES, $text))
+    };
 }
 
 /// The text of a message with a value for each `{}`.

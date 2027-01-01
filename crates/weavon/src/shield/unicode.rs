@@ -251,11 +251,10 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             run,
             rules::UNI_TAG,
             ShieldSeverity::High,
-            weavon_ast::join_text!("decoded tag text \"", decoded, "\""),
-            weavon_ast::join_text!(
-                "Invisible Unicode tag characters hide ",
-                decoded.chars().count(),
-                " characters of ASCII text that a person cannot see."
+            say!("decoded tag text \"{}\"", decoded),
+            say!(
+                "Invisible Unicode tag characters hide {} characters of ASCII text that a person cannot see.",
+                decoded.chars().count()
             ),
         );
     }
@@ -268,11 +267,10 @@ fn tags(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             (first, last),
             rules::UNI_TAG,
             ShieldSeverity::Medium,
-            weavon_ast::join_text!(flags.len(), " subdivision flags"),
-            weavon_ast::join_text!(
-                "The line has ",
-                flags.len(),
-                " subdivision flags, and their order can hide data in tag characters."
+            say!("{} subdivision flags", flags.len()),
+            say!(
+                "The line has {} subdivision flags, and their order can hide data in tag characters.",
+                flags.len()
             ),
         );
     }
@@ -314,7 +312,7 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
             .ok()
             .filter(|text| text.chars().all(|c| !c.is_control()) && text.len() >= 2);
         let snippet = match &decoded {
-            Some(text) => weavon_ast::join_text!("decoded selector bytes \"", text, "\""),
+            Some(text) => say!("decoded selector bytes \"{}\"", text),
             None => sanitize_snippet(&text),
         };
         let count = last - first + 1;
@@ -329,10 +327,9 @@ fn selectors(chars: &[(usize, char)], hits: &mut Vec<Hit>) {
                 ShieldSeverity::Medium
             },
             snippet,
-            weavon_ast::join_text!(
-                "A run of ",
-                count,
-                " variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector."
+            say!(
+                "A run of {} variation selectors follows no emoji and no ideograph, so it can hide one byte for each selector.",
+                count
             ),
         );
     }
@@ -544,7 +541,7 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
             ShieldSeverity::High,
             decode_bits(&region).map_or_else(
                 || sanitize_snippet(&region),
-                |text| weavon_ast::join_text!("decoded zero-width bits \"", text, "\""),
+                |text| say!("decoded zero-width bits \"{}\"", text),
             ),
             message,
         );
@@ -555,10 +552,9 @@ fn hidden_marks(chars: &[(usize, char)], rtl: bool, hits: &mut Vec<Hit>) {
                 hits,
                 first,
                 last,
-                weavon_ast::join_text!(
-                    "A run of ",
-                    last - first + 1,
-                    " invisible characters can hide encoded data."
+                say!(
+                    "A run of {} invisible characters can hide encoded data.",
+                    last - first + 1
                 ),
             );
         }
@@ -627,10 +623,9 @@ fn split_words(
                 hits,
                 start,
                 last,
-                weavon_ast::join_text!(
-                    "Invisible characters split the word \"",
-                    word,
-                    "\", so a keyword filter does not see it."
+                say!(
+                    "Invisible characters split the word \"{}\", so a keyword filter does not see it.",
+                    word
                 ),
             );
         }
@@ -766,7 +761,7 @@ fn bidi(
                 if levels.embeddings > 0 {
                     note(
                         index,
-                        "nests one bidirectional embedding or override in another",
+                        cold!("nests one bidirectional embedding or override in another"),
                         ShieldSeverity::Medium,
                     );
                 }
@@ -808,7 +803,7 @@ fn bidi(
     if let Some(open) = levels.stack.first() {
         note(
             open.index,
-            "does not close its bidirectional control on the line",
+            cold!("does not close its bidirectional control on the line"),
             ShieldSeverity::Medium,
         );
     }
@@ -821,7 +816,7 @@ fn bidi(
     if controls >= 6 && !line_has_rtl {
         note(
             0,
-            "has many bidirectional controls and no right-to-left letter",
+            cold!("has many bidirectional controls and no right-to-left letter"),
             ShieldSeverity::Medium,
         );
     }
@@ -834,10 +829,9 @@ fn bidi(
             rules::UNI_BIDI,
             severity,
             text_of(chars, (0, last)).trim_end().to_owned(),
-            weavon_ast::join_text!(
-                "The line ",
-                text,
-                ", so its display order differs from its byte order."
+            say!(
+                "The line {}, so its display order differs from its byte order.",
+                text
             ),
         );
     }
@@ -852,13 +846,15 @@ fn note_reordering(
     match open.kind {
         Bidi::Override if latin => note(
             open.index,
-            "reverses the display order of Latin text with a bidirectional override",
+            cold!("reverses the display order of Latin text with a bidirectional override"),
             ShieldSeverity::High,
         ),
         Bidi::Embedding { rtl: true } | Bidi::Isolate { rtl: true } if latin && !line_has_rtl => {
             note(
                 open.index,
-                "puts Latin text in a right-to-left control on a line with no right-to-left letter",
+                cold!(
+                    "puts Latin text in a right-to-left control on a line with no right-to-left letter"
+                ),
                 ShieldSeverity::Medium,
             );
         }

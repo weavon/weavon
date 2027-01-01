@@ -261,7 +261,7 @@ fn expression(item: &Exp, display: bool) -> Result<String, Unsupported> {
         }
         .into()),
         Exp::Text(style, text) => Ok(text_item(*style, text)),
-        Exp::Styled(style, items) => styled(style, items, display),
+        Exp::Styled(style, items) => styled(*style, items, display),
         Exp::Limits(body) | Exp::Sized(_, body) => expression(body, display),
         Exp::Display(on, body) => expression(body, *on),
         Exp::Enclose(notation, body) => enclosed(notation, body, display),
@@ -367,8 +367,8 @@ fn stack(
     }
 }
 
-fn text_item(style: Option<&Alphabet>, text: &str) -> String {
-    match style.map(|style| (style.wrap, style.other)) {
+fn text_item(style: Option<Alphabet>, text: &str) -> String {
+    match style.map(|style| (style.wrap(), style.other())) {
         Some((Wrap::Strong, _)) => weavon_ast::join_text!("bold ", braced(quote(text))),
         Some((Wrap::Emph, _)) => weavon_ast::join_text!("ital ", braced(quote(text))),
         Some((_, "sans-serif")) => weavon_ast::join_text!("font sans ", quote(text)),
@@ -461,16 +461,16 @@ fn styled_quote(items: &[Exp]) -> Option<String> {
     Some(if named_item { separate } else { quote(&quoted) })
 }
 
-fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsupported> {
+fn styled(style: Alphabet, items: &[Exp], display: bool) -> Result<String, Unsupported> {
     let body = list(items, display)?;
-    if style.ident == "normal" && items.len() > 1 {
+    if style.ident() == "normal" && items.len() > 1 {
         if let Some(quoted) = styled_quote(items) {
             return Ok(quoted);
         }
         return Ok(group_after("nitalic", &body));
     }
-    if style.inline_chars {
-        let pairs = variant_chars(style.ident);
+    if style.inline_chars() {
+        let pairs = variant_chars(style.ident());
         let alphabet: Option<String> = items
             .iter()
             .map(|item| {
@@ -495,7 +495,7 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
             };
             return Ok(weavon_ast::join_text!("nitalic ", alphabet));
         }
-        let prefix = match style.ident {
+        let prefix = match style.ident() {
             "script" => "ital ",
             "double-struck" => "bold nitalic ",
             _ => "bold ",
@@ -503,18 +503,18 @@ fn styled(style: &Alphabet, items: &[Exp], display: bool) -> Result<String, Unsu
         return Ok(group_after(prefix, &body));
     }
     let text = matches!(items, [Exp::Sym(Class::Text, _)]);
-    if text && style.ident == "normal" {
+    if text && style.ident() == "normal" {
         return Ok(body);
     }
     let greek = body.starts_with('%');
     let normal_mixed = matches!(
         items,
         [Exp::Styled(inner, inner_items)]
-            if inner.ident == "normal" && styled_quote(inner_items).is_some_and(|q| !q.ends_with('"'))
+            if inner.ident() == "normal" && styled_quote(inner_items).is_some_and(|q| !q.ends_with('"'))
     );
-    let prefix = match style.ident {
+    let prefix = match style.ident() {
         "italic" => "ital",
-        "bold-italic" if (!style.font_command && greek) || normal_mixed => "bold",
+        "bold-italic" if (!style.font_command() && greek) || normal_mixed => "bold",
         "bold-italic" | "bold" => "bold nitalic",
         "sans-serif" => "font sans nitalic",
         "monospace" => "font fixed nitalic",
@@ -725,7 +725,7 @@ fn symbol(text: &str) -> String {
 }
 
 fn accent(mark: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { mark,
+    weavon_ast::map_name! { mark,
         "\u{0302}" => "hat",
         "\u{203e}" => "bar",
         "\u{2192}" => "vec",
@@ -738,8 +738,7 @@ fn accent(mark: &str) -> Option<&'static str> {
         "_" => "underline",
         "⏞" => "overbrace",
         "⏟" => "underbrace",
-        _ => return None,
-    })
+    }
 }
 
 /// The operand of a TeX accent or a TeX enclosure: TeX as Pandoc
@@ -781,9 +780,9 @@ fn tex_fragment(item: &Exp) -> Result<String, Unsupported> {
         .into()),
         Exp::Text(None, text) => Ok(group_after("\\text", text)),
         Exp::Styled(style, items) => {
-            if style.ident == "bold-italic"
+            if style.ident() == "bold-italic"
                 && let [Exp::Styled(inner, inner_items)] = items.as_slice()
-                && inner.ident == "normal"
+                && inner.ident() == "normal"
             {
                 let body: String = inner_items
                     .iter()
@@ -791,7 +790,7 @@ fn tex_fragment(item: &Exp) -> Result<String, Unsupported> {
                     .collect::<Result<_, _>>()?;
                 return Ok(group_after("\\mathbf", &body));
             }
-            let cmd = weavon_ast::match_name! { style.ident,
+            let cmd = weavon_ast::match_name! { style.ident(),
                 "normal" => "\\mathrm",
                 "italic" => "\\mathit",
                 "bold-italic" => "\\boldsymbol",

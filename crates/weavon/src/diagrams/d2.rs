@@ -100,7 +100,7 @@ pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::
             None => (line, false),
         };
         if opens && stack.len() >= MAX_DEPTH {
-            return Err(fail("the blocks are nested too deeply".into()));
+            return Err(fail(cold!("the blocks are nested too deeply").into()));
         }
         let (keys, value) = split_value(statement);
         if let Some(arrows) = find_arrows(keys) {
@@ -221,7 +221,7 @@ pub(crate) fn parse_d2(source: &str, limits: Limits, budget: &Budget) -> crate::
         }
     }
     if !stack.is_empty() {
-        return Err("a '{' has no closing '}'".into());
+        return Err(cold!("a '{' has no closing '}'").into());
     }
     // Containers become groups; their members are the nodes under the path.
     // A dotted path (`cloud.a`) also names a container.
@@ -386,7 +386,7 @@ impl Parser {
         for end in ends {
             let key = unquote(end.trim());
             if key.is_empty() {
-                return Err("a connection has an empty end".into());
+                return Err(cold!("a connection has an empty end").into());
             }
             let path = join(prefix, &key);
             let node = self.make_pending(&path)?;

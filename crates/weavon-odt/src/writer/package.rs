@@ -6,15 +6,15 @@ use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_archive::media::{decode_percent_bytes, is_safe_media_path, mime_from_extension};
 use weavon_archive::xml::{XmlBudget, XmlDoc, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
-use weavon_ast::{Pandoc, SortCold as _};
+use weavon_ast::{Pandoc, SortCold as _, SortColdFn as _};
 use weavon_core::shared::{archive_timestamp, text_from, text_owned};
 use weavon_core::{CompatMode, Context, Error, WriterOptions};
-use weavon_data::{concat_slices, concat2, concat3, push_slices};
+use weavon_data::{concat2, concat3, push_slices};
 
-use super::document_parts::{XML, document_language, flat_document, meta_xml, styles_xml};
+use super::document_parts::{document_language, flat_document, meta_xml, styles_xml};
 use super::resources::valid_uri_component;
 use super::{Format, escaped, render};
-use crate::ns::{self, OFFICE, is_el};
+use crate::ns::{OFFICE, is_el};
 
 pub(super) const MIME: &str = "application/vnd.oasis.opendocument.text";
 const FORMULA_MIME: &str = "application/vnd.oasis.opendocument.formula";
@@ -157,7 +157,7 @@ pub(super) fn write_package(
             write(name, &part.bytes)?;
         }
     }
-    parts.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    parts.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     for (name, part) in parts {
         write(&name, &part.bytes)?;
     }
@@ -382,14 +382,13 @@ fn part_type(path: &str) -> &'static str {
 /// reverse order, the other parts in the order of the reference, and then the
 /// folder of each formula part, one time for each part in it.
 fn manifest(resources: &Resources) -> String {
-    let mut out = concat_slices(&[
-        XML,
-        "<manifest:manifest xmlns:manifest=\"",
-        ns::MANIFEST,
-        "\" manifest:version=\"1.3\">\n  <manifest:file-entry manifest:media-type=\"",
-        MIME,
+    let mut out = String::from(concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"",
+        " manifest:version=\"1.3\">\n  <manifest:file-entry manifest:media-type=\"",
+        "application/vnd.oasis.opendocument.text",
         "\" manifest:full-path=\"/\" manifest:version=\"1.3\" />\n",
-    ]);
+    ));
     let mut extra_keys: Vec<&str> = resources.parts.iter().map(|(k, _)| k.as_str()).gather();
     extra_keys.sort_cold();
     let mut seen = HashSet::new();

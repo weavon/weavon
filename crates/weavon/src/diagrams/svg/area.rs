@@ -65,16 +65,17 @@ impl Area {
             Area::Empty => ((0.0, 0.0), (0.0, 0.0)),
             Area::Covered { min, max } => (min, max),
             Area::OutOfRange => {
-                return Err(
-                    "a shape is not within 1000000 pixels of the origin (the size limit)".into(),
-                );
+                return Err(cold!(
+                    "a shape is not within 1000000 pixels of the origin (the size limit)"
+                )
+                .into());
             }
         };
         let (x, y) = ((min.0 - margin).floor(), (min.1 - margin).floor());
         let width = (max.0 + margin).ceil() - x;
         let height = (max.1 + margin).ceil() - y;
         if width > MAX_CANVAS || height > MAX_CANVAS {
-            return Err("the drawing is larger than 16384 pixels (the size limit)".into());
+            return Err(cold!("the drawing is larger than 16384 pixels (the size limit)").into());
         }
         Ok([x, y, width, height])
     }

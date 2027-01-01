@@ -1915,9 +1915,12 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   Lua returns with `longjmp`. So nothing in the program unwinds a stack. But
   the functions that Lua can call still have DWARF unwind tables and tables of
   cleanup code. The Linux recipe already leaves its tables out.
-- **Decision.** `lazy_link.py` gives the linker a copy of each object file
-  without `__eh_frame` and `__compact_unwind`. The linker then also removes the
-  cleanup code that only the tables name.
+- **Decision.** `lazy_link.py` gives the linker a copy of each object file and
+  archive without `__eh_frame`, `__gcc_except_tab`, and `__compact_unwind`. The
+  linker then also removes the cleanup code that only the tables name. The
+  recipe step `no-landing-pads` removes the landing pads, which are the code
+  for an exception in the functions that call Lua, with the LLVM pass
+  `lower-invoke`.
 - **Consequences.** The program has less code and data. A debugger and a crash
   report follow the frame pointers, which each function of the platform keeps.
   A build with `CARGO_PROFILE_DIST_DEBUG=true` keeps its tables, because its

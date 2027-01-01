@@ -1,5 +1,5 @@
 use std::path::Path;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -241,7 +241,7 @@ impl Renderer<'_> {
                 self.context.report(message);
             }
         }
-        svgs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        svgs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         for (source, svg) in svgs {
             let png = self.rsvg(&source, &svg);
             if let Some((_, existing)) = self.svg_copies.iter_mut().find(|(k, _)| k == &source) {

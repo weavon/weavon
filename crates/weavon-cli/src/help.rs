@@ -28,7 +28,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     }
     if matches!(topic, "exit-codes" | "codes" | "exits") {
         let mut out = String::new();
-        for &(name, code) in EXIT_CODES {
+        for (name, code) in exit_codes() {
             weavon_data::push_i64(&mut out, i64::from(code));
             weavon_data::push_slices(&mut out, &[" ", name, "\n"]);
         }
@@ -77,19 +77,25 @@ fn unknown(topic: &str) -> BoxError {
     opt_err!("error: unknown command '{}'{}", topic, hint)
 }
 
-const EXIT_CODES: &[(&str, i32)] = &[
-    ("ok", 0),
-    ("usage", 6),
-    ("input", 1),
-    ("output", 1),
-    ("permission", 1),
-    ("check", 1),
-    ("partial", 1),
-    ("cancelled", 4),
-    ("refused", 4),
-    ("limit", weavon::memory::MEMORY_EXIT_CODE),
-    ("internal", 62),
+const EXIT_CODE_NAMES: &str =
+    "ok usage input output permission check partial cancelled refused limit internal";
+const EXIT_CODE_VALUES: [i32; 11] = [
+    0,
+    6,
+    1,
+    1,
+    1,
+    1,
+    1,
+    4,
+    4,
+    weavon::memory::MEMORY_EXIT_CODE,
+    62,
 ];
+
+fn exit_codes() -> impl Iterator<Item = (&'static str, i32)> {
+    EXIT_CODE_NAMES.split(' ').zip(EXIT_CODE_VALUES)
+}
 
 #[inline(never)]
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
@@ -207,7 +213,7 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
         });
         w.field("exit_codes", |w| {
             w.object(|w| {
-                for &(name, code) in EXIT_CODES {
+                for (name, code) in exit_codes() {
                     w.field_i64(name, code.into());
                 }
                 w.field_str("pandoc_version", weavon::PANDOC_VERSION);

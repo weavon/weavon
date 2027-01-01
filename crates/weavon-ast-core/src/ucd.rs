@@ -174,24 +174,28 @@ const ALL: [GeneralCategory; 30] = {
 };
 
 /// The two-letter abbreviations, in the order of [`ALL`].
-const ABBREVIATIONS: [&str; 30] = [
-    "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi",
-    "Pf", "Po", "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn",
-];
+const ABBREVIATIONS: &str = "LuLlLtLmLoMnMcMeNdNlNoPcPdPsPePiPfPoSmScSkSoZsZlZpCcCfCsCoCn";
 
 impl GeneralCategory {
     /// Returns the two-letter abbreviation of the category, for example
     /// `Lu`.
     pub fn abbreviation(self) -> &'static str {
-        ABBREVIATIONS
-            .get(self as usize)
-            .copied()
-            .unwrap_or_default()
+        let start = (self as usize) * 2;
+        ABBREVIATIONS.get(start..start + 2).unwrap_or_default()
     }
 
     /// Returns the category of a two-letter abbreviation, for example `Lu`.
     pub fn from_abbreviation(abbreviation: &str) -> Option<Self> {
-        let index = ABBREVIATIONS.iter().position(|&a| a == abbreviation)?;
+        let pair = abbreviation.as_bytes();
+        if pair.len() != 2 {
+            return None;
+        }
+        let index = ABBREVIATIONS
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .position(|entry| entry.as_slice() == pair)?;
         ALL.get(index).copied()
     }
 

@@ -1,13 +1,10 @@
-//! Compresses the fixed files of a search vault. `src/vault/mod.rs` inflates them.
+//! Packs the fixed files of a search vault and the cold messages.
 
 #![forbid(unsafe_code)]
 
-use std::io::{self, Write as _};
-use std::path::Path;
-use std::{env, fs};
+use std::{fs, io};
 
-use flate2::Compression;
-use flate2::write::ZlibEncoder;
+use weavon_buildutil::messages;
 
 #[path = "src/vault/pages.rs"]
 mod pages;
@@ -18,9 +15,11 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/vault/pages.rs");
     println!("cargo:rerun-if-changed={SCRIPT}");
-    let assets = [&fs::read_to_string(SCRIPT)?, pages::HEAD, pages::SEARCH];
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
-    encoder.write_all(assets.join("\0").as_bytes())?;
-    let out = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("no OUT_DIR"))?;
-    fs::write(Path::new(&out).join("vault.zlib"), encoder.finish()?)
+    messages::pack(&["cold!("])?;
+    let script = fs::read_to_string(SCRIPT)?;
+    let joined = [script.as_str(), pages::HEAD, pages::SEARCH].join("\0");
+    fs::write(
+        messages::folder("OUT_DIR")?.join("vault.lzma"),
+        weavon_buildutil::lzma_compress(joined.as_bytes())?,
+    )
 }

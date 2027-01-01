@@ -5,13 +5,13 @@
 //! each file with the index, and reads only the files that changed. So a
 //! client that sends no file events still gets current results.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::{CancelToken, Context, FormatId, PinnedRoot, formats};
@@ -201,7 +201,7 @@ fn walk(
     let mut partial = None;
     let mut parent = None;
     let mut count = 0;
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     let start = |root: Rc<Root>| (root.pinned.path().to_path_buf(), root);
     let mut folders: VecDeque<_> = roots.into_iter().map(start).collect();
     // The nearest folders come first, so a limit cuts the deepest files.
@@ -227,15 +227,15 @@ fn walk(
         let mut ordered = Vec::new();
         for entry in list {
             if count == MAX_ENTRIES || cancel.is_cancelled() {
-                return Some("the workspace has too many files");
+                return Some(cold!("the workspace has too many files"));
             }
             count += 1;
             ordered.push(entry);
         }
-        ordered.sort_cold_by(|a, b| a.name.cmp(&b.name));
+        ordered.sort_cold_fn(|a, b| a.name.cmp(&b.name));
         for Entry { name, is_folder } in ordered {
             if out.len() >= MAX_FILES || cancel.is_cancelled() {
-                return Some("the workspace has too many files");
+                return Some(cold!("the workspace has too many files"));
             }
             let Some(name) = name.to_str() else {
                 continue;
@@ -358,7 +358,7 @@ impl Lsp<'_> {
             found.extend(names.filter_map(|name| self.jail(&doc.uri, name)));
         }
         self.partial = self.left_out_folder().or(partial).map(str::to_owned);
-        found.sort_cold_by(|a, b| b.path.as_os_str().cmp(a.path.as_os_str()));
+        found.sort_cold_fn(|a, b| b.path.as_os_str().cmp(a.path.as_os_str()));
         let mut cx = self.context(Some(cancel), uri);
         cx.set_show_messages(false);
         // `old` is in path order, so `pop` gives its files in the order of
@@ -600,7 +600,7 @@ impl Lsp<'_> {
         let fail = |message: &str| Err((REQUEST_FAILED, message.to_owned()));
         let docs = self.all();
         let Some((mark, target, found)) = self.lookup(&docs, uri, at) else {
-            return fail("no identifier is here");
+            return fail(cold!("no identifier is here"));
         };
         // Rename adds `{#new}` to a heading only in Markdown.
         let is_source = |(doc, mark): &Place<'_>| {
@@ -610,7 +610,7 @@ impl Lsp<'_> {
         let note = target.space == Space::Note;
         let partial = self.partial.as_deref().filter(|_| !note);
         if mark.name.is_empty() || !found.iter().any(is_source) {
-            return fail(partial.unwrap_or("no source defines this identifier"));
+            return fail(partial.unwrap_or(cold!("no source defines this identifier")));
         }
         let Some(new_name) = new_name else {
             let doc = docs.iter().find(|doc| doc.uri == uri);
@@ -638,7 +638,7 @@ impl Lsp<'_> {
             || attribute && new_name.contains(['/', '+'])
             || new_name.ends_with(['.', ':', '-', '/'])
         {
-            return fail("the new name is not a valid identifier");
+            return fail(cold!("the new name is not a valid identifier"));
         }
         for doc in &docs {
             let user =
@@ -649,7 +649,7 @@ impl Lsp<'_> {
                     && (mark.kind == Kind::Note) == note
                     && (user || mark.kind == Kind::Entry)
                 {
-                    return fail("the new name is in use");
+                    return fail(cold!("the new name is in use"));
                 }
             }
         }
@@ -773,7 +773,7 @@ fn deterministic_walk_sorts_before_the_file_limit() {
     let last = found.pop().unwrap().path;
     drop(found);
     std::fs::remove_dir_all(&base).unwrap();
-    assert_eq!(partial, Some("the workspace has too many files"));
+    assert_eq!(partial, Some(cold!("the workspace has too many files")));
     assert!(last.ends_with("C.md"), "{last:?}");
 }
 

@@ -3,6 +3,7 @@
 //! [`subset`] writes a TrueType subset of a font with `glyf` outlines, and
 //! a CID-keyed `CFF ` subset of a font with `CFF ` or `CFF2` outlines.
 
+use weavon_ast::SortColdFn as _;
 use weavon_ast::sort::SortCold;
 
 use crate::error::FontError;
@@ -150,7 +151,7 @@ impl GidMap {
 impl FromIterator<(GlyphId, u16)> for GidMap {
     fn from_iter<I: IntoIterator<Item = (GlyphId, u16)>>(iter: I) -> Self {
         let mut entries: Vec<(GlyphId, u16)> = iter.into_iter().collect();
-        entries.sort_cold_by_key(|&(g, _)| g);
+        entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         entries.dedup_by_key(|e| e.0);
         Self(entries)
     }

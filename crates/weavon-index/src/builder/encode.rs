@@ -1,4 +1,4 @@
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_core::shared::FastHashMap;
 
 use super::{AnalyzedDoc, FieldTf};
@@ -24,7 +24,7 @@ pub(super) fn encode(
         u64::from(limits.max_documents),
     )?;
     let mut docs: Vec<&(DocPath, AnalyzedDoc)> = docs.iter().collect();
-    docs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    docs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let block_count: usize = docs.iter().map(|(_, doc)| doc.blocks.len()).sum();
     let mut doc_section = ByteWriter::default();
     let mut block_section = ByteWriter::default();
@@ -96,7 +96,7 @@ pub(super) fn encode(
         entities.len() as u64,
         u64::from(limits.max_entities),
     )?;
-    terms.sort_cold_by_key(|(term, _)| *term);
+    terms.sort_cold_fn(|a, b| a.0.cmp(b.0));
     let mut term_section = ByteWriter::default();
     let mut posting_section = ByteWriter::default();
     term_section.u32(terms.len() as u32);

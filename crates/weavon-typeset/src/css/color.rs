@@ -178,6 +178,10 @@ pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
         let [r, g, b] = parts;
         return Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]);
     }
-    let hex = crate::cold_tables::lookup_kv(crate::cold_tables::CSS_NAMED_COLORS, ' ', &value)?;
-    parse_color(hex)
+    let [r, g, b] = weavon_core::shared::color::lookup(&value)?;
+    Some([
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+    ])
 }

@@ -155,7 +155,7 @@ pub(crate) fn call(
                 .map_err(|e| {
                     let err = ghc_error(
                         Some(&program),
-                        &weavon_ast::join_text!(operation, ": posix_spawnp"),
+                        &say!("{}: posix_spawnp", operation),
                         &e,
                         false,
                     );
@@ -182,10 +182,7 @@ pub(crate) fn call(
             push::one(Value::Integer(picoseconds))
         },
         "xdg" => xdg(cx, os, &call),
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown function ",
-            other
-        ))),
+        other => Err(PeekError::throw(say!("internal error: unknown function {}", other))),
     }
 }
 
@@ -247,15 +244,15 @@ fn remove_directory(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value
         let meta = std::fs::symlink_metadata(&path).map_err(|e| {
             ghc_error(
                 Some(&directory),
-                "removeDirectoryRecursive:getSymbolicLinkStatus",
+                cold!("removeDirectoryRecursive:getSymbolicLinkStatus"),
                 &e,
                 false,
             )
         })?;
         if !meta.file_type().is_dir() {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                directory,
-                ": removeDirectoryRecursive: inappropriate type (not a directory)"
+            return Err(PeekError::throw(say!(
+                "{}: removeDirectoryRecursive: inappropriate type (not a directory)",
+                directory
             )));
         }
         let result = remove_dir_tree(std::path::Path::new(&path));
@@ -278,13 +275,7 @@ fn rename(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
         let err = io::Error::new(io::ErrorKind::NotADirectory, "Not a directory");
         return Err(ghc_error(
             None,
-            &weavon_ast::join_text!(
-                "renameDirectory:renamePath:rename '",
-                old,
-                "' to '",
-                new,
-                "'"
-            ),
+            &say!("renameDirectory:renamePath:rename '{}' to '{}'", old, new),
             &err,
             false,
         ));
@@ -317,7 +308,7 @@ fn rename(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
             };
             ghc_error(
                 None,
-                &format!("{operation}:renamePath:rename '{old}' to '{new}'"),
+                &say!("{}:renamePath:rename '{}' to '{}'", operation, old, new),
                 &mapped,
                 false,
             )
@@ -331,11 +322,15 @@ fn copy(call: &Call, os: &Os) -> Peek<Vec<Value>> {
     let target = call.text(1, "target")?;
     check_nul_posix(
         &source,
-        Some("copyFile:atomicCopyFileContents:withReplacementFile:copyFileToHandle"),
+        Some(cold!(
+            "copyFile:atomicCopyFileContents:withReplacementFile:copyFileToHandle"
+        )),
     )?;
     check_nul_posix(
         &target,
-        Some("copyFile:atomicCopyFileContents:withReplacementFile:renameFile:renamePath"),
+        Some(cold!(
+            "copyFile:atomicCopyFileContents:withReplacementFile:renameFile:renamePath"
+        )),
     )?;
     os::copy_file(&os.resolve(&source), &os.resolve(&target)).map_err(|failure| {
         ghc_error(
@@ -402,9 +397,9 @@ fn with_temporary_directory(call: &Call, host: &mut dyn Host, os: &mut Os) -> Pe
             template,
             "-0000000000000000"
         );
-        let message = weavon_ast::join_text!(
-            candidate,
-            ": createDirectory: invalid argument (POSIX filepaths must not contain internal NUL octets.)"
+        let message = say!(
+            "{}: createDirectory: invalid argument (POSIX filepaths must not contain internal NUL octets.)",
+            candidate
         );
         return Err(crate::runtime::trigger_fatal(lua, message));
     }
@@ -437,7 +432,7 @@ fn exists(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value>> {
             let meta = std::fs::symlink_metadata(&path).map_err(|e| {
                 ghc_error(
                     Some(&file),
-                    "pathIsSymbolicLink:getSymbolicLinkStatus",
+                    cold!("pathIsSymbolicLink:getSymbolicLinkStatus"),
                     &e,
                     false,
                 )
@@ -445,8 +440,8 @@ fn exists(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value>> {
             meta.file_type().is_symlink() && std::fs::metadata(&path).is_ok()
         }
         Some(other) => {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "Unsupported filesystem object type: ",
+            return Err(PeekError::throw(say!(
+                "Unsupported filesystem object type: {}",
                 other
             )));
         }
@@ -594,7 +589,7 @@ fn ghc_error(
     let prefix = path
         .map(|path| weavon_ast::join_text!(path, ": "))
         .unwrap_or_default();
-    PeekError::throw(format!("{prefix}{operation}: {kind} ({reason})"))
+    PeekError::throw(say!("{}{}: {} ({})", prefix, operation, kind, reason))
 }
 
 /// A time in the ISO 8601 form of Pandoc, in UTC, with the fraction of a
@@ -632,9 +627,7 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
         let key = wanted.strip_prefix("xdg").unwrap_or(&wanted).to_string();
         weavon_ast::match_name! { key.as_str(),
             "config" | "data" | "cache" | "state" | "datadirs" | "configdirs" => Ok(key),
-            _ => Err(PeekError::failure(format!(
-                "Expected 'cache', 'config', 'data', or 'state', got: {key}"
-            ))),
+            _ => Err(PeekError::failure(say!("Expected 'cache', 'config', 'data', or 'state', got: {}", key))),
         }
     })?;
     let file = call.opt_text(1, "filepath")?;
@@ -709,11 +702,10 @@ fn check_nul_posix(path: &str, op: Option<&str>) -> Peek<()> {
             Some(op) => weavon_ast::join_text!(op, ":checkForInteriorNuls"),
             None => "checkForInteriorNuls".to_string(),
         };
-        return Err(PeekError::throw(weavon_ast::join_text!(
+        return Err(PeekError::throw(say!(
+            "{}: {}: invalid argument (POSIX filepaths must not contain internal NUL octets.)",
             path,
-            ": ",
-            mid,
-            ": invalid argument (POSIX filepaths must not contain internal NUL octets.)"
+            mid
         )));
     }
     Ok(())
@@ -722,9 +714,9 @@ fn check_nul_posix(path: &str, op: Option<&str>) -> Peek<()> {
 /// Checks for interior NUL bytes on binary-file operations (`read_file`/`write_file`, I-LUA-18).
 fn check_nul_binary_file(path: &str) -> Peek<()> {
     if path.contains('\0') {
-        return Err(PeekError::throw(weavon_ast::join_text!(
-            path,
-            ": withBinaryFile: invalid argument (FilePaths must not contain internal NUL code units.)"
+        return Err(PeekError::throw(say!(
+            "{}: withBinaryFile: invalid argument (FilePaths must not contain internal NUL code units.)",
+            path
         )));
     }
     Ok(())

@@ -102,11 +102,7 @@ pub fn handshake_key<'a>(header: impl Fn(&str) -> Option<&'a str>) -> Option<&'a
 
 /// Returns the `101 Switching Protocols` response for a key.
 pub fn handshake_response(key: &str) -> String {
-    weavon_ast::join_text!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ",
-        accept_key(key),
-        "\r\n\r\n"
-    )
+    say!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", display: accept_key(key))
 }
 
 /// Reads the messages of a client. A control frame can come between the
@@ -134,10 +130,10 @@ impl MessageReader {
             let fin = head[0] & 0x80 != 0;
             let code = head[0] & 0x0F;
             if head[0] & 0x70 != 0 {
-                return Err(bad("reserved WebSocket bit"));
+                return Err(bad(cold!("reserved WebSocket bit")));
             }
             if head[1] & 0x80 == 0 {
-                return Err(bad("unmasked client frame"));
+                return Err(bad(cold!("unmasked client frame")));
             }
             let mut length = u64::from(head[1] & 0x7F);
             if length == 126 {
@@ -151,14 +147,14 @@ impl MessageReader {
             }
             let control = code & 0x08 != 0;
             if control && (!fin || length > MAX_CONTROL) {
-                return Err(bad("bad WebSocket control frame"));
+                return Err(bad(cold!("bad WebSocket control frame")));
             }
             let mut mask = [0; 4];
             input.read_exact(&mut mask)?;
             let length = usize::try_from(length).unwrap_or(usize::MAX);
             let used = if control { 0 } else { self.payload.len() };
             if length > max.saturating_sub(used) {
-                return Err(bad("WebSocket message too large"));
+                return Err(bad(cold!("WebSocket message too large")));
             }
             let mut data = vec![0; length];
             input.read_exact(&mut data)?;
@@ -172,13 +168,13 @@ impl MessageReader {
                     self.opcode = Some(code);
                     self.payload = data;
                 }
-                _ => return Err(bad("bad WebSocket opcode")),
+                _ => return Err(bad(cold!("bad WebSocket opcode"))),
             }
             if fin {
                 let opcode = self.opcode.take().unwrap_or(code);
                 let payload = std::mem::take(&mut self.payload);
                 if opcode == TEXT && std::str::from_utf8(&payload).is_err() {
-                    return Err(bad("WebSocket text is not UTF-8"));
+                    return Err(bad(cold!("WebSocket text is not UTF-8")));
                 }
                 return Ok((opcode, payload));
             }

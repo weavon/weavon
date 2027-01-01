@@ -72,7 +72,7 @@ pub(crate) fn userdata(lua: &Lua, template: Template) -> Peek<Value> {
     let total = live.used.get().saturating_add(bytes);
     if total > live.limit {
         return Err(PeekError::throw(
-            "compiled templates exceeded live size limit".into(),
+            cold!("compiled templates exceeded live size limit").into(),
         ));
     }
     let alloc = crate::tree::alloc_lua(lua, bytes)?;
@@ -105,7 +105,7 @@ impl ContextBudget {
         self.bytes.set(self.bytes.get().saturating_add(bytes));
         if self.nodes.get() > MAX_CONTEXT_NODES || self.bytes.get() > MAX_CONTEXT_BYTES {
             return Err(PeekError::string_error(
-                "template context exceeded size limit".to_owned(),
+                cold!("template context exceeded size limit").to_owned(),
             ));
         }
         Ok(())
@@ -121,7 +121,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
     weavon_ast::match_name! { name,
         "get" => Ok(Value::Nil),
         "set" => Err(PeekError::string_error(
-            "Cannot set unknown property.".into(),
+            cold!("Cannot set unknown property.").into(),
         )),
         "tostring" => {
             let value = call.argument(0);
@@ -149,10 +149,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
                 &render_inlines,
             )
         },
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown function pandoc.template.",
-            other
-        ))),
+        other => Err(PeekError::throw(say!("internal error: unknown function pandoc.template.{}", other))),
     }
 }
 
@@ -262,10 +259,9 @@ fn read_text(host: &mut Context, path: &str, limit: usize) -> Peek<Option<String
             .map(|text| Some(text.trim_start_matches('\u{feff}').replace('\r', "")))
             .map_err(|error| PeekError::throw(error.to_string())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(PeekError::throw(weavon_ast::join_text!(
-            "Could not read template ",
+        Err(error) => Err(PeekError::throw(say!(
+            "Could not read template {}: {}",
             path,
-            ": ",
             error
         ))),
     }
@@ -285,7 +281,7 @@ fn data_template(host: &mut Context, name: &str, limit: usize) -> Peek<String> {
     })?;
     if text.len() > limit {
         return Err(PeekError::throw(
-            "template source exceeded size limit".into(),
+            cold!("template source exceeded size limit").into(),
         ));
     }
     Ok(text.to_owned())
@@ -320,7 +316,7 @@ fn compile(
             .unwrap_or(usize::MAX)
             .min(MAX_SOURCE_BYTES)
     });
-    let limit_error = "template source exceeded size limit";
+    let limit_error = cold!("template source exceeded size limit");
     let mut remaining = limit
         .checked_sub(source.len())
         .ok_or_else(|| PeekError::throw(limit_error.into()))?;
@@ -330,10 +326,7 @@ fn compile(
         cx.max_depth,
         &mut |partial| {
             let Some(context) = context.as_deref_mut() else {
-                return Err(weavon_ast::join_text!(
-                    "Could not find template partial ",
-                    partial
-                ));
+                return Err(say!("Could not find template partial {}", partial));
             };
             let name = partial.rsplit('/').next().unwrap_or(partial);
             let local = if path.is_some() {
@@ -422,7 +415,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &ContextBudget) 
         _ => {
             return Err(mismatch(
                 cx.lua,
-                "Doc, string, boolean, table, or nil",
+                cold!("Doc, string, boolean, table, or nil"),
                 value,
             ));
         }

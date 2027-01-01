@@ -7,7 +7,7 @@
 use crate::gather::Gather as _;
 use std::fmt;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::json::{JsonKind, JsonValue};
 use weavon_core::shared::{str_from, str_to};
 use weavon_data::{concat_slices, concat2, concat4, push_hex};
@@ -199,7 +199,7 @@ impl Json {
                     .map(|(key, item)| (key.to_owned(), Json::from_value(item)))
                     .collect();
                 if entries.len() > 1 {
-                    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+                    entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
                     entries.dedup_by(|b, a| b.0 == a.0);
                 }
                 Json::Object(entries)

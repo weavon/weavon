@@ -6,7 +6,7 @@
 //! participants in columns and each event in its own row.
 
 use std::collections::HashMap;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::budget::Budget;
@@ -95,16 +95,15 @@ impl Diagram {
     fn participant(&mut self, id: &str) -> crate::StrResult<usize> {
         let id = id.trim();
         if id.is_empty() {
-            return Err("a participant has no name".into());
+            return Err(cold!("a participant has no name").into());
         }
         if let Some(&index) = self.ids.get(id) {
             return Ok(index);
         }
         if self.participants.len() >= self.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.max_nodes,
-                " participants (the node limit)"
+            return Err(say!(
+                "the diagram has more than {} participants (the node limit)",
+                self.max_nodes
             )
             .into());
         }
@@ -211,11 +210,7 @@ pub(crate) fn render_sequence(
             "box" => {
                 if open.len() >= MAX_GROUP_DEPTH {
                     return Err(fail(
-                        weavon_ast::join_text!(
-                            "the frames are nested more than ",
-                            MAX_GROUP_DEPTH,
-                            " deep (the group limit)"
-                        )
+                        say!("the frames are nested more than {} deep (the group limit)", MAX_GROUP_DEPTH)
                         .into(),
                     ));
                 }
@@ -234,7 +229,7 @@ pub(crate) fn render_sequence(
             "else" | "and" => {
                 if !open.last().copied().unwrap_or(false) {
                     return Err(fail(
-                        weavon_ast::join_text!("'", first, "' outside a frame").into(),
+                        say!("'{}' outside a frame", first).into(),
                     ));
                 }
                 diagram.events.push(Event::FrameElse {
@@ -245,21 +240,13 @@ pub(crate) fn render_sequence(
                 frames += 1;
                 if frames > MAX_GROUPS {
                     return Err(fail(
-                        weavon_ast::join_text!(
-                            "the diagram has more than ",
-                            MAX_GROUPS,
-                            " frames (the group limit)"
-                        )
+                        say!("the diagram has more than {} frames (the group limit)", MAX_GROUPS)
                         .into(),
                     ));
                 }
                 if open.len() >= MAX_GROUP_DEPTH {
                     return Err(fail(
-                        weavon_ast::join_text!(
-                            "the frames are nested more than ",
-                            MAX_GROUP_DEPTH,
-                            " deep (the group limit)"
-                        )
+                        say!("the frames are nested more than {} deep (the group limit)", MAX_GROUP_DEPTH)
                         .into(),
                     ));
                 }
@@ -284,19 +271,18 @@ pub(crate) fn render_sequence(
             }
         }
         if diagram.events.len() > max_edges {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                max_edges,
-                " events (the edge limit)"
+            return Err(say!(
+                "the diagram has more than {} events (the edge limit)",
+                max_edges
             )
             .into());
         }
     }
     if !open.is_empty() {
-        return Err("a frame has no 'end'".into());
+        return Err(cold!("a frame has no 'end'").into());
     }
     if diagram.participants.is_empty() {
-        return Err("the sequence diagram has no participants".into());
+        return Err(cold!("the sequence diagram has no participants").into());
     }
     for participant in &diagram.participants {
         check_label(&participant.label)?;
@@ -323,7 +309,7 @@ pub(crate) fn render_sequence(
 fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
     let (place, text) = rest
         .split_once(':')
-        .ok_or_else(|| "a note has no ':'".to_owned())?;
+        .ok_or_else(|| cold!("a note has no ':'").to_owned())?;
     let place = place.trim();
     let lower = place.to_ascii_lowercase();
     let (side, prefix_len) = if lower.starts_with("over ") {
@@ -333,7 +319,7 @@ fn parse_note(diagram: &mut Diagram, rest: &str) -> crate::StrResult<Event> {
     } else if lower.starts_with("right of ") {
         (NoteSide::Right, 9)
     } else {
-        return Err(weavon_ast::join_text!("unknown note place '", place, "'").into());
+        return Err(say!("unknown note place '{}'", place).into());
     };
     let names = place.get(prefix_len..).unwrap_or("");
     let mut indices = Vec::new();
@@ -376,7 +362,7 @@ fn parse_message(diagram: &mut Diagram, line: &str) -> crate::StrResult<Event> {
     });
     let Some((index, (arrow_len, stroke, marker))) = found else {
         let shown = super::prefix(line, 24);
-        return Err(weavon_ast::join_text!("cannot read the statement '", shown, "'").into());
+        return Err(say!("cannot read the statement '{}'", shown).into());
     };
     let from = diagram.participant(head.get(..index).unwrap_or(""))?;
     let raw_target = head.get(index + arrow_len..).unwrap_or("").trim();
@@ -784,7 +770,7 @@ fn end_activation(
 
 fn draw_frames(svg: &mut Svg, mut frames: Vec<Frame>, left_edge: f64, right_edge: f64) {
     let theme = svg.theme();
-    frames.sort_cold_by_key(|frame| frame.depth);
+    frames.sort_cold_fn(|a, b| a.depth.cmp(&b.depth));
     for frame in &frames {
         let Frame {
             kind,

@@ -1,4 +1,5 @@
 use super::dom::{Node, named};
+use weavon_ast::SortColdFn as _;
 
 named! {
     enum Prop {
@@ -148,8 +149,8 @@ impl<'a> Stylesheet<'a> {
 
     /// Orders the rules by specificity, then by their place in the document.
     pub(super) fn sort(&mut self) {
-        use weavon_ast::sort::SortCold as _;
-        self.rules.sort_cold_by_key(|rule| rule.specificity);
+        self.rules
+            .sort_cold_fn(|a, b| a.specificity.cmp(&b.specificity));
     }
 
     pub(super) fn apply(&self, node: &Node<'_>, ancestors: &[&Node<'_>], props: &mut Props<'a>) {

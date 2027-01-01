@@ -233,7 +233,7 @@ fn inlines_end_with_line_break(items: &[Inline]) -> bool {
 }
 
 fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
-    let mut number = start.saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
+    let number = start.saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
     match style {
         ListNumberStyle::LowerAlpha | ListNumberStyle::UpperAlpha => {
             let base = if style == ListNumberStyle::LowerAlpha {
@@ -245,35 +245,8 @@ fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
             char::from(base + ((first + index % 26) % 26) as u8).to_string()
         }
         ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman => {
-            if !(0..=3999).contains(&number) {
-                return "?".into();
-            }
-            let mut roman = String::new();
-            for (value, digits) in [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ] {
-                while number >= value {
-                    roman.push_str(digits);
-                    number -= value;
-                }
-            }
-            if style == ListNumberStyle::LowerRoman {
-                roman.to_ascii_lowercase()
-            } else {
-                roman
-            }
+            weavon_ast::roman_numeral(number, style == ListNumberStyle::UpperRoman)
+                .unwrap_or_else(|| "?".into())
         }
         _ => number.to_string(),
     }

@@ -9,9 +9,7 @@ mod reader;
 mod schema;
 mod writer;
 
-use std::sync::Arc;
-
-use weavon_core::{Context, FormatId, Reader, ReaderOptions, Sources, Writer, WriterOptions};
+use weavon_core::{FormatId, Reader, Writer};
 
 pub(crate) use weavon_core::error::BoxError;
 
@@ -30,22 +28,16 @@ fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
 /// Returns the Jupyter notebook reader for `ipynb`.
 pub fn reader(format: &str) -> Option<Reader> {
     (format == FormatId::Ipynb).then(|| {
-        Reader::Text(Arc::new(
-            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-                unboxed(reader::read(sources, options, context))
-            },
-        ))
+        Reader::text_fn(|sources, options, context| {
+            unboxed(reader::read(sources, options, context))
+        })
     })
 }
 
 /// Returns the Jupyter notebook writer for `ipynb`.
 pub fn writer(format: &str) -> Option<Writer> {
     (format == FormatId::Ipynb).then(|| {
-        Writer::Text(Arc::new(
-            |doc: &weavon_ast::Pandoc, options: &WriterOptions, context: &mut Context| {
-                unboxed(writer::write(doc, options, context))
-            },
-        ))
+        Writer::text_fn(|doc, options, context| unboxed(writer::write(doc, options, context)))
     })
 }
 

@@ -402,82 +402,54 @@ fn native_writer(_name: &str) -> Option<Writer> {
 fn native_reader(name: &str) -> Option<Reader> {
     match FormatId::from_name(name) {
         #[cfg(feature = "format-markdown")]
-        Some(FormatId::Obsidian) => Some(Reader::Text(Arc::new(
-            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-                let source_name = sources
-                    .0
-                    .first()
-                    .map(|source| source.name.clone())
-                    .unwrap_or_default();
-                weavon_markdown::read_obsidian(&sources.concat(), &source_name, options, context)
-            },
-        ))),
+        Some(FormatId::Obsidian) => Some(Reader::text_fn(|sources, options, context| {
+            let source_name = sources
+                .0
+                .first()
+                .map(|source| source.name.clone())
+                .unwrap_or_default();
+            weavon_markdown::read_obsidian(&sources.concat(), &source_name, options, context)
+        })),
         #[cfg(all(feature = "format-markdown", feature = "format-html"))]
-        Some(FormatId::Notion) => Some(Reader::Binary(Arc::new(NotionReader))),
+        Some(FormatId::Notion) => Some(Reader::binary_fn(crate::importers::notion::read_notion)),
         #[cfg(feature = "format-html")]
-        Some(FormatId::Confluence) => Some(Reader::Binary(Arc::new(ConfluenceReader))),
+        Some(FormatId::Confluence) => Some(Reader::binary_fn(
+            crate::importers::confluence::read_confluence,
+        )),
         #[cfg(feature = "reader-pdf")]
-        Some(FormatId::Pdf) => Some(Reader::Binary(Arc::new(PdfReader))),
+        Some(FormatId::Pdf) => Some(Reader::binary_source_fn(read_pdf_bytes, read_pdf_source)),
         #[cfg(feature = "format-office")]
         Some(FormatId::Docx) => weavon_docx::reader("docx"),
         _ => None,
     }
 }
 
-/// The native `notion` reader.
-#[cfg(all(feature = "format-markdown", feature = "format-html"))]
-struct NotionReader;
-
-#[cfg(all(feature = "format-markdown", feature = "format-html"))]
-impl weavon_core::BinaryReader for NotionReader {
-    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        crate::importers::notion::read_notion(bytes, options, context)
-    }
+#[cfg(feature = "reader-pdf")]
+fn read_pdf_bytes(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+    read_pdf(bytes, options, context, None)
 }
 
-/// The native `confluence` reader.
-#[cfg(feature = "format-html")]
-struct ConfluenceReader;
-
-#[cfg(feature = "format-html")]
-impl weavon_core::BinaryReader for ConfluenceReader {
-    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        crate::importers::confluence::read_confluence(bytes, options, context)
-    }
-}
-
-/// The native `pdf` reader (ADR 34 item 6).
 #[cfg(feature = "reader-pdf")]
-struct PdfReader;
-
-#[cfg(feature = "reader-pdf")]
-impl weavon_core::BinaryReader for PdfReader {
-    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        read_pdf(bytes, options, context, None)
+fn read_pdf_source(
+    source: &dyn weavon_core::byte_source::ByteSource,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    if matches!(PDF_OCR.get(), Some(OcrHook::Bytes(_))) {
+        let bytes = weavon_core::byte_source::collect_source(source, context)?;
+        return read_pdf_bytes(&bytes, options, context);
     }
-
-    fn read_source(
-        &self,
-        source: &dyn weavon_core::byte_source::ByteSource,
-        options: &ReaderOptions,
-        context: &mut Context,
-    ) -> Result<Pandoc> {
-        if matches!(PDF_OCR.get(), Some(OcrHook::Bytes(_))) {
-            let bytes = weavon_core::byte_source::collect_source(source, context)?;
-            return self.read(&bytes, options, context);
-        }
-        let start = context.diagnostics().len();
-        let mut fallback = match PDF_OCR.get() {
-            Some(OcrHook::Source(make)) => Some(make(source, options, context)),
-            _ => None,
-        };
-        let hook = fallback
-            .as_mut()
-            .map(|o| &mut **o as &mut dyn weavon_pdf::PdfPageFallback);
-        let doc = weavon_pdf::read_pdf_source(source, options, context, hook)?;
-        describe_scanned_pages(context, start, None);
-        Ok(doc)
-    }
+    let start = context.diagnostics().len();
+    let mut fallback = match PDF_OCR.get() {
+        Some(OcrHook::Source(make)) => Some(make(source, options, context)),
+        _ => None,
+    };
+    let hook = fallback
+        .as_mut()
+        .map(|o| &mut **o as &mut dyn weavon_pdf::PdfPageFallback);
+    let doc = weavon_pdf::read_pdf_source(source, options, context, hook)?;
+    describe_scanned_pages(context, start, None);
+    Ok(doc)
 }
 
 /// Reads a PDF file with the hook of [`set_pdf_ocr`]. The warning of a
@@ -515,10 +487,9 @@ fn describe_scanned_pages(context: &mut Context, start: usize, page: Option<u32>
                 let number = page.map_or(number.unwrap_or_default().to_owned(), |page| {
                     page.to_string()
                 });
-                diagnostic.message = weavon_ast::join_text!(
-                    "Page ",
-                    number,
-                    " has images and no text, so it is possibly a scanned image."
+                diagnostic.message = say!(
+                    "Page {} has images and no text, so it is possibly a scanned image.",
+                    number
                 );
                 diagnostic.help = Some(
                     "Install an OCR pack with weavon setup ocr, or pass --ocr COMMAND to weavon extract."
@@ -569,6 +540,23 @@ pub fn set_pdf_ocr(ocr: PdfOcr) {
 }
 
 #[cfg(feature = "format-markdown")]
+fn write_ssg_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Result<Text> {
+    let dialect = match tag {
+        0 => SsgDialect::DocusaurusMdx,
+        1 => SsgDialect::MkDocsMaterial,
+        2 => SsgDialect::Hugo,
+        3 => SsgDialect::AstroStarlight,
+        _ => SsgDialect::Myst,
+    };
+    weavon_markdown_writer::write_ssg_markdown(doc, dialect, options, context)
+}
+
+#[cfg(feature = "format-markdown")]
 fn native_writer(name: &str) -> Option<Writer> {
     if name == FormatId::LlmMarkdown {
         return Some(TemplateWriter::writer(
@@ -579,11 +567,7 @@ fn native_writer(name: &str) -> Option<Writer> {
         return None;
     }
     let dialect = SsgDialect::parse(name)?;
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| -> Result<Text> {
-            weavon_markdown_writer::write_ssg_markdown(doc, dialect, options, context)
-        },
-    ))))
+    Some(Writer::text_tagged(dialect as u8, true, write_ssg_tagged))
 }
 
 /// Returns `true` when `input` starts with `http://` or `https://` in any

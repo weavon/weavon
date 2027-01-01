@@ -318,7 +318,7 @@ impl io::Read for RangeReader<'_> {
         if count == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "the source ends inside a stream",
+                cold!("the source ends inside a stream"),
             ));
         }
         self.pos += count as u64;

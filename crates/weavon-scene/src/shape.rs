@@ -1,6 +1,6 @@
 //! The geometry, the fill, the outline and the text frame of a shape.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::Text;
 
 use crate::NonEmpty;
@@ -329,7 +329,7 @@ impl GradientStops {
     /// Sorts the stops by position. Stops at one position keep their order.
     /// `None` for fewer than two stops.
     pub fn from_source(mut stops: Vec<GradientStop>) -> Option<Self> {
-        stops.sort_cold_by_key(|stop| stop.at);
+        stops.sort_cold_fn(|a, b| a.at.cmp(&b.at));
         (stops.len() >= 2).then_some(Self(stops))
     }
 

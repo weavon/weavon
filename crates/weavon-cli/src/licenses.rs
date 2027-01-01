@@ -5,7 +5,7 @@ use crate::lists::CollectVec as _;
 use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText;
-use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
+use weavon_data::fonts::{OFFICE_GROUP, OFFICE_PACK_LICENSE, font_packs};
 
 const WEAVON_LICENSE: &str = "MIT OR Apache-2.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -68,7 +68,7 @@ fn report(table: &str, texts: String) -> Report<'_> {
             _ => {}
         }
     }
-    let packs = FONT_PACKS
+    let packs = font_packs()
         .iter()
         .map(|pack| (pack.id, pack.license))
         .chain([(OFFICE_GROUP, OFFICE_PACK_LICENSE)])

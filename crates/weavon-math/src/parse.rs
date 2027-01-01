@@ -68,38 +68,48 @@ enum Stop {
     OperatorName,
 }
 
-/// An infix fraction command, for example `\\over`.
-struct Infix {
-    name: &'static str,
-    /// The delimiters around the fraction.
-    fence: Option<(&'static str, &'static str)>,
-    /// The fraction has a line.
-    line: bool,
+#[derive(Clone, Copy)]
+enum Infix {
+    Over,
+    Atop,
+    Choose,
+    Brace,
+    Brack,
 }
 
-const fn infix(
-    name: &'static str,
-    fence: Option<(&'static str, &'static str)>,
-    line: bool,
-) -> Infix {
-    Infix { name, fence, line }
+impl Infix {
+    fn name_len(self) -> usize {
+        match self {
+            Self::Over | Self::Atop => 4,
+            Self::Choose => 6,
+            Self::Brace | Self::Brack => 5,
+        }
+    }
+
+    fn line(self) -> bool {
+        matches!(self, Self::Over)
+    }
+
+    fn fence(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Over | Self::Atop => None,
+            Self::Choose => Some(("(", ")")),
+            Self::Brace => Some(("{", "}")),
+            Self::Brack => Some(("[", "]")),
+        }
+    }
 }
 
-static INFIX: &[Infix] = &[
-    infix("over", None, true),
-    infix("atop", None, false),
-    infix("choose", Some(("(", ")")), false),
-    infix("brace", Some(("{", "}")), false),
-    infix("brack", Some(("[", "]")), false),
-];
+fn is_style_command(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "displaystyle" | "scriptscriptstyle" | "scriptstyle" | "textstyle"
+    )
+}
 
-/// The style commands. In a list they change nothing in the output.
-const STYLES: &[&str] = &[
-    "displaystyle",
-    "scriptscriptstyle",
-    "scriptstyle",
-    "textstyle",
-];
+fn is_infix_command(name: &str) -> bool {
+    weavon_ast::is_name!(name, "over" | "atop" | "choose" | "brace" | "brack")
+}
 
 /// Function names that take their scripts above and below in display math.
 fn takes_limits(name: &str) -> bool {
@@ -394,14 +404,17 @@ impl Parser<'_> {
         !(weavon_ast::is_name!(
             name,
             "cr" | "end" | "right" | "middle" | "rVert" | "hline" | "operatorname"
-        ) || STYLES.contains(&name)
-            || INFIX.iter().any(|infix| infix.name == name))
+        ) || is_style_command(name)
+            || is_infix_command(name))
     }
 
     /// The length of the style command at the cursor, with its backslash.
     fn style_command(&self) -> Option<usize> {
-        STYLES
-            .iter()
+        if self.chars.get(self.pos) != Some(&'\\') {
+            return None;
+        }
+        "displaystyle scriptscriptstyle scriptstyle textstyle"
+            .split(' ')
             .find(|name| self.at_word(name))
             .map(|name| name.len() + 1)
     }
@@ -487,8 +500,20 @@ impl Parser<'_> {
     }
 
     /// The infix fraction command at the cursor.
-    fn infix(&self) -> Option<&'static Infix> {
-        INFIX.iter().find(|infix| self.at_word(infix.name))
+    fn infix(&self) -> Option<Infix> {
+        if self.at_word("over") {
+            Some(Infix::Over)
+        } else if self.at_word("atop") {
+            Some(Infix::Atop)
+        } else if self.at_word("choose") {
+            Some(Infix::Choose)
+        } else if self.at_word("brace") {
+            Some(Infix::Brace)
+        } else if self.at_word("brack") {
+            Some(Infix::Brack)
+        } else {
+            None
+        }
     }
 
     fn list(&mut self, mut stop: Stop) -> Parsed<Vec<Exp>> {
@@ -582,7 +607,7 @@ impl Parser<'_> {
                             let name = self.control_name()?;
                             return self.unknown(&name);
                         }
-                        self.pos += infix.name.len() + 1;
+                        self.pos += infix.name_len() + 1;
                         over = Some((std::mem::take(&mut items), infix));
                     } else {
                         items.push(self.item(stop)?);
@@ -877,7 +902,7 @@ impl Parser<'_> {
 
 /// The items of a list, with the fraction of an infix command such as
 /// `\over` when the list has one.
-fn finish_list(mut items: Vec<Exp>, over: Option<(Vec<Exp>, &'static Infix)>) -> Vec<Exp> {
+fn finish_list(mut items: Vec<Exp>, over: Option<(Vec<Exp>, Infix)>) -> Vec<Exp> {
     let Some((num, infix)) = over else {
         // A list of one group is the list of the group.
         return match items.pop() {
@@ -892,9 +917,9 @@ fn finish_list(mut items: Vec<Exp>, over: Option<(Vec<Exp>, &'static Infix)>) ->
     let frac = Exp::Frac {
         num: Box::new(single(num)),
         den: Box::new(single(items)),
-        line: infix.line,
+        line: infix.line(),
     };
-    vec![match infix.fence {
+    vec![match infix.fence() {
         None => frac,
         Some((open, close)) => Exp::Fenced {
             open: Some(Text::const_new(open)),

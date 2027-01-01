@@ -391,7 +391,7 @@ fn docx_part_leaks(
 ) {
     let mut seen: HashSet<String> = HashSet::new();
     walk_xml_elements(root, |elem| {
-        let (category, before, part) = if is_wml_element(elem, WML_FORBIDDEN_REVISIONS) {
+        let (category, before, part) = if is_wml_element(elem, wml_forbidden_revisions()) {
             ("DOCX_REVISION", cold!("Revision element <"), "DOCX XML")
         } else if is_wml_element(elem, WML_FORBIDDEN_COMMENTS) {
             ("DOCX_COMMENT", "Word comment element <", "DOCX XML")

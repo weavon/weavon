@@ -29,7 +29,7 @@ pub(super) fn covering(text: &str) -> Result<Option<EmbeddedFont>> {
             return embedded(&face, text).map(Some);
         }
     }
-    let mut context = weavon::Context::new(Box::new(weavon::NativeHost));
+    let mut context = weavon::Context::new(weavon::NativeHost.boxed());
     match weavon_pdf::system_font_covering(&mut context, text) {
         Some(face) if covers(&face.face()) => embedded(&face.face(), text).map(Some),
         _ => Ok(None),

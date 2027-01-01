@@ -97,7 +97,7 @@ impl CjkLang {
         }
     }
 
-    /// The id of the font pack for the language, as in `FONT_PACKS`.
+    /// The id of the font pack for the language, as in `font_packs`.
     pub(super) fn pack(self) -> &'static str {
         match self {
             Self::ChineseSimplified | Self::ChineseTraditional => "chinese",
@@ -107,7 +107,7 @@ impl CjkLang {
     }
 
     /// The pack ids in preference order. Japanese is already first in
-    /// `FONT_PACKS`, so it keeps the default order.
+    /// `font_packs`, so it keeps the default order.
     pub(super) fn preferred_packs(self) -> &'static [&'static str] {
         match self {
             Self::ChineseSimplified | Self::ChineseTraditional => {

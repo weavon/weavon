@@ -58,7 +58,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         for (row_index, &(row, section_end)) in rows.iter().enumerate() {
             self.table_row(&mut grid, xml, row_index, section_end, row)?;
         }
-        xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+        xml.push_str(cold!(
+            "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+        ));
         self.wrap_math(xml, start);
         xml.push_str(&caption_xml);
         Ok(())
@@ -106,7 +108,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let first = usize::from(!table.head.rows.is_empty());
         let frame_properties = if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses ID 6 for each table frame.
-            r#"<p:cNvPr id="6" name="Content Placeholder 5" /><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1" /></p:cNvGraphicFramePr>"#.to_owned()
+            xml!(r#"<p:cNvPr id="6" name="Content Placeholder 5" /><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1" /></p:cNvGraphicFramePr>"#).to_owned()
         } else {
             weavon_data::concat5(
                 "<p:cNvPr id=\"",
@@ -185,9 +187,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
         xml.push_str("</a:tr>");
         if (xml.len() - grid.start) as u64 > super::super::output_limit(self.state.context) {
-            return Err(crate::BoxError::from(crate::app_err(
-                "PPTX exceeds the output limit",
-            )));
+            return Err(crate::BoxError::from(crate::app_err(cold!(
+                "PPTX exceeds the output limit"
+            ))));
         }
         Ok(())
     }
@@ -236,7 +238,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         if grid.native {
             grid.covering.at(col).attributes(xml, false);
         }
-        xml.push_str("><a:txBody><a:bodyPr /><a:lstStyle />");
+        xml.push_str(cold!("><a:txBody><a:bodyPr /><a:lstStyle />"));
         let mut notes = Vec::new();
         let paragraphs = flatten_from(
             cell.content.iter(),
@@ -300,19 +302,21 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             let position = bounds.transform("a");
             weavon_data::push_wrap_u64(
                 xml,
-                "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox 3\" /><p:cNvSpPr txBox=\"1\" /><p:nvPr><p:ph idx=\"",
+                cold!(
+                    "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox 3\" /><p:cNvSpPr txBox=\"1\" /><p:nvPr><p:ph idx=\""
+                ),
                 slot as u64,
                 "\" /></p:nvPr></p:nvSpPr><p:spPr>",
             );
             xml.push_str(&position);
-            xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
+            xml.push_str(cold!("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle />"));
             let style = Style {
                 compact: true,
                 ..Style::default()
             };
-            xml.push_str(
-                "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>",
-            );
+            xml.push_str(cold!(
+                "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>"
+            ));
             for (index, para) in paragraphs.into_iter().enumerate() {
                 if index != 0 {
                     xml.push_str("<a:br />");
@@ -353,7 +357,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.charge_cells(1)?;
         xml.push_str("<a:tc");
         merge.attributes(xml, below);
-        xml.push_str("><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>");
+        xml.push_str(cold!(
+            "><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>"
+        ));
         Ok(())
     }
 
@@ -370,9 +376,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     fn padding(&mut self, xml: &mut String, count: usize) -> Result<()> {
         self.charge_cells(count)?;
         for _ in 0..count {
-            xml.push_str(
-                "<a:tc><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>",
-            );
+            xml.push_str(cold!(
+                "<a:tc><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>"
+            ));
         }
         Ok(())
     }
@@ -431,7 +437,7 @@ fn table_extent(table: &Table) -> Result<TableExtent<'_>> {
             let span = usize::try_from(cell.col_span.max(1))
                 .ok()
                 .and_then(|s| row_w.checked_add(s))
-                .ok_or_else(|| crate::app_err("Table exceeds the cell limit"))?;
+                .ok_or_else(|| crate::app_err(cold!("Table exceeds the cell limit")))?;
             row_w = span;
         }
         width = width.max(row_w);
@@ -629,5 +635,5 @@ fn has_caption(table: &Table, native: bool) -> bool {
 }
 
 fn table_limit() -> Error {
-    crate::app_err("Table exceeds the cell limit")
+    crate::app_err(cold!("Table exceeds the cell limit"))
 }

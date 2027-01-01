@@ -10,7 +10,7 @@ use weavon_ast::{MetaValue, Pandoc};
 use weavon_core::Context;
 
 use super::environment;
-use crate::repl::{BANNER, DeferredStdout, banner};
+use crate::repl::{DeferredStdout, banner, banner_text};
 use crate::{LuaFilter, Mode, apply_filter};
 
 /// Runs `code`, the body of a Lua function that returns a string, in a
@@ -669,7 +669,7 @@ fn the_banner_waits_for_the_end_of_the_state_off_a_terminal() {
     banner(&lua, false);
     banner(&lua, false);
     let mut deferred = lua.remove_app_data::<DeferredStdout>().unwrap();
-    assert_eq!(deferred.0, BANNER.repeat(2).into_bytes());
+    assert_eq!(deferred.0, banner_text().repeat(2).into_bytes());
     // The test writes nothing to standard output.
     deferred.0.clear();
 }

@@ -33,37 +33,6 @@ fn is_tight_list(items: &[Vec<Block>]) -> bool {
     true
 }
 
-fn to_roman(mut number: i64) -> Text {
-    const TABLE: &[(i64, &str)] = &[
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut out = Text::default();
-    match number {
-        0 => return Text::default(),
-        1..4000 => {}
-        _ => return text_from("?"),
-    }
-    for &(value, digits) in TABLE {
-        while number >= value {
-            out.push_str(digits);
-            number -= value;
-        }
-    }
-    out
-}
-
 /// A list that starts below 1 counts its letters from `a`.
 fn alpha_number(start: i64, number: i64) -> i64 {
     if start < 1 {
@@ -254,8 +223,10 @@ impl W<'_> {
             ListNumberStyle::DefaultStyle | ListNumberStyle::Decimal | ListNumberStyle::Example => {
                 weavon_core::shared::text_owned(number.to_string())
             }
-            ListNumberStyle::LowerRoman => to_roman(number),
-            ListNumberStyle::UpperRoman => to_roman(number).to_uppercase(),
+            ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman => {
+                let upper = attrs.style == ListNumberStyle::UpperRoman;
+                weavon_ast::roman_numeral(number, upper).map_or_else(|| text_from("?"), Text::from)
+            }
             ListNumberStyle::LowerAlpha => to_alpha(alpha_number(start, number)),
             ListNumberStyle::UpperAlpha => to_alpha(alpha_number(start, number)).to_uppercase(),
         };

@@ -69,18 +69,17 @@ pub fn reader(format: &str) -> Option<Reader> {
     if !FORMATS.contains(&format) {
         return None;
     }
-    let deprecated = format == FormatId::MarkdownGithub;
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-            if deprecated {
-                context.report(LogMessage::Deprecated(
-                    "markdown_github".into_text(),
-                    "Use gfm instead.".into_text(),
-                ));
-            }
+    if format == FormatId::MarkdownGithub {
+        Some(Reader::text_fn(|sources, options, context| {
+            context.report(LogMessage::Deprecated(
+                "markdown_github".into_text(),
+                "Use gfm instead.".into_text(),
+            ));
             read_sources(sources, options, context)
-        },
-    )))
+        }))
+    } else {
+        Some(Reader::text_fn(read_sources))
+    }
 }
 
 /// Returns the writer for a format name of this crate. This crate has no writer yet.

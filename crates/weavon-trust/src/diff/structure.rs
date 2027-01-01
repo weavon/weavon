@@ -8,11 +8,9 @@ use crate::budget::Step;
 use crate::form::catalog;
 use crate::report::FindingKind;
 
-const ANNOTATION_ELEMENTS: [&[u8]; 3] = [b"Annot", b"Form", b"Link"];
+const ANNOTATION_ELEMENTS: &[u8] = b"Annot Form Link";
 /// The entries of an element that give no text to a screen reader.
-const SILENT_ENTRIES: [&[u8]; 11] = [
-    b"Type", b"S", b"P", b"K", b"Pg", b"ID", b"A", b"C", b"R", b"T", b"Lang",
-];
+const SILENT_ENTRIES: &[u8] = b"Type S P K Pg ID A C R T Lang";
 
 #[derive(Default)]
 struct ParentTree {
@@ -120,9 +118,15 @@ impl Diff<'_> {
         let Some(element) = self.budget.dict(self.after, Some(kid))? else {
             return Ok(false);
         };
-        let has_type = |name: &&[u8]| element.has_name(b"S", name);
-        let is_silent = |(key, _): (&Name, &Object)| SILENT_ENTRIES.contains(&key.as_bytes());
-        if !ANNOTATION_ELEMENTS.iter().any(has_type) || !element.iter().all(is_silent) {
+        let has_type = |name: &[u8]| element.has_name(b"S", name);
+        let is_silent = |(key, _): (&Name, &Object)| {
+            SILENT_ENTRIES
+                .split(|&b| b == b' ')
+                .any(|known| known == key.as_bytes())
+        };
+        if !ANNOTATION_ELEMENTS.split(|&b| b == b' ').any(has_type)
+            || !element.iter().all(is_silent)
+        {
             return Ok(false);
         }
         for item in self.items(self.after, element.get(b"K"))? {

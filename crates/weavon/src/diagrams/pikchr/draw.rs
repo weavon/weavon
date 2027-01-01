@@ -9,7 +9,7 @@ use crate::diagrams::svg::{
     Anchor, MAX_CANVAS, Paint, Svg, TextPaint, num, push_command, push_polyline,
 };
 use crate::diagrams::theme::Theme;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 const MAX_SCALE: f64 = 1_000_000.0;
 
@@ -33,14 +33,14 @@ impl Ink {
         if self.width <= MAX_CANVAS {
             Ok(num(self.width))
         } else {
-            Err("a border is wider than 16384 pixels (the size limit)".into())
+            Err(cold!("a border is wider than 16384 pixels (the size limit)").into())
         }
     }
 }
 
 pub(super) fn draw(parser: &Parser<'_>, ids: &str, theme: Theme) -> crate::StrResult<String> {
     if parser.variable("scale") > MAX_SCALE {
-        return Err("'scale' is larger than 1000000 (the size limit)".into());
+        return Err(cold!("'scale' is larger than 1000000 (the size limit)").into());
     }
     let metrics = parser.metrics();
     let pixels = metrics.pixels;
@@ -53,7 +53,7 @@ pub(super) fn draw(parser: &Parser<'_>, ids: &str, theme: Theme) -> crate::StrRe
         ),
     };
     let mut order: Vec<&Object> = parser.objects.iter().collect();
-    order.sort_cold_by_key(|object| object.layer);
+    order.sort_cold_fn(|a, b| a.layer.cmp(&b.layer));
     for object in order {
         parser.budget.step()?;
         canvas.object(object)?;

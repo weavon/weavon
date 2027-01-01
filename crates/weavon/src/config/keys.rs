@@ -39,7 +39,7 @@ pub(super) fn control_character(node: &Node, is_key: bool) -> Option<(usize, cha
 #[cold]
 #[inline(never)]
 fn at_line(path: &str, node: &Node, text: &str) -> String {
-    format!("{path}: line {}: {text}", node.mark.line)
+    say!("{}: line {}: {}", path, node.mark.line, text)
 }
 
 fn line_error(path: &str, node: &Node, text: &str) -> BoxError {
@@ -55,13 +55,9 @@ pub(super) fn type_error(path: &str, key: &str, node: &Node, expected: &str) -> 
 }
 
 fn unknown_key(path: &str, name: &str, key: &str, node: &Node, known: &str) -> String {
-    let mut warning = at_line(
-        path,
-        node,
-        &weavon_ast::join_text!("unknown key `", name, "`"),
-    );
+    let mut warning = at_line(path, node, &say!("unknown key `{}`", name));
     if let Some(near) = did_you_mean(key, known.split(' ')) {
-        warning.push_str(&weavon_ast::join_text!(". Did you mean `", near, "`?"));
+        warning.push_str(&say!(". Did you mean `{}`?", near));
     }
     warning
 }
@@ -186,7 +182,7 @@ fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<
                                     path,
                                     "targets",
                                     item,
-                                    "a target format name or a map with `format`",
+                                    cold!("a target format name or a map with `format`"),
                                 )
                             })?;
                             add("targets.format", format, Some(item))?;
@@ -207,7 +203,7 @@ fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<
                 path,
                 "targets",
                 node,
-                "a list of target names or a mapping",
+                cold!("a list of target names or a mapping"),
             ));
         }
     }
@@ -321,7 +317,7 @@ pub(super) fn apply(
         "compat" => return Err(line_error(
             path,
             node,
-            "`compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT.",
+            cold!("`compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT."),
         )),
         "jobs" => (key, Slot::Count(&mut base.jobs)),
         "keep-going" => (key, Slot::Flag(&mut base.keep_going)),
@@ -390,7 +386,7 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
                 path,
                 key,
                 name,
-                "a mapping with the key `rules`",
+                cold!("a mapping with the key `rules`"),
             ));
         }
         let Kind::Mapping(rules) = &value.kind else {
@@ -426,7 +422,12 @@ fn value_error(path: &str, key: &str, node: &Node, value: &str, values: &str) ->
     line_error(
         path,
         node,
-        &format!("unknown `{key}` value '{value}'. The values are {values}."),
+        &say!(
+            "unknown `{}` value '{}'. The values are {}.",
+            key,
+            value,
+            values
+        ),
     )
 }
 
@@ -449,7 +450,7 @@ fn max_image_width(path: &str, key: &str, node: &Node) -> Result<u32> {
     u32::try_from(px)
         .ok()
         .filter(|&w| (1..=16_384).contains(&w))
-        .ok_or_else(|| type_error(path, key, node, "a whole number between 1 and 16384"))
+        .ok_or_else(|| type_error(path, key, node, cold!("a whole number between 1 and 16384")))
 }
 
 fn apply_text_map(

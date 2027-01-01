@@ -84,7 +84,7 @@ fn schema(value: &Value) -> Option<Structure> {
     let mut structures = Structures::new();
     let mut lists = Vec::new();
     for item in found.second_list {
-        let texts = "type namespaceURI prefix description";
+        let texts = cold!("type namespaceURI prefix description");
         let found = description(&item.value, TYPE, texts, "field", "")?;
         let [name, namespace, ..] = found.texts;
         structures.get_or_insert_with(name.to_owned(), || Structure {
@@ -107,7 +107,7 @@ fn schema(value: &Value) -> Option<Structure> {
     }
     let mut properties = CosMap::new();
     for item in found.list {
-        let texts = "name valueType category description";
+        let texts = cold!("name valueType category description");
         let found = description(&item.value, PROPERTY, texts, "", "")?;
         let [name, value_type, category, _] = found.texts;
         if !is_one_of(category.as_bytes(), "internal external") {

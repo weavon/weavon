@@ -99,7 +99,7 @@ impl Builder {
         let kind = match parent {
             Kind::Outside if name.is(RDF, "RDF") => {
                 if std::mem::replace(&mut self.has_rdf, true) {
-                    self.refuse("the packet has two RDF elements");
+                    self.refuse(cold!("the packet has two RDF elements"));
                 }
                 Kind::Rdf
             }
@@ -200,7 +200,7 @@ impl Builder {
             Kind::Node | Kind::Structure => parent.fields.push((frame.name, value)),
             Kind::Holder => {
                 if parent.value.replace(value).is_some() {
-                    self.refuse("a property has two values");
+                    self.refuse(cold!("a property has two values"));
                 }
             }
             Kind::Array(_) => parent.items.put(Item {
@@ -216,7 +216,7 @@ impl Builder {
     /// 7.8).
     fn structure(&mut self, mut fields: Vec<(QName, Value)>) -> Value {
         if repeated(fields.iter().map(|(name, _)| name).gather()).is_some() {
-            self.refuse("a structure has the same field two times");
+            self.refuse(cold!("a structure has the same field two times"));
         }
         match fields.iter().position(|(name, _)| name.is(RDF, "value")) {
             Some(at) => fields.swap_remove(at).1,

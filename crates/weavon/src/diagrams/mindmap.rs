@@ -41,7 +41,7 @@ struct Topic {
 pub(super) fn render_mindmap(chart: &Chart<'_>, text: &str) -> crate::StrResult<String> {
     let mut topics = parse(chart, text)?;
     if topics.is_empty() {
-        return Err("the mindmap has no topic".into());
+        return Err(cold!("the mindmap has no topic").into());
     }
     // A parent comes before its children in the list.
     for index in (0..topics.len()).rev() {
@@ -91,18 +91,20 @@ fn parse(chart: &Chart<'_>, text: &str) -> crate::StrResult<Vec<Topic>> {
             open.pop();
         }
         if topics.len() >= chart.limits.max_nodes {
-            return Err(fail("the mindmap has too many topics (the node limit)"));
+            return Err(fail(cold!(
+                "the mindmap has too many topics (the node limit)"
+            )));
         }
         let parent = open.last().map(|&(_, topic)| topic);
         if parent.is_none() && !topics.is_empty() {
-            return Err(fail("the mindmap has more than one root"));
+            return Err(fail(cold!("the mindmap has more than one root")));
         }
         let (label, shape) = topic_text(line);
         check_label(label).map_err(|error| error.at_line(number))?;
         let index = topics.len();
         let depth = open.len();
         if depth > MAX_DEPTH {
-            return Err(fail("the mindmap is nested too deeply"));
+            return Err(fail(cold!("the mindmap is nested too deeply")));
         }
         let parent = parent.unwrap_or(0);
         let branch = if depth <= 1 {
@@ -135,20 +137,20 @@ fn parse(chart: &Chart<'_>, text: &str) -> crate::StrResult<Vec<Topic>> {
 /// a text.
 fn topic_text(line: &str) -> (&str, Shape) {
     let line = line.split_once(":::").map_or(line, |(text, _)| text).trim();
-    const SHAPES: [(&str, &str, Shape); 6] = [
-        ("((", "))", Shape::Circle),
-        ("{{", "}}", Shape::Hexagon),
-        ("))", "((", Shape::Bang),
-        ("[", "]", Shape::Square),
-        ("(", ")", Shape::Rounded),
-        (")", "(", Shape::Cloud),
+    const SHAPES: [(char, char, usize, Shape); 6] = [
+        ('(', ')', 2, Shape::Circle),
+        ('{', '}', 2, Shape::Hexagon),
+        (')', '(', 2, Shape::Bang),
+        ('[', ']', 1, Shape::Square),
+        ('(', ')', 1, Shape::Rounded),
+        (')', '(', 1, Shape::Cloud),
     ];
-    for (start, end, shape) in SHAPES {
-        let id_end = line.find(['(', ')', '[', '{']).unwrap_or(line.len());
-        if let Some(text) = line[id_end..]
-            .strip_prefix(start)
-            .and_then(|text| text.strip_suffix(end))
-        {
+    let id_end = line.find(['(', ')', '[', '{']).unwrap_or(line.len());
+    for (start, end, count, shape) in SHAPES {
+        let inner = (0..count).try_fold(&line[id_end..], |text, _| {
+            text.strip_prefix(start)?.strip_suffix(end)
+        });
+        if let Some(text) = inner {
             let text = text.trim().trim_matches('"').trim_matches('`');
             return (text.trim(), shape);
         }

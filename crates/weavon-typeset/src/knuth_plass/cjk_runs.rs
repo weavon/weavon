@@ -1,5 +1,5 @@
 use super::*;
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 pub(super) fn mono_edge_class(c: char) -> CjkClass {
     let class = cjk::classify_char(c);
@@ -178,7 +178,7 @@ pub(super) fn cjk_latin_run_breaks(
         }
         if !extra.is_empty() {
             out.extend(extra);
-            out.sort_cold_by_key(|&(off, _)| off);
+            out.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             out.dedup_by_key(|(off, _)| *off);
         }
     }

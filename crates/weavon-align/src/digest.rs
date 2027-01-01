@@ -1,6 +1,5 @@
 //! A digest of the words of a document, to find documents that overlap.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use weavon_ast::Pandoc;
@@ -39,13 +38,17 @@ impl SemanticDigest {
                 words.push(stable_hash(word.as_bytes()));
             }
         }
-        let all: BTreeSet<u64> = words
+        let mut all: Vec<u64> = words
             .windows(SHINGLE.min(words.len()).max(1))
             .map(|shingle| shingle.iter().fold(0, |hash, &word| mix(hash ^ word)))
             .collect();
+        all.sort_unstable();
+        all.dedup();
+        let shingles = all.len() as u64;
+        all.truncate(KEPT);
         Self {
-            shingles: all.len() as u64,
-            smallest: all.into_iter().take(KEPT).collect(),
+            shingles,
+            smallest: all,
         }
     }
 
@@ -68,13 +71,15 @@ impl SemanticDigest {
     }
 
     fn shared(&self, other: &Self) -> f64 {
-        let union: BTreeSet<u64> = self
+        let mut sample: Vec<u64> = self
             .smallest
             .iter()
             .chain(&other.smallest)
             .copied()
             .collect();
-        let sample: Vec<u64> = union.into_iter().take(KEPT).collect();
+        sample.sort_unstable();
+        sample.dedup();
+        sample.truncate(KEPT);
         if sample.is_empty() {
             return 1.0;
         }

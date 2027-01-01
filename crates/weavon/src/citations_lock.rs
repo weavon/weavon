@@ -534,15 +534,11 @@ impl CitationLockfile {
     /// version and an entry that is not an object give [`Error::Parse`].
     pub fn from_json(text: &str) -> Result<Self> {
         let fail = |message: &str| Error::Parse(weavon_core::shared::text_from(message));
-        let tape = parse_value(text, MAX_JSON_DEPTH).map_err(|error| {
-            fail(&weavon_ast::join_text!(
-                "the citation lockfile is not JSON: ",
-                error
-            ))
-        })?;
+        let tape = parse_value(text, MAX_JSON_DEPTH)
+            .map_err(|error| fail(&say!("the citation lockfile is not JSON: {}", error)))?;
         let root = tape.root();
         if root.kind() != JsonKind::Object {
-            return Err(fail("the citation lockfile is not a JSON object"));
+            return Err(fail(cold!("the citation lockfile is not a JSON object")));
         }
         let version = match root.lookup("version").map(|v| v.kind()) {
             Some(JsonKind::Number(number)) => number.parse::<u32>().ok(),
@@ -552,23 +548,19 @@ impl CitationLockfile {
         let version = version
             .filter(|version| *version == LOCKFILE_VERSION)
             .ok_or_else(|| {
-                fail(&weavon_ast::join_text!(
-                    "the citation lockfile version is not ",
+                fail(&say!(
+                    "the citation lockfile version is not {}",
                     LOCKFILE_VERSION
                 ))
             })?;
         let mut entries = BTreeMap::new();
         if let Some(list) = root.lookup("entries") {
             if list.kind() != JsonKind::Object {
-                return Err(fail("the lockfile `entries` is not an object"));
+                return Err(fail(cold!("the lockfile `entries` is not an object")));
             }
             for (key, value) in list.entries() {
                 if value.kind() != JsonKind::Object {
-                    return Err(fail(&weavon_ast::join_text!(
-                        "the lockfile entry ",
-                        key,
-                        " is not an object"
-                    )));
+                    return Err(fail(&say!("the lockfile entry {} is not an object", key)));
                 }
                 let key = lock_key(key).unwrap_or_else(|| key.to_owned());
                 entries.insert(key.clone(), LockEntry::from_csl(&key, value));
@@ -711,14 +703,9 @@ pub fn resolve_document_citations(
                     let cite = cite_of(key);
                     let mut diagnostic = Diagnostic::error(
                         "E_CITATION_UNLOCKED",
-                        weavon_ast::join_text!(
-                            "the citation @",
-                            cite,
-                            " is not in the lockfile ",
-                            path
-                        ),
+                        say!("the citation @{} is not in the lockfile {}", cite, path),
                     )
-                    .with_help("run with --resolve-citations=update to add it");
+                    .with_help(cold!("run with --resolve-citations=update to add it"));
                     if let Some(span) = key_span(context, cite) {
                         diagnostic = diagnostic.with_span(span);
                     }
@@ -727,19 +714,24 @@ pub fn resolve_document_citations(
                 let cite = cite_of(first);
                 let more = match missing.len() {
                     1 => String::new(),
-                    count => weavon_ast::join_text!(" (", count, " keys are missing)"),
+                    count => say!(" ({} keys are missing)", count),
                 };
                 return Err(Error::App(
-                    format!("the citation @{cite} is not in the lockfile {path}{more}").into_text(),
+                    say!(
+                        "the citation @{} is not in the lockfile {}{}",
+                        cite,
+                        path,
+                        more
+                    )
+                    .into_text(),
                 ));
             }
         }
         ResolveCitationsMode::Update => {
             if !missing.is_empty() && context.host().is_sandboxed() {
-                let message = weavon_ast::join_text!(
-                    "--resolve-citations=update needs the network, and --sandbox does not permit it (",
-                    missing.len(),
-                    " keys are missing)"
+                let message = say!(
+                    "--resolve-citations=update needs the network, and --sandbox does not permit it ({} keys are missing)",
+                    missing.len()
                 );
                 return Err(report(context, "E_CITATION_NETWORK", message, None));
             }
@@ -754,12 +746,7 @@ pub fn resolve_document_citations(
                         stats.fetched += 1;
                     }
                     Err(error) => {
-                        let message = weavon_ast::join_text!(
-                            "cannot resolve the citation ",
-                            key,
-                            ": ",
-                            error
-                        );
+                        let message = say!("cannot resolve the citation {}: {}", key, error);
                         let cite = Some(cite_of(key));
                         return Err(report(context, "E_CITATION_FETCH", message, cite));
                     }
@@ -770,12 +757,10 @@ pub fn resolve_document_citations(
                 let limit = lockfile_limit(context);
                 if json.len() > limit {
                     let error = Error::App(
-                        weavon_ast::join_text!(
-                            "the lockfile needs ",
+                        say!(
+                            "the lockfile needs {} bytes, and the resolver reads at most {} bytes",
                             json.len(),
-                            " bytes, and the resolver reads at most ",
-                            limit,
-                            " bytes"
+                            limit
                         )
                         .into_text(),
                     );

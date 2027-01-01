@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-use weavon_ast::{SortCold as _, Text};
+use weavon_ast::{SortColdFn as _, Text};
 use weavon_core::{ProcessOutput, ProcessRequest, StartGuard};
 
 /// Names and values of environment variables, kept sorted by name.
@@ -32,7 +32,7 @@ pub(crate) fn set_variable(vars: &mut Variables, name: String, value: String) {
 /// Converts a list of `(name, value)` pairs into a sorted [`Variables`] list,
 /// keeping the last value for duplicate names.
 pub(crate) fn variables_from_pairs(mut pairs: Vec<(String, String)>) -> Variables {
-    pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    pairs.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     pairs.dedup_by(|later, earlier| {
         if later.0 == earlier.0 {
             earlier.1 = std::mem::take(&mut later.1);
@@ -158,7 +158,7 @@ impl Os {
             None => command.to_string(),
         };
         Some(match &self.host_directory {
-            Some(directory) => format!("cd {} && {command}", shell_quote(directory)),
+            Some(directory) => say!("cd {} && {}", shell_quote(directory), command),
             None => command,
         })
     }

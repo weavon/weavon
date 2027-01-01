@@ -122,12 +122,6 @@ impl FastLine<'_> {
         self.written_delta = cp.written_delta;
     }
 
-    /// Returns `true` if a breakable space is pending before the next word.
-    #[inline(always)]
-    pub fn is_pending_space(&self) -> bool {
-        self.pending_space
-    }
-
     /// Records a breakable space to be resolved before the next word.
     #[inline(always)]
     pub fn push_space(&mut self) {

@@ -141,11 +141,8 @@ impl<'a> Parser<'a> {
         }
         found
     }
-    fn scan(&mut self, predicate: impl Fn(char) -> bool) -> &'a str {
-        self.scan_dyn(&predicate)
-    }
     #[inline(never)]
-    fn scan_dyn(&mut self, predicate: &dyn Fn(char) -> bool) -> &'a str {
+    fn scan(&mut self, predicate: fn(char) -> bool) -> &'a str {
         let tail = self.tail();
         let len = tail.find(|c| !predicate(c)).unwrap_or(tail.len());
         self.pos += len;
@@ -195,7 +192,7 @@ impl<'a> Parser<'a> {
                 nesting += 1;
                 if nesting > self.max_depth {
                     return Err(crate::BoxError::from(
-                        self.fail("The Typst comment is nested too deeply."),
+                        self.fail(cold!("The Typst comment is nested too deeply.")),
                     ));
                 }
             } else if self.step().is_none() {
@@ -209,7 +206,11 @@ impl<'a> Parser<'a> {
             if matches!(self.byte(), Some(b'!'..=b'.' | b'0'..=b'~')) {
                 return Ok(());
             }
-            self.scan(|c| c.is_whitespace() && (lines || c != '\n'));
+            if lines {
+                self.scan(char::is_whitespace);
+            } else {
+                self.scan(|c| c.is_whitespace() && c != '\n');
+            }
             if !self.comment()? {
                 return Ok(());
             }
@@ -317,7 +318,7 @@ impl<'a> Parser<'a> {
     fn markup(&mut self, end: Option<char>, depth: usize) -> Result<Vec<Mark<'a>>> {
         if depth == 0 {
             return Err(crate::BoxError::from(
-                self.fail("The Typst document is nested too deeply."),
+                self.fail(cold!("The Typst document is nested too deeply.")),
             ));
         }
         let mut marks = Vec::new();
@@ -613,7 +614,7 @@ impl<'a> Parser<'a> {
     fn expr(&mut self, depth: usize, precedence: u8, code: bool) -> Result<Expr<'a>> {
         if depth == 0 {
             return Err(crate::BoxError::from(
-                self.fail("The Typst expression is nested too deeply."),
+                self.fail(cold!("The Typst expression is nested too deeply.")),
             ));
         }
         self.weigh(1, 0);
@@ -662,7 +663,7 @@ impl<'a> Parser<'a> {
                 calls += 1;
                 if calls >= depth {
                     return Err(crate::BoxError::from(
-                        self.fail("The Typst expression is nested too deeply."),
+                        self.fail(cold!("The Typst expression is nested too deeply.")),
                     ));
                 }
                 let args = self.args(depth - 1)?;
@@ -853,7 +854,7 @@ impl<'a> Parser<'a> {
     fn atom(&mut self, depth: usize) -> Result<Kind<'a>> {
         let c = self
             .peek()
-            .ok_or_else(|| self.fail("Expected a Typst expression."))?;
+            .ok_or_else(|| self.fail(cold!("Expected a Typst expression.")))?;
         let pos = self.pos;
         Ok(match c {
             '(' => {
@@ -897,13 +898,13 @@ impl<'a> Parser<'a> {
                 )
             }
             '0' if matches!(self.tail().as_bytes().get(1), Some(b'x' | b'o' | b'b')) => {
-                let radix = match self.tail().as_bytes().get(1) {
-                    Some(b'x') => 16,
-                    Some(b'o') => 8,
-                    _ => 2,
+                let pred: fn(char) -> bool = match self.tail().as_bytes().get(1) {
+                    Some(b'x') => |c| c.is_ascii_hexdigit(),
+                    Some(b'o') => |c| c.is_digit(8),
+                    _ => |c| c.is_digit(2),
                 };
                 self.pos += 2;
-                let digits = self.scan(|c| c.is_digit(radix));
+                let digits = self.scan(pred);
                 if digits.is_empty() {
                     return Err(crate::BoxError::from(self.fail("Invalid Typst integer.")));
                 }

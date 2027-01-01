@@ -18,7 +18,7 @@ mod markdown;
 
 use std::collections::HashMap;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::{Block, Pandoc};
 use weavon_core::shared::stringify;
 use weavon_core::{Context, ReaderOptions, Result};
@@ -186,7 +186,7 @@ fn read_notion_zip(bytes: &[u8], options: &ReaderOptions, context: &mut Context)
 
     // Sort documents deterministically: primary pages (Markdown/HTML) before CSV
     // databases, shallower paths first, then lexicographical.
-    docs.sort_cold_by(|a, b| {
+    docs.sort_cold_fn(|a, b| {
         let a_csv = a.kind == NotionDocKind::Csv;
         let b_csv = b.kind == NotionDocKind::Csv;
         let da = a.path.bytes().filter(|&c| c == b'/').count();

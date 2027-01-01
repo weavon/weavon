@@ -3,8 +3,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
-use std::sync::Arc;
-
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::shared::text_from;
 use weavon_core::{
@@ -52,16 +50,6 @@ enum NativeFormat {
 }
 
 impl NativeFormat {
-    fn get(name: &str) -> Option<Self> {
-        Some(match name {
-            "ics" | "icalendar" => Self::Calendar,
-            "vcf" | "vcard" => Self::Contacts,
-            "vtt" | "webvtt" => Self::Cues(cues::Syntax::WebVtt),
-            "srt" => Self::Cues(cues::Syntax::SubRip),
-            _ => return None,
-        })
-    }
-
     fn read(self, sources: &Sources, context: &mut Context) -> Result<Pandoc> {
         check_input_size(sources, context)?;
         match self {
@@ -72,32 +60,68 @@ impl NativeFormat {
     }
 }
 
+fn native_reader_tag(name: &str) -> Option<u8> {
+    Some(match name {
+        "ics" => 0,
+        "icalendar" => 1,
+        "vcf" => 2,
+        "vcard" => 3,
+        "vtt" => 4,
+        "webvtt" => 5,
+        "srt" => 6,
+        _ => return None,
+    })
+}
+
+fn read_native_tagged(
+    tag: u8,
+    sources: &Sources,
+    _: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let (name, format) = match tag {
+        0 => ("ics", NativeFormat::Calendar),
+        1 => ("icalendar", NativeFormat::Calendar),
+        2 => ("vcf", NativeFormat::Contacts),
+        3 => ("vcard", NativeFormat::Contacts),
+        4 => ("vtt", NativeFormat::Cues(cues::Syntax::WebVtt)),
+        5 => ("webvtt", NativeFormat::Cues(cues::Syntax::WebVtt)),
+        _ => ("srt", NativeFormat::Cues(cues::Syntax::SubRip)),
+    };
+    if context.compat_mode().is_compat() {
+        return Err(Error::UnknownReader(text_from(name)));
+    }
+    format.read(sources, context)
+}
+
+fn write_native_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    _: &WriterOptions,
+    context: &mut Context,
+) -> Result<weavon_ast::Text> {
+    let (name, syntax) = match tag {
+        4 => ("vtt", cues::Syntax::WebVtt),
+        5 => ("webvtt", cues::Syntax::WebVtt),
+        _ => ("srt", cues::Syntax::SubRip),
+    };
+    if context.compat_mode().is_compat() {
+        return Err(Error::UnknownWriter(text_from(name)));
+    }
+    cues::write(syntax, doc, context)
+}
+
 fn native_reader(name: &str) -> Option<Reader> {
-    let format = NativeFormat::get(name)?;
-    let name = text_from(name);
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
-            if context.compat_mode().is_compat() {
-                return Err(Error::UnknownReader(name.clone()));
-            }
-            format.read(sources, context)
-        },
-    )))
+    let tag = native_reader_tag(name)?;
+    Some(Reader::text_tagged(tag, read_native_tagged))
 }
 
 fn native_writer(name: &str) -> Option<Writer> {
-    let NativeFormat::Cues(syntax) = NativeFormat::get(name)? else {
+    let tag = native_reader_tag(name)?;
+    if tag < 4 {
         return None;
-    };
-    let name = text_from(name);
-    Some(Writer::Text(Arc::new(
-        move |doc: &Pandoc, _: &WriterOptions, context: &mut Context| {
-            if context.compat_mode().is_compat() {
-                return Err(Error::UnknownWriter(name.clone()));
-            }
-            cues::write(syntax, doc, context)
-        },
-    )))
+    }
+    Some(Writer::text_tagged(tag, false, write_native_tagged))
 }
 
 fn check_input_size(sources: &Sources, context: &Context) -> Result<()> {
@@ -144,12 +168,10 @@ impl ByteSets {
 /// WebVTT (`vtt`, `webvtt`) and SubRip (`srt`) read in native mode only.
 pub fn reader(name: &str) -> Option<Reader> {
     if name == FormatId::Opml {
-        return Some(Reader::Text(Arc::new(
-            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-                check_input_size(sources, context)?;
-                opml::read(&sources.concat(), options, context).map_err(Into::into)
-            },
-        )));
+        return Some(Reader::text_fn(|sources, options, context| {
+            check_input_size(sources, context)?;
+            opml::read(&sources.concat(), options, context).map_err(Into::into)
+        }));
     }
     let Some(format) = Format::get(name) else {
         return native_reader(name);
@@ -157,22 +179,47 @@ pub fn reader(name: &str) -> Option<Reader> {
     if format == Format::Vimdoc {
         return None;
     }
-    Some(Reader::Text(Arc::new(
-        move |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-            check_input_size(sources, context)?;
-            let macros = (format == Format::T2t).then(|| t2t_macros(context));
-            read::read(
-                format,
-                &sources.concat(),
-                &source_starts(sources),
-                options,
-                &context.limits,
-                macros.as_ref(),
-                context.compat_mode().is_native(),
-            )
-            .map_err(Into::into)
-        },
-    )))
+    Some(Reader::text_tagged(format as u8, read_format_tagged))
+}
+
+fn format_from_tag(tag: u8) -> Format {
+    match tag {
+        0 => Format::Textile,
+        1 => Format::Muse,
+        2 => Format::T2t,
+        3 => Format::Haddock,
+        _ => Format::Vimdoc,
+    }
+}
+
+fn read_format_tagged(
+    tag: u8,
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let format = format_from_tag(tag);
+    check_input_size(sources, context)?;
+    let macros = (format == Format::T2t).then(|| t2t_macros(context));
+    read::read(
+        format,
+        &sources.concat(),
+        &source_starts(sources),
+        options,
+        &context.limits,
+        macros.as_ref(),
+        context.compat_mode().is_native(),
+    )
+    .map_err(Into::into)
+}
+
+fn write_format_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Result<weavon_ast::Text> {
+    write::write(format_from_tag(tag), doc, options, context).map_err(Into::into)
 }
 
 fn t2t_macros(context: &mut Context) -> inline::T2tMacros {
@@ -204,20 +251,14 @@ fn t2t_macros(context: &mut Context) -> inline::T2tMacros {
 /// native mode only.
 pub fn writer(name: &str) -> Option<Writer> {
     if name == FormatId::Opml {
-        return Some(Writer::Text(Arc::new(TemplateWriter(
-            |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-                opml::write(doc, options, context).map_err(Into::into)
-            },
-        ))));
+        return Some(TemplateWriter::writer(|doc, options, context| {
+            opml::write(doc, options, context).map_err(Into::into)
+        }));
     }
     let Some(format) = Format::get(name) else {
         return native_writer(name);
     };
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            write::write(format, doc, options, context).map_err(Into::into)
-        },
-    ))))
+    Some(Writer::text_tagged(format as u8, true, write_format_tagged))
 }
 
 fn iso_date(seconds: i64) -> String {

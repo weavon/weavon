@@ -1,4 +1,3 @@
-use weavon_ast::join_text;
 use weavon_core::shared::{text_from, text_owned};
 use weavon_core::{Error, FormatId, FormatSpec, Result, Text};
 
@@ -143,10 +142,9 @@ impl PdfPlan {
 pub fn validate_pdf_engine(program: &str) -> Result<()> {
     Engine::from_program(program).map(|_| ()).ok_or_else(|| {
         Error::Option(
-            join_text!(
-                "Argument of --pdf-engine must be one of\n\t",
-                PDF_ENGINES.join("\n\t"),
-                "\n"
+            say!(
+                "Argument of --pdf-engine must be one of\n\t{}\n",
+                PDF_ENGINES.join("\n\t")
             )
             .into(),
         )

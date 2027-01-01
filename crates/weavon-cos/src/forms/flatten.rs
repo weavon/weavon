@@ -23,9 +23,9 @@ pub(crate) fn flatten(
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
-        return Err(Fault::invalid(
-            "a flatten breaks the signature of the document",
-        ));
+        return Err(Fault::invalid(cold!(
+            "a flatten breaks the signature of the document"
+        )));
     }
     let regenerate = tree.form.get(b"NeedAppearances").and_then(Object::as_bool) == Some(true);
     for field in &tree.fields {

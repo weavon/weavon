@@ -1447,12 +1447,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-font/src/nfc.rs",
-      "text": "/// Returns `true` when `c` is a `ccc == 0` second character in `COMP`",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (0 second)"
-    },
-    {
       "path": "crates/weavon-font/src/subset.rs",
       "text": "/// `head`, `hhea`, `maxp`, `OS/2`, `hmtx`, `cmap` (formats 4 and 12),",
       "class": "not-a-fact",

@@ -21,10 +21,9 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let mut doc = call.pandoc(0, "doc")?;
     check_document(cx, &doc)?;
-    let hook = host
-        .environment
-        .references
-        .ok_or_else(|| PeekError::throw("pandoc.utils.references is not available".into()))?;
+    let hook = host.environment.references.ok_or_else(|| {
+        PeekError::throw(cold!("pandoc.utils.references is not available").into())
+    })?;
     let references = host.system(|context| {
         hook(context, &doc, host.environment).map_err(|error| PeekError::throw(error.to_string()))
     })?;

@@ -23,6 +23,7 @@ mod resolve;
 
 #[cfg(test)]
 use builtin::parse_builtin;
+pub(crate) use builtin::style_css_parts;
 use builtin::{BuiltinMeta, builtin_index, builtins};
 
 include!(concat!(env!("OUT_DIR"), "/syntax-index.rs"));

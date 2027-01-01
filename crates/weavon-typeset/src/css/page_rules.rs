@@ -198,44 +198,18 @@ impl CounterStyle {
     pub(crate) fn format(self, value: u64) -> String {
         match self {
             CounterStyle::Decimal => value.to_string(),
-            CounterStyle::UpperRoman => roman(value).to_ascii_uppercase(),
-            CounterStyle::LowerRoman => roman(value),
+            // A value that CSS gives no Roman numeral has the decimal form.
+            CounterStyle::UpperRoman | CounterStyle::LowerRoman => i64::try_from(value)
+                .ok()
+                .filter(|&value| value > 0)
+                .and_then(|value| {
+                    weavon_ast::roman_numeral(value, self == CounterStyle::UpperRoman)
+                })
+                .unwrap_or_else(|| value.to_string()),
             CounterStyle::UpperAlpha => alpha(value).to_ascii_uppercase(),
             CounterStyle::LowerAlpha => alpha(value),
         }
     }
-}
-
-/// Formats a one-based value in the roman style. Values outside 1..=3999 use
-/// the decimal form, as CSS counter styles do when the range does not cover them.
-pub(crate) fn roman(value: u64) -> String {
-    const NUMERALS: [(u64, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    if !(1..=3999).contains(&value) {
-        return value.to_string();
-    }
-    let mut rest = value;
-    let mut out = String::new();
-    for (amount, numeral) in NUMERALS {
-        while rest >= amount {
-            out.push_str(numeral);
-            rest -= amount;
-        }
-    }
-    out
 }
 
 /// Formats a one-based value in the repeating alphabetic style: `1` is `a`,

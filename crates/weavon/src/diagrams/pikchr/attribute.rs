@@ -97,7 +97,7 @@ impl Parser<'_> {
                 } else {
                     let class = self.objects[index].class;
                     let Some(source) = self.find_nth(1, true, Some(class), None) else {
-                        return self.fail("there is no object of the same class before this place");
+                        return self.fail(cold!("there is no object of the same class before this place"));
                     };
                     source
                 };
@@ -133,17 +133,13 @@ impl Parser<'_> {
             "ccw" => self.objects[index].clockwise = false,
             "fit" => {
                 if is_line {
-                    return self.fail("a line has no 'fit'");
+                    return self.fail(cold!("a line has no 'fit'"));
                 }
                 let metrics = self.metrics();
                 self.objects[index].fit(&metrics, true, true);
             },
             _ => {
-                return self.fail(&weavon_ast::join_text!(
-                    "the attribute '",
-                    word,
-                    "' is not known or not possible here"
-                ));
+                return self.fail(&say!("the attribute '{}' is not known or not possible here", word));
             }
         }
         Ok(true)
@@ -170,7 +166,7 @@ impl Parser<'_> {
                 Tok::Word(word) => Edge::parse(word),
                 _ => None,
             }) else {
-                return self.fail("'with' must have an edge after it");
+                return self.fail(cold!("'with' must have an edge after it"));
             };
             self.next();
             edge = found;
@@ -201,7 +197,7 @@ impl Parser<'_> {
         };
         self.next();
         if class == Class::Block {
-            return self.fail("a block has the size of its objects");
+            return self.fail(cold!("a block has the size of its objects"));
         }
         let value = self.length(base)?.max(0.0);
         let object = &mut self.objects[index];
@@ -237,10 +233,9 @@ impl Parser<'_> {
     /// Adds a text and reads the attributes after it.
     fn text(&mut self, index: usize, text: String) -> Parsed<()> {
         if self.objects[index].labels.len() >= MAX_TEXTS {
-            return self.fail(&weavon_ast::join_text!(
-                "an object has more than ",
-                MAX_TEXTS,
-                " texts (the text limit)"
+            return self.fail(&say!(
+                "an object has more than {} texts (the text limit)",
+                MAX_TEXTS
             ));
         }
         let mut label = Label::new(text);
@@ -371,7 +366,7 @@ impl Parser<'_> {
                         _ => None,
                     };
                     let Some(angle) = edge else {
-                        return self.fail("a direction or an angle is expected");
+                        return self.fail(cold!("a direction or an angle is expected"));
                     };
                     self.next();
                     angle
@@ -468,7 +463,7 @@ impl Parser<'_> {
             .iter()
             .any(|&(x, y)| !(x.is_finite() && y.is_finite()))
         {
-            return self.fail("a number is too large");
+            return self.fail(cold!("a number is too large"));
         }
         if path.chop {
             self.chop(index, &mut points);

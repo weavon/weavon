@@ -12,8 +12,13 @@
 
 mod blob;
 mod lzma;
+mod message;
 #[doc(hidden)]
-pub use lzma::lzma_decompress_prefix;
+pub use lzma::{lzma_decompress_prefix, lzma_has_run, lzma_str_once};
+#[doc(hidden)]
+pub use message::{
+    MessageId, MessageTable, fill_template, format_template, message_id, nth_message, text_id,
+};
 pub mod cold;
 pub mod csl;
 pub mod fonts;

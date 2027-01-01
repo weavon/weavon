@@ -156,7 +156,7 @@ fn bad(tag: [u8; 4], reason: &'static str) -> FontError {
 fn check_version(data: &[u8], tag: [u8; 4]) -> Result<(), FontError> {
     match u16_at(data, 0) {
         Some(1) => Ok(()),
-        Some(_) => Err(bad(tag, "the major version is not 1")),
+        Some(_) => Err(bad(tag, cold!("the major version is not 1"))),
         None => Err(FontError::Truncated(tag)),
     }
 }
@@ -164,7 +164,10 @@ fn check_version(data: &[u8], tag: [u8; 4]) -> Result<(), FontError> {
 fn segment_maps(avar: &[u8], count: usize) -> Result<Vec<SegmentMap<'_>>, FontError> {
     check_version(avar, tag::AVAR)?;
     if u16_at(avar, 6) != Some(u16::try_from(count).unwrap_or(u16::MAX)) {
-        return Err(bad(tag::AVAR, "the axis count is not the count of fvar"));
+        return Err(bad(
+            tag::AVAR,
+            cold!("the axis count is not the count of fvar"),
+        ));
     }
     let mut pos = 8;
     let mut maps = Vec::with_capacity(count);
@@ -217,10 +220,16 @@ impl<'a> Face<'a> {
             return Ok(None);
         }
         if size < 20 {
-            return Err(bad(tag::FVAR, "the size of an axis record is too small"));
+            return Err(bad(
+                tag::FVAR,
+                cold!("the size of an axis record is too small"),
+            ));
         }
         if instance_count > 0 && instance_size < 4 + 4 * count {
-            return Err(bad(tag::FVAR, "the size of an instance is too small"));
+            return Err(bad(
+                tag::FVAR,
+                cold!("the size of an instance is too small"),
+            ));
         }
         let truncated = || FontError::Truncated(tag::FVAR);
         let records = slice(fvar, start, size * count).ok_or_else(truncated)?;

@@ -90,7 +90,7 @@ impl Layout<'_> {
         ctx: Ctx,
     ) -> Result<LayoutBox, Unsupported> {
         let s = ctx.s();
-        let other = ctx.alphabet.map(|a| a.other);
+        let other = ctx.alphabet.map(|a| a.other());
         if height <= 1.05 * s || !height.is_finite() {
             return self.glyph(text, other, false, s);
         }

@@ -260,8 +260,7 @@ pub(super) fn render_html_book(
     for (idx, slice) in chapter_slices.iter().enumerate() {
         book_blocks.push(Block::RawBlock(Box::new((
             weavon::ast::Format("html".into_text()),
-            weavon::ast::join_text!("<section class=\"chapter\" id=\"chapter-", idx + 1, "\">")
-                .into_text(),
+            say!("<section class=\"chapter\" id=\"chapter-{}\">", display: idx + 1).into_text(),
         ))));
         book_blocks.push_all(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((

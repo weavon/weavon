@@ -2,13 +2,31 @@
 //! The attribute names that the HTML writer treats specially.
 
 pub(crate) fn html4_keeps_heading_attribute(name: &str) -> bool {
-    HTML4_KEPT_ON_HEADING.binary_search(&name).is_ok()
+    weavon_ast::is_name!(
+        name,
+        "align"
+            | "dir"
+            | "lang"
+            | "onclick"
+            | "ondblclick"
+            | "onkeydown"
+            | "onkeypress"
+            | "onkeyup"
+            | "onmousedown"
+            | "onmousemove"
+            | "onmouseout"
+            | "onmouseover"
+            | "onmouseup"
+            | "style"
+            | "title"
+    )
 }
 
 pub(crate) fn moves_to_section(name: &str) -> bool {
     matches!(name, "epub:type" | "role")
 }
 
+#[cfg(test)]
 static HTML4_KEPT_ON_HEADING: [&str; 15] = [
     "align",
     "dir",

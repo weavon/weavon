@@ -6,7 +6,7 @@
 //! the JSON form of `pandoc-types`.
 
 use mlua::{ObjectLike as _, Table, Value};
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::json::{
     JsonKind, JsonValue, parse_value, value_from_json_with_limit, value_to_json,
 };
@@ -111,8 +111,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             crate::tree::check_can_alloc_lua(lua, text.len().saturating_mul(2))?;
             push::one(push::text(lua, &text)?)
         }
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown function ",
+        other => Err(PeekError::throw(say!(
+            "internal error: unknown function {}",
             other
         ))),
     }
@@ -134,7 +134,7 @@ pub(crate) fn encode_to_string(cx: &Cx, value: &Value) -> Peek<String> {
             Some(message) => message,
             None => return error,
         };
-        PeekError::throw(weavon_ast::join_text!("failed to decode: ", message))
+        PeekError::throw(say!("failed to decode: {}", message))
     })?;
     write(cx, &json, &tracker)
 }
@@ -444,10 +444,9 @@ fn custom_json(
         Value::Function(function) => push::call(function, vec![value.clone()]),
         Value::Table(table) if has_call(table)? => table.call(value).map_err(PeekError::from),
         other => {
-            return Err(PeekError::throw(weavon_ast::join_text!(
-                "attempt to call a ",
-                lua_type_name(other),
-                " value"
+            return Err(PeekError::throw(say!(
+                "attempt to call a {} value",
+                lua_type_name(other)
             )));
         }
     }
@@ -559,7 +558,7 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         let item = pair("value", to_json(cx, &item, depth + 1, tracker))?;
         entries.push((key, item));
     }
-    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     entries.dedup_by(|later, earlier| {
         if later.0 == earlier.0 {
             earlier.1 = std::mem::replace(&mut later.1, Json::Null);
@@ -807,7 +806,7 @@ fn parsed_json(value: JsonValue, number: fn(&str) -> Json) -> Json {
                     .entries()
                     .map(|(key, item)| (key.into(), parsed_json(item, number))),
             );
-            entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+            entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             entries.dedup_by(|later, earlier| later.0 == earlier.0);
             Json::Object(entries)
         }

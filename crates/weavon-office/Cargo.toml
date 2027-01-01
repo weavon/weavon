@@ -19,6 +19,9 @@ weavon-data = { workspace = true }
 weavon-vector = { workspace = true }
 weavon-scene = { workspace = true }
 
+[build-dependencies]
+weavon-buildutil.workspace = true
+
 [dev-dependencies]
 serde_json = { workspace = true }
 weavon-align = { workspace = true }

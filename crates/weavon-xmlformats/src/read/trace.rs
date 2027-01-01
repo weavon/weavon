@@ -1,6 +1,6 @@
 use weavon_ast::source::{NodeKind, SourceSpan, SpanRecorder};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::xml_scan::{Kind, Scanner};
 
 use super::{Element, Node, Read, space};
@@ -91,7 +91,7 @@ impl Trace {
                 stack.pop();
             }
         }
-        places.sort_cold_by_key(|place| place.0);
+        places.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         elements
             .next()
             .is_none()

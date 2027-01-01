@@ -28,7 +28,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use weavon_ast::json::{JsonTape, JsonWriter};
-use weavon_ast::{Pandoc, SortCold as _};
+use weavon_ast::{Pandoc, SortColdFn as _};
 use weavon_core::shared::sha256_hex;
 
 use crate::WEAVON_VERSION;
@@ -261,7 +261,7 @@ impl PersistentCacheStats {
     /// Formats a human-readable summary line for `--verbose` output.
     #[must_use]
     pub fn summary_line(&self) -> String {
-        format!(
+        say!(
             "Cache: {} hits / {} misses (ast: {}/{}, diagrams: {}/{}, crossref: {}/{})",
             self.total_hits(),
             self.total_misses(),
@@ -270,7 +270,7 @@ impl PersistentCacheStats {
             self.diagram_hits,
             self.diagram_misses,
             self.crossref_hits,
-            self.crossref_misses,
+            self.crossref_misses
         )
     }
 
@@ -439,7 +439,7 @@ impl PersistentCache {
         if !crate::diagrams::is_safe_svg(svg, expected_ids) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "refusing to cache unsafe diagram SVG",
+                cold!("refusing to cache unsafe diagram SVG"),
             ));
         }
         let payload = encode_diagram_payload(expected_ids, svg);
@@ -531,7 +531,7 @@ impl PersistentCache {
             }
         }
         if total > budget {
-            files.sort_cold_by_key(|entry| entry.0);
+            files.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             for (_, bytes, path) in files {
                 if std::fs::remove_file(path).is_ok() {
                     total -= bytes;
@@ -590,20 +590,20 @@ impl PersistentCache {
         let Some(path) = self.entry_path(namespace, key) else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "invalid persistent cache namespace or key",
+                cold!("invalid persistent cache namespace or key"),
             ));
         };
         if payload.len() as u64 > MAX_DECOMPRESSED_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "cache payload exceeds maximum allowed size",
+                cold!("cache payload exceeds maximum allowed size"),
             ));
         }
         let encoded = encode_envelope(namespace, key, payload)?;
         if encoded.len() as u64 > MAX_CACHE_ENTRY_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "encoded cache entry exceeds maximum allowed size",
+                cold!("encoded cache entry exceeds maximum allowed size"),
             ));
         }
         write_atomic_regular(&self.root, &path, &encoded)
@@ -727,11 +727,10 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
         let invalid = || {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(
+                say!(
+                    "{}: cache {} is not a regular directory",
                     dir.display(),
-                    ": cache ",
-                    role,
-                    " is not a regular directory"
+                    role
                 ),
             )
         };
@@ -748,7 +747,7 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(path.display(), ": cache entry is not a regular file"),
+            say!("{}: cache entry is not a regular file", path.display()),
         ));
     }
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("entry");

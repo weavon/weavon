@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 mod office;
 mod truetype;
-pub use office::{OFFICE_FONTS, OFFICE_GROUP, OFFICE_PACK_LICENSE, OfficeFont, office_font};
+pub use office::{OFFICE_GROUP, OFFICE_PACK_LICENSE, OfficeFont, office_font, office_fonts};
 
 static FONTS_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts-bundle.lzma"));
 
@@ -88,53 +88,33 @@ pub struct FontPackSpec {
 /// Each file is a static TrueType or name-keyed OpenType font, because the
 /// engine cannot embed CID-keyed CFF fonts and the default instance of a
 /// variable CJK font is often its thinnest weight.
-pub const FONT_PACKS: &[FontPackSpec] = &[
-    FontPackSpec {
-        id: "japanese",
-        filename: "Kosugi-Regular.ttf",
-        url: "https://raw.githubusercontent.com/google/fonts/9fc4eac722cec1cbb58b3c85c2f687bc39eda180/apache/kosugi/Kosugi-Regular.ttf",
-        sha256: "f5e81d6a6b865d9b88c54d2d3c16bcaa3b239dfcefaf2a62976ac9dc7574bab7",
-        license: "Apache-2.0",
-        description: "Kosugi Regular: Japanese kana and JIS kanji",
-        member: None,
-    },
-    FontPackSpec {
-        id: "chinese",
-        filename: "ChocolateClassicalSans-Regular.ttf",
-        url: "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/chocolateclassicalsans/ChocolateClassicalSans-Regular.ttf",
-        sha256: "e6345f3d92c7a9b7044c31a87d9b61f50220b08c0f1dcc2736e94c2aa587ce03",
-        license: "OFL-1.1",
-        description: "Chocolate Classical Sans Regular: Simplified and Traditional Chinese (GB 2312 and Big5 ideographs)",
-        member: None,
-    },
-    FontPackSpec {
-        id: "korean",
-        filename: "NanumGothic-Regular.ttf",
-        url: "https://raw.githubusercontent.com/google/fonts/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/nanumgothic/NanumGothic-Regular.ttf",
-        sha256: "76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31",
-        license: "OFL-1.1",
-        description: "Nanum Gothic Regular: Korean Hangul (all 11,172 syllables)",
-        member: None,
-    },
-    FontPackSpec {
-        id: "arabic",
-        filename: "DroidNaskh-Regular.ttf",
-        url: "https://raw.githubusercontent.com/google/fonts/90abd17b4f97671435798b6147b698aa9087612f/apache/droidarabicnaskh/DroidNaskh-Regular.ttf",
-        sha256: "5f8a99466db9566c5248677741870b3d15c678d9c6e53bf803bc908063f0848b",
-        license: "Apache-2.0",
-        description: "Droid Naskh Regular: Arabic script",
-        member: None,
-    },
-    FontPackSpec {
-        id: "math",
-        filename: "STIXTwoMath-Regular.otf",
-        url: "https://raw.githubusercontent.com/stipub/stixfonts/744a22a4dd626cd14d75728aef34fc8ad7c85db0/fonts/static_otf/STIXTwoMath-Regular.otf",
-        sha256: "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c",
-        license: "OFL-1.1",
-        description: "STIX Two Math: OpenType MATH font with CFF outlines",
-        member: None,
-    },
-];
+pub fn font_packs() -> &'static [FontPackSpec] {
+    static PACKS: OnceLock<Vec<FontPackSpec>> = OnceLock::new();
+    PACKS.get_or_init(|| {
+        crate::blob::text(crate::blob::FONT_PACKS)
+            .lines()
+            .filter_map(|line| {
+                let mut cols = line.split('\t');
+                let id = cols.next()?;
+                let filename = cols.next()?;
+                let url = cols.next()?;
+                let sha256 = cols.next()?;
+                let license = cols.next()?;
+                let description = cols.next()?;
+                let member = cols.next();
+                Some(FontPackSpec {
+                    id,
+                    filename,
+                    url,
+                    sha256,
+                    license,
+                    description,
+                    member,
+                })
+            })
+            .collect()
+    })
+}
 
 /// The names that select more than one font pack, with the packs that
 /// each one selects. `cjk` selects all packs for Chinese, Japanese and
@@ -202,9 +182,10 @@ mod tests {
 
     #[test]
     fn font_packs_are_pinned() {
-        let ids: Vec<&str> = FONT_PACKS.iter().map(|p| p.id).collect();
+        let packs = font_packs();
+        let ids: Vec<&str> = packs.iter().map(|p| p.id).collect();
         assert_eq!(ids, ["japanese", "chinese", "korean", "arabic", "math"]);
-        for pack in FONT_PACKS {
+        for pack in packs {
             assert_eq!(pack.sha256.len(), 64, "{}", pack.id);
             assert!(
                 pack.sha256
@@ -213,7 +194,6 @@ mod tests {
             );
             assert!(pack.url.starts_with("https://raw.githubusercontent.com/"));
             assert!(pack.url.ends_with(pack.filename), "{}", pack.id);
-            // The URL has a full 40-digit commit after the owner and repository.
             let commit = pack.url.split('/').nth(5).unwrap_or_default();
             assert_eq!(commit.len(), 40, "{}", pack.id);
             assert!(commit.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -227,11 +207,12 @@ mod tests {
 
     #[test]
     fn each_group_names_known_packs() {
+        let packs = font_packs();
         for (group, members) in FONT_PACK_GROUPS {
             assert!(!members.is_empty(), "{group}");
-            assert!(FONT_PACKS.iter().all(|pack| pack.id != *group), "{group}");
+            assert!(packs.iter().all(|pack| pack.id != *group), "{group}");
             for member in *members {
-                assert!(FONT_PACKS.iter().any(|pack| pack.id == *member), "{member}");
+                assert!(packs.iter().any(|pack| pack.id == *member), "{member}");
             }
         }
         let cjk = FONT_PACK_GROUPS.iter().find(|(name, _)| *name == "cjk");

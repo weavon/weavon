@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -28,14 +28,36 @@ const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 const CP_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 const DCTERMS_NS: &str = "http://purl.org/dc/terms/";
 
-const CORE_PROPERTIES: &[(&str, &str, &str, &str, &str)] = &[
-    ("title", DC_NS, "dc", "title", ""),
-    ("author", DC_NS, "dc", "creator", "; "),
-    ("description", DC_NS, "dc", "description", ""),
-    ("lang", DC_NS, "dc", "language", ""),
-    ("subject", DC_NS, "dc", "subject", ""),
-    ("keywords", CP_NS, "cp", "keywords", ", "),
-];
+const CORE_PROPERTIES: &str = concat!(
+    "title|d|title|\n",
+    "author|d|creator|; \n",
+    "description|d|description|\n",
+    "lang|d|language|\n",
+    "subject|d|subject|\n",
+    "keywords|c|keywords|, ",
+);
+
+fn core_properties() -> impl Iterator<
+    Item = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ),
+> {
+    CORE_PROPERTIES.split('\n').filter_map(|row| {
+        let mut parts = row.split('|');
+        let key = parts.next()?;
+        let (ns_uri, prefix) = match parts.next()? {
+            "d" => (DC_NS, "dc"),
+            _ => (CP_NS, "cp"),
+        };
+        let local = parts.next()?;
+        let separator = parts.next()?;
+        Some((key, ns_uri, prefix, local, separator))
+    })
+}
 
 pub(super) struct Binding {
     main: String,
@@ -163,7 +185,7 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
             }
         });
     }
-    sorted_kinds.sort_cold_by_key(|&(id, _)| id);
+    sorted_kinds.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     for (id, mask) in sorted_kinds {
         let keep = [
             (IdKind::Comment, 1u8),
@@ -694,7 +716,7 @@ fn update_core_properties(
     budget: &Budget,
     context: &Context,
 ) -> Result<Option<Vec<u8>>> {
-    let any_modified = CORE_PROPERTIES.iter().any(|&(key, _, _, _, separator)| {
+    let any_modified = core_properties().any(|(key, _, _, _, separator)| {
         meta.0.get(key).is_some_and(|value| {
             let desired = metadata::core_value(value, separator);
             shadow
@@ -710,7 +732,7 @@ fn update_core_properties(
     };
     let mut doc = parse_part(original, core_path, context)?;
     let mut changed = false;
-    for &(key, ns_uri, default_prefix, local, separator) in CORE_PROPERTIES {
+    for (key, ns_uri, default_prefix, local, separator) in core_properties() {
         let Some(value) = meta.0.get(key) else {
             continue;
         };
@@ -858,7 +880,7 @@ fn write_package(
     let mut writer = ArchiveWriter::with_input_limit(limit);
     let mut changed_sorted: Vec<(&String, &Vec<u8>)> =
         changed.iter().map(|(k, v)| (k, v)).collect();
-    changed_sorted.sort_cold_by(|a, b| a.0.cmp(b.0));
+    changed_sorted.sort_cold_fn(|a, b| a.0.cmp(b.0));
     let mut index = 0usize;
     let mut write_entry = |name: &str, bytes: &[u8]| -> Result<()> {
         if index >= context.limits.max_archive_entries {

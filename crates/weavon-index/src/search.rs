@@ -2,8 +2,8 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use crate::analyze::{CharClass, ascii_words, char_class};
 use crate::document::BlockKind;
@@ -481,7 +481,7 @@ fn matches(index: &CorpusIndex, raw: &str, terms: &[&str]) -> (usize, Vec<Range<
                 ranges.push(folded.raw_offset(span.start)..folded.raw_offset(span.end));
             }
         });
-    ranges.sort_cold_by_key(|range| range.start);
+    ranges.sort_cold_fn(|a, b| a.start.cmp(&b.start));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
         match merged.last_mut() {

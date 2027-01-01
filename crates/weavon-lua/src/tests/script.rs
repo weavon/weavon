@@ -49,9 +49,9 @@ fn the_extensions_can_come_from_a_function() {
 #[test]
 fn a_bad_extensions_function_gives_the_error_of_pandoc() {
     for (result, name) in [("5", "number"), ("nil", "nil")] {
-        let source = format!("function Extensions() return {result} end");
+        let source = say!("function Extensions() return {} end", result);
         let message = names(&source, &[]).unwrap_err();
-        let expected = format!("table expected, got {name}");
+        let expected = say!("table expected, got {}", name);
         assert!(message.contains(&expected), "{message}");
     }
     let error = names("function Extensions() error('E') end", &[]).unwrap_err();
@@ -119,7 +119,7 @@ fn the_extensions_table_stops_at_the_deadline_and_at_a_cancellation() {
 
 #[test]
 fn a_custom_script_at_the_step_limit_gives_the_exit_code_of_that_limit() {
-    let endless = |name: &str| format!("function {name}() while true do end end");
+    let endless = |name: &str| say!("function {}() while true do end end", name);
     let load = |source: &str| {
         let mut context = Context::pure();
         context.limits.max_filter_steps = 500_000;

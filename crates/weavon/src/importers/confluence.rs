@@ -15,7 +15,7 @@ mod storage;
 
 use std::collections::HashMap;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Block, Inline, Pandoc, Text};
 use weavon_core::shared::{stringify, stringify_meta};
@@ -96,7 +96,7 @@ fn read_confluence_zip(
     }
 
     // Place `index.html` first, then shallower paths, then lexicographical.
-    pages.sort_cold_by(|a, b| {
+    pages.sort_cold_fn(|a, b| {
         let a_idx = a.0.eq_ignore_ascii_case("index.html");
         let b_idx = b.0.eq_ignore_ascii_case("index.html");
         b_idx

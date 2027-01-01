@@ -17,12 +17,12 @@ const MAX_QUADS: u64 = 1000;
 /// A unit of `\hspace`: its name, and its width in em as the fraction
 /// `numerator / denominator`.
 struct Unit {
-    name: &'static str,
+    name: [u8; 2],
     numerator: u32,
     denominator: u32,
 }
 
-const fn unit(name: &'static str, numerator: u32, denominator: u32) -> Unit {
+const fn unit(name: [u8; 2], numerator: u32, denominator: u32) -> Unit {
     Unit {
         name,
         numerator,
@@ -32,15 +32,15 @@ const fn unit(name: &'static str, numerator: u32, denominator: u32) -> Unit {
 
 /// Conversion factors into em.
 static UNITS: [Unit; 9] = [
-    unit("em", 1, 1),
-    unit("pt", 1, 12),
-    unit("in", 6, 1),
-    unit("cm", 50, 21),
-    unit("mm", 5, 21),
-    unit("ex", 43, 100),
-    unit("mu", 1, 18),
-    unit("pc", 1, 1),
-    unit("bp", 1, 12),
+    unit(*b"em", 1, 1),
+    unit(*b"pt", 1, 12),
+    unit(*b"in", 6, 1),
+    unit(*b"cm", 50, 21),
+    unit(*b"mm", 5, 21),
+    unit(*b"ex", 43, 100),
+    unit(*b"mu", 1, 18),
+    unit(*b"pc", 1, 1),
+    unit(*b"bp", 1, 12),
 ];
 
 /// The width of `\hspace`: an exact decimal number in a unit.
@@ -117,8 +117,7 @@ impl Parser<'_> {
         let first = self.peek();
         let second = self.peek_at(1);
         let Some(unit) = UNITS.iter().find(|unit| {
-            let mut chars = unit.name.chars();
-            chars.next() == first && chars.next() == second
+            Some(char::from(unit.name[0])) == first && Some(char::from(unit.name[1])) == second
         }) else {
             return self.fail_at_cursor(Expect::Width(part));
         };

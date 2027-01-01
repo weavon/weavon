@@ -10,8 +10,8 @@ use super::{Category, Hit};
 /// Sorts the spans and joins the spans that overlap. A joined span keeps
 /// the category of its first span.
 pub(super) fn merge_hits(mut hits: Vec<Hit>) -> Vec<Hit> {
-    use weavon_ast::SortCold as _;
-    hits.sort_cold_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    use weavon_ast::SortColdFn as _;
+    hits.sort_cold_fn(|a, b| (a.0, std::cmp::Reverse(a.1)).cmp(&(b.0, std::cmp::Reverse(b.1))));
     hits.dedup_by(|hit, last| {
         if hit.0 >= last.1 {
             return false;

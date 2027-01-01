@@ -282,7 +282,9 @@ pub(crate) fn ensure_cache(lua: &Lua, value: &Value) -> Peek<Table> {
         return Ok(cache);
     }
     if slot(lua, value).is_none() {
-        return Err(PeekError::throw("internal error: no pandoc object".into()));
+        return Err(PeekError::throw(
+            cold!("internal error: no pandoc object").into(),
+        ));
     }
     let cache = lua.create_table()?;
     lua.exec_raw_lua(|raw| {
@@ -292,7 +294,7 @@ pub(crate) fn ensure_cache(lua: &Lua, value: &Value) -> Peek<Table> {
         // the table, allocates no memory and raises no error.
         unsafe {
             if mlua::ffi::lua_checkstack(state, mlua::ffi::LUA_MINSTACK) == 0 {
-                return Err(mlua::Error::runtime("stack overflow"));
+                return Err(mlua::Error::runtime(cold!("stack overflow")));
             }
             let top = mlua::ffi::lua_gettop(state);
             let pushed = value

@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use super::super::Result;
 use super::values::calc;
@@ -433,7 +433,7 @@ impl<'a> Evaluator<'a, '_> {
                 for item in items {
                     keys.push((item.number(), self.text(item, pos)?, item));
                 }
-                keys.sort_cold_by(|a, b| match (a.0, b.0) {
+                keys.sort_cold_fn(|a, b| match (a.0, b.0) {
                     (Some(a), Some(b)) => a.total_cmp(&b),
                     (None, None) => a.1.cmp(&b.1),
                     (a, b) => b.is_some().cmp(&a.is_some()),
@@ -623,7 +623,7 @@ impl<'a> Evaluator<'a, '_> {
         };
         let step = named.get("step").and_then(Value::number).unwrap_or(1.) as i64;
         if step == 0 {
-            return self.stop(pos, "Range step cannot be zero.");
+            return self.stop(pos, cold!("Range step cannot be zero."));
         }
         let count = if (step > 0) == (end > start) {
             start.abs_diff(end).div_ceil(step.unsigned_abs())

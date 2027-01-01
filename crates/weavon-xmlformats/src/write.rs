@@ -53,8 +53,8 @@ use weavon_archive::{
 };
 use weavon_ast::*;
 use weavon_core::{
-    Context, Extension, FormatId, HtmlMathMethod, LogMessage, TextWriter, TopLevelDivision,
-    WrapOption, WriterOptions,
+    Context, Extension, FormatId, HtmlMathMethod, LogMessage, TopLevelDivision, WrapOption,
+    WriterOptions,
     shared::{
         blocks_to_inlines,
         meta_context::{meta_to_context, normalize_date},
@@ -88,19 +88,13 @@ impl Dialect {
 
 pub(crate) struct XmlWriter(pub(crate) Dialect);
 
-impl TextWriter for XmlWriter {
-    fn renders_template(&self) -> bool {
-        self.0 != Dialect::Fb2
-    }
-
-    fn write(
-        &self,
-        doc: &Pandoc,
-        opts: &WriterOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<weavon_ast::Text> {
-        crate::unboxed(self.document(doc, opts, context))
-    }
+pub(crate) fn write_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    opts: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<weavon_ast::Text> {
+    crate::unboxed(XmlWriter(Dialect::from_tag(tag)).document(doc, opts, context))
 }
 
 impl XmlWriter {

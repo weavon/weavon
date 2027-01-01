@@ -73,7 +73,9 @@ fn core(doc: &Pandoc, stamp: i64) -> String {
         DECLARATION,
         "<cp:coreProperties xmlns:cp=\"",
         CORE,
-        "\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">",
+        cold!(
+            "\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">"
+        ),
     );
     for (key, tag, optional, separator) in [
         ("title", "dc:title", false, " "),
@@ -95,11 +97,11 @@ fn core(doc: &Pandoc, stamp: i64) -> String {
     weavon_data::push_slices(
         &mut out,
         &[
-            "<dcterms:created xsi:type=\"dcterms:W3CDTF\">",
+            cold!("<dcterms:created xsi:type=\"dcterms:W3CDTF\">"),
             &date,
-            "</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">",
+            cold!("</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">"),
             &date,
-            "</dcterms:modified></cp:coreProperties>",
+            cold!("</dcterms:modified></cp:coreProperties>"),
         ],
     );
     out
@@ -112,7 +114,9 @@ fn custom(doc: &Pandoc) -> String {
         DECLARATION,
         "<Properties xmlns=\"",
         CUSTOM,
-        "\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"",
+        cold!(
+            "\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\""
+        ),
     );
     let fields: Vec<_> = doc
         .meta

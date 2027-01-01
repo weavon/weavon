@@ -1,5 +1,5 @@
 use crate::Result;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::Context;
 use weavon_pages::layout::{LayoutRow, reading_bands};
 use weavon_pages::{PageImage, Rect};
@@ -93,7 +93,7 @@ fn cut<'p>(
 }
 
 fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
-    elements.sort_cold_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
+    elements.sort_cold_fn(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut strips: Vec<Strip<'_>> = Vec::new();
     for element in elements {
         let rect = element.bbox();
@@ -114,7 +114,7 @@ fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
     for strip in &mut strips {
         strip
             .elements
-            .sort_cold_by(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
+            .sort_cold_fn(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
     }
     Ok(strips)
 }

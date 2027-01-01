@@ -635,11 +635,44 @@ fn main() -> io::Result<()> {
         texts.push(pack_group(&defs, members)?);
     }
     let zlib_groups = 1 + COMMON_GROUPS.len();
+    let css_group = texts.len();
+    texts.push(concat!(
+        "html { -webkit-text-size-adjust: 100%; }\n",
+        "pre > code.sourceCode { white-space: pre; position: relative; }\n",
+        "pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }\n",
+        "pre > code.sourceCode > span:empty { height: 1.2em; }\n",
+        ".sourceCode { overflow: visible; }\n",
+        "code.sourceCode > span { color: inherit; text-decoration: inherit; }\n",
+        "div.sourceCode { margin: 1em 0; }\n",
+        "pre.sourceCode { margin: 0; }\n",
+        "@media screen {\n",
+        "div.sourceCode { overflow: auto; }\n",
+        "}\n",
+        "@media print {\n",
+        "pre > code.sourceCode { white-space: pre-wrap; }\n",
+        "pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }\n",
+        "}\n",
+        "pre.numberSource code\n",
+        "  { counter-reset: source-line 0; }\n",
+        "pre.numberSource code > span\n",
+        "  { position: relative; left: -4em; counter-increment: source-line; }\n",
+        "pre.numberSource code > span > a:first-child::before\n",
+        "  { content: counter(source-line);\n",
+        "    position: relative; left: -1em; text-align: right; vertical-align: baseline;\n",
+        "    border: none; display: inline-block;\n",
+        "    -webkit-touch-callout: none; -webkit-user-select: none;\n",
+        "    -khtml-user-select: none; -moz-user-select: none;\n",
+        "    -ms-user-select: none; user-select: none;\n",
+        "    padding: 0 4px; width: 4em;\n",
+        "\0",
+        " }\n@media screen {\n",
+        "pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }\n}",
+    ).to_owned());
     let mut syntaxes = Vec::new();
     let mut table = String::new();
     for (i, text) in texts.iter().enumerate() {
         let raw = text.as_bytes();
-        syntaxes.extend(if i < zlib_groups {
+        syntaxes.extend(if i < zlib_groups || i == css_group {
             weavon_buildutil::zlib(raw)?
         } else {
             weavon_buildutil::lzma_compress(raw)?
@@ -653,6 +686,8 @@ fn main() -> io::Result<()> {
             "const BUILTIN_COUNT: usize = {};
 /// The first groups have zlib data. The others have LZMA data.
 const ZLIB_GROUPS: usize = {zlib_groups};
+/// The packed HTML style CSS boilerplate group.
+const CSS_GROUP: usize = {css_group};
 /// The end of each group in `syntaxes.bin` and the length of its text.
 const GROUPS: [(u32, u32); {}] = [{table}];
 ",

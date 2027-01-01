@@ -45,7 +45,6 @@ mod table;
 mod wave9_tests;
 
 use std::cell::OnceCell;
-use std::sync::Arc;
 
 use weavon_ast::{Block, Inline, Pandoc, Text};
 use weavon_core::{
@@ -68,8 +67,8 @@ pub use escape::{StringContext, escape_uri, string_to_latex, to_label};
 /// Returns the writer for `latex` or `beamer`.
 pub fn writer(format: &str) -> Option<Writer> {
     match FormatId::from_name(format) {
-        Some(FormatId::Latex) => Some(Writer::Text(Arc::new(TemplateWriter(write_latex)))),
-        Some(FormatId::Beamer) => Some(Writer::Text(Arc::new(TemplateWriter(write_beamer)))),
+        Some(FormatId::Latex) => Some(TemplateWriter::writer(write_latex)),
+        Some(FormatId::Beamer) => Some(TemplateWriter::writer(write_beamer)),
         _ => None,
     }
 }

@@ -568,8 +568,8 @@ fn run_multi_target_book(
             note(&summary);
         }
         let dir = crate::display_path(&output_dir);
-        let msg = |c: &str| say!("Built {} into {} in {} ms", display: c, dir, elapsed_ms);
-        note_summary(built, failed, plans.len(), "targets", msg);
+        let text = |c: &str| say!("Built {} into {} in {} ms", display: c, dir, elapsed_ms);
+        note_summary(built, failed, plans.len(), "targets", text);
     }
     report_cache_and_summary(
         cli.verbose && !cli.json.enabled(),

@@ -81,7 +81,7 @@ impl XmlPart {
                 split_name(body).0 == qualified(node.el.name.prefix.as_deref(), &node.el.name.local)
             });
         if !paired {
-            return Err(bad(&"the tags do not match the elements"));
+            return Err(bad(&cold!("the tags do not match the elements")));
         }
         Ok(XmlPart {
             name: name.to_owned(),
@@ -149,7 +149,7 @@ fn scan_spans(bytes: &[u8]) -> Result<Vec<Span>, &'static str> {
         let end = scanner.position();
         match token.kind {
             Kind::Eof => break,
-            Kind::Doctype => return Err("the part has a document type declaration"),
+            Kind::Doctype => return Err(cold!("the part has a document type declaration")),
             Kind::Start => {
                 open.push(spans.len());
                 spans.push(Span {

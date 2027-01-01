@@ -1,6 +1,7 @@
 //! The search for the input files of a batch, with globs, the folder walk and relative paths.
 
 use super::*;
+use weavon::ast::SortColdFn as _;
 
 /// Returns an absolute path with no `.` or `..` parts and `/` separators.
 pub(super) fn lexical_path(path: &str) -> Vec<String> {
@@ -208,7 +209,7 @@ fn walk_dir(
             entries.push((name, entry.path(), kind));
         }
     }
-    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     for (name, path, kind) in entries {
         let is_default_build_dir =
             weavon::ast::is_name!(name.as_str(), "dist" | "target" | "node_modules");

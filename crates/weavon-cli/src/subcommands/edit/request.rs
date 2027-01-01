@@ -8,9 +8,7 @@ use weavon::shared::sha256_hex;
 pub(super) struct Request {
     path: PathBuf,
     intent: String,
-    #[cfg(unix)]
-    _root: nix::fcntl::Flock<fs::File>,
-    #[cfg(windows)]
+    #[cfg(any(unix, windows))]
     _root: fs::File,
 }
 
@@ -49,9 +47,8 @@ impl Request {
         #[cfg(unix)]
         let (principal, handle) = {
             use std::os::unix::fs::MetadataExt;
-            let file = fs::File::open(&root).map_err(app)?;
-            let handle = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive)
-                .map_err(|(_, e)| app(e))?;
+            let handle = fs::File::open(&root).map_err(app)?;
+            rustix::fs::flock(&handle, rustix::fs::FlockOperation::LockExclusive).map_err(app)?;
             let m = handle.metadata().map_err(app)?;
             (
                 format!("{}-{}-{}", nix::unistd::Uid::effective(), m.dev(), m.ino()),

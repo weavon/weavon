@@ -17,24 +17,6 @@ const ESCAPE_FLAG: [u8; 256] = {
     t
 };
 
-/// Streams highlighted LaTeX tokens into `output`.
-///
-/// # Errors
-///
-/// Returns any highlighter error encountered while tokenizing `code`.
-pub fn stream_latex_highlight<'s>(
-    output: &mut String,
-    inline: bool,
-    code: &str,
-    max_depth: usize,
-    registry: &'s Registry,
-    syntax: Option<&'s Syntax>,
-    session: Option<&mut SliceSession<'s>>,
-) -> Result<(), String> {
-    stream_latex_highlight_ascii(output, inline, code, max_depth, registry, syntax, session)
-        .map(|_| ())
-}
-
 /// Streams highlighted LaTeX tokens into `output`, returning `true` when every
 /// emitted byte is printable ASCII (`0x20..=0x7e`) or `'\n'`.
 ///

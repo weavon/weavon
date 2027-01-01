@@ -94,7 +94,7 @@ fn strip_gaps(strips: &[LayoutRow], extent: Gap, em: f32) -> StripGaps {
     for strip in strips {
         spans.extend_from_slice(&strip.spans);
     }
-    sort_by_keys(&mut spans, &[&|gap| total_cmp_key(gap.0)]);
+    sort_by_keys(&mut spans, &[|gap| total_cmp_key(gap.0)]);
     for (x0, x1) in spans {
         match occupied.last_mut() {
             Some(last) if x0 < last.1 + GUTTER_EM * em => last.1 = last.1.max(x1),

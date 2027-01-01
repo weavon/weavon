@@ -396,6 +396,16 @@ class PublishedBuild(unittest.TestCase):
                 self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
                 self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="lto-inline-hints")))
 
+    def test_only_the_program_crate_of_apple_silicon_loses_its_landing_pads(self) -> None:
+        flag = dist_build.NO_LANDING_PADS[0]
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                given = [arg.split(".rustflags=")[0] for arg in dist_build.cargo_command(target) if flag in arg]
+                apple = target == "aarch64-apple-darwin"
+                self.assertEqual(given, ["--config=profile.dist.package.weavon-cli"] if apple else [])
+                self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+
     def test_only_apple_silicon_finds_system_functions_at_their_first_call(self) -> None:
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:

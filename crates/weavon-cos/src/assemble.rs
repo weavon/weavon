@@ -120,7 +120,7 @@ pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> CosResult<()> {
     let mut copier = Copier::new(doc.limits(), Unreadable::Null, Destinations::Keep);
     let root = doc
         .root()
-        .ok_or_else(|| Fault::malformed(0, "the trailer names no catalog dictionary"))?;
+        .ok_or_else(|| Fault::malformed(0, cold!("the trailer names no catalog dictionary")))?;
     let root = copier.enqueue(source, root)?;
     let info = copier.copy_info(source, doc.trailer().get(b"Info"))?;
     let first_id = doc.id().map(|(first, _)| first.clone());

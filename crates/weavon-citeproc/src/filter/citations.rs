@@ -1,6 +1,6 @@
 use super::*;
 use crate::gather::Put as _;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::{text_from, text_owned};
 
 /// The facts of a citation in the document that the output step needs.
@@ -305,29 +305,17 @@ fn to_citation(citations: &[PandocCitation], terms: &[(String, String)]) -> Cita
 
 /// The locator terms of Pandoc's parser: the forms of these terms, in
 /// lower case, with the name of each.
-pub(super) const LOCATOR_NAMES: [&str; 17] = [
-    "book",
-    "chapter",
-    "column",
-    "figure",
-    "folio",
-    "issue",
-    "line",
-    "note",
-    "opus",
-    "page",
-    "paragraph",
-    "part",
-    "section",
-    "sub verbo",
-    "sub-verbo",
-    "verse",
-    "volume",
-];
+pub(super) const LOCATOR_NAMES: &str = concat!(
+    "book\nchapter\ncolumn\nfigure\nfolio\nissue\nline\nnote\nopus\n",
+    "page\nparagraph\npart\nsection\nsub verbo\nsub-verbo\nverse\nvolume"
+);
 
-pub(super) fn locator_terms(locale: &Locale, names: &[&str]) -> Vec<(String, String)> {
+pub(super) fn locator_terms<'a>(
+    locale: &Locale,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for &name in names {
+    for name in names {
         for (_, text) in locale.term_list(name).into_iter().flatten() {
             let text = text.to_lowercase();
             if !text.is_empty() && !out.iter().any(|(t, _)| *t == text) {
@@ -336,7 +324,9 @@ pub(super) fn locator_terms(locale: &Locale, names: &[&str]) -> Vec<(String, Str
         }
     }
     // The longest term matches first.
-    out.sort_cold_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
+    out.sort_cold_fn(|a, b| {
+        (std::cmp::Reverse(a.0.chars().count())).cmp(&std::cmp::Reverse(b.0.chars().count()))
+    });
     out
 }
 
@@ -415,67 +405,6 @@ fn is_space_unit(unit: Option<&Unit<'_>>) -> bool {
         Some(Unit::Char(c)) => c.is_whitespace(),
         _ => false,
     }
-}
-
-/// The position immediately after a page label and its following spaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageLabel {
-    /// The index of the first inline to keep.
-    pub inline_index: usize,
-    /// The number of initial bytes to remove from that inline if it is text.
-    pub byte_offset: usize,
-}
-
-/// Finds an explicit page label that BibLaTeX will supply itself.
-///
-/// An absent or invalid language uses English. A valid language without
-/// an exact or primary locale has no page labels.
-pub fn biblatex_page_label(suffix: &[Inline], lang: Option<&str>) -> Option<PageLabel> {
-    let language = lang
-        .and_then(|tag| parse_lang(tag).ok())
-        .unwrap_or_else(crate::lang::Lang::en_us);
-    let locale =
-        crate::loader::builtin_locale(&crate::locale::locale_code(&language)).or_else(|| {
-            let dialect = crate::locale::primary_dialect(&language)?;
-            crate::loader::builtin_locale(&crate::locale::locale_code(&dialect))
-        })?;
-    let terms = locator_terms(locale, &["page"]);
-    let us = units(suffix);
-    let mut start = usize::from(matches!(us.first(), Some(Unit::Char(','))));
-    while is_space_unit(us.get(start)) {
-        start += 1;
-    }
-    if matches!(us.get(start), Some(Unit::Char('{'))) {
-        start += 1;
-        while is_space_unit(us.get(start)) {
-            start += 1;
-        }
-    }
-    let (_, mut after) = match_label(&terms, &us, start)?;
-    while is_space_unit(us.get(after)) {
-        after += 1;
-    }
-    locator_word(&us, after, true)?;
-
-    for (inline_index, inline) in suffix.iter().enumerate() {
-        if let Inline::Str(text) = inline {
-            if let Some((byte_offset, _)) = text.char_indices().nth(after) {
-                return Some(PageLabel {
-                    inline_index,
-                    byte_offset,
-                });
-            }
-            after -= text.chars().count();
-        } else if after == 0 {
-            return Some(PageLabel {
-                inline_index,
-                byte_offset: 0,
-            });
-        } else {
-            after -= 1;
-        }
-    }
-    None
 }
 
 /// The locator of a suffix and the rest of the suffix (Pandoc's heuristic,
@@ -683,8 +612,8 @@ fn is_roman_numeral(text: &str) -> bool {
     }
     let upper = text.to_ascii_uppercase();
     let mut rest = upper.as_str();
-    let mut take = |options: &[&str]| {
-        for option in options {
+    let mut take = |options: &str| {
+        for option in options.split(' ') {
             if let Some(after) = rest.strip_prefix(option) {
                 rest = after;
                 return;
@@ -692,10 +621,10 @@ fn is_roman_numeral(text: &str) -> bool {
         }
     };
     for _ in 0..4 {
-        take(&["M"]);
+        take("M");
     }
-    take(&["CM", "CD", "DCCC", "DCC", "DC", "D", "CCC", "CC", "C"]);
-    take(&["XC", "XL", "LXXX", "LXX", "LX", "L", "XXX", "XX", "X"]);
-    take(&["IX", "IV", "VIII", "VII", "VI", "V", "III", "II", "I"]);
+    take("CM CD DCCC DCC DC D CCC CC C");
+    take("XC XL LXXX LXX LX L XXX XX X");
+    take("IX IV VIII VII VI V III II I");
     rest.is_empty()
 }

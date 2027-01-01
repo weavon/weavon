@@ -1,186 +1,19 @@
-//! Unicode NFC canonical composition without external dependencies.
-//!
-//! Composes algorithmic Hangul Jamo sequences (LV and LVT per Unicode
-//! Standard section 3.12) and BMP canonical combining sequences (Latin,
-//! Vietnamese, Greek, Cyrillic, Arabic, Hebrew, and Kana) so decomposed
-//! NFD text from macOS and other tools maps to precomposed glyphs.
-
-#[cfg(test)]
-mod ccc_table;
-#[cfg(test)]
-mod composition_table;
+//! Unicode NFC canonical composition backed by `weavon_core::shared::nfc`.
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::sync::OnceLock;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
-
-use crate::runs::{BitReader, MoveToFront};
-
-include!(concat!(env!("OUT_DIR"), "/nfc.rs"));
-
-type Composition = (u16, u16, u16);
-
-struct Compositions {
-    by_parts: Vec<Composition>,
-    by_composed: Vec<Composition>,
-}
-
-fn compositions() -> &'static Compositions {
-    static COMPOSITIONS: OnceLock<Compositions> = OnceLock::new();
-    COMPOSITIONS.get_or_init(|| {
-        let mut bits = BitReader::new(PACKED_COMPOSITIONS);
-        let mut last = 0;
-        let seconds: Vec<u32> = (0..bits.exp_golomb(0))
-            .map(|_| {
-                last += bits.exp_golomb(4);
-                last
-            })
-            .collect();
-        let mut recent = MoveToFront::new();
-        let (mut first, mut composed) = (0, 0);
-        let by_composed: Vec<Composition> = (0..bits.exp_golomb(0))
-            .map(|_| {
-                composed += bits.exp_golomb(0);
-                first += bits.zigzag(5);
-                let second = recent.take(bits.exp_golomb(0) as usize);
-                let second = seconds.copy_at(usize::from(second));
-                (first as u16, second as u16, composed as u16)
-            })
-            .collect();
-        let mut by_parts = by_composed.clone();
-        by_parts.sort_cold();
-        Compositions {
-            by_parts,
-            by_composed,
-        }
-    })
-}
-
-const S_BASE: u32 = 0xAC00;
-const L_BASE: u32 = 0x1100;
-const V_BASE: u32 = 0x1161;
-const T_BASE: u32 = 0x11A7;
-const L_COUNT: u32 = 19;
-const V_COUNT: u32 = 21;
-const T_COUNT: u32 = 28;
-const N_COUNT: u32 = V_COUNT * T_COUNT;
-const S_COUNT: u32 = L_COUNT * N_COUNT;
-
-/// Returns the Unicode Canonical Combining Class of `c` (0 for starters).
-pub(crate) fn canonical_combining_class(c: char) -> u8 {
-    let cp = u32::from(c);
-    if !(0x0300..=0xFFFF).contains(&cp) {
-        return 0;
-    }
-    COMBINING_CLASS_VALUES.copy_at(COMBINING_CLASSES.runs().number(cp))
-}
-
-/// Composes two characters if they form a primary canonical pair or a
-/// Hangul syllable.
-fn compose_pair(a: char, b: char) -> Option<char> {
-    let au = u32::from(a);
-    let bu = u32::from(b);
-    if (L_BASE..L_BASE + L_COUNT).contains(&au) && (V_BASE..V_BASE + V_COUNT).contains(&bu) {
-        let s = S_BASE + (au - L_BASE) * N_COUNT + (bu - V_BASE) * T_COUNT;
-        return char::from_u32(s);
-    }
-    if (S_BASE..S_BASE + S_COUNT).contains(&au)
-        && (au - S_BASE).is_multiple_of(T_COUNT)
-        && (T_BASE + 1..T_BASE + T_COUNT).contains(&bu)
-    {
-        return char::from_u32(au + (bu - T_BASE));
-    }
-    let a16 = u16::try_from(au).ok()?;
-    let b16 = u16::try_from(bu).ok()?;
-    let table = &compositions().by_parts;
-    let found = table.binary_search_by_key(&(a16, b16), |&(x, y, _)| (x, y));
-    char::from_u32(u32::from(table.at(found.ok()?).2))
-}
-
-/// Returns the two-character canonical decomposition of `c` if it exists
-/// in the BMP composition table.
-fn decompose_bmp(c: char) -> Option<(char, char)> {
-    let cp = u16::try_from(u32::from(c)).ok()?;
-    if cp < 0x00C0 {
-        return None;
-    }
-    let table = &compositions().by_composed;
-    let found = table.binary_search_by_key(&cp, |&(_, _, r)| r).ok()?;
-    let &(a, b, _) = table.at(found);
-    Some((char::from_u32(u32::from(a))?, char::from_u32(u32::from(b))?))
-}
-
-/// Recursively expands `c` into its canonical decomposition (excluding Hangul).
-fn push_canonical_decomp(c: char, span: Range<usize>, out: &mut Vec<(Range<usize>, char, u8)>) {
-    if let Some((a, b)) = decompose_bmp(c) {
-        push_canonical_decomp(a, span.clone(), out);
-        push_canonical_decomp(b, span, out);
-    } else {
-        out.push((span, c, canonical_combining_class(c)));
-    }
-}
-
-/// Returns `true` when `c` is a `ccc == 0` second character in `COMP`
-/// (such as Bengali, Oriya, Tamil, Kannada, Malayalam, Sinhala, Myanmar,
-/// and Balinese two-part vowels).
-fn is_starter_composition_second(c: char) -> bool {
-    matches!(
-        u32::from(c),
-        0x09BE
-            | 0x09D7
-            | 0x0B3E
-            | 0x0B56
-            | 0x0B57
-            | 0x0BBE
-            | 0x0BD7
-            | 0x0CC2
-            | 0x0CD5
-            | 0x0CD6
-            | 0x0D3E
-            | 0x0D57
-            | 0x0DCF
-            | 0x0DDF
-            | 0x102E
-            | 0x1B35
-    )
-}
-
-fn needs_nfc_pass(text: &str) -> bool {
-    if text.is_ascii() {
-        return false;
-    }
-    text.chars().any(|c| {
-        let cp = u32::from(c);
-        // No earlier character is the second part of a composition.
-        cp >= 0x0300
-            && ((0x1100..=0x11FF).contains(&cp)
-                || canonical_combining_class(c) > 0
-                || is_starter_composition_second(c))
-    })
-}
+use weavon_core::shared::{
+    canonical_decomposition, combining_class, compose_pair, is_nfc_quick, nfc,
+};
 
 /// Normalizes `text` into NFC canonical composition form.
 ///
-/// Returns `Cow::Borrowed` without allocating when `text` is ASCII or
-/// contains no combining marks, conjoining Hangul Jamo, or starter
-/// composition tails.
+/// Returns `Cow::Borrowed` without allocating when `text` is already in NFC.
 pub fn normalize_nfc(text: &str) -> Cow<'_, str> {
-    if !needs_nfc_pass(text) {
-        return Cow::Borrowed(text);
-    }
-    let clusters = nfc_clusters(text);
-    let mut out = String::with_capacity(text.len());
-    for (_, ch) in clusters {
-        out.push(ch);
-    }
-    if out == text {
-        Cow::Borrowed(text)
-    } else {
-        Cow::Owned(out)
-    }
+    nfc(text)
 }
 
 /// Attaches byte spans of marks composed into `cluster[0]` onto touching
@@ -191,7 +24,7 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
         pending.clear();
         return;
     }
-    pending.sort_cold_by_key(|r| (r.start, r.end));
+    pending.sort_cold_fn(|a, b| (a.start, a.end).cmp(&(b.start, b.end)));
     pending.dedup_by(|next, last| {
         let touches = next.start <= last.end;
         if touches {
@@ -222,28 +55,24 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
         .char_indices()
         .map(|(i, c)| (i..i + c.len_utf8(), c))
         .collect();
-    if !needs_nfc_pass(text) {
+    if is_nfc_quick(text) {
         return raw;
     }
     let mut expanded: Vec<(Range<usize>, char, u8)> = Vec::with_capacity(raw.len());
-    for (idx, (span, ch)) in raw.iter().enumerate() {
-        let ccc = canonical_combining_class(*ch);
-        let next_comb = raw
-            .get(idx + 1)
-            .is_some_and(|(_, nc)| canonical_combining_class(*nc) > 0);
-        if ccc == 0 && next_comb && u32::from(*ch) >= 0x00C0 {
-            push_canonical_decomp(*ch, span.clone(), &mut expanded);
+    for (span, ch) in raw {
+        if let Some(parts) = canonical_decomposition(ch) {
+            for &part in parts {
+                expanded.push((span.clone(), part, combining_class(part)));
+            }
         } else {
-            expanded.push((span.clone(), *ch, ccc));
+            expanded.push((span, ch, combining_class(ch)));
         }
     }
-    // Canonical ordering of combining mark runs (stable sort by CCC).
     for marks in expanded.chunk_by_mut(|a, b| a.2 > 0 && b.2 > 0) {
         if !marks.is_sorted_by_key(|m| m.2) {
-            marks.sort_cold_by_key(|m| m.2);
+            marks.sort_cold_fn(|a, b| a.2.cmp(&b.2));
         }
     }
-    // Canonical composition (UAX #15).
     let mut out: Vec<(Range<usize>, char)> = Vec::with_capacity(expanded.len());
     let mut pending: Vec<Range<usize>> = Vec::new();
     let mut starter_idx: Option<usize> = None;
@@ -272,50 +101,4 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
         flush_composed_spans(out.at_mut(si..), &mut pending);
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ccc_table::CCC_RANGES;
-    use super::composition_table::COMP;
-    use super::*;
-
-    #[test]
-    fn the_unpacked_tables_are_the_source_tables() {
-        assert_eq!(compositions().by_parts, COMP);
-        for c in '\0'..=char::MAX {
-            let range = CCC_RANGES
-                .iter()
-                .find(|&&(lo, hi, _)| (u32::from(lo)..=u32::from(hi)).contains(&u32::from(c)));
-            let class = range.map_or(0, |&(_, _, class)| class);
-            assert_eq!(canonical_combining_class(c), class, "{c:?}");
-        }
-    }
-
-    #[test]
-    fn every_comp_pair_triggers_fast_path_and_composes() {
-        for &(a, b, r) in COMP {
-            let Some(ca) = char::from_u32(u32::from(a)) else {
-                continue;
-            };
-            let Some(cb) = char::from_u32(u32::from(b)) else {
-                continue;
-            };
-            let Some(cr) = char::from_u32(u32::from(r)) else {
-                continue;
-            };
-            let mut pair = String::new();
-            pair.push(ca);
-            pair.push(cb);
-            assert!(
-                needs_nfc_pass(&pair),
-                "fast path skipped COMP pair U+{a:04X} + U+{b:04X}"
-            );
-            assert_eq!(
-                normalize_nfc(&pair).as_ref(),
-                cr.to_string(),
-                "failed to compose U+{a:04X} + U+{b:04X} -> U+{r:04X}"
-            );
-        }
-    }
 }

@@ -1,94 +1,171 @@
 //! The object types of the `pandoc` module and the table of their fields.
 
+use std::sync::OnceLock;
+
 use weavon_ast::{Alignment, CitationMode, ListNumberDelim, ListNumberStyle, MathType, QuoteType};
 
 use super::Field;
 
-macro_rules! kinds {
-    ($($kind:ident $fields:literal)*) => {
-        /// The type of a node. The elements have the order in which a filter
-        /// looks for its functions (`src/meta_tables.txt`).
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-        pub(crate) enum Kind {
-            $($kind),*
-        }
-
-        const KINDS: &[Kind] = &[$(Kind::$kind),*];
-
-        /// One line for each type: its name, then its fields.
-        const TABLE: &str = concat!($(stringify!($kind), " ", $fields, "\n"),*);
-    };
+/// The type of a node. The elements have the order in which a filter
+/// looks for its functions (`src/meta_tables.txt`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Kind {
+    Div,
+    Figure,
+    Table,
+    HorizontalRule,
+    Header,
+    DefinitionList,
+    BulletList,
+    OrderedList,
+    BlockQuote,
+    RawBlock,
+    CodeBlock,
+    LineBlock,
+    Para,
+    Plain,
+    Span,
+    Note,
+    Image,
+    Link,
+    RawInline,
+    Math,
+    LineBreak,
+    SoftBreak,
+    Space,
+    Code,
+    Cite,
+    Quoted,
+    SmallCaps,
+    Subscript,
+    Superscript,
+    Strikeout,
+    Strong,
+    Underline,
+    Emph,
+    Str,
+    Cell,
+    Row,
+    TableHead,
+    TableFoot,
+    TableBody,
+    Caption,
+    Citation,
+    ListAttributes,
+    Pandoc,
+    Attr,
+    AttributeList,
+    Version,
 }
 
-// A field is `name:T`, or `name/parameter:T` when the parameter of the
-// constructor has a different name. The fields have the order of the
-// parameters. A script can leave out a parameter with `?`, and `?1` gives it
-// the number 1 then. `T` is one of these letters:
-//
-// a Attr            f TableFoot      m MathType         s list of ColSpec
-// b TableBody list  g Alignment      n integer          t text
-// c Citation list   h TableHead      o CitationMode     x list of texts
-// d ListNumberDelim k Caption        p key-value pairs  y ListNumberStyle
-// e Meta            l ListAttributes q QuoteType        B Blocks
-// r Format          C list of Cell   D definitions      I Inlines
-// L lines           M list items     R list of Row      S Inlines or nil
-kinds! {
-    Div "content:B attr:a?"
-    Figure "content:B caption:k? attr:a?"
-    Table "caption:k colspecs:s head:h bodies:b foot:f attr:a?"
-    HorizontalRule ""
-    Header "level:n content:I attr:a?"
-    DefinitionList "content:D"
-    BulletList "content/items:M"
-    OrderedList "content/items:M listAttributes:l?"
-    BlockQuote "content:B"
-    RawBlock "format:r text:t"
-    CodeBlock "text:t attr:a?"
-    LineBlock "content:L"
-    Para "content:I"
-    Plain "content:I"
-    Span "content:I attr:a?"
-    Note "content:B"
-    Image "caption:I src:t title:t? attr:a?"
-    Link "content:I target:t title:t? attr:a?"
-    RawInline "format:r text:t"
-    Math "mathtype:m text:t"
-    LineBreak ""
-    SoftBreak ""
-    Space ""
-    Code "text/code:t attr:a?"
-    Cite "content:I citations:c"
-    Quoted "quotetype:q content:I"
-    SmallCaps "content:I"
-    Subscript "content:I"
-    Superscript "content:I"
-    Strikeout "content:I"
-    Strong "content:I"
-    Underline "content:I"
-    Emph "content:I"
-    Str "text:t"
-    Cell "contents/blocks:B alignment/align:g? row_span/rowspan:n?1 col_span/colspan:n?1 attr:a?"
-    Row "cells:C? attr:a?"
-    TableHead "rows:R? attr:a?"
-    TableFoot "rows:R? attr:a?"
-    TableBody "body:R? head:R? row_head_columns:n? attr:a?"
-    Caption "long:B? short:S?"
-    Citation "id:t mode:o prefix:I? suffix:I? note_num:n? hash:n?"
-    ListAttributes "start:n?1 style:y? delimiter:d?"
-    Pandoc "blocks:B meta:e?"
-    Attr "identifier:t classes:x attributes:p"
-    AttributeList ""
-    Version ""
+const KINDS: &[Kind] = &[
+    Kind::Div,
+    Kind::Figure,
+    Kind::Table,
+    Kind::HorizontalRule,
+    Kind::Header,
+    Kind::DefinitionList,
+    Kind::BulletList,
+    Kind::OrderedList,
+    Kind::BlockQuote,
+    Kind::RawBlock,
+    Kind::CodeBlock,
+    Kind::LineBlock,
+    Kind::Para,
+    Kind::Plain,
+    Kind::Span,
+    Kind::Note,
+    Kind::Image,
+    Kind::Link,
+    Kind::RawInline,
+    Kind::Math,
+    Kind::LineBreak,
+    Kind::SoftBreak,
+    Kind::Space,
+    Kind::Code,
+    Kind::Cite,
+    Kind::Quoted,
+    Kind::SmallCaps,
+    Kind::Subscript,
+    Kind::Superscript,
+    Kind::Strikeout,
+    Kind::Strong,
+    Kind::Underline,
+    Kind::Emph,
+    Kind::Str,
+    Kind::Cell,
+    Kind::Row,
+    Kind::TableHead,
+    Kind::TableFoot,
+    Kind::TableBody,
+    Kind::Caption,
+    Kind::Citation,
+    Kind::ListAttributes,
+    Kind::Pandoc,
+    Kind::Attr,
+    Kind::AttributeList,
+    Kind::Version,
+];
+
+fn table() -> &'static str {
+    cold!(
+        "Div content:B attr:a?\n\
+Figure content:B caption:k? attr:a?\n\
+Table caption:k colspecs:s head:h bodies:b foot:f attr:a?\n\
+HorizontalRule \n\
+Header level:n content:I attr:a?\n\
+DefinitionList content:D\n\
+BulletList content/items:M\n\
+OrderedList content/items:M listAttributes:l?\n\
+BlockQuote content:B\n\
+RawBlock format:r text:t\n\
+CodeBlock text:t attr:a?\n\
+LineBlock content:L\n\
+Para content:I\n\
+Plain content:I\n\
+Span content:I attr:a?\n\
+Note content:B\n\
+Image caption:I src:t title:t? attr:a?\n\
+Link content:I target:t title:t? attr:a?\n\
+RawInline format:r text:t\n\
+Math mathtype:m text:t\n\
+LineBreak \n\
+SoftBreak \n\
+Space \n\
+Code text/code:t attr:a?\n\
+Cite content:I citations:c\n\
+Quoted quotetype:q content:I\n\
+SmallCaps content:I\n\
+Subscript content:I\n\
+Superscript content:I\n\
+Strikeout content:I\n\
+Strong content:I\n\
+Underline content:I\n\
+Emph content:I\n\
+Str text:t\n\
+Cell contents/blocks:B alignment/align:g? row_span/rowspan:n?1 col_span/colspan:n?1 attr:a?\n\
+Row cells:C? attr:a?\n\
+TableHead rows:R? attr:a?\n\
+TableFoot rows:R? attr:a?\n\
+TableBody body:R? head:R? row_head_columns:n? attr:a?\n\
+Caption long:B? short:S?\n\
+Citation id:t mode:o prefix:I? suffix:I? note_num:n? hash:n?\n\
+ListAttributes start:n?1 style:y? delimiter:d?\n\
+Pandoc blocks:B meta:e?\n\
+Attr identifier:t classes:x attributes:p\n\
+AttributeList \n\
+Version \n"
+    )
 }
 
-/// The start and the length of a text in [`TABLE`].
+/// The start and the length of a text in [`table`].
 #[derive(Clone, Copy)]
 struct Place(u16, u8);
 
 impl Place {
     fn text(self) -> &'static str {
         let start = usize::from(self.0);
-        TABLE
+        table()
             .get(start..start + usize::from(self.1))
             .unwrap_or_default()
     }
@@ -112,52 +189,52 @@ struct Packed {
 /// The name and the first field of each type, and all fields.
 struct Layout {
     kinds: [(Place, u8); KINDS.len() + 1],
-    fields: [Packed; FIELD_COUNT],
+    fields: Vec<Packed>,
 }
 
-const FIELD_COUNT: usize = {
-    let (mut at, mut count) = (0, 0);
-    while at < TABLE.len() {
-        count += (TABLE.as_bytes()[at] == b':') as usize;
-        at += 1;
-    }
-    count
-};
+static LAYOUT: OnceLock<Layout> = OnceLock::new();
 
-/// The table as places, so that a call of a constructor reads no text.
-static LAYOUT: Layout = {
-    let text = TABLE.as_bytes();
+fn layout() -> &'static Layout {
+    LAYOUT.get_or_init(build_layout)
+}
+
+#[inline(never)]
+fn build_layout() -> Layout {
+    let text = table().as_bytes();
     let none = Place(0, 0);
     let mut kinds = [(none, 0); KINDS.len() + 1];
-    let mut fields = [Packed {
-        name: none,
-        parameter: none,
-        letter: 0,
-        default: 0,
-    }; FIELD_COUNT];
-    let (mut at, mut start, mut kind, mut field) = (0, 0, 0, 0);
+    let mut fields = Vec::new();
+    let (mut at, mut start, mut kind) = (0, 0, 0);
+    let mut pending_name = none;
     while at < text.len() {
         let word = Place(start as u16, (at - start) as u8);
         match text[at] {
-            b'/' => fields[field].name = word,
+            b'/' => pending_name = word,
             b':' => {
-                if fields[field].name.1 == 0 {
-                    fields[field].name = word;
-                }
-                fields[field].parameter = word;
-                fields[field].letter = text[at + 1];
-                fields[field].default = match (text[at + 2], text[at + 3]) {
-                    (b'?', b'1') => 2,
-                    (b'?', _) => 1,
+                let name = if pending_name.1 == 0 {
+                    word
+                } else {
+                    pending_name
+                };
+                pending_name = none;
+                let letter = text.get(at + 1).copied().unwrap_or(0);
+                let default = match (text.get(at + 2).copied(), text.get(at + 3).copied()) {
+                    (Some(b'?'), Some(b'1')) => 2,
+                    (Some(b'?'), _) => 1,
                     _ => 0,
                 };
-                field += 1;
+                fields.push(Packed {
+                    name,
+                    parameter: word,
+                    letter,
+                    default,
+                });
             }
             b' ' if kinds[kind].0.1 == 0 => kinds[kind].0 = word,
             b' ' => {}
             b'\n' => {
                 kind += 1;
-                kinds[kind].1 = field as u8;
+                kinds[kind].1 = fields.len() as u8;
             }
             _ => {
                 at += 1;
@@ -168,7 +245,7 @@ static LAYOUT: Layout = {
         start = at;
     }
     Layout { kinds, fields }
-};
+}
 
 /// One field of a type, as [`TABLE`] describes it.
 #[derive(Clone, Copy)]
@@ -194,13 +271,16 @@ impl Packed {
 
 impl Kind {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
-        let at = LAYOUT.kinds.iter().position(|(place, _)| place.is(name))?;
+        let at = layout()
+            .kinds
+            .iter()
+            .position(|(place, _)| place.is(name))?;
         KINDS.get(at).copied()
     }
 
     /// The name of the constructor, which is the `tag` of an element.
     pub(crate) fn name(self) -> &'static str {
-        LAYOUT
+        layout()
             .kinds
             .get(self as usize)
             .map_or("", |(place, _)| place.text())
@@ -230,9 +310,10 @@ impl Kind {
     }
 
     fn packed(self) -> &'static [Packed] {
-        let first = |at| LAYOUT.kinds.get(at).map_or(0, |(_, at)| usize::from(*at));
+        let layout = layout();
+        let first = |at| layout.kinds.get(at).map_or(0, |(_, at)| usize::from(*at));
         let fields = first(self as usize)..first(self as usize + 1);
-        LAYOUT.fields.get(fields).unwrap_or_default()
+        layout.fields.get(fields).unwrap_or_default()
     }
 
     pub(crate) fn fields(self) -> impl Iterator<Item = Spec> {

@@ -71,9 +71,9 @@ impl McpServer {
             "injection" => (false, true),
             "all" => (true, true),
             _ => {
-                return Err(ToolError::option(
-                    "Give `lint`, `injection` or `all` for `checks`.",
-                ));
+                return Err(ToolError::option(cold!(
+                    "Give `lint`, `injection` or `all` for `checks`."
+                )));
             }
         };
         let format = a.str("from").map(reader_format).transpose()?.flatten();

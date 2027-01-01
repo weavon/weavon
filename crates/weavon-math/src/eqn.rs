@@ -115,7 +115,7 @@ impl Eqn {
             },
             Exp::Text(style, text) => {
                 let text = quote(text);
-                match style.map(|style| style.other) {
+                match style.map(|style| style.other()) {
                     None | Some("normal") => weavon_ast::join_text!("roman ", text),
                     Some("bold") => weavon_ast::join_text!("bold ", text),
                     _ => text,
@@ -123,7 +123,7 @@ impl Eqn {
             }
             Exp::Styled(style, items) => {
                 let body = group(&self.list(items));
-                let (open, close) = weavon_ast::match_name! { style.other,
+                let (open, close) = weavon_ast::match_name! { style.other(),
                     "bold" => ("bold ", ""),
                     "italic" => ("italic ", ""),
                     "bold-italic" => ("bold italic ", ""),
@@ -157,7 +157,7 @@ impl Eqn {
             },
             Exp::Styled(style, items)
                 if !weavon_ast::is_name!(
-                    style.other,
+                    style.other(),
                     "normal" | "bold" | "italic" | "bold-italic"
                 ) && empty_or_one_atom(items) =>
             {

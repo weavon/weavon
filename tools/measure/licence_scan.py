@@ -46,10 +46,11 @@ never gives 0 or 1.
 
 Two more scans need no index, so CI runs them:
 
-    licence_scan.py packs        each pack of FONT_PACKS and the pack of OFFICE_FONTS has
-                                 a row in the pack table of docs/DATA_FILES_LICENCES.md
-                                 with the same licence, and each licence of that table
-                                 and of OFFICE_FONTS is on PACK_LICENCES
+    licence_scan.py packs        each pack of font_packs.tsv and the pack of
+                                 office_fonts.tsv has a row in the pack table of
+                                 docs/DATA_FILES_LICENCES.md with the same
+                                 licence, and each licence of that table
+                                 and of office_fonts.tsv is on PACK_LICENCES
     licence_scan.py clean-spec   no tracked file starts with the licence header of a
                                  project of docs/PRIOR_ART.md whose code Weavon never
                                  copies, or with a copyleft licence header
@@ -384,13 +385,13 @@ def scan_tree(index: dict[str, array], min_hits: int) -> int:
 PACK_LICENCES = {
     "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "MIT", "MIT-0", "OFL-1.1", "Unicode-3.0", "Zlib",
 }
-PACK_SOURCE = "crates/weavon-data/src/fonts.rs"
-OFFICE_SOURCE = "crates/weavon-data/src/fonts/office.rs"
+# Each row has the pack in the column 1 and the licence in the column 5.
+PACK_SOURCE = "crates/weavon-data/data/font_packs.tsv"
+# Each row has the file name in the column 4 and the licence in the column 7.
+OFFICE_SOURCE = "crates/weavon-data/data/office_fonts.tsv"
 OFFICE_PACK = "office"
 PACK_TABLE = "docs/DATA_FILES_LICENCES.md"
 PACK_SECTION = "\n## Packs and model weights\n"
-FONT_PACK = re.compile(r'FontPackSpec\s*\{[^}]*?\bid:\s*"([^"]+)"[^}]*?\blicense:\s*"([^"]+)"', re.DOTALL)
-OFFICE_FILE = re.compile(r'\bfilename:\s*"([^"]+)"[^}]*?\blicense:\s*"([^"]+)"', re.DOTALL)
 PACK_ROW = re.compile(r"^\| `([^`]+)` \| (font|weights) \| [^|]+ \| ([^|]+?) \|$")
 PACK_HEADER = ("| Pack |", "| --- |")
 
@@ -413,13 +414,16 @@ def off_the_list(licence: str) -> bool:
     return any(part not in PACK_LICENCES for part in licence.split(" AND "))
 
 
+def columns(path: Path, name: int, licence: int) -> list[tuple[str, str]]:
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+    if not rows or any(len(row) < licence or not row[licence - 1] for row in rows):
+        raise ToolError(f"{path.name} has no row, or a row with no licence")
+    return [(row[name - 1], row[licence - 1]) for row in rows]
+
+
 def pack_problems(root: Path) -> tuple[int, list[str]]:
-    font_packs = FONT_PACK.findall((root / PACK_SOURCE).read_text(encoding="utf-8"))
-    if not font_packs:
-        raise ToolError(f"{PACK_SOURCE} has no FontPackSpec with an id and a licence")
-    office = OFFICE_FILE.findall((root / OFFICE_SOURCE).read_text(encoding="utf-8"))
-    if not office:
-        raise ToolError(f"{OFFICE_SOURCE} has no file with a licence")
+    font_packs = columns(root / PACK_SOURCE, 1, 5)
+    office = columns(root / OFFICE_SOURCE, 4, 7)
     code = {name: (PACK_SOURCE, licence) for name, licence in font_packs}
     code[OFFICE_PACK] = (OFFICE_SOURCE, " AND ".join(sorted({licence for _, licence in office})))
     _, found, section = (root / PACK_TABLE).read_text(encoding="utf-8").partition(PACK_SECTION)
@@ -440,7 +444,7 @@ def pack_problems(root: Path) -> tuple[int, list[str]]:
         if off_the_list(licence):
             problems.append(f"{PACK_TABLE}: the {kind} pack {name} has the licence {licence}, which is not on the pack list")
         if kind == "font" and name not in code:
-            problems.append(f"{PACK_TABLE}: the font pack {name} is not in FONT_PACKS")
+            problems.append(f"{PACK_TABLE}: the font pack {name} is not in {PACK_SOURCE}")
     for name, (source, licence) in code.items():
         if name not in rows:
             problems.append(f"{source}: the pack {name} has no row in {PACK_TABLE}")

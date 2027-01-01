@@ -46,7 +46,7 @@ impl<'a> Evaluator<'a, '_> {
         let extra_columns = count.saturating_sub(real_cells);
         if real_cells > 0 && extra_columns > limit {
             return Err(crate::BoxError::from(
-                self.fail(pos, "The Typst table exceeds the cell limit."),
+                self.fail(pos, cold!("The Typst table exceeds the cell limit.")),
             ));
         }
         self.spend(
@@ -196,7 +196,8 @@ impl<'a> Evaluator<'a, '_> {
                     origin,
                     ..
                 } = *cell;
-                let too_large = || self.fail(origin, "The Typst table exceeds the cell limit.");
+                let too_large =
+                    || self.fail(origin, cold!("The Typst table exceeds the cell limit."));
                 if width > cols || x.is_some_and(|x| x > cols - width) {
                     return Err(crate::BoxError::from(self.fail(
                         origin,
@@ -207,7 +208,10 @@ impl<'a> Evaluator<'a, '_> {
                 let y = y
                     .map(|row| {
                         row.checked_sub(top).ok_or_else(|| {
-                            self.fail(origin, "The Typst cell row is before its table section.")
+                            self.fail(
+                                origin,
+                                cold!("The Typst cell row is before its table section."),
+                            )
                         })
                     })
                     .transpose()?;
@@ -251,12 +255,13 @@ impl<'a> Evaluator<'a, '_> {
                 }
                 let Some((slot, bottom)) = location else {
                     return Err(if y.is_some() {
-                        crate::BoxError::from(
-                            self.fail(origin, "The requested Typst cell position is occupied."),
-                        )
+                        crate::BoxError::from(self.fail(
+                            origin,
+                            cold!("The requested Typst cell position is occupied."),
+                        ))
                     } else {
                         crate::BoxError::from(
-                            self.fail(origin, "The Typst table exceeds the cell limit."),
+                            self.fail(origin, cold!("The Typst table exceeds the cell limit.")),
                         )
                     });
                 };

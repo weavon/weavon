@@ -65,13 +65,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let wide = |unit: fn([u8; 2]) -> u16| {
         let (pairs, rest) = bytes[2..].as_chunks();
         if !rest.is_empty() {
-            return Err(bad("not UTF-16 text"));
+            return Err(bad(cold!("not UTF-16 text")));
         }
         let units = pairs.iter().map(|&pair| unit(pair));
         char::decode_utf16(units)
             .collect::<std::result::Result<String, _>>()
             .map(Cow::Owned)
-            .map_err(|_| bad("not UTF-16 text"))
+            .map_err(|_| bad(cold!("not UTF-16 text")))
     };
     if bytes.starts_with(b"\xFE\xFF") {
         return wide(u16::from_be_bytes);
@@ -81,7 +81,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     }
     std::str::from_utf8(bytes)
         .map(Cow::Borrowed)
-        .map_err(|_| bad("not UTF-8 text"))
+        .map_err(|_| bad(cold!("not UTF-8 text")))
 }
 
 struct Namespaces {
@@ -98,14 +98,14 @@ impl Namespaces {
     fn qname(&self, name: &str, is_attribute: bool) -> Result<QName> {
         let (prefix, local) = name.split_once(':').unwrap_or(("", name));
         if !is_name(name) || local.is_empty() || local.contains(':') {
-            return Err(bad("a name is not a qualified name"));
+            return Err(bad(cold!("a name is not a qualified name")));
         }
         let namespace = match prefix {
             "" if is_attribute => "".into(),
             _ => match self.bindings.get(prefix).and_then(|uris| uris.last()) {
                 Some(uri) => Rc::clone(uri),
                 None if prefix.is_empty() => "".into(),
-                None => return Err(bad("a prefix has no namespace")),
+                None => return Err(bad(cold!("a prefix has no namespace"))),
             },
         };
         Ok(QName {
@@ -155,7 +155,7 @@ pub(super) fn read(
         match token.kind {
             Kind::Start | Kind::Empty => {
                 if open.is_empty() && has_root {
-                    return Err(bad("the document has two root elements"));
+                    return Err(bad(cold!("the document has two root elements")));
                 }
                 if open.len() >= limits.max_depth {
                     return Err(Fault::limit(Limit::Depth));
@@ -169,24 +169,24 @@ pub(super) fn read(
             }
             Kind::End => {
                 if open.last().map(|element| element.tag) != Some(end_name(body)) {
-                    return Err(bad("an end tag does not match its start tag"));
+                    return Err(bad(cold!("an end tag does not match its start tag")));
                 }
                 close_element(&mut open, place, &mut namespaces, visit);
             }
             Kind::Text if open.is_empty() => {
                 let body = body.trim_start_matches('\u{FEFF}');
                 if !body.bytes().all(is_space) {
-                    return Err(bad("text occurs outside the root element"));
+                    return Err(bad(cold!("text occurs outside the root element")));
                 }
             }
             Kind::CData | Kind::Doctype if grammar == Grammar::Packet => {
-                return Err(bad(
-                    "XMP does not permit character data sections and document types",
-                ));
+                return Err(bad(cold!(
+                    "XMP does not permit character data sections and document types"
+                )));
             }
             Kind::Text | Kind::CData => {
                 if !body.chars().all(is_valid_xml_char) || body.contains('&') {
-                    return Err(bad("text has a character that XML does not permit"));
+                    return Err(bad(cold!("text has a character that XML does not permit")));
                 }
                 visit(Event::Text(body, place));
             }
@@ -201,7 +201,7 @@ pub(super) fn read(
         }
     }
     if !open.is_empty() || !has_root {
-        return Err(bad("the root element is missing or does not end"));
+        return Err(bad(cold!("the root element is missing or does not end")));
     }
     Ok(())
 }
@@ -209,19 +209,21 @@ pub(super) fn read(
 fn reference(name: &str) -> Result<char> {
     predefined_or_char_reference(name)
         .and_then(std::result::Result::ok)
-        .ok_or_else(|| bad("a reference has no value"))
+        .ok_or_else(|| bad(cold!("a reference has no value")))
 }
 
 fn attribute_value(raw: &str) -> Result<String> {
     if raw.contains('<') || !raw.chars().all(is_valid_xml_char) {
-        return Err(bad("an attribute has a character that XML does not permit"));
+        return Err(bad(cold!(
+            "an attribute has a character that XML does not permit"
+        )));
     }
     let mut parts = raw.split('&');
     let mut value = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         let (name, rest) = part
             .split_once(';')
-            .ok_or_else(|| bad("a reference has no value"))?;
+            .ok_or_else(|| bad(cold!("a reference has no value")))?;
         value.push(reference(name)?);
         value.push_str(rest);
     }
@@ -242,10 +244,10 @@ fn open_element<'t>(
     let mut prefixes = Vec::new();
     while let Some(attribute) = reader
         .read()
-        .map_err(|_| bad("a tag has an attribute that is not valid"))?
+        .map_err(|_| bad(cold!("a tag has an attribute that is not valid")))?
     {
         if names.insert(&attribute).is_some() {
-            return Err(bad("a tag has the same attribute two times"));
+            return Err(bad(cold!("a tag has the same attribute two times")));
         }
         let value = attribute_value(attribute.value)?;
         let start = at + attribute.at;

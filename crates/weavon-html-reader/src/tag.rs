@@ -275,7 +275,7 @@ impl Tag {
     }
 }
 
-const SHORT_SLOTS: usize = 256;
+const SHORT_SLOTS: usize = 128;
 
 struct ShortNames {
     keys: [u64; SHORT_SLOTS],
@@ -295,7 +295,7 @@ const fn short_key(name: &[u8]) -> u64 {
 }
 
 const fn short_slot(key: u64) -> usize {
-    (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+    (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize
 }
 
 static SHORT_NAMES: ShortNames = {

@@ -297,7 +297,11 @@ fn table_records(
     let magic = u32_at(data, dir).ok_or(TRUNCATED)?;
     match magic {
         0x0001_0000 | 0x7472_7565 | 0x4F54_544F => {}
-        TTCF => return Err(FontError::BadCollection("a face is a nested collection")),
+        TTCF => {
+            return Err(FontError::BadCollection(cold!(
+                "a face is a nested collection"
+            )));
+        }
         other => return Err(FontError::BadMagic(other)),
     }
     let num_tables = u16_at(data, dir + 4).ok_or(TRUNCATED)?;
@@ -371,17 +375,17 @@ impl<'a> Face<'a> {
         }
         let units_per_em = u16_at(head_d, 18).unwrap_or(0);
         if !(16..=16384).contains(&units_per_em) {
-            return Err(bad(tag::HEAD, "unitsPerEm is out of range"));
+            return Err(bad(tag::HEAD, cold!("unitsPerEm is out of range")));
         }
         let loca_long = match i16_at(head_d, 50) {
             Some(0) => false,
             Some(1) => true,
-            _ => return Err(bad(tag::HEAD, "indexToLocFormat is not 0 or 1")),
+            _ => return Err(bad(tag::HEAD, cold!("indexToLocFormat is not 0 or 1"))),
         };
         let maxp = need(tag::MAXP)?;
         let num_glyphs = u16_at(get(maxp), 4).ok_or(FontError::Truncated(tag::MAXP))?;
         if num_glyphs == 0 {
-            return Err(bad(tag::MAXP, "the font has no glyphs"));
+            return Err(bad(tag::MAXP, cold!("the font has no glyphs")));
         }
         if num_glyphs > limits.max_glyphs {
             return Err(FontError::TooManyGlyphs(num_glyphs));
@@ -393,7 +397,7 @@ impl<'a> Face<'a> {
         }
         let num_h_metrics = u16_at(hhea_d, 34).unwrap_or(0);
         if num_h_metrics == 0 || num_h_metrics > num_glyphs {
-            return Err(bad(tag::HHEA, "numberOfHMetrics is out of range"));
+            return Err(bad(tag::HHEA, cold!("numberOfHMetrics is out of range")));
         }
         let hmtx = need(tag::HMTX)?;
         if hmtx.len < 4 * usize::from(num_h_metrics) {
@@ -600,7 +604,7 @@ impl<'a> Face<'a> {
             if total > self.data.len() {
                 return Err(bad(
                     tag::SFNT,
-                    "the tables of the face are larger than the file",
+                    cold!("the tables of the face are larger than the file"),
                 ));
             }
             tables.push((t, self.table(span)));

@@ -582,7 +582,7 @@ fn dc(
 /// Returns the code of an identifier type in ONIX code list 5. The code `01`
 /// is for each type that the list does not name.
 fn onix_code(kind: &str) -> &'static str {
-    weavon_ast::match_name! { kind,
+    weavon_ast::map_name! { kind,
         "ISBN-10" => "02",
         "GTIN-13" => "03",
         "UPC" => "04",
@@ -597,8 +597,8 @@ fn onix_code(kind: &str) -> &'static str {
         "ISBN-A" => "26",
         "JP e-code" => "27",
         "OLCC number" => "28",
-        _ => "01",
     }
+    .unwrap_or("01")
 }
 
 #[inline(never)]

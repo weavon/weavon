@@ -74,52 +74,60 @@ pub(super) mod rules {
     static TEXT_BOX: Rule = Rule::new(
         LossSeverity::Flattened,
         LossCategory::OfficeElement,
-        "office-text-box-flattened\0\0 text box(es) in \0: the text stays, but the box, its position and its frame go",
+        text_id!(
+            "office-text-box-flattened\0\0 text box(es) in \0: the text stays, but the box, its position and its frame go"
+        ),
     );
     static SMART_ART: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::OfficeElement,
-        "office-smartart-dropped\0\0 SmartArt diagram(s) in \0 are not in the output",
+        text_id!("office-smartart-dropped\0\0 SmartArt diagram(s) in \0 are not in the output"),
     );
     static CHART: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::OfficeElement,
-        "office-chart-dropped\0\0 chart(s) in \0 are not in the output",
+        text_id!("office-chart-dropped\0\0 chart(s) in \0 are not in the output"),
     );
     static SHAPE: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::OfficeElement,
-        "office-shape-dropped\0\0 drawing shape(s) in \0 are not in the output",
+        text_id!("office-shape-dropped\0\0 drawing shape(s) in \0 are not in the output"),
     );
     static DOCX_CHANGE: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::TrackedChange,
-        "office-tracked-change-dropped\0\0 tracked change(s): the output keeps only \0, without the authors and dates (use --track-changes=all to keep them)",
+        text_id!(
+            "office-tracked-change-dropped\0\0 tracked change(s): the output keeps only \0, without the authors and dates (use --track-changes=all to keep them)"
+        ),
     );
     static DOCX_COMMENT: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::Comment,
-        "office-comment-dropped\0\0 comment(s) are not in the output (use --track-changes=all to keep them)",
+        text_id!(
+            "office-comment-dropped\0\0 comment(s) are not in the output (use --track-changes=all to keep them)"
+        ),
     );
     static DOCX_STYLE: Rule = Rule::new(
         LossSeverity::Flattened,
         LossCategory::Style,
-        "office-custom-style-flattened\0\0 custom style(s) go: \0 (use -f docx+styles to keep them as custom-style attributes)",
+        text_id!(
+            "office-custom-style-flattened\0\0 custom style(s) go: \0 (use -f docx+styles to keep them as custom-style attributes)"
+        ),
     );
     static SLIDE_COMMENT: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::Comment,
-        "office-comment-dropped\0\0 slide comment(s) are not in the output",
+        text_id!("office-comment-dropped\0\0 slide comment(s) are not in the output"),
     );
     static COMMENT: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::Comment,
-        "office-comment-dropped\0\0 comment(s) are not in the output",
+        text_id!("office-comment-dropped\0\0 comment(s) are not in the output"),
     );
     static CHANGE: Rule = Rule::new(
         LossSeverity::Dropped,
         LossCategory::TrackedChange,
-        "office-tracked-change-dropped\0\0 tracked change(s) are not in the output",
+        text_id!("office-tracked-change-dropped\0\0 tracked change(s) are not in the output"),
     );
 
     /// Returns the index of the first `needle` at or after `from`, else the

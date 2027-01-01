@@ -25,7 +25,7 @@ fn read_leb128(bytes: &mut &[u8]) -> u32 {
 }
 
 fn sorted_nfkd_table() -> Vec<(u32, String)> {
-    let data = weavon_data::inflate_zlib(COMPAT).unwrap_or_default();
+    let data = weavon_data::lzma_decompress_prefix(COMPAT, usize::MAX).unwrap_or_default();
     let mut columns = [&data[..]; 4];
     let count = read_leb128(&mut columns[0]);
     for at in 1..4 {

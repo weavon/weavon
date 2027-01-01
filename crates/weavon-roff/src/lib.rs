@@ -8,44 +8,37 @@ mod man;
 mod mdoc;
 mod writer;
 
-use std::sync::Arc;
-
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 use writer::Format;
 
 /// Returns the reader for a supported format.
 pub fn reader(format: &str) -> Option<Reader> {
     match FormatId::from_name(format) {
-        Some(FormatId::Man) => Some(Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| { man::read(s, o, c).map_err(Into::into) },
-        ))),
-        Some(FormatId::Mdoc) => Some(Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| { mdoc::read(s, o, c).map_err(Into::into) },
-        ))),
+        Some(FormatId::Man) => Some(Reader::text_fn(|s, o, c| {
+            man::read(s, o, c).map_err(Into::into)
+        })),
+        Some(FormatId::Mdoc) => Some(Reader::text_fn(|s, o, c| {
+            mdoc::read(s, o, c).map_err(Into::into)
+        })),
         _ => None,
     }
 }
 
 /// Returns the writer for a supported format.
 pub fn writer(format: &str) -> Option<Writer> {
-    let format = match FormatId::from_name(format) {
-        Some(FormatId::Man) => Format::Man,
-        Some(FormatId::Ms) => Format::Ms,
-        _ => return None,
-    };
-    Some(Writer::Text(Arc::new(TemplateWriter(
-        move |doc: &weavon_ast::Pandoc,
-              options: &weavon_core::WriterOptions,
-              context: &mut weavon_core::Context| {
-            writer::write(format, doc, options, context)
+    match FormatId::from_name(format) {
+        Some(FormatId::Man) => Some(TemplateWriter::writer(|doc, options, context| {
+            writer::write(Format::Man, doc, options, context)
                 .map(weavon_core::shared::text_owned)
                 .map_err(Into::into)
-        },
-    ))))
+        })),
+        Some(FormatId::Ms) => Some(TemplateWriter::writer(|doc, options, context| {
+            writer::write(Format::Ms, doc, options, context)
+                .map(weavon_core::shared::text_owned)
+                .map_err(Into::into)
+        })),
+        _ => None,
+    }
 }
 
 pub(crate) use weavon_core::error::{BoxError, app_err};

@@ -1,56 +1,35 @@
 //! The messages of this crate. `build.rs` packs each text that a macro of this
 //! file names.
 
-use std::fmt::{Display, Write as _};
+use std::fmt::Display;
 
-use crate::cold_tables;
+use weavon_data::MessageId;
 
 /// The texts of the pool in their order. Only the compiler reads them.
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
-/// The start of a text in the pool. A text ends at a form feed.
+/// A text of the pool.
 #[derive(Clone, Copy)]
-pub(crate) struct Message(u16);
+pub(crate) struct Message(MessageId);
 
 impl Message {
     pub(crate) const fn find(text: &str) -> Self {
-        let text = text.as_bytes();
-        let (mut index, mut start) = (0, 0);
-        loop {
-            assert!(index < MESSAGES.len(), "build.rs did not find this text");
-            let known = MESSAGES[index].as_bytes();
-            let mut same = 0;
-            while same < known.len() && same < text.len() && known[same] == text[same] {
-                same += 1;
-            }
-            if same == known.len() && same == text.len() {
-                assert!(start <= u16::MAX as usize, "the pool is too large");
-                return Self(start as u16);
-            }
-            start += known.len() + 1;
-            index += 1;
-        }
+        Self(weavon_data::text_id(MESSAGES, text))
     }
 
     #[cold]
     #[inline(never)]
     pub(crate) fn text(self) -> &'static str {
-        let pool = cold_tables::bytes(cold_tables::MESSAGES);
-        let rest = pool.get(usize::from(self.0)..).unwrap_or_default();
-        let end = rest.iter().position(|&byte| byte == b'\x0c');
-        std::str::from_utf8(&rest[..end.unwrap_or(rest.len())]).unwrap_or_default()
+        static TABLE: weavon_data::MessageTable = weavon_data::MessageTable::new();
+        let blob = include_bytes!(concat!(env!("OUT_DIR"), "/messages.zlib"));
+        weavon_data::nth_message(&TABLE, blob, self.0)
     }
 
     /// The text with one value in place of each `{}`.
     #[cold]
     #[inline(never)]
     pub(crate) fn with(self, values: &[&dyn Display]) -> String {
-        let mut pieces = self.text().split("{}");
-        let mut text = pieces.next().unwrap_or_default().to_owned();
-        for (value, piece) in values.iter().zip(pieces) {
-            let _ = write!(text, "{value}{piece}");
-        }
-        text
+        weavon_data::format_template(self.text(), values)
     }
 }
 

@@ -74,7 +74,7 @@ pub use page_rules::PageRule;
 pub use page_rules::PageRules;
 pub(crate) use page_rules::{
     ContentItem, CounterStyle, LeaderKind, MarginBoxPos, MarginVAlign, NthOf, Overflow, PageGroup,
-    StringPolicy, TextOverflow, WhiteSpace, alpha, roman,
+    StringPolicy, TextOverflow, WhiteSpace, alpha,
 };
 pub(crate) use pseudo::PseudoStyle;
 use pseudo::{PseudoRule, PseudoTarget, parse_pseudo_body, parse_pseudo_selector};

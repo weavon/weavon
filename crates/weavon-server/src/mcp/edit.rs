@@ -3,7 +3,7 @@ use std::fs::Permissions;
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 
 #[cfg(unix)]
@@ -637,7 +637,7 @@ pub(super) fn map_spans(raw: &str, diagnostics: &mut [weavon::Diagnostic]) {
         .filter_map(|d| d.primary.as_mut())
         .flat_map(|span| [&mut span.start, &mut span.end])
         .collect();
-    offsets.sort_cold_by_key(|offset| **offset);
+    offsets.sort_cold_fn(|a, b| a.cmp(b));
     let mut cursor = DecodeCursor::new(raw);
     for offset in offsets {
         *offset = cursor.advance(*offset as usize).decoded_offset as u32;

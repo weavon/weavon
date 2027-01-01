@@ -22,8 +22,6 @@ pub use weavon_latex_reader_core::FieldOptions;
 pub use weavon_latex_reader_core::parse::CONTENT_SKIPPED_DIAGNOSTIC_CODE;
 use weavon_latex_reader_core::{inlines, tokens};
 
-use std::sync::Arc;
-
 use weavon_ast::{Inline, Pandoc};
 use weavon_core::{
     Context, Diagnostic, Error, Extension, Extensions, FormatId, Limits, Reader, ReaderOptions,
@@ -33,14 +31,14 @@ use weavon_core::{
 use crate::parse::{Cold, Stop, new_parser};
 
 pub use crate::raw::{
-    CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
-    graphicspath_folders_by_use, graphicspath_folders_within, raw_tex_block, raw_tex_block_until,
-    raw_tex_inline, raw_tex_inline_across_blank_lines_until, raw_tex_inline_until,
+    CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders_by_use,
+    graphicspath_folders_within, raw_tex_block, raw_tex_block_until, raw_tex_inline,
+    raw_tex_inline_across_blank_lines_until, raw_tex_inline_until,
 };
 
 /// Returns the reader when the format name is `latex`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Latex).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Latex).then(|| Reader::text_fn(read))
 }
 
 fn sources_as_cow_checked<'a>(

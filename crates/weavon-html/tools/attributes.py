@@ -202,6 +202,7 @@ def render(html5, html4_heading, section):
     html = HTML_TEMPLATE.format(
         count=len(html4_heading),
         names=heading_lines,
+        kept="\n            | ".join(f'"{n}"' for n in html4_heading),
         section=section_names,
         fingerprint=fnv1a(html4_heading),
     )
@@ -298,13 +299,17 @@ HTML_TEMPLATE = """\
 //! The attribute names that the HTML writer treats specially.
 
 pub(crate) fn html4_keeps_heading_attribute(name: &str) -> bool {{
-    HTML4_KEPT_ON_HEADING.binary_search(&name).is_ok()
+    weavon_ast::is_name!(
+        name,
+        {kept}
+    )
 }}
 
 pub(crate) fn moves_to_section(name: &str) -> bool {{
     matches!(name, {section})
 }}
 
+#[cfg(test)]
 static HTML4_KEPT_ON_HEADING: [&str; {count}] = [
 {names}];
 

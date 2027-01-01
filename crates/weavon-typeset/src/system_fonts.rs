@@ -5,7 +5,7 @@
 //! entries, and the candidates are sorted, so one machine always picks the
 //! same font.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::{Context, PathKind};
 use weavon_font::normalize_nfc;
 
@@ -178,7 +178,7 @@ fn collect_candidates(
 }
 
 fn ranked_files(mut found: Vec<Candidate>, lang: CjkLang) -> Vec<FontFile> {
-    found.sort_cold_by(|a, b| {
+    found.sort_cold_fn(|a, b| {
         (a.class_tier, a.hint, a.style, a.path.as_str()).cmp(&(
             b.class_tier,
             b.hint,
@@ -213,7 +213,7 @@ fn scan_dir(
     };
     // The host gives the entries in read_dir order. Sorting first keeps the
     // budget deterministic when a folder is close to `MAX_ENTRIES`.
-    names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
+    names.sort_cold_fn(|a, b| a.as_str().cmp(b.as_str()));
     for name in names {
         if !budget.take() {
             return;

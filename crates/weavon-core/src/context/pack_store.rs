@@ -3,7 +3,6 @@
     reason = "`FsPackStore` is the native file system adapter of the pack store and writes, renames and deletes the files of its folder"
 )]
 
-use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
@@ -175,10 +174,11 @@ impl FsPackStore {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        let staged: BTreeSet<_> = names.lines().collect();
+        let mut staged: Vec<&str> = names.lines().collect();
+        staged.sort_cold();
         for name in self.names_with_suffix(".wvpk.ready")? {
             let ready = concat2(name.as_str(), ".wvpk.ready");
-            if staged.contains(name.as_str()) {
+            if staged.binary_search(&name.as_str()).is_ok() {
                 folder.open_regular(&ready)?;
                 folder.rename(&ready, &installed_name(&name))?;
             } else {

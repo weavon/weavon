@@ -71,21 +71,14 @@ impl FilterParms {
 impl Filter {
     /// Returns the filter with this PDF name or its short form.
     pub fn from_name(name: &[u8]) -> Option<Self> {
-        crate::syntax::named(
-            name,
-            &[
-                (b"FlateDecode", Filter::Flate),
-                (b"Fl", Filter::Flate),
-                (b"LZWDecode", Filter::Lzw),
-                (b"LZW", Filter::Lzw),
-                (b"ASCIIHexDecode", Filter::AsciiHex),
-                (b"AHx", Filter::AsciiHex),
-                (b"ASCII85Decode", Filter::Ascii85),
-                (b"A85", Filter::Ascii85),
-                (b"RunLengthDecode", Filter::RunLength),
-                (b"RL", Filter::RunLength),
-            ],
-        )
+        match name {
+            b"FlateDecode" | b"Fl" => Some(Filter::Flate),
+            b"LZWDecode" | b"LZW" => Some(Filter::Lzw),
+            b"ASCIIHexDecode" | b"AHx" => Some(Filter::AsciiHex),
+            b"ASCII85Decode" | b"A85" => Some(Filter::Ascii85),
+            b"RunLengthDecode" | b"RL" => Some(Filter::RunLength),
+            _ => None,
+        }
     }
 
     /// Adds the decoded `data` to `out`, which must be empty. The output of a
@@ -307,7 +300,7 @@ fn flate_end(error: io::Error, has_output: bool, limits: &CosLimits) -> Result<D
         {
             Ok(DataEnd::Early)
         }
-        Err(_) => Err(malformed("the Flate data is not valid")),
+        Err(_) => Err(malformed(cold!("the Flate data is not valid"))),
     }
 }
 
@@ -347,7 +340,7 @@ fn lzw(input: &mut dyn BufRead, early: bool, limits: &CosLimits, out: &mut Vec<u
         } else {
             previous.filter(|_| code == table.len())
         }) else {
-            return Err(malformed("the LZWDecode data is not valid"));
+            return Err(malformed(cold!("the LZWDecode data is not valid")));
         };
         word.clear();
         let mut at = start;
@@ -405,8 +398,11 @@ fn ascii_hex(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) -> 
         if is_whitespace(byte) {
             continue;
         }
-        let digit = hex_digit(byte)
-            .ok_or_else(|| malformed("ASCIIHexDecode data has a byte that is not a hex digit"))?;
+        let digit = hex_digit(byte).ok_or_else(|| {
+            malformed(cold!(
+                "ASCIIHexDecode data has a byte that is not a hex digit"
+            ))
+        })?;
         match high.take() {
             Some(first) => push(out, &[first << 4 | digit], limits)?,
             None => high = Some(digit),
@@ -429,7 +425,9 @@ fn ascii85(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) -> Re
         match byte {
             b'~' => {
                 if !repair && next_significant(input)? != Some(b'>') {
-                    return Err(malformed("ASCII85Decode data has a ~ that no > follows"));
+                    return Err(malformed(cold!(
+                        "ASCII85Decode data has a ~ that no > follows"
+                    )));
                 }
                 break;
             }
@@ -444,17 +442,17 @@ fn ascii85(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) -> Re
             }
             _ if is_whitespace(byte) => {}
             _ => {
-                return Err(malformed(
-                    "ASCII85Decode data has a byte outside the alphabet",
-                ));
+                return Err(malformed(cold!(
+                    "ASCII85Decode data has a byte outside the alphabet"
+                )));
             }
         }
     }
     match filled {
         0 => Ok(()),
-        1 => Err(malformed(
-            "ASCII85Decode data ends in a group of one character",
-        )),
+        1 => Err(malformed(cold!(
+            "ASCII85Decode data ends in a group of one character"
+        ))),
         _ => {
             group[filled..].fill(b'u' - b'!');
             push(out, &base85(&group)?[..filled - 1], limits)
@@ -477,7 +475,7 @@ fn base85(group: &[u8; 5]) -> Result<[u8; 4]> {
         .fold(0u64, |value, &digit| value * 85 + u64::from(digit));
     u32::try_from(value)
         .map(u32::to_be_bytes)
-        .map_err(|_| malformed("an ASCII85Decode group is too large"))
+        .map_err(|_| malformed(cold!("an ASCII85Decode group is too large")))
 }
 
 fn run_length(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) -> Result<()> {
@@ -491,7 +489,7 @@ fn run_length(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) ->
         bytes.clear();
         input.take(u64::from(run)).read_to_end(&mut bytes)?;
         if bytes.len() < usize::from(run) && limits.policy == ParsePolicy::Strict {
-            return Err(malformed("RunLengthDecode data ends inside a run"));
+            return Err(malformed(cold!("RunLengthDecode data ends inside a run")));
         }
         match bytes[..] {
             [byte] if run == 1 => push(out, &vec![byte; len], limits)?,
@@ -516,19 +514,19 @@ fn predict(data: Vec<u8>, parms: &FilterParms, limits: &CosLimits) -> Result<Vec
         || ![1, 2, 4, 8, 16].contains(&bits)
         || !(1..=1 << 20).contains(&columns)
     {
-        return Err(malformed(
-            "the predictor has a Colors, BitsPerComponent or Columns value out of range",
-        ));
+        return Err(malformed(cold!(
+            "the predictor has a Colors, BitsPerComponent or Columns value out of range"
+        )));
     }
     let (colors, bits, columns) = (colors as usize, bits as usize, columns as usize);
     let row_len = (colors * bits * columns).div_ceil(8);
     let stride = match predictor {
         2 => row_len,
         10..=15 => row_len + 1,
-        _ => return Err(malformed("the predictor is not 1, 2 or 10 to 15")),
+        _ => return Err(malformed(cold!("the predictor is not 1, 2 or 10 to 15"))),
     };
     if limits.policy == ParsePolicy::Strict && !data.len().is_multiple_of(stride) {
-        return Err(malformed("the predictor data ends inside a row"));
+        return Err(malformed(cold!("the predictor data ends inside a row")));
     }
     if predictor == 2 {
         tiff(data, row_len, colors, columns, bits, limits)
@@ -549,7 +547,7 @@ fn png(data: &[u8], row_len: usize, bpp: usize, limits: &CosLimits) -> Result<Ve
             if !weavon_core::shared::png::append_row(&mut out, row, row_len, bpp)
                 && limits.policy == ParsePolicy::Strict
             {
-                return Err(malformed("a PNG predictor row has a type above 4"));
+                return Err(malformed(cold!("a PNG predictor row has a type above 4")));
             }
         }
     }

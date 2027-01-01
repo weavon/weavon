@@ -38,7 +38,6 @@ pub use tables::render_grid_table;
 #[doc(hidden)]
 pub use uri::{autolink_label, escape_uri};
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use weavon_ast::{Attr, Block, Inline, Pandoc, SortCold as _, Target, Text};
@@ -93,11 +92,26 @@ pub fn writer(format: &str) -> Option<Writer> {
         Some(FormatId::Markua) => Variant::Markua,
         _ => return None,
     };
-    Some(Writer::Text(Arc::new(weavon_core::TemplateWriter(
-        move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
-            write(doc, options, context, variant)
-        },
-    ))))
+    Some(Writer::text_tagged(
+        variant as u8,
+        true,
+        write_variant_tagged,
+    ))
+}
+
+fn write_variant_tagged(
+    tag: u8,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Text> {
+    let variant = match tag {
+        0 => Variant::Markdown,
+        1 => Variant::Commonmark,
+        2 => Variant::Plain,
+        _ => Variant::Markua,
+    };
+    write(doc, options, context, variant)
 }
 
 /// Renders a document as a Pandoc Markdown fragment in the forms that the
@@ -388,7 +402,7 @@ pub(crate) struct W<'a> {
     pub next_ref_number: u64,
     /// Exact integer text labels already claimed by earlier references (for
     /// example `"1"`, but not `"1 "` with trailing whitespace).
-    pub used_ref_numbers: std::collections::BTreeSet<u64>,
+    pub used_ref_numbers: std::collections::HashSet<u64>,
     /// The automatic identifiers of the headings written so far.
     pub heading_ids: weavon_core::shared::IdentifierSet,
     /// True while rendering the body of a CriticMarkup `{==…==}` comment
@@ -446,7 +460,7 @@ impl<'a> W<'a> {
             pending_targets: Vec::new(),
             pending_target_index: HashIndex::new(),
             next_ref_number: 1,
-            used_ref_numbers: std::collections::BTreeSet::new(),
+            used_ref_numbers: std::collections::HashSet::new(),
             heading_ids: weavon_core::shared::IdentifierSet::new(),
             in_critic_highlight: false,
             round_trip: false,

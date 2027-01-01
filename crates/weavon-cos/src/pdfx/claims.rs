@@ -56,9 +56,11 @@ impl PdfAClaim {
         if !is_one_of(part.as_bytes(), "1 2 3") || !is_one_of(conformance.as_bytes(), "A B U") {
             return None;
         }
-        Some(new_packet(&format!(
-            "<pdfaid:part>{part}</pdfaid:part>\
-             <pdfaid:conformance>{conformance}</pdfaid:conformance>"
+        Some(new_packet(&say!(
+            "<pdfaid:part>{}</pdfaid:part>\
+             <pdfaid:conformance>{}</pdfaid:conformance>",
+            part,
+            conformance
         )))
     }
 }
@@ -66,14 +68,16 @@ impl PdfAClaim {
 fn new_packet(claim: &str) -> String {
     let binding = match claim {
         "" => String::new(),
-        _ => format!(" xmlns:pdfaid=\"{PDFA_ID}\""),
+        _ => say!(" xmlns:pdfaid=\"{}\"", PDFA_ID),
     };
-    format!(
+    say!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
-         <rdf:Description rdf:about=\"\"{binding}>{claim}\
-         </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>"
+         <rdf:Description rdf:about=\"\"{}>{}\
+         </rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end=\"w\"?>",
+        binding,
+        claim
     )
 }
 

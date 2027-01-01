@@ -54,21 +54,23 @@ const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
 const PDF: u8 = 8;
 const INJECTION: u8 = 16;
-const CHECKS: [(&str, u8); 6] = [
-    ("audit", AUDIT),
-    ("fonts", FONTS),
-    ("injection", INJECTION),
-    ("lint", LINT),
-    ("pdf", PDF),
-    ("all", LINT | AUDIT | FONTS | PDF | INJECTION),
+const CHECK_NAMES: &str = "audit fonts injection lint pdf all";
+const CHECK_BITS: [u8; 6] = [
+    AUDIT,
+    FONTS,
+    INJECTION,
+    LINT,
+    PDF,
+    LINT | AUDIT | FONTS | PDF | INJECTION,
 ];
 
 /// The names of the checks in `checks`, in alphabetical order.
 fn check_names(checks: u8) -> Vec<&'static str> {
-    CHECKS
-        .iter()
+    CHECK_NAMES
+        .split(' ')
+        .zip(CHECK_BITS)
         .filter(|(_, bit)| bit.count_ones() == 1 && checks & bit != 0)
-        .map(|(name, _)| *name)
+        .map(|(name, _)| name)
         .collect_vec()
 }
 
@@ -79,13 +81,14 @@ const DROPPED: u8 = 8;
 const DEGRADED: u8 = 16;
 const FLATTENED: u8 = 32;
 
-const FAIL_ON: [(&str, u8); 6] = [
-    ("error", ERROR),
-    ("warning", ERROR | WARNING),
-    ("dropped", DROPPED),
-    ("degraded", DROPPED | DEGRADED),
-    ("any", u8::MAX),
-    ("never", 0),
+const FAIL_ON_NAMES: &str = "error warning dropped degraded any never";
+const FAIL_ON_BITS: [u8; 6] = [
+    ERROR,
+    ERROR | WARNING,
+    DROPPED,
+    DROPPED | DEGRADED,
+    u8::MAX,
+    0,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +102,7 @@ impl FailOn {
     #[inline(never)]
     pub(super) fn parse(command: &str, value: &str) -> Result<FailOn> {
         let never_alone = value == "never" || value.split(',').all(|item| item != "never");
-        bits(&FAIL_ON, value)
+        bits(FAIL_ON_NAMES, &FAIL_ON_BITS, value)
             .filter(|_| never_alone)
             .map(FailOn)
             .ok_or_else(|| {
@@ -260,17 +263,18 @@ fn option_error(text: String) -> BoxError {
     crate::opt_err(&text)
 }
 
-fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
+fn bits(names: &str, masks: &[u8], value: &str) -> Option<u8> {
     value.split(',').try_fold(0, |bits, item| {
-        table
-            .iter()
+        names
+            .split(' ')
+            .zip(masks)
             .find(|(name, _)| *name == item)
             .map(|(_, more)| bits | more)
     })
 }
 
 fn parse_checks(value: &str) -> Result<u8> {
-    bits(&CHECKS, value).ok_or_else(|| {
+    bits(CHECK_NAMES, &CHECK_BITS, value).ok_or_else(|| {
         option_error(say!("weavon check: unknown --checks value '{}'. Give a comma list of lint, audit, fonts, pdf and injection, or all.", value))
     })
 }

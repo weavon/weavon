@@ -39,8 +39,9 @@ pub(super) fn book_context_with_user_data(
     if allow_user_data {
         policy = policy.allow_read_root(user_data_dir.as_str());
     }
-    let jailed = weavon::PolicyHost::new(weavon::ConfiguredNativeHost::new(network), policy);
-    let mut ctx = Context::new(Box::new(jailed));
+    let jailed =
+        weavon::PolicyHost::new(weavon::ConfiguredNativeHost::new(network).boxed(), policy);
+    let mut ctx = Context::new(jailed.boxed());
     ctx.set_compat_mode(CompatMode::Native);
     ctx.set_source_date_epoch(access.source_date_epoch);
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
@@ -272,9 +273,9 @@ fn image_chapter(config: &ResolvedConfig, chapter_path: &str) -> Option<Pandoc> 
 /// unless `from:` turns them off, and `x_charts` needs a trusted project.
 fn book_extensions(config: &ResolvedConfig, trusted: bool) -> Result<(FormatSpec, Extensions)> {
     let default_from = if trusted {
-        "markdown+x_include+x_crossref+x_diagrams+x_charts"
+        cold!("markdown+x_include+x_crossref+x_diagrams+x_charts")
     } else {
-        "markdown+x_include+x_crossref+x_diagrams"
+        cold!("markdown+x_include+x_crossref+x_diagrams")
     };
     let from_spec_str = config.from.as_ref().map_or(default_from, |f| f.as_str());
     let from_spec = formats::format_spec_with_mode(from_spec_str, CompatMode::Native);

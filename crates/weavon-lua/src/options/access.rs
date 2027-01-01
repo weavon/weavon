@@ -20,8 +20,12 @@ use crate::peek::{Budget, Cx, LuaText as _, Peek, PeekError, mismatch};
 use crate::push;
 
 /// Pandoc 3.14 library default abbreviations for `pandoc.ReaderOptions{}`.
-pub(super) const LIBRARY_DEFAULT_ABBREVIATIONS: &str = "Capt. Dr. Gen. Gov. Hon. M.A. M.D. Mr. \
-    Mrs. Ms. Ph.D. Pres. Prof. Rep. Rev. Sen. Sgt. St. cf. ch. cp. e.g. i.e. p. pp. sec. vol. vs.";
+pub(super) fn library_default_abbreviations() -> &'static str {
+    cold!(
+        "Capt. Dr. Gen. Gov. Hon. M.A. M.D. Mr. \
+        Mrs. Ms. Ph.D. Pres. Prof. Rep. Rev. Sen. Sgt. St. cf. ch. cp. e.g. i.e. p. pp. sec. vol. vs."
+    )
+}
 
 /// Options, and the names of the extensions that Lua reads back. The names are
 /// `None` when the extensions come from a format and not from Lua.
@@ -118,11 +122,11 @@ impl Parts {
     /// The names of all options, in the order of the loop `pairs`.
     pub(super) fn names(&self) -> std::str::Split<'static, char> {
         match self.options {
-            Options::Reader(_) => {
+            Options::Reader(_) => cold!(
                 "abbreviations columns default_image_extension extensions \
                 indented_code_classes standalone strip_comments tab_stop track_changes"
-            }
-            Options::Writer(_) => {
+            ),
+            Options::Writer(_) => cold!(
                 "chunk_template cite_method columns dpi email_obfuscation epub_chapter_level \
                 epub_fonts epub_metadata epub_subdirectory epub_title_page extensions \
                 figure_caption_position highlight_method html_math_method html_q_tags \
@@ -131,7 +135,7 @@ impl Parts {
                 reference_links reference_location section_divs setext_headers slide_level \
                 split_level tab_stop table_caption_position table_of_contents template \
                 toc_depth top_level_division variables wrap_text"
-            }
+            ),
         }
         .split(' ')
     }
@@ -145,7 +149,7 @@ impl Parts {
     /// of that option.
     pub(super) fn show(&mut self, max_depth: usize) -> String {
         let form = match self.options {
-            Options::Reader(_) => {
+            Options::Reader(_) => cold!(
                 "ReaderOptions {readerExtensions = Extensions (fromList <extensions>), \
                 readerStandalone = <standalone>, readerColumns = <columns>, \
                 readerTabStop = <tab_stop>, \
@@ -154,8 +158,8 @@ impl Parts {
                 readerDefaultImageExtension = <default_image_extension>, \
                 readerTrackChanges = <track_changes>, \
                 readerStripComments = <strip_comments>, readerTypstInputs = []}"
-            }
-            Options::Writer(_) => {
+            ),
+            Options::Writer(_) => cold!(
                 "WriterOptions {writerTemplate = <template>, \
                 writerVariables = Context {unContext = fromList []}, \
                 writerTabStop = <tab_stop>, writerTableOfContents = <table_of_contents>, \
@@ -182,7 +186,7 @@ impl Parts {
                 writerTableCaptionPosition = <table_caption_position>, \
                 writerSyntaxMap = fromList [], writerPreferAscii = <prefer_ascii>, \
                 writerLinkImages = <link_images>}"
-            }
+            ),
         };
         let mut shown = String::new();
         for piece in form.split('>') {
@@ -270,7 +274,7 @@ impl Slot<'_> {
                 }
                 for name in names.iter().flatten() {
                     if Extension::from_name(name).is_none() {
-                        shown.push(join_text!("CustomExtension ", quote(name)));
+                        shown.push(say!("CustomExtension {}", quote(name)));
                     }
                 }
                 list(shown)
@@ -372,7 +376,7 @@ pub(super) trait Choice: Debug {
 }
 
 macro_rules! choices {
-    ($($type:ident [$($value:ident)*] $label:literal $names:literal;)*) => {$(
+    ($($type:ident [$($value:ident)*] $label:literal $names:expr;)*) => {$(
         impl Choice for $type {
             fn names(&self) -> (&'static str, &'static str) {
                 ($label, $names)
@@ -398,14 +402,14 @@ choices! {
     ObfuscationMethod [NoObfuscation ReferenceObfuscation JavascriptObfuscation]
         "obfuscation method" "none references javascript";
     ReferenceLocation [EndOfBlock EndOfSection EndOfDocument] "reference location"
-        "end-of-block end-of-section end-of-document block section document";
+        cold!("end-of-block end-of-section end-of-document block section document");
     TopLevelDivision [TopLevelPart TopLevelChapter TopLevelSection TopLevelDefault]
         "top level division"
-        "top-level-part top-level-chapter top-level-section top-level-default part chapter section default";
+        cold!("top-level-part top-level-chapter top-level-section top-level-default part chapter section default");
     TrackChanges [AcceptChanges RejectChanges AllChanges] "track changes"
-        "accept-changes reject-changes all-changes accept reject all AcceptChanges RejectChanges AllChanges";
+        cold!("accept-changes reject-changes all-changes accept reject all AcceptChanges RejectChanges AllChanges");
     WrapOption [WrapAuto WrapNone WrapPreserve] "wrap method"
-        "wrap-auto wrap-none wrap-preserve auto none preserve";
+        cold!("wrap-auto wrap-none wrap-preserve auto none preserve");
 }
 
 #[cold]
@@ -425,11 +429,11 @@ fn unknown_choice(label: &str, value: &Value) -> PeekError {
         Value::Boolean(on) => on.to_string(),
         other => json_kind(other).to_string(),
     };
-    PeekError::throw(join_text!("failed to decode: Unknown ", label, " ", shown))
+    PeekError::throw(say!("failed to decode: Unknown {} {}", label, shown))
 }
 
 pub(super) fn unknown_property() -> PeekError {
-    PeekError::throw("Cannot set unknown property.".into())
+    PeekError::throw(cold!("Cannot set unknown property.").into())
 }
 
 fn truthy(value: &Value) -> bool {
@@ -438,26 +442,26 @@ fn truthy(value: &Value) -> bool {
 
 fn text_set(cx: &Cx, value: &Value) -> Peek<Abbreviations> {
     let Value::Table(set) = value else {
-        return Err(PeekError::throw(join_text!(
-            mismatch(cx.lua, "table", value).text(),
-            "\n\twhile retrieving Set"
+        return Err(PeekError::throw(say!(
+            "{}\n\twhile retrieving Set",
+            mismatch(cx.lua, "table", value).text()
         )));
     };
-    let mut items = std::collections::BTreeSet::new();
+    let mut items = Vec::new();
     for pair in set.pairs::<Value, Value>() {
         let (item, member) = pair?;
         if truthy(&member) {
-            items.insert(cx.text(&item).map_err(PeekError::thrown)?);
+            items.push(cx.text(&item).map_err(PeekError::thrown)?);
         }
     }
-    Ok(items.into())
+    Ok(items.into_iter().collect())
 }
 
 fn json_text(value: &Value) -> Peek<Text> {
     match value {
         Value::String(text) => Ok(text.text()),
-        other => Err(PeekError::throw(join_text!(
-            "failed to decode: parsing Text failed, expected String, but encountered ",
+        other => Err(PeekError::throw(say!(
+            "failed to decode: parsing Text failed, expected String, but encountered {}",
             json_kind(other)
         ))),
     }
@@ -493,8 +497,8 @@ fn math_method(cx: &Cx, value: &Value) -> Peek<HtmlMathMethod> {
         return Ok(method);
     }
     let shown = crate::json::encode_to_string(cx, value)?;
-    Err(PeekError::throw(join_text!(
-        "failed to decode: Unknown HTML math method ",
+    Err(PeekError::throw(say!(
+        "failed to decode: Unknown HTML math method {}",
         shown
     )))
 }
@@ -589,7 +593,7 @@ fn set_highlight(cx: &Cx, options: &mut WriterOptions, value: &Value) -> Peek<()
         Value::Table(_) => {
             let json = crate::json::encode_to_string(cx, value)?;
             let style = Style::from_json(&json)
-                .map_err(|error| PeekError::throw(join_text!("failed to decode: ", error)))?;
+                .map_err(|error| PeekError::throw(say!("failed to decode: {}", error)))?;
             // A style table that Lua read and did not change keeps the name of
             // its style.
             if matches!(highlight(options), Highlight::Style(current) if *current == style) {
@@ -604,8 +608,8 @@ fn set_highlight(cx: &Cx, options: &mut WriterOptions, value: &Value) -> Peek<()
             (method, Some(label), Some(theme))
         }
         value => {
-            return Err(PeekError::throw(join_text!(
-                "failed to decode: Unknown highlighting method ",
+            return Err(PeekError::throw(say!(
+                "failed to decode: Unknown highlighting method {}",
                 cx.text(value).unwrap_or_else(|_| json_kind(value).into())
             )));
         }

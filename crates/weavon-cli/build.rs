@@ -1,9 +1,9 @@
-//! Platform linker flags, and the LZMA-packed cold texts, messages and licence table of the `weavon` CLI binary.
+//! Platform linker flags, and the packed cold texts, messages and licence table
+//! of the `weavon` CLI binary.
 
-use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use weavon_buildutil::lzma_compress;
+use weavon_buildutil::{lzma_compress, messages};
 
 fn read_cold_texts(manifest: &Path) -> io::Result<String> {
     println!("cargo:rerun-if-changed=cold_texts.txt");
@@ -20,57 +20,6 @@ const MESSAGE_MACROS: [&str; 8] = [
     "io_err!(",
     "pdf_err!(",
 ];
-
-fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
-    if path.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            collect_messages(&entry?.path(), texts)?;
-        }
-    } else if path.extension().is_some_and(|extension| extension == "rs") {
-        let source = std::fs::read_to_string(path)?.replace("\r\n", "\n");
-        for name in MESSAGE_MACROS {
-            for (at, _) in source.match_indices(name) {
-                if let Some(literal) = source[at + name.len()..].trim_start().strip_prefix('"') {
-                    texts.insert(string_value(literal).ok_or_else(|| {
-                        io::Error::other(format!("{}: bad text after {name}", path.display()))
-                    })?);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn string_value(literal: &str) -> Option<String> {
-    let mut value = String::new();
-    let mut rest = literal.chars();
-    loop {
-        match rest.next()? {
-            '"' => return Some(value),
-            '\\' => match rest.next()? {
-                'n' => value.push('\n'),
-                't' => value.push('\t'),
-                'x' => {
-                    let digits = [rest.next()?, rest.next()?].iter().collect::<String>();
-                    value.push(char::from(u8::from_str_radix(&digits, 16).ok()?));
-                }
-                '\n' => rest = rest.as_str().trim_start().chars(),
-                same @ ('"' | '\\' | '\'') => value.push(same),
-                _ => return None,
-            },
-            same => value.push(same),
-        }
-    }
-}
-
-fn collect_and_write_messages(manifest: &Path, out_dir: &Path) -> io::Result<String> {
-    println!("cargo:rerun-if-changed=src");
-    let mut texts = BTreeSet::new();
-    collect_messages(&manifest.join("src"), &mut texts)?;
-    let texts: Vec<String> = texts.into_iter().collect();
-    std::fs::write(out_dir.join("messages.rs"), format!("&{texts:?}"))?;
-    Ok(texts.join("\u{c}"))
-}
 
 fn read_licenses(manifest: &Path) -> io::Result<String> {
     println!("cargo:rerun-if-changed=licenses.tsv");
@@ -102,27 +51,17 @@ fn pack_bundle(
     complete: &str,
     local: &str,
     licenses: &str,
-    messages: &str,
     commands: &str,
 ) -> io::Result<()> {
-    let mut bundle = String::with_capacity(
-        complete.len() + local.len() + licenses.len() + messages.len() + commands.len(),
-    );
-    bundle.push_str(complete);
-    let complete_end = bundle.len();
-    bundle.push_str(commands);
-    let commands_end = bundle.len();
-    bundle.push_str(local);
-    let local_end = bundle.len();
-    bundle.push_str(messages);
-    let messages_end = bundle.len();
-    bundle.push_str(licenses);
+    let bundle = [complete, commands, local, licenses].concat();
+    let complete_end = complete.len();
+    let commands_end = complete_end + commands.len();
+    let local_end = commands_end + local.len();
     let index = [
         format!("const COMPLETE_END: usize = {complete_end};"),
         format!("const COMMANDS_RANGE: std::ops::Range<usize> = {complete_end}..{commands_end};"),
         format!("const LOCAL_RANGE: std::ops::Range<usize> = {commands_end}..{local_end};"),
-        format!("const MESSAGES_RANGE: std::ops::Range<usize> = {local_end}..{messages_end};"),
-        format!("const LICENSES_START: usize = {messages_end};"),
+        format!("const LICENSES_START: usize = {local_end};"),
     ]
     .join("\n");
     std::fs::write(out_dir.join("cli_bundle.rs"), index)?;
@@ -145,14 +84,13 @@ fn main() -> io::Result<()> {
     );
     let topics = weavon_buildutil::cli_spec::generate(&out_dir)?;
     let local = read_cold_texts(&manifest)?;
-    let messages = collect_and_write_messages(&manifest, &out_dir)?;
+    messages::pack(&MESSAGE_MACROS)?;
     let licenses = read_licenses(&manifest)?;
     pack_bundle(
         &out_dir,
         &topics.complete,
         &local,
         &licenses,
-        &messages,
         &topics.commands,
     )?;
 

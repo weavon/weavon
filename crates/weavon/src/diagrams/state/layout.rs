@@ -36,7 +36,7 @@ pub(super) fn compute_scope_layout(
     budget: &Budget,
 ) -> crate::StrResult<ScopeLayout> {
     let Some(scope) = diagram.scopes.get(scope_idx) else {
-        return Err("missing state scope".into());
+        return Err(cold!("missing state scope").into());
     };
     let sizes: Vec<(f64, f64)> = scope
         .nodes

@@ -164,26 +164,7 @@ pub(crate) fn read_text_or_fallback(
     result
 }
 
-const FLAGS: &[&str] = &[
-    "-f",
-    "-r",
-    "--from",
-    "--read",
-    "-t",
-    "-w",
-    "--to",
-    "--write",
-    "-o",
-    "--output",
-    "--compat",
-    "--syntax-highlighting",
-    "--wrap",
-    "--columns",
-    "--id-prefix",
-    "--eol",
-    "--ascii",
-    "--no-config",
-];
+const FLAGS: &str = "-f -r --from --read -t -w --to --write -o --output --compat --syntax-highlighting --wrap --columns --id-prefix --eol --ascii --no-config";
 
 const VALUE_FLAG_COUNT: usize = 16;
 
@@ -210,7 +191,7 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                     Some((k, _)) => (k, true),
                     None => (arg.as_str(), false),
                 };
-                match FLAGS.iter().position(|&known| known == flag) {
+                match FLAGS.split(' ').position(|known| known == flag) {
                     Some(idx) if idx < VALUE_FLAG_COUNT => {
                         expect_value = !has_eq;
                         continue;

@@ -336,10 +336,9 @@ impl Builder {
             .saturating_add(CHUNK_OVERHEAD);
         if self.bytes > self.limit {
             return Err(Error::App(
-                weavon_ast::join_text!(
-                    "The chunks exceed the output limit of ",
-                    self.limit,
-                    " bytes."
+                say!(
+                    "The chunks exceed the output limit of {} bytes.",
+                    self.limit
                 )
                 .into_text(),
             ));
@@ -513,12 +512,10 @@ pub fn render_llms_txt(
     }
     let mut full = head;
     for entry in entries {
-        full.push_str(&weavon_ast::join_text!(
-            "\n---\n\n## ",
+        full.push_str(&say!(
+            "\n---\n\n## {}\n\nSource: {}\n\n",
             one_line(&entry.title),
-            "\n\nSource: ",
-            entry.url,
-            "\n\n"
+            entry.url
         ));
         let body = entry.markdown.trim();
         if !body.is_empty() {

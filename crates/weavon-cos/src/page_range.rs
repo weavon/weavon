@@ -61,11 +61,13 @@ pub enum PageRangeError {
 impl fmt::Display for PageRangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PageRangeError::Empty => f.write_str("the page list has no page"),
+            PageRangeError::Empty => f.write_str(cold!("the page list has no page")),
             PageRangeError::Syntax(at) => {
                 write!(f, "the page list has no page number at byte {at}")
             }
-            PageRangeError::Zero => f.write_str("the page list has page 0, and pages start at 1"),
+            PageRangeError::Zero => {
+                f.write_str(cold!("the page list has page 0, and pages start at 1"))
+            }
             PageRangeError::Reversed { first, last } => {
                 write!(f, "the span {first}-{last} starts after its end")
             }

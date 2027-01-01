@@ -102,10 +102,10 @@ impl<'a> MermaidSource<'a> {
             lines.push((index + 1, statement));
         }
         if description.is_some() {
-            return Err("the 'accDescr' block has no closing '}'".into());
+            return Err(cold!("the 'accDescr' block has no closing '}'").into());
         }
         let Some((&(header_line, header), body)) = lines.split_first() else {
-            return Err("the Mermaid diagram is empty".into());
+            return Err(cold!("the Mermaid diagram is empty").into());
         };
         let mut config = config::parse_front_matter(&front_matter)?;
         for directive in directives.into_iter().take(MAX_DIRECTIVES) {

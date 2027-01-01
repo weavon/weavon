@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_scene::{
     CellHAlign, CellPos, CellRange, CellValue, ColIx, GridIndex, RowIx, SheetCell, SheetSection,
     SheetStyle,
@@ -559,7 +559,7 @@ fn find_shown<'a>(
             cell: cell.filter(is_text).filter(|_| starts),
         });
     }
-    out.sort_cold_by_key(|shown| shown.cols.start);
+    out.sort_cold_fn(|a, b| a.cols.start.cmp(&b.cols.start));
 }
 
 fn tag_empty_cells(

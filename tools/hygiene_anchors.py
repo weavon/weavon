@@ -15,7 +15,6 @@ ALLOWED: dict[str, str] = {
     "crates/weavon-html/tools/attributes.py": "writes html_attributes.rs and attributes.rs and reads them back to compare the whole files",
     "scripts/gen_inventory.py": "writes extensions_data.rs and reads it back to compare the whole file",
     "tools/adr/check_crates.py": "the absence of a deny line in src/lib.rs is the finding that it reports",
-    "tools/measure/licence_scan.py": "runs as a lone copy of the file, and stops with exit 2 when fonts.rs has no FontPackSpec",
     "tools/rust_source.py": "names tests.rs to sort test files by path, and reads each Rust file whole to lex it",
     "tools/same_behaviour/part_api.py": "writes the empty lib.rs of a project, and reads JSON and TOML files",
     "tools/site/build_site.py": "names formats.rs as the source of a fact, and site_data.py reads it",

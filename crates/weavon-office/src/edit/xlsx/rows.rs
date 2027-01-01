@@ -14,29 +14,32 @@ use crate::texts::Quoted;
 
 mod formula;
 
-const ROW_BOUND: &[&str] = &[
-    "hyperlinks",
-    "conditionalFormatting",
-    "dataValidations",
-    "tableParts",
-    "autoFilter",
-    "sortState",
-    "drawing",
-    "legacyDrawing",
-    "legacyDrawingHF",
-    "ignoredErrors",
-    "protectedRanges",
-    "scenarios",
-    "rowBreaks",
-    "oleObjects",
-    "controls",
-    "cellWatches",
-    "dataConsolidate",
-    "smartTags",
-    "customSheetViews",
-    "webPublishItems",
-    "extLst",
-];
+fn is_row_bound(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "hyperlinks"
+            | "conditionalFormatting"
+            | "dataValidations"
+            | "tableParts"
+            | "autoFilter"
+            | "sortState"
+            | "drawing"
+            | "legacyDrawing"
+            | "legacyDrawingHF"
+            | "ignoredErrors"
+            | "protectedRanges"
+            | "scenarios"
+            | "rowBreaks"
+            | "oleObjects"
+            | "controls"
+            | "cellWatches"
+            | "dataConsolidate"
+            | "smartTags"
+            | "customSheetViews"
+            | "webPublishItems"
+            | "extLst"
+    )
+}
 
 const ROW_FREE_RELS: &[&str] = &["printerSettings", "image"];
 
@@ -549,7 +552,7 @@ fn refuse_dependents(
             continue;
         }
         if let Some(found) = tree.children(0).find(|&child| {
-            tree.vocab(child) == Vocab::Spreadsheet && ROW_BOUND.contains(&tree.local(child))
+            tree.vocab(child) == Vocab::Spreadsheet && is_row_bound(tree.local(child))
         }) {
             return Err(edit_err!(
                 Unsupported,

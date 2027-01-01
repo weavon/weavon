@@ -87,7 +87,7 @@ pub fn serve_child_with_scan(
             match kind {
                 "mcp" => Ok(Box::new(crate::mcp::ChildJob::new(settings, scan)?)),
                 "http" => Ok(Box::new(crate::pool::HttpJob::new(settings)?)),
-                _ => Err(invalid("unknown worker kind")),
+                _ => Err(invalid(cold!("unknown worker kind"))),
             }
         },
         guard,
@@ -101,7 +101,7 @@ fn serve(new_job: &mut NewJob<'_>, guard: &dyn Guard) -> io::Result<()> {
     let mut input = BufReader::new(channel.try_clone()?);
     let mut output = BufWriter::new(channel);
     let settings =
-        read_frame(&mut input, MAX_SETTINGS)?.ok_or_else(|| invalid("no settings frame"))?;
+        read_frame(&mut input, MAX_SETTINGS)?.ok_or_else(|| invalid(cold!("no settings frame")))?;
     let mut job = new_job(&settings)?;
     while let Some(frame) = read_frame(&mut input, u64::MAX)? {
         let mut fields = Decoder(&frame);
@@ -135,13 +135,14 @@ const MAX_SETTINGS: u64 = 64 << 20;
 pub(crate) const SECRET_CHILD: &str = "a_child_that_writes_a_secret_to_standard_error";
 
 fn connect() -> io::Result<TcpStream> {
-    let value = std::env::var(CHANNEL_VARIABLE).map_err(|_| invalid("no channel variable"))?;
+    let value =
+        std::env::var(CHANNEL_VARIABLE).map_err(|_| invalid(cold!("no channel variable")))?;
     let (port, key) = value
         .split_once(' ')
-        .ok_or_else(|| invalid("a bad channel variable"))?;
+        .ok_or_else(|| invalid(cold!("a bad channel variable")))?;
     let port = port
         .parse::<u16>()
-        .map_err(|_| invalid("a bad channel port"))?;
+        .map_err(|_| invalid(cold!("a bad channel port")))?;
     let mut channel = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     channel.set_nodelay(true)?;
     channel.write_all(key.as_bytes())?;
@@ -188,10 +189,9 @@ fn accept(
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if let Some(status) = process.try_wait()? {
-                    return Err(io::Error::other(weavon_ast::join_text!(
-                        "the conversion process ended before it connected: ",
-                        status
-                    )));
+                    return Err(io::Error::other(
+                        say!("the conversion process ended before it connected: {}", display: status),
+                    ));
                 }
                 if Instant::now() >= deadline {
                     return Err(io::ErrorKind::TimedOut.into());
@@ -349,7 +349,7 @@ impl Child {
         parts.extend_from_slice(job);
         let _ = self.write(&parts);
         let Some(replies) = &self.replies else {
-            return Outcome::Failed("the conversion process has no channel".to_owned());
+            return Outcome::Failed(cold!("the conversion process has no channel").to_owned());
         };
         let frame = loop {
             let wait = deadline.map_or(STOP_POLL, |deadline| {
@@ -360,10 +360,9 @@ impl Child {
             match replies.recv_timeout(wait) {
                 Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData => {
                     let _ = self.end(Duration::ZERO);
-                    return Outcome::Failed(weavon_ast::join_text!(
-                        "the conversion process sent a bad reply: ",
-                        error
-                    ));
+                    return Outcome::Failed(
+                        say!("the conversion process sent a bad reply: {}", display: error),
+                    );
                 }
                 Ok(frame) => break frame.ok().flatten(),
                 Err(RecvTimeoutError::Disconnected) => break None,
@@ -383,7 +382,7 @@ impl Child {
             },
             Some(_) => {
                 let _ = self.end(Duration::ZERO);
-                Outcome::Failed("the conversion process sent a bad reply".to_owned())
+                Outcome::Failed(cold!("the conversion process sent a bad reply").to_owned())
             }
             None => {
                 let (status, stderr) = self.end(EXIT_TIME);
@@ -441,10 +440,9 @@ pub(crate) fn run_once(
     }
     match Child::start(program, limit, kind, settings, max_payload) {
         Ok(mut child) => child.run(job, deadline, &|| false),
-        Err(error) => Outcome::Failed(weavon_ast::join_text!(
-            "the conversion process did not start: ",
-            error
-        )),
+        Err(error) => {
+            Outcome::Failed(say!("the conversion process did not start: {}", display: error))
+        }
     }
 }
 
@@ -491,10 +489,10 @@ fn failure(status: io::Result<ExitStatus>, stderr: &[u8]) -> String {
         .map(str::to_owned);
     let end = match status {
         Ok(status) => status.code().map_or_else(
-            || "the conversion process stopped".to_owned(),
-            |code| weavon_ast::join_text!("the conversion process ended with code ", code),
+            || cold!("the conversion process stopped").to_owned(),
+            |code| say!("the conversion process ended with code {}", display: code),
         ),
-        Err(error) => weavon_ast::join_text!("the conversion process did not end: ", error),
+        Err(error) => say!("the conversion process did not end: {}", display: error),
     };
     match last_line {
         Some(line) => weavon_ast::join_text!(end, ": ", line),
@@ -534,10 +532,10 @@ pub(crate) fn read_frame(input: &mut dyn BufRead, max: u64) -> io::Result<Option
     input.read_exact(&mut length)?;
     let length = u64::from_le_bytes(length);
     if length > max {
-        return Err(invalid("a frame is larger than its limit"));
+        return Err(invalid(cold!("a frame is larger than its limit")));
     }
-    let length =
-        usize::try_from(length).map_err(|_| invalid("a frame is larger than the address space"))?;
+    let length = usize::try_from(length)
+        .map_err(|_| invalid(cold!("a frame is larger than the address space")))?;
     let mut payload = Vec::new();
     input.take(length as u64).read_to_end(&mut payload)?;
     if payload.len() != length {
@@ -579,15 +577,16 @@ impl<'a> Decoder<'a> {
         let (head, rest) = self
             .0
             .split_first_chunk::<8>()
-            .ok_or_else(|| invalid("a payload ends early"))?;
+            .ok_or_else(|| invalid(cold!("a payload ends early")))?;
         self.0 = rest;
         Ok(u64::from_le_bytes(*head))
     }
 
     pub(crate) fn bytes(&mut self) -> io::Result<&'a [u8]> {
-        let length = usize::try_from(self.u64()?).map_err(|_| invalid("a field is too long"))?;
+        let length =
+            usize::try_from(self.u64()?).map_err(|_| invalid(cold!("a field is too long")))?;
         if length > self.0.len() {
-            return Err(invalid("a payload ends early"));
+            return Err(invalid(cold!("a payload ends early")));
         }
         let (head, rest) = self.0.split_at(length);
         self.0 = rest;
@@ -595,7 +594,7 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn str(&mut self) -> io::Result<&'a str> {
-        std::str::from_utf8(self.bytes()?).map_err(|_| invalid("a text field is not UTF-8"))
+        std::str::from_utf8(self.bytes()?).map_err(|_| invalid(cold!("a text field is not UTF-8")))
     }
 
     pub(crate) fn flag(&mut self) -> io::Result<bool> {

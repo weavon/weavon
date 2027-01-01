@@ -9,6 +9,7 @@
 //! marks, then canonical composition. Hangul syllables use the arithmetic
 //! rule of the Unicode Standard (section 3.12).
 
+use weavon_ast::SortColdFn as _;
 use weavon_ast::sort::SortCold;
 
 use std::borrow::Cow;
@@ -234,6 +235,12 @@ pub fn combining_class(c: char) -> u8 {
     class_in(tables(), c)
 }
 
+/// Composes two characters if they form a primary canonical pair or Hangul syllable.
+#[doc(hidden)]
+pub fn compose_pair(first: char, second: char) -> Option<char> {
+    compose_pair_in(tables(), first, second)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SpanEntry {
     nfc_start: usize,
@@ -446,12 +453,12 @@ fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
 /// Sorts each run of characters with a combining class that is not zero, by class.
 fn order(chars: &mut [(char, u8)]) {
     for run in chars.split_mut(|&(_, class)| class == 0) {
-        run.sort_cold_by_key(|&(_, class)| class);
+        run.sort_cold_fn(|a, b| a.1.cmp(&b.1));
     }
 }
 
 #[inline(never)]
-fn compose_pair(tables: &Tables, first: char, second: char) -> Option<char> {
+fn compose_pair_in(tables: &Tables, first: char, second: char) -> Option<char> {
     let (a, b) = (u32::from(first), u32::from(second));
     if let (Some(l), Some(v)) = (a.checked_sub(L_BASE), b.checked_sub(V_BASE))
         && l < L_COUNT
@@ -486,7 +493,7 @@ fn compose(tables: &Tables, chars: &[(char, u8)]) -> Vec<char> {
             let adjacent = position + 1 == out.len();
             if (adjacent || (last_class != 0 && last_class < class))
                 && let Some(first) = out.get(position).copied()
-                && let Some(composite) = compose_pair(tables, first, c)
+                && let Some(composite) = compose_pair_in(tables, first, c)
             {
                 if let Some(slot) = out.get_mut(position) {
                     *slot = composite;
@@ -517,7 +524,7 @@ fn decompose_with_span(
 
 fn order_with_spans(chars: &mut [(char, u8, usize, usize)]) {
     for run in chars.split_mut(|&(_, class, _, _)| class == 0) {
-        run.sort_cold_by_key(|&(_, class, _, _)| class);
+        run.sort_cold_fn(|a, b| a.1.cmp(&b.1));
     }
 }
 
@@ -533,7 +540,7 @@ fn compose_with_spans(
             let adjacent = position + 1 == out.len();
             if (adjacent || (last_class != 0 && last_class < class))
                 && let Some(&(first, first_start, first_end)) = out.get(position)
-                && let Some(composite) = compose_pair(tables, first, c)
+                && let Some(composite) = compose_pair_in(tables, first, c)
             {
                 if let Some(slot) = out.get_mut(position) {
                     *slot = (composite, first_start.min(start), first_end.max(end));

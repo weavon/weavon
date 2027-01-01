@@ -246,7 +246,7 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
         }
     }
     if !left.0.is_finite() || !left.1.is_finite() {
-        return Err("the chart has no finite numeric values".into());
+        return Err(cold!("the chart has no finite numeric values").into());
     }
 
     let anchor_zero = matches!(
@@ -430,9 +430,13 @@ fn svg_axis_title(out: &mut String, cx: f64, cy: f64, angle: &str, text: &str) {
     out.push_str("<text");
     push_attr_num(out, "x", cx);
     push_attr_num(out, "y", cy);
-    out.push_str(" text-anchor=\"middle\" dominant-baseline=\"central\"");
+    out.push_str(cold!(
+        " text-anchor=\"middle\" dominant-baseline=\"central\""
+    ));
     push_attr_num(out, "font-size", AXIS_TITLE_FONT);
-    out.push_str(" font-weight=\"bold\" fill=\"#334155\" transform=\"rotate(");
+    out.push_str(cold!(
+        " font-weight=\"bold\" fill=\"#334155\" transform=\"rotate("
+    ));
     out.push_str(angle);
     out.push(' ');
     push_num(out, cx);
@@ -485,7 +489,7 @@ fn draw_legend(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
                         &[
                             " fill=\"",
                             color,
-                            "\" fill-opacity=\"0.8\" stroke=\"",
+                            cold!("\" fill-opacity=\"0.8\" stroke=\""),
                             color,
                             "\" stroke-width=\"1\"",
                         ],
@@ -498,7 +502,7 @@ fn draw_legend(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
                     push_parts(
                         out,
                         &[
-                            " width=\"12\" height=\"12\" rx=\"2\" fill=\"",
+                            cold!(" width=\"12\" height=\"12\" rx=\"2\" fill=\""),
                             color,
                             "\"/>\n",
                         ],

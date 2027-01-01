@@ -4,7 +4,7 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 
-use weavon::ast::SortCold as _;
+use weavon::ast::SortColdFn as _;
 use weavon::ast::json::JsonWriter;
 use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 
@@ -307,7 +307,7 @@ fn report_json(report: &Report) -> String {
             engines.push((engine, val));
         }
     }
-    engines.sort_cold_by_key(|(k, _)| *k);
+    engines.sort_cold_fn(|a, b| a.0.cmp(b.0));
     let pandoc_path = report.pandoc.path().map(|path| path.display().to_string());
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {

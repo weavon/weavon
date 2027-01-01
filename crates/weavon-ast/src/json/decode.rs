@@ -130,14 +130,27 @@ fn at_key<T>(key: &str, result: Decoded<T>) -> Decoded<T> {
     result.map_err(|e| e.within(PathItem::Key(key.to_owned())))
 }
 
+#[cold]
+#[inline(never)]
+fn expected_error(ty: &str, expected: &str, value: Value<'_>) -> DecodeError {
+    DecodeError::new(
+        [
+            "parsing ",
+            ty,
+            " failed, expected ",
+            expected,
+            ", but encountered ",
+            value.type_name(),
+        ]
+        .concat(),
+    )
+}
+
 impl Decode for Text {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         match value.kind() {
             Kind::String(text) => Ok(Text::new(text)),
-            _ => Err(DecodeError::new(crate::join_text!(
-                "parsing Text failed, expected String, but encountered ",
-                value.type_name()
-            ))),
+            _ => Err(expected_error("Text", "String", value)),
         }
     }
 }
@@ -156,10 +169,7 @@ impl Decode for i64 {
                     error
                 })
             }
-            _ => Err(DecodeError::new(crate::join_text!(
-                "parsing Int failed, expected Number, but encountered ",
-                value.type_name()
-            ))),
+            _ => Err(expected_error("Int", "Number", value)),
         }
     }
 }
@@ -193,10 +203,7 @@ impl Decode for bool {
 
 fn list(value: Value<'_>) -> Decoded<Items<'_>> {
     if value.kind() != Kind::Array {
-        return Err(DecodeError::new(crate::join_text!(
-            "parsing [] failed, expected Array, but encountered ",
-            value.type_name()
-        )));
+        return Err(expected_error("[]", "Array", value));
     }
     Ok(value.items())
 }
@@ -441,11 +448,9 @@ fn tagged<'t>(
         Some(found) => match found.as_str() {
             Some(tag) => tag,
             None => {
-                return Err(DecodeError::new(crate::join_text!(
-                    "parsing Key failed, expected String, but encountered ",
-                    found.type_name()
-                ))
-                .within(PathItem::Key("t".to_owned())));
+                return Err(
+                    expected_error("Key", "String", found).within(PathItem::Key("t".to_owned()))
+                );
             }
         },
     };
@@ -568,10 +573,7 @@ const METAS: Constructors<MetaValue> = constructors![
 impl Decode for MetaValue {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         if value.kind() != Kind::Object {
-            return Err(DecodeError::new(crate::join_text!(
-                "parsing MetaValue failed, expected Object, but encountered ",
-                value.type_name()
-            )));
+            return Err(expected_error("MetaValue", "Object", value));
         }
         let tag = value
             .lookup_last("t")
@@ -602,10 +604,7 @@ impl Decode for MetaValue {
 
 fn object(value: Value<'_>) -> Decoded<Entries<'_>> {
     if value.kind() != Kind::Object {
-        return Err(DecodeError::new(crate::join_text!(
-            "parsing Map ~Text failed, expected Object, but encountered ",
-            value.type_name()
-        )));
+        return Err(expected_error("Map ~Text", "Object", value));
     }
     Ok(value.entries())
 }

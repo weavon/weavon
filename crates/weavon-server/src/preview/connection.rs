@@ -179,11 +179,8 @@ impl State {
                         !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
                     })
                 {
-                    let meta = weavon_ast::join_text!(
-                        "<meta name=\"weavon-version\" content=\"",
-                        version,
-                        "\">"
-                    );
+                    let meta =
+                        say!("<meta name=\"weavon-version\" content=\"{}\">", display: version);
                     body.insert_str(0, &meta);
                 }
                 let csp = if self.config.format == PreviewFormat::Slides {

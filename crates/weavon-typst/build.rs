@@ -1,8 +1,10 @@
-//! Compresses the table of typst symbol and emoji names and the TeX of characters.
+//! Packs the typst symbol and emoji names, the TeX of characters and the messages.
 
 #![forbid(unsafe_code)]
 
 use std::{env, fs, io, path::PathBuf};
+
+use weavon_buildutil::messages;
 
 #[path = "data/symbols.rs"]
 mod table;
@@ -73,5 +75,6 @@ fn main() -> io::Result<()> {
     fs::write(
         out.join("symbols.lzma"),
         weavon_buildutil::lzma_compress(&packed)?,
-    )
+    )?;
+    messages::pack(&["cold!("])
 }

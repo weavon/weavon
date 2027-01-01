@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
 use weavon_core::locator::{BlockNo, FormatFamily, PageNo, Part};
-use weavon_core::{BinaryReader, Context, ReaderOptions};
+use weavon_core::{Context, ReaderOptions};
 
 use super::fill::Tally;
 use super::opc::refuse_strict;
 use super::session::Session;
 use super::types::{Budget, EditError, EditOptions, EditOutcome, EditResult, FillMode};
 use crate::gather::Gather as _;
-use crate::pptx::PptxReader;
+use crate::pptx::read_pptx;
 
 pub(crate) mod chart;
 mod deck;
@@ -253,9 +253,7 @@ fn finish_slides(
 }
 
 pub(super) fn read_deck(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
-    PptxReader
-        .read(bytes, &ReaderOptions::default(), context)
-        .map(drop)
+    read_pptx(bytes, &ReaderOptions::default(), context).map(drop)
 }
 
 fn target_part(edit: &PptxEdit) -> Option<&Part> {

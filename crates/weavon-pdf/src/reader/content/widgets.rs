@@ -62,7 +62,7 @@ impl Interpreter<'_, '_> {
                 Some((form, bbox)) => form_on_rect(bbox, rect).map(|cm| {
                     let mut xobjects = Dict::new();
                     xobjects.insert("W".to_owned(), form);
-                    (format!("q {cm} cm /W Do Q"), ("XObject", xobjects))
+                    (say!("q {} cm /W Do Q", cm), ("XObject", xobjects))
                 }),
                 None => self.field_text(&widget)?.map(|(text, size)| {
                     let mut fonts = Dict::new();
@@ -286,7 +286,7 @@ fn text_content(text: &str, size: f64, [x0, y0, _, y1]: [f64; 4]) -> String {
         1 => y0 + (height - size) / 2.0 + size * 0.2,
         _ => y1 - 2.0 - size,
     };
-    let mut content = format!("BT /F {size} Tf {} {top} Td {leading} TL", x0 + 2.0);
+    let mut content = say!("BT /F {} Tf {} {} Td {} TL", size, x0 + 2.0, top, leading);
     for (index, line) in lines.iter().enumerate() {
         let hex: String = line
             .encode_utf16()

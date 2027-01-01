@@ -1,7 +1,7 @@
 //! Moves the entries of a [`SpanTable`] to a changed tree.
 
+use crate::SortColdFn as _;
 use crate::slicing::SliceExt as _;
-use std::collections::BTreeMap;
 use std::hash::Hasher;
 
 use super::{NodePath, NodeRef, Poll, SpanEntry, SpanTable};
@@ -42,8 +42,8 @@ impl SpanTable {
         check: &mut dyn FnMut() -> bool,
     ) -> bool {
         let mut mover = Mover {
-            old: SortedEntries(std::mem::take(&mut self.entries).into_iter().collect()),
-            new: BTreeMap::new(),
+            old: SortedEntries(std::mem::take(&mut self.entries)),
+            new: Vec::new(),
             poll: Poll::new(TOTAL_WORK, check),
         };
         let root = NodePath::root();
@@ -53,7 +53,19 @@ impl SpanTable {
         if mover.poll.budget.stopped() {
             return false;
         }
-        self.entries = mover.new;
+        let mut entries = mover.new;
+        entries.sort_cold_fn(|(a, _), (b, _)| a.cmp(b));
+        let mut deduped: Vec<(NodePath, SpanEntry)> = Vec::with_capacity(entries.len());
+        for (path, entry) in entries {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == path
+            {
+                last.1 = entry;
+            } else {
+                deduped.push((path, entry));
+            }
+        }
+        self.entries = deduped;
         true
     }
 }
@@ -69,7 +81,7 @@ impl SortedEntries {
 
 struct Mover<'c> {
     old: SortedEntries,
-    new: BTreeMap<NodePath, SpanEntry>,
+    new: Vec<(NodePath, SpanEntry)>,
     poll: Poll<'c>,
 }
 
@@ -131,7 +143,7 @@ impl Mover<'_> {
                 if let Some((path, entry)) = self.old.starting_at(&old_path).first()
                     && *path == old_path
                 {
-                    self.new.insert(new_path.clone(), *entry);
+                    self.new.push((new_path.clone(), *entry));
                 }
                 self.children(
                     &old_path,
@@ -153,7 +165,7 @@ impl Mover<'_> {
             }
             let tail = path.indices().at(depth..);
             let path = NodePath::from_indices(to.indices().iter().chain(tail).copied());
-            self.new.insert(path, *entry);
+            self.new.push((path, *entry));
         }
     }
 }

@@ -238,7 +238,7 @@ pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> R
     if !has_root(&trailer) {
         let catalog = findings
             .catalog
-            .ok_or_else(|| Fault::malformed(0, "the repair scan found no catalog"))?;
+            .ok_or_else(|| Fault::malformed(0, cold!("the repair scan found no catalog")))?;
         trailer.set("Root", Object::Ref(catalog));
     }
     for key in [

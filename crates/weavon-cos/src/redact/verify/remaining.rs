@@ -13,7 +13,7 @@ use crate::redact::names::{Names, is_shown_text};
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::uses::{Uses, is_content};
 use crate::redact::{RedactTarget, cmap_text, image, markup, packet, plain, walk};
-use crate::sort::sorted_by;
+use crate::sort::{sorted_by, sorted_by_closure};
 use crate::stream::Codec;
 use crate::text;
 
@@ -192,7 +192,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
             ranges.extend(pattern::find_skipping(patterns, &texts, &skip));
         }
         for range in ranges {
-            let indices = sorted_by(glyph_order[range].to_vec(), |&a, &b| {
+            let indices = sorted_by_closure(glyph_order[range].to_vec(), |&a, &b| {
                 read_pos[a].cmp(&read_pos[b])
             });
             let mut deduped = Vec::with_capacity(indices.len());
@@ -279,7 +279,9 @@ fn compile_text_patterns(targets: &[RedactTarget]) -> Result<Vec<Pattern>> {
     for target in targets {
         if let RedactTarget::Text { text, ignore_case } = target {
             patterns.push(Pattern::new(text, *ignore_case).ok_or_else(|| {
-                Fault::invalid("a text target has no character other than whitespace")
+                Fault::invalid(cold!(
+                    "a text target has no character other than whitespace"
+                ))
             })?);
         }
     }

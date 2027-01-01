@@ -27,8 +27,10 @@ const SYSTEM_ACCESS: [&str; 17] = [
 /// Runs a filter whose `Pandoc` function stores the text of `code` in the
 /// metadata field `r`, and returns that text.
 fn system_probe(mode: Mode, code: &str, context: &mut Context) -> String {
-    let source =
-        format!("function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(({code}))) return d end");
+    let source = say!(
+        "function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(({}))) return d end",
+        code
+    );
     let filter = LuaFilter {
         path: "system.lua",
         source: source.as_bytes(),
@@ -106,10 +108,13 @@ fn the_system_names_are_the_names_of_ghc() {
 /// The smallest of 5 CPU times of `operation` in a Lua script, for an input
 /// of `size` items. `setup` makes the input `x` from `n`.
 fn lua_seconds(setup: &str, operation: &str, size: usize) -> f64 {
-    let code = format!(
-        "(function() local n = {size} {setup} local best = math.huge \
-         for _ = 1, 5 do local c = os.clock() {operation} best = math.min(best, os.clock() - c) end \
-         return best end)()"
+    let code = say!(
+        "(function() local n = {} {} local best = math.huge \
+         for _ = 1, 5 do local c = os.clock() {} best = math.min(best, os.clock() - c) end \
+         return best end)()",
+        size,
+        setup,
+        operation
     );
     system_probe(Mode::Full, &code, &mut Context::pure())
         .parse()
@@ -118,7 +123,12 @@ fn lua_seconds(setup: &str, operation: &str, size: usize) -> f64 {
 
 /// The steps of `operation` (module `steps`) for an input of `size` items.
 fn lua_steps(setup: &str, operation: &str, size: usize) -> u64 {
-    let code = format!("(function() local n = {size} {setup} {operation} return 0 end)()");
+    let code = say!(
+        "(function() local n = {} {} {} return 0 end)()",
+        size,
+        setup,
+        operation
+    );
     crate::steps::take();
     system_probe(Mode::Full, &code, &mut Context::pure());
     crate::steps::take()
@@ -203,8 +213,13 @@ fn path_and_table_functions_need_linear_time() {
         let large = lua_seconds(setup, operation, factor * size);
         let bound = if factor == 4 { 10.0 } else { 20.0 };
         if large >= bound * small.max(0.001) {
-            failures.push(format!(
-                "{name}: {small} s for {size} items, {large} s for {factor} times as many"
+            failures.push(say!(
+                "{}: {} s for {} items, {} s for {} times as many",
+                name,
+                small,
+                size,
+                large,
+                factor
             ));
         }
     }
@@ -238,16 +253,16 @@ fn a_directory_gives_the_error_texts_of_ghc() {
         ),
         ("read_file, PATH", "inappropriate type (is a directory)"),
     ] {
-        let code = format!(
+        let code = say!(
             "select(2, pcall(pandoc.system.{}))",
             call.replace("PATH", &format!("{path:?}"))
         );
         let got = system_probe(Mode::Full, &code, &mut Context::native());
         #[cfg(unix)]
-        assert_eq!(got, format!("{path}: withBinaryFile: {text}"));
+        assert_eq!(got, say!("{}: withBinaryFile: {}", path, text));
         #[cfg(not(unix))]
         assert!(
-            got.starts_with(&format!("{path}: withBinaryFile: ")),
+            got.starts_with(&say!("{}: withBinaryFile: ", path)),
             "expected a directory open error like `{text}` for {call}, got {got}"
         );
     }
@@ -269,7 +284,7 @@ fn restricted_mode_refuses_each_system_function() {
         let code = format!("select(2, pcall({name}, 'true', {{}}, ''))");
         assert_eq!(
             system_probe(Mode::Restricted, &code, &mut Context::native()),
-            format!("{name} needs the system functions of full mode"),
+            say!("{} needs the system functions of full mode", name),
         );
     }
     assert_eq!(
@@ -323,20 +338,25 @@ fn filter_files_give_the_results_and_errors_of_pandoc() {
         let failures = [
             (
                 vec![missing.as_str()],
-                format!(
-                    "Error running filter '{missing}':\ncannot open {missing}: No such file or directory"
+                say!(
+                    "Error running filter '{}':\ncannot open {}: No such file or directory",
+                    missing,
+                    missing
                 ),
             ),
             (
                 vec![directory.as_str()],
-                format!(
-                    "Error running filter '{directory}':\ncannot read {directory}: Is a directory"
+                say!(
+                    "Error running filter '{}':\ncannot read {}: Is a directory",
+                    directory,
+                    directory
                 ),
             ),
             (
                 vec![bad.as_str()],
-                format!(
-                    "Error running filter '{bad}':\n{}:2: ')' expected near <eof>",
+                say!(
+                    "Error running filter '{}':\n{}:2: ')' expected near <eof>",
+                    bad,
                     short_source(&bad)
                 ),
             ),
@@ -358,15 +378,16 @@ fn filter_files_give_the_results_and_errors_of_pandoc() {
             let (code, msg) = run(&[path]).unwrap_err();
             assert_eq!(code, 83, "{path}: {msg}");
             assert!(
-                msg.starts_with(&format!("Error running filter '{path}':\ncannot ")),
+                msg.starts_with(&say!("Error running filter '{}':\ncannot ", path)),
                 "{path}: {msg}"
             );
         }
         for (paths, text) in [
             (
                 vec![bad.as_str()],
-                format!(
-                    "Error running filter '{bad}':\n{}:2: ')' expected near <eof>",
+                say!(
+                    "Error running filter '{}':\n{}:2: ')' expected near <eof>",
+                    bad,
                     short_source(&bad)
                 ),
             ),
@@ -680,7 +701,7 @@ struct WatchedHost {
 
 impl weavon_core::Host for WatchedHost {
     fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        self.calls.lock().unwrap().push(format!("read_file {path}"));
+        self.calls.lock().unwrap().push(say!("read_file {}", path));
         Ok(b"inside".to_vec())
     }
 
@@ -688,7 +709,7 @@ impl weavon_core::Host for WatchedHost {
         self.calls
             .lock()
             .unwrap()
-            .push(format!("file_exists {path}"));
+            .push(say!("file_exists {}", path));
         true
     }
 }
@@ -696,8 +717,10 @@ impl weavon_core::Host for WatchedHost {
 fn convert_probe(mode: Mode, code: &str) -> (Vec<String>, String) {
     let host = WatchedHost::default();
     let calls = std::sync::Arc::clone(&host.calls);
-    let source =
-        format!("function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(({code}))) return d end");
+    let source = say!(
+        "function Pandoc(d) d.meta.r = pandoc.MetaString(tostring(({}))) return d end",
+        code
+    );
     let filter = LuaFilter {
         path: "convert.lua",
         source: source.as_bytes(),
@@ -1151,7 +1174,7 @@ fn constructor_errors_and_table_bodies_are_those_of_pandoc_3_14() {
     let error = |call: &str| {
         system_probe(
             Mode::Full,
-            &format!("select(2, pcall({call}))"),
+            &say!("select(2, pcall({}))", call),
             &mut Context::pure(),
         )
     };

@@ -475,17 +475,17 @@ impl XmlError {
         match self {
             // An error at one position has the form of Pandoc.
             XmlError::Syntax { start, end, detail } if start == end => {
-                format!("{}:{}: {detail}", end.line, end.column).into_text()
+                say!("{}:{}: {}", end.line, end.column, detail).into_text()
             }
-            XmlError::Syntax { start, end, detail } => format!("{start}-{end}: {detail}").into_text(),
+            XmlError::Syntax { start, end, detail } => say!("{}-{}: {}", start, end, detail).into_text(),
             XmlError::UnknownEntity { end, name, .. } => {
-                format!("{}:{}: undeclared entity '{name}'", end.line, end.column).into_text()
+                say!("{}:{}: undeclared entity '{}'", end.line, end.column, name).into_text()
             }
             XmlError::Depth(limit) => {
-                weavon_ast::join_text!("XML nesting exceeded limit of ", limit, " levels").into_text()
+                say!("XML nesting exceeded limit of {} levels", limit).into_text()
             }
-            XmlError::EntityBudget => "XML entity expansion exceeded limit".into_text(),
-            XmlError::DomBudget => "XML DOM allocation exceeded limit".into_text(),
+            XmlError::EntityBudget => cold!("XML entity expansion exceeded limit").into_text(),
+            XmlError::DomBudget => cold!("XML DOM allocation exceeded limit").into_text(),
             XmlError::NotUtf8 { byte, .. } => {
                 format!(
                     "Cannot decode byte '\\x{byte:02x}': Data.Text.Internal.Encoding: Invalid UTF-8 stream"
@@ -522,9 +522,9 @@ fn external_entity_error(at: XmlPos, name: &str) -> XmlError {
         start: at,
         end: at,
         detail: [
-            "reference to external entity '",
+            cold!("reference to external entity '"),
             name,
-            "' (external entities are not loaded)",
+            cold!("' (external entities are not loaded)"),
         ]
         .concat()
         .into_text(),
@@ -652,17 +652,17 @@ pub fn check_xmlns_binding(prefix: Option<&str>, uri: &str) -> Result<(), &'stat
             }
         }
         Some("") => return Err("empty namespace prefix"),
-        Some("xmlns") => return Err("prefix 'xmlns' cannot be declared"),
+        Some("xmlns") => return Err(cold!("prefix 'xmlns' cannot be declared")),
         Some("xml") => {
             if uri != XML_NS_URI {
-                return Err(
-                    "prefix 'xml' can only be bound to http://www.w3.org/XML/1998/namespace",
-                );
+                return Err(cold!(
+                    "prefix 'xml' can only be bound to http://www.w3.org/XML/1998/namespace"
+                ));
             }
         }
         Some(_) => {
             if uri == XML_NS_URI || uri == XMLNS_NS_URI {
-                return Err("reserved namespace URI cannot be bound to prefix");
+                return Err(cold!("reserved namespace URI cannot be bound to prefix"));
             }
         }
     }

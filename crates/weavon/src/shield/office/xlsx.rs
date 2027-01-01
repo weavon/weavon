@@ -1,5 +1,5 @@
 use weavon_archive::xml::XmlElement;
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use crate::shield::color::{Rgb, Shade, parse_css, parse_hex};
 use crate::shield::rules::{self, Rule};
@@ -49,7 +49,7 @@ fn formats(root: &XmlElement) -> Vec<Format> {
             codes.push((id, code));
         }
     }
-    codes.sort_cold_by_key(|&(id, _)| id);
+    codes.sort_cold_fn(|a, b| a.0.cmp(b.0));
     let mut fonts = Vec::new();
     for font in children(root, "fonts", "font") {
         fonts.push(font_style(font));

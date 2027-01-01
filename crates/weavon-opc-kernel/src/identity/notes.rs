@@ -97,6 +97,6 @@ pub(super) fn references(
     for (id, _) in refs.iter() {
         charge_sort(refs.len(), id.len(), fuel)?;
     }
-    refs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    crate::sort_by(&mut refs, |a, b| a.0.cmp(&b.0));
     Ok(refs.into_vec())
 }

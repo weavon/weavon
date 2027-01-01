@@ -8,20 +8,6 @@ use super::{Caller, CommandClass, MAX_RAW_LENGTH, bounded, command_class};
 use crate::parse::{self, COLD_HOOKS, Cold, MacroState, Parser, R, Rounds, new_parser};
 use crate::tokens::{Kind, KindTag, Tok};
 
-/// Reads raw TeX texts of a Markdown document in order with the LaTeX
-/// reader, as Pandoc does, and returns the folders that `\graphicspath` adds
-/// to the resource path. With `latex_macros`, a definition applies to the
-/// texts after it.
-pub fn graphicspath_folders<'t>(
-    texts: impl IntoIterator<Item = &'t str>,
-    latex_macros: bool,
-) -> Vec<Text> {
-    graphicspath_folders_by_use(
-        texts.into_iter().map(|text| (text, RawUse::Kept)),
-        latex_macros,
-    )
-}
-
 /// What Pandoc does with a raw TeX text of a Markdown document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RawUse {
@@ -32,7 +18,10 @@ pub enum RawUse {
     Dropped,
 }
 
-/// Does the work of [`graphicspath_folders`] for texts with their use.
+/// Reads raw TeX texts of a Markdown document in order with the LaTeX
+/// reader, as Pandoc does, and returns the folders that `\graphicspath` adds
+/// to the resource path. With `latex_macros`, a definition applies to the
+/// texts after it.
 pub fn graphicspath_folders_by_use<'t>(
     texts: impl IntoIterator<Item = (&'t str, RawUse)>,
     latex_macros: bool,

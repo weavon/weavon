@@ -516,64 +516,15 @@ fn log_diagnostic(message: &LogMessage) -> Diagnostic {
         Verbosity::Warning => ("W_", Severity::Warning),
         Verbosity::Info => ("I_", Severity::Info),
     };
-    let suffix = match message {
-        LogMessage::SkippedContent(..) => "SKIPPED_CONTENT",
-        LogMessage::IgnoredElement(..) => "IGNORED_ELEMENT",
-        LogMessage::DuplicateLinkReference(..) => "DUPLICATE_LINK_REFERENCE",
-        LogMessage::DuplicateNoteReference(..) => "DUPLICATE_NOTE_REFERENCE",
-        LogMessage::NoteDefinedButNotUsed(..) => "NOTE_DEFINED_BUT_NOT_USED",
-        LogMessage::DuplicateIdentifier(..) => "DUPLICATE_IDENTIFIER",
-        LogMessage::ReferenceNotFound(..) => "REFERENCE_NOT_FOUND",
-        LogMessage::CircularReference(..) => "CIRCULAR_REFERENCE",
-        LogMessage::UndefinedToggle(..) => "UNDEFINED_TOGGLE",
-        LogMessage::ParsingUnescaped(..) => "PARSING_UNESCAPED",
-        LogMessage::CouldNotLoadIncludeFile(..) => "COULD_NOT_LOAD_INCLUDE_FILE",
-        LogMessage::CouldNotParseIncludeFile(..) => "COULD_NOT_PARSE_INCLUDE_FILE",
-        LogMessage::MacroAlreadyDefined(..) => "MACRO_ALREADY_DEFINED",
-        LogMessage::InlineNotRendered(..) => "INLINE_NOT_RENDERED",
-        LogMessage::BlockNotRendered(..) => "BLOCK_NOT_RENDERED",
-        LogMessage::DocxParserWarning(..) => "DOCX_PARSER_WARNING",
-        LogMessage::PowerpointTemplateWarning(..) => "POWERPOINT_TEMPLATE_WARNING",
-        LogMessage::IgnoredIoError(..) => "IGNORED_IO_ERROR",
-        LogMessage::CouldNotFetchResource(..) => "COULD_NOT_FETCH_RESOURCE",
-        LogMessage::CouldNotDetermineImageSize(..) => "COULD_NOT_DETERMINE_IMAGE_SIZE",
-        LogMessage::CouldNotConvertImage(..) => "COULD_NOT_CONVERT_IMAGE",
-        LogMessage::CouldNotDetermineMimeType(..) => "COULD_NOT_DETERMINE_MIME_TYPE",
-        LogMessage::CouldNotConvertTexMath(..) => "COULD_NOT_CONVERT_TEX_MATH",
-        LogMessage::CouldNotParseCss(..) => "COULD_NOT_PARSE_CSS",
-        LogMessage::Fetching(..) => "FETCHING",
-        LogMessage::Extracting(..) => "EXTRACTING",
-        LogMessage::LoadedResource(..) => "LOADED_RESOURCE",
-        LogMessage::ScriptingInfo(..) => "SCRIPTING_INFO",
-        LogMessage::ScriptingWarning(..) => "SCRIPTING_WARNING",
-        LogMessage::NoTitleElement(..) => "NO_TITLE_ELEMENT",
-        LogMessage::NoLangSpecified => "NO_LANG_SPECIFIED",
-        LogMessage::InvalidLang(..) => "INVALID_LANG",
-        LogMessage::CouldNotHighlight(..) => "COULD_NOT_HIGHLIGHT",
-        LogMessage::MissingCharacter(..) => "MISSING_CHARACTER",
-        LogMessage::Deprecated(..) => "DEPRECATED",
-        LogMessage::NoTranslation(..) => "NO_TRANSLATION",
-        LogMessage::CouldNotLoadTranslations(..) => "COULD_NOT_LOAD_TRANSLATIONS",
-        LogMessage::UnusualConversion(..) => "UNUSUAL_CONVERSION",
-        LogMessage::UnexpectedXmlElement(..) => "UNEXPECTED_XML_ELEMENT",
-        LogMessage::UnknownOrgExportOption(..) => "UNKNOWN_ORG_EXPORT_OPTION",
-        LogMessage::CouldNotDeduceFormat(..) => "COULD_NOT_DEDUCE_FORMAT",
-        LogMessage::RunningFilter(..) => "RUNNING_FILTER",
-        LogMessage::FilterCompleted(..) => "FILTER_COMPLETED",
-        LogMessage::CiteprocWarning(..) => "CITEPROC_WARNING",
-        LogMessage::AtxHeadingInLhs(..) => "ATX_HEADING_IN_LHS",
-        LogMessage::EnvironmentVariableUndefined(..) => "ENVIRONMENT_VARIABLE_UNDEFINED",
-        LogMessage::DuplicateAttribute(..) => "DUPLICATE_ATTRIBUTE",
-        LogMessage::NotUtf8Encoded(..) => "NOT_UTF8_ENCODED",
-        LogMessage::MakePdfInfo(..) => "MAKE_PDF_INFO",
-        LogMessage::MakePdfWarning(..) => "MAKE_PDF_WARNING",
-        LogMessage::UnclosedDiv(..) => "UNCLOSED_DIV",
-        LogMessage::UnsupportedCodePage(..) => "UNSUPPORTED_CODE_PAGE",
-        LogMessage::YamlWarning(..) => "YAML_WARNING",
-    };
-    let mut code = String::with_capacity(prefix.len() + suffix.len());
+    let name = message.kind_name();
+    let mut code = String::with_capacity(prefix.len() + name.len() + 6);
     code.push_str(prefix);
-    code.push_str(suffix);
+    for (index, byte) in name.bytes().enumerate() {
+        if index > 0 && byte.is_ascii_uppercase() {
+            code.push('_');
+        }
+        code.push(char::from(byte.to_ascii_uppercase()));
+    }
     Diagnostic::new(code, severity, message.text().to_string())
 }
 

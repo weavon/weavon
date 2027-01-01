@@ -108,9 +108,7 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
             let id = arguments.text("alias", 0)?;
             let index = graph.node(&id).map_err(fail)?;
             if index < elements.len() {
-                return Err(fail(
-                    weavon_ast::join_text!("the name '", id, "' is used twice").into(),
-                ));
+                return Err(fail(say!("the name '{}' is used twice", id).into()));
             }
             elements.push(element);
             graph.place_in_groups(&open, index);
@@ -121,15 +119,15 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
             }
         } else if !name.starts_with("Update") {
             return Err(fail(
-                weavon_ast::join_text!("the C4 statement '", name, "' is not supported").into(),
+                say!("the C4 statement '{}' is not supported", name).into(),
             ));
         }
     }
     if !open.is_empty() {
-        return Err("a boundary has no closing '}'".into());
+        return Err(cold!("a boundary has no closing '}'").into());
     }
     if elements.is_empty() {
-        return Err("the C4 diagram has no element".into());
+        return Err(cold!("the C4 diagram has no element").into());
     }
     let sizes: Vec<(f64, f64)> = elements.iter().map(measure).collect();
     let svg = render_with(
@@ -151,12 +149,12 @@ pub(super) fn render_c4(chart: &Chart<'_>) -> crate::StrResult<String> {
 fn call(line: usize, text: &str) -> crate::StrResult<(&str, Arguments<'_>, bool)> {
     let block = text.ends_with('{');
     let text = text.trim_end_matches('{').trim_end();
-    let (name, rest) = text
-        .split_once('(')
-        .ok_or("a C4 statement needs a name and arguments in '(' and ')'")?;
+    let (name, rest) = text.split_once('(').ok_or(cold!(
+        "a C4 statement needs a name and arguments in '(' and ')'"
+    ))?;
     let list = rest
         .strip_suffix(')')
-        .ok_or("the arguments of a C4 statement have no closing ')'")?;
+        .ok_or(cold!("the arguments of a C4 statement have no closing ')'"))?;
     let mut arguments = Arguments {
         line,
         plain: Vec::new(),
@@ -224,7 +222,7 @@ fn relate(
             .find(&id)
             .map(Endpoint::Node)
             .or_else(|| graph.group_named(&id).map(Endpoint::Group))
-            .ok_or_else(|| weavon_ast::join_text!("there is no element '", id, "'").into())
+            .ok_or_else(|| say!("there is no element '{}'", id).into())
     };
     let first = relation.skip;
     let (from, to) = (end("from", first)?, end("to", first + 1)?);

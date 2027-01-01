@@ -96,7 +96,7 @@ fn each_crate_and_work_of_the_table_is_listed_with_its_licence() {
     }
     let musl = works.iter().any(|(name, _, _)| name == "musl");
     assert_eq!(musl, cfg!(target_env = "musl"));
-    let mut packs: Vec<(String, String, String)> = weavon_data::fonts::FONT_PACKS
+    let mut packs: Vec<(String, String, String)> = weavon_data::fonts::font_packs()
         .iter()
         .map(|pack| (pack.id.to_owned(), String::new(), pack.license.to_owned()))
         .collect();

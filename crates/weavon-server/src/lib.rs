@@ -8,12 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use weavon::memory::MemoryLimit;
 use worker::Isolation;
 
-#[macro_use]
-mod cold_text;
+#[macro_use(cold, say, text_id)]
+extern crate weavon_data;
+
 mod cgi;
 mod channel;
 mod citations;
 mod cli;
+mod cold_text;
 mod convert;
 mod http;
 pub mod lsp;
@@ -35,7 +37,7 @@ pub use cli::{
     NATIVE_DEFAULT_BIND_ADDR, ServerArgError, ServerCliAction, parse_native_server_args,
     parse_server_args,
 };
-pub use lsp::{run_lsp_stdio, serve_lsp};
+pub use lsp::serve_lsp;
 pub use mcp::{McpConfig, McpServer, bind_mcp_http, run_mcp_stdio};
 pub use preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
 pub use server::{ServerHandle, bind_server, bind_server_with_limits, run_server};
@@ -110,7 +112,7 @@ impl ServerConfig {
             if !http::is_valid_cors_origin(origin) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    weavon_ast::join_text!("Invalid CORS origin `", origin, "`."),
+                    say!("Invalid CORS origin `{}`.", display: origin),
                 ));
             }
         }

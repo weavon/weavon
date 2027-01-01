@@ -1,4 +1,4 @@
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{CellRange, ColIx, GridIndex as _};
@@ -10,7 +10,7 @@ const COLUMNS: usize = u128::BITS as usize;
 pub(super) fn separate(mut merges: Vec<CellRange>) -> (Vec<CellRange>, usize) {
     merges.retain(|range| !range.is_one_cell());
     let all = merges.len();
-    merges.sort_cold_by_key(|range| range.first());
+    merges.sort_cold_fn(|a, b| a.first().cmp(&b.first()));
     if let Some(&any) = merges.first() {
         let columns = merges.iter().map(|range| place(range.cols.last) + 1).max();
         let columns = columns.unwrap_or(0);

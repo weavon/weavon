@@ -549,10 +549,9 @@ pub(super) fn macro_part(sink: &mut Sink<'_>, name: &str, what: &str) {
         ShieldSeverity::High,
         &Site::part(name),
         name,
-        weavon_ast::join_text!(
-            "The package holds ",
-            what,
-            ", which can run code when a program opens it."
+        say!(
+            "The package holds {}, which can run code when a program opens it.",
+            what
         ),
     );
 }

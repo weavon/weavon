@@ -158,7 +158,7 @@ impl<'a> Archive<'a> {
         };
         if let Some(entry) = entries.iter().find(is_encrypted) {
             let name = String::from_utf8_lossy(entry.raw);
-            return Err(corrupt(&name, "encrypted entries are not supported").into());
+            return Err(corrupt(&name, cold!("encrypted entries are not supported")).into());
         }
         set_entry_ends(&mut entries, start);
         Ok(Self {
@@ -325,7 +325,10 @@ impl<'a> Archive<'a> {
             if let Some((_, crc)) = expected
                 && crc32_bytes(data) != crc
             {
-                return Err(corrupt(name, "CRC-32 does not match the central directory"));
+                return Err(corrupt(
+                    name,
+                    cold!("CRC-32 does not match the central directory"),
+                ));
             }
             return Ok(data.to_vec());
         }
@@ -335,7 +338,7 @@ impl<'a> Archive<'a> {
         self.budget.check_actual(name, actual, compressed)?;
         Err(corrupt(
             name,
-            "entry size does not match the declared uncompressed size",
+            cold!("entry size does not match the declared uncompressed size"),
         ))
     }
 
@@ -447,11 +450,14 @@ impl<'a> Archive<'a> {
         if actual != size {
             return Err(corrupt(
                 name,
-                "entry size does not match the declared uncompressed size",
+                cold!("entry size does not match the declared uncompressed size"),
             ));
         }
         if crc.sum() != expected_crc {
-            return Err(corrupt(name, "CRC-32 does not match the central directory"));
+            return Err(corrupt(
+                name,
+                cold!("CRC-32 does not match the central directory"),
+            ));
         }
         Ok(buf)
     }
@@ -484,10 +490,10 @@ pub(super) fn local_record<'a>(
     bytes: &'a [u8],
     entry: &Entry<'_>,
 ) -> Result<LocalRecord<'a>, &'static str> {
-    const OUT_OF_BOUNDS: &str = "local file header is invalid or out of bounds";
-    let start = usize::try_from(entry.header_start).map_err(|_| OUT_OF_BOUNDS)?;
-    let end = usize::try_from(entry.end).map_err(|_| OUT_OF_BOUNDS)?;
-    let record = bytes.get(start..end).ok_or(OUT_OF_BOUNDS)?;
+    let out_of_bounds = || cold!("local file header is invalid or out of bounds");
+    let start = usize::try_from(entry.header_start).map_err(|_| out_of_bounds())?;
+    let end = usize::try_from(entry.end).map_err(|_| out_of_bounds())?;
+    let record = bytes.get(start..end).ok_or_else(out_of_bounds)?;
     let mut fields = Fields { rest: record };
     let mut header = || -> Option<_> {
         if fields.u32()? != LOCAL_SIG {
@@ -507,26 +513,32 @@ pub(super) fn local_record<'a>(
         Some((flags, method, crc, compressed, uncompressed, name, extra))
     };
     let (flags, method, crc, compressed, uncompressed, name, extra) =
-        header().ok_or(OUT_OF_BOUNDS)?;
+        header().ok_or_else(out_of_bounds)?;
     let header = record
         .get(..record.len() - fields.rest.len())
-        .ok_or(OUT_OF_BOUNDS)?;
+        .ok_or_else(out_of_bounds)?;
     if method != entry.method {
-        return Err("local header compression method does not match the central directory");
+        return Err(cold!(
+            "local header compression method does not match the central directory"
+        ));
     }
     if (flags ^ entry.flags) & FLAGS_MUST_MATCH != 0 {
-        return Err("local header flags do not match the central directory");
+        return Err(cold!(
+            "local header flags do not match the central directory"
+        ));
     }
     if name != entry.raw {
-        return Err("local header name does not match the central directory");
+        return Err(cold!(
+            "local header name does not match the central directory"
+        ));
     }
     let (compressed, uncompressed) = if compressed == SENTINEL32 || uncompressed == SENTINEL32 {
         // A local ZIP64 extra field holds both sizes.
         let mut zip64 = Fields {
-            rest: extra_field(extra, ZIP64_EXTRA_ID).ok_or(OUT_OF_BOUNDS)?,
+            rest: extra_field(extra, ZIP64_EXTRA_ID).ok_or_else(out_of_bounds)?,
         };
-        let uncompressed = zip64.u64().ok_or(OUT_OF_BOUNDS)?;
-        let compressed = zip64.u64().ok_or(OUT_OF_BOUNDS)?;
+        let uncompressed = zip64.u64().ok_or_else(out_of_bounds)?;
+        let compressed = zip64.u64().ok_or_else(out_of_bounds)?;
         (compressed, uncompressed)
     } else {
         (compressed, uncompressed)
@@ -537,12 +549,14 @@ pub(super) fn local_record<'a>(
         || !agrees(compressed, entry.compressed)
         || !agrees(uncompressed, entry.uncompressed)
     {
-        return Err("local header CRC-32 or sizes do not match the central directory");
+        return Err(cold!(
+            "local header CRC-32 or sizes do not match the central directory"
+        ));
     }
-    let len = usize::try_from(entry.compressed).map_err(|_| OUT_OF_BOUNDS)?;
-    let data = fields
-        .take(len)
-        .ok_or("compressed data runs past the next entry or the central directory")?;
+    let len = usize::try_from(entry.compressed).map_err(|_| out_of_bounds())?;
+    let data = fields.take(len).ok_or(cold!(
+        "compressed data runs past the next entry or the central directory"
+    ))?;
     Ok(LocalRecord {
         header,
         data,

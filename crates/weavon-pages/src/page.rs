@@ -652,7 +652,7 @@ impl Page {
             ink_bbox: ink_bbox(&self.items),
             font_sizes: Vec::new(),
         };
-        let mut sizes = std::collections::BTreeMap::<u16, u32>::new();
+        let mut sizes: Vec<(u16, u32)> = Vec::new();
         for item in &self.items {
             match item {
                 PageItem::GlyphRun(run) => {
@@ -663,15 +663,17 @@ impl Page {
                         .invisible_run_count
                         .saturating_add(u32::from(run.is_invisible()));
                     if let Some(size) = tenth_points(run.font_size).filter(|_| glyphs > 0) {
-                        let size = sizes.entry(size).or_default();
-                        *size = size.saturating_add(glyphs);
+                        match sizes.binary_search_by_key(&size, |&(k, _)| k) {
+                            Ok(idx) => sizes[idx].1 = sizes[idx].1.saturating_add(glyphs),
+                            Err(idx) => sizes.insert(idx, (size, glyphs)),
+                        }
                     }
                 }
                 PageItem::Path(_) => summary.path_count = summary.path_count.saturating_add(1),
                 PageItem::Image(_) => summary.image_count = summary.image_count.saturating_add(1),
             }
         }
-        summary.font_sizes = sizes.into_iter().collect();
+        summary.font_sizes = sizes;
         summary
     }
 

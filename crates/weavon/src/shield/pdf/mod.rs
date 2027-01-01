@@ -269,10 +269,9 @@ impl<'a> Document<'a> {
             if document.revisions.len() >= limits.max_archive_entries {
                 sink.incomplete(
                     &Site::default(),
-                    weavon_ast::join_text!(
-                        "The PDF has more than ",
-                        limits.max_archive_entries,
-                        " objects, so the scan did not read the rest."
+                    say!(
+                        "The PDF has more than {} objects, so the scan did not read the rest.",
+                        limits.max_archive_entries
                     ),
                 );
                 break;
@@ -504,11 +503,7 @@ impl<'a> Document<'a> {
                 },
                 site,
                 &snippet,
-                weavon_ast::join_text!(
-                    "The PDF has a ",
-                    name,
-                    " action, which runs when a reader opens the file or activates a link."
-                ),
+                say!("The PDF has a {} action, which runs when a reader opens the file or activates a link.", name),
             );
         }
         if action == Some("URI")

@@ -24,8 +24,8 @@ impl<'a> ErrorRecord<'a> {
             message,
             address,
             fix: match code {
-                "E_CONFLICT" => Some("Read the current file and use a new request ID."),
-                "E_EXISTS" => Some("Use -o with a new file name."),
+                "E_CONFLICT" => Some(cold!("Read the current file and use a new request ID.")),
+                "E_EXISTS" => Some(cold!("Use -o with a new file name.")),
                 _ => cold::lookup(cold::ERROR_FIXES, code),
             },
         }
@@ -232,7 +232,7 @@ impl Error {
         };
         let fix = match (kind, error.kind()) {
             (FileFailure::Input, std::io::ErrorKind::NotFound) => {
-                "Give the path of an existing file."
+                cold!("Give the path of an existing file.")
             }
             _ => "",
         };
@@ -307,8 +307,8 @@ impl Error {
                 if {
                     let body = strip_operation_prefix(text);
                     body.starts_with("PDF: the file is encrypted")
-                        || body.starts_with("PDF: the password does not open")
-                        || text.contains("is encrypted with a password")
+                        || body.starts_with(cold!("PDF: the password does not open"))
+                        || text.contains(cold!("is encrypted with a password"))
                 } =>
             {
                 "E_PASSWORD"

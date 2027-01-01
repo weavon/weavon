@@ -13,8 +13,6 @@ mod parse;
 mod pretty;
 mod value;
 
-use std::sync::Arc;
-
 use weavon_ast::{Block, Inline, Pandoc, Text};
 use weavon_core::{
     Context, Error, FormatId, Reader, ReaderOptions, Result, Sources, Writer, WriterOptions,
@@ -31,12 +29,12 @@ const VALUE_LEVELS_PER_NODE: usize = 6;
 
 /// Returns the reader when the format name is `native`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Native).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Native).then(|| Reader::text_fn(read))
 }
 
 /// Returns the writer when the format name is `native`.
 pub fn writer(format: &str) -> Option<Writer> {
-    (format == FormatId::Native).then(|| Writer::Text(Arc::new(write)))
+    (format == FormatId::Native).then(|| Writer::text_fn(write))
 }
 
 /// Shows an inline on one line, as the Haskell function `show` does.

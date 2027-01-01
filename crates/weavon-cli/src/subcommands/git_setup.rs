@@ -17,15 +17,8 @@ use super::args::{Arg, Args};
 const START: &str = "# weavon git-setup";
 const END: &str = "# end weavon git-setup";
 /// The Git attribute that each file pattern gets.
-const RULES: &[(&str, &str)] = &[
-    ("*.docx", "diff"),
-    ("*.docx", "merge"),
-    ("*.pptx", "diff"),
-    ("*.xlsx", "diff"),
-    ("*.pdf", "diff"),
-    ("*.odt", "diff"),
-    ("*.epub", "diff"),
-];
+const RULES: &str =
+    "*.docx:diff *.docx:merge *.pptx:diff *.xlsx:diff *.pdf:diff *.odt:diff *.epub:diff";
 const TEXTCONV_KEY: &str = "diff.weavon.textconv";
 const CACHE_KEY: &str = "diff.weavon.cachetextconv";
 const MERGE_NAME_KEY: &str = "merge.weavon.name";
@@ -151,7 +144,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         } else {
             cold!("Git diffs and merges are already configured")
         };
-        report(&format!("{status} ({}).\n", details.join(", ")))?;
+        report(&say!("{} ({}).\n", display: status, details.join(", ")))?;
     }
     Ok(0)
 }
@@ -219,8 +212,9 @@ fn read_existing(path: &Path) -> Result<String> {
 fn attributes_file(path: &Path, dry: bool) -> Result<bool> {
     let text = read_existing(path)?;
     let missing = RULES
-        .iter()
-        .filter(|(pattern, name)| !text.lines().any(|line| sets(line, pattern, name)))
+        .split(' ')
+        .filter_map(|entry| entry.split_once(':'))
+        .filter(|&(pattern, name)| !text.lines().any(|line| sets(line, pattern, name)))
         .map(|(pattern, name)| weavon_data::concat4(pattern, " ", name, "=weavon\n"))
         .collect::<String>();
     if missing.is_empty() {

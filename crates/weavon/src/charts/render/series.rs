@@ -13,20 +13,13 @@ const DARK_INK: &str = "#1e293b";
 
 const MAX_POINT_LABELS: usize = 60;
 
-/// The CSS color names with a luma below the limit in [`ink_on`].
-const DARK_COLOR_NAMES: &str = "black blue blueviolet brown cadetblue chocolate \
-cornflowerblue crimson darkblue darkcyan darkgoldenrod darkgreen darkmagenta \
-darkolivegreen darkorchid darkred darkslateblue darkslategray darkslategrey \
-darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick \
-forestgreen fuchsia gray green grey indianred indigo lightseagreen lightslategray \
-lightslategrey lime limegreen magenta maroon mediumblue mediumorchid mediumpurple \
-mediumseagreen mediumslateblue mediumvioletred midnightblue navy olive olivedrab \
-orangered palevioletred peru purple rebeccapurple red royalblue saddlebrown seagreen \
-sienna slateblue slategray slategrey steelblue teal tomato";
-
 fn ink_on(fill: &str) -> &'static str {
-    if DARK_COLOR_NAMES.split(' ').any(|name| name == fill) {
-        return "#ffffff";
+    if let Some([r, g, b]) = weavon_core::shared::color::lookup(fill) {
+        return if u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 < 150_000 {
+            "#ffffff"
+        } else {
+            DARK_INK
+        };
     }
     let hex = fill.strip_prefix('#').unwrap_or_default();
     let n = hex.len() / 3;
@@ -178,7 +171,7 @@ pub(super) fn draw_stacked_bars(out: &mut String, chart: &ResolvedChart, frame: 
                 &[
                     " fill=\"",
                     color,
-                    "\" stroke=\"#ffffff\" stroke-width=\"1\"/>\n",
+                    cold!("\" stroke=\"#ffffff\" stroke-width=\"1\"/>\n"),
                 ],
             );
             let text = format_value(value);
@@ -223,7 +216,7 @@ pub(super) fn draw_bins(out: &mut String, chart: &ResolvedChart, frame: &ChartFr
                 &[
                     " fill=\"",
                     color,
-                    "\" stroke=\"#ffffff\" stroke-width=\"1\"/>\n",
+                    cold!("\" stroke=\"#ffffff\" stroke-width=\"1\"/>\n"),
                 ],
             );
             if chart.data_labels {
@@ -264,7 +257,7 @@ pub(super) fn draw_boxes(
             &[
                 " fill=\"",
                 color,
-                "\" fill-opacity=\"0.25\" stroke=\"",
+                cold!("\" fill-opacity=\"0.25\" stroke=\""),
                 color,
                 "\" stroke-width=\"1.5\"/>\n",
             ],
@@ -360,7 +353,7 @@ pub(super) fn draw_pie(
                 &d,
                 "\" fill=\"",
                 color,
-                "\" fill-rule=\"evenodd\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n",
+                cold!("\" fill-rule=\"evenodd\" stroke=\"#ffffff\" stroke-width=\"1.5\"/>\n"),
             ],
         );
         let text = format_value(slice.value);
@@ -428,7 +421,7 @@ pub(super) fn draw_line_series(out: &mut String, chart: &ResolvedChart, frame: &
                     &area_d,
                     "\" fill=\"",
                     color,
-                    "\" fill-opacity=\"0.22\" stroke=\"none\"/>\n",
+                    cold!("\" fill-opacity=\"0.22\" stroke=\"none\"/>\n"),
                 ],
             );
         }
@@ -463,7 +456,7 @@ pub(super) fn draw_line_series(out: &mut String, chart: &ResolvedChart, frame: &
                     &[
                         " fill=\"",
                         color,
-                        "\" stroke=\"#ffffff\" stroke-width=\"1.2\"",
+                        cold!("\" stroke=\"#ffffff\" stroke-width=\"1.2\""),
                     ],
                 );
             }
@@ -482,7 +475,7 @@ pub(super) fn draw_scatter_series(
     frame: &ChartFrame,
 ) -> crate::StrResult<()> {
     let Some(xs) = &frame.x_scale else {
-        return Err("scatter chart requires numeric x axis".into());
+        return Err(cold!("scatter chart requires numeric x axis").into());
     };
     let mut placed = Vec::new();
     for (s_idx, s) in chart.series.iter().enumerate() {
@@ -503,7 +496,7 @@ pub(super) fn draw_scatter_series(
                 &[
                     " fill=\"",
                     color,
-                    "\" fill-opacity=\"0.78\" stroke=\"",
+                    cold!("\" fill-opacity=\"0.78\" stroke=\""),
                     color,
                     "\" stroke-width=\"1.2\"",
                 ],

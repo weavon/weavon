@@ -31,47 +31,76 @@ enum Mark {
     Quote(QuoteType),
 }
 
+#[derive(Clone, Copy)]
 struct Rule(&'static str, &'static str, Mark);
 
-fn rules(dialect: Dialect) -> &'static [Rule] {
+const RULE_SPECS: weavon_ast::keyword::Column = weavon_ast::word_column!([
+    "L~np~\t~/np~",
+    "I{img \t}",
+    "K((\t))",
+    "K[\t]",
+    "C-+\t+-",
+    "S__",
+    "E''",
+    "U===",
+    "X--",
+    "#<!--\t-->",
+    "K[[\t]]",
+    "C<code\t</code>",
+    "E<i>\t</i>",
+    "E<em>\t</em>",
+    "S<b>\t</b>",
+    "S<strong>\t</strong>",
+    "B__",
+    "E_",
+    "S*",
+    "C==",
+    "C=",
+    "K[[\t]]",
+    "I{{\t}}",
+    "X~~",
+    "_,,",
+    "C`",
+    "E_",
+    "S*",
+    "^^",
+    "M$",
+    "D\"",
+    "Q'",
+]);
+
+fn rule_at(index: u8) -> Rule {
     use Mark::*;
+    let row = RULE_SPECS.get(usize::from(index));
+    let mut chars = row.chars();
+    let code = chars.next().unwrap_or('Q');
+    let rest = chars.as_str();
+    let (open, close) = rest.split_once('\t').unwrap_or((rest, rest));
+    let mark = match code {
+        'S' => Strong,
+        'E' => Emph,
+        'B' => StrongEmph,
+        'U' => Underline,
+        'X' => Strike,
+        '^' => Sup,
+        '_' => Sub,
+        'C' => Code,
+        'M' => Math,
+        'L' => Literal,
+        'K' => Link,
+        'I' => Image,
+        '#' => Comment,
+        'D' => Quote(QuoteType::DoubleQuote),
+        _ => Quote(QuoteType::SingleQuote),
+    };
+    Rule(open, close, mark)
+}
+
+fn rule_range(dialect: Dialect) -> std::ops::Range<u8> {
     match dialect {
-        Dialect::Tiki => &[
-            Rule("~np~", "~/np~", Literal),
-            Rule("{img ", "}", Image),
-            Rule("((", "))", Link),
-            Rule("[", "]", Link),
-            Rule("-+", "+-", Code),
-            Rule("__", "__", Strong),
-            Rule("''", "''", Emph),
-            Rule("===", "===", Underline),
-            Rule("--", "--", Strike),
-        ],
-        Dialect::TWiki => &[
-            Rule("<!--", "-->", Comment),
-            Rule("[[", "]]", Link),
-            Rule("<code", "</code>", Code),
-            Rule("<i>", "</i>", Emph),
-            Rule("<em>", "</em>", Emph),
-            Rule("<b>", "</b>", Strong),
-            Rule("<strong>", "</strong>", Strong),
-            Rule("__", "__", StrongEmph),
-            Rule("_", "_", Emph),
-            Rule("*", "*", Strong),
-            Rule("==", "==", Code),
-            Rule("=", "=", Code),
-        ],
-        Dialect::Vim => &[
-            Rule("[[", "]]", Link),
-            Rule("{{", "}}", Image),
-            Rule("~~", "~~", Strike),
-            Rule(",,", ",,", Sub),
-            Rule("`", "`", Code),
-            Rule("_", "_", Emph),
-            Rule("*", "*", Strong),
-            Rule("^", "^", Sup),
-            Rule("$", "$", Math),
-        ],
+        Dialect::Tiki => 0..9,
+        Dialect::TWiki => 9..21,
+        Dialect::Vim => 21..30,
     }
 }
 
@@ -84,7 +113,7 @@ enum Wrapper<'a> {
 struct Pair {
     start: usize,
     end: usize,
-    rule: &'static Rule,
+    rule: u8,
 }
 
 #[derive(Default)]
@@ -94,16 +123,11 @@ struct PairState {
 }
 
 fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
-    const QUOTES: &[Rule] = &[
-        Rule("\"", "\"", Mark::Quote(QuoteType::DoubleQuote)),
-        Rule("'", "'", Mark::Quote(QuoteType::SingleQuote)),
-    ];
-    let quote_rules = if smart { QUOTES } else { &[] };
-    let mut states: Vec<_> = rules(dialect)
-        .iter()
-        .chain(quote_rules)
+    let quotes = if smart { 30..32 } else { 30..30 };
+    let mut states: Vec<_> = rule_range(dialect)
+        .chain(quotes)
         .rev()
-        .map(|rule| (rule, PairState::default()))
+        .map(|index| (index, rule_at(index), PairState::default()))
         .gather();
     let mut markers = if dialect == Dialect::Tiki {
         tiki::markers(text)
@@ -123,7 +147,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
         let tail = str_from(text, at);
         let left = str_to(text, at).chars().next_back();
         let within_word = left.is_some_and(is_haskell_alphanum);
-        for (rule, state) in &mut states {
+        for (rule_index, rule, state) in &mut states {
             let Rule(open, close, mark) = *rule;
             let vim_style = dialect == Dialect::Vim && matches!(mark, Mark::Strong | Mark::Emph);
             if ch == '\n' && dialect == Dialect::Vim {
@@ -164,7 +188,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
                 pairs.put(Pair {
                     start: at,
                     end: stop,
-                    rule,
+                    rule: *rule_index,
                 });
                 if vim_style && !can_close {
                     // The inner opener uses this closing marker.
@@ -184,10 +208,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
 }
 
 // Parsing advances through the text in order. Drop each unused pair once.
-fn pairs_at<'a>(
-    pending: &mut &'a [Pair],
-    at: usize,
-) -> impl Iterator<Item = (&'static Rule, usize)> + 'a {
+fn pairs_at<'a>(pending: &mut &'a [Pair], at: usize) -> impl Iterator<Item = (Rule, usize)> + 'a {
     while pending.last().is_some_and(|pair| pair.start < at) {
         *pending = &pending[..pending.len() - 1];
     }
@@ -195,7 +216,7 @@ fn pairs_at<'a>(
         .iter()
         .rev()
         .take_while(move |pair| pair.start == at)
-        .map(|pair| (pair.rule, pair.end))
+        .map(|pair| (rule_at(pair.rule), pair.end))
 }
 
 pub(super) fn pipe_fields(text: &str, dialect: Dialect) -> Vec<&str> {
@@ -345,7 +366,7 @@ impl InlineScan<'_> {
                             && self.macros.crosses(at + rule.0.len(), *close_at, end))
                     })
             {
-                let Rule(open, close, mark) = *rule;
+                let Rule(open, close, mark) = rule;
                 let start = at + open.len();
                 let content = str_range(text, start, close_at);
                 // TWiki allows nested HTML style tags to share a closing tag.

@@ -62,9 +62,9 @@ pub(crate) fn record_host_reads<T>(
     let mut dep_log = None;
     let out = context.with_host_layer(
         |lent| {
-            let (recording, log) = weavon::RecordingHost::new(lent);
+            let (recording, log) = weavon::RecordingHost::new(lent.boxed());
             dep_log = Some(log);
-            Box::new(recording)
+            recording.boxed()
         },
         f,
     );

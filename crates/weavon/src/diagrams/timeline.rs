@@ -28,7 +28,9 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
         let fail = |message: &'static str| crate::StrErr::from(message).at_line(line);
         if let Some(name) = after_word(text, "section") {
             if sections.len() >= chart.limits.max_nodes {
-                return Err(fail("the timeline has too many sections (the node limit)"));
+                return Err(fail(cold!(
+                    "the timeline has too many sections (the node limit)"
+                )));
             }
             sections.push(plain_text(name, line)?);
             continue;
@@ -37,7 +39,9 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
         let name = parts.next().unwrap_or_default();
         if !name.is_empty() {
             if periods.len() >= chart.limits.max_nodes {
-                return Err(fail("the timeline has too many periods (the node limit)"));
+                return Err(fail(cold!(
+                    "the timeline has too many periods (the node limit)"
+                )));
             }
             periods.push(Period {
                 name: plain_text(name, line)?,
@@ -47,17 +51,19 @@ pub(super) fn render_timeline(chart: &Chart<'_>) -> crate::StrResult<String> {
         }
         let period = periods
             .last_mut()
-            .ok_or_else(|| fail("an event has no time period before it"))?;
+            .ok_or_else(|| fail(cold!("an event has no time period before it")))?;
         for event in parts.filter(|event| !event.is_empty()) {
             events += 1;
             if events > chart.limits.max_edges {
-                return Err(fail("the timeline has too many events (the edge limit)"));
+                return Err(fail(cold!(
+                    "the timeline has too many events (the edge limit)"
+                )));
             }
             period.events.push(plain_text(event, line)?);
         }
     }
     if periods.is_empty() {
-        return Err("the timeline has no time period".into());
+        return Err(cold!("the timeline has no time period").into());
     }
     draw(chart, &statements, &sections, &periods)
 }

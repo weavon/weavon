@@ -105,11 +105,14 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
         let start = cur.pos();
         match cur.peek()? {
             None => {
-                return Err(Fault::malformed(start, "an inline image has no ID"));
+                return Err(Fault::malformed(start, cold!("an inline image has no ID")));
             }
             Some(b'/') => {
                 let Object::Name(key) = Parser::new(cur).object(0)? else {
-                    return Err(Fault::malformed(start, "an inline image key is not a name"));
+                    return Err(Fault::malformed(
+                        start,
+                        cold!("an inline image key is not a name"),
+                    ));
                 };
                 let value = Parser::new(cur).object(0)?;
                 entries.push((key, value));
@@ -118,7 +121,7 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
                 if cur.operator()? != b"ID" {
                     return Err(Fault::malformed(
                         start,
-                        "an inline image has an operator before ID",
+                        cold!("an inline image has an operator before ID"),
                     ));
                 }
                 break;
@@ -133,8 +136,9 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
     };
     let (end, resume) = match data_len(&dict).and_then(|len| ends_at(bytes, start, len)) {
         Some(found) => found,
-        None => find_end(bytes, start)
-            .ok_or_else(|| Fault::malformed(start as u64, "an inline image has no EI operator"))?,
+        None => find_end(bytes, start).ok_or_else(|| {
+            Fault::malformed(start as u64, cold!("an inline image has no EI operator"))
+        })?,
     };
     cur.seek(resume as u64);
     Ok(Item::Image {
@@ -178,22 +182,15 @@ fn components(space: &Object) -> Option<usize> {
         Object::Array(items) => items.first()?.as_name()?.as_bytes(),
         _ => return None,
     };
-    crate::syntax::named(
-        name,
-        &[
-            (b"G", 1),
-            (b"DeviceGray", 1),
-            (b"I", 1),
-            (b"Indexed", 1),
-            (b"CalGray", 1),
-            (b"RGB", 3),
-            (b"DeviceRGB", 3),
-            (b"CalRGB", 3),
-            (b"Lab", 3),
-            (b"CMYK", 4),
-            (b"DeviceCMYK", 4),
-        ],
-    )
+    if crate::syntax::is_one_of(name, cold!("G DeviceGray I Indexed CalGray")) {
+        Some(1)
+    } else if crate::syntax::is_one_of(name, "RGB DeviceRGB CalRGB Lab") {
+        Some(3)
+    } else if crate::syntax::is_one_of(name, "CMYK DeviceCMYK") {
+        Some(4)
+    } else {
+        None
+    }
 }
 
 fn ends_at(bytes: &[u8], start: usize, len: usize) -> Option<(usize, usize)> {

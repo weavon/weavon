@@ -26,8 +26,6 @@ fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
 #[cfg(test)]
 mod wave9_tests;
 
-use std::sync::Arc;
-
 use weavon_archive::xml::XmlError;
 use weavon_core::{Error, FormatId, Reader, Writer};
 
@@ -43,6 +41,18 @@ enum Dialect {
 }
 
 impl Dialect {
+    fn from_tag(tag: u8) -> Self {
+        match tag {
+            0 => Self::DocBook4,
+            1 => Self::DocBook5,
+            2 => Self::Archiving,
+            3 => Self::Publishing,
+            4 => Self::ArticleAuthoring,
+            5 => Self::Fb2,
+            _ => Self::Tei,
+        }
+    }
+
     fn docbook(self) -> bool {
         matches!(self, Self::DocBook4 | Self::DocBook5)
     }
@@ -72,7 +82,7 @@ pub fn reader(format: &str) -> Option<Reader> {
         Some(FormatId::Fb2) => Dialect::Fb2,
         _ => return None,
     };
-    Some(Reader::Text(Arc::new(read::XmlReader(dialect))))
+    Some(Reader::text_tagged(dialect as u8, read::read_tagged))
 }
 
 /// Returns the writer for a supported format name.
@@ -87,7 +97,11 @@ pub fn writer(format: &str) -> Option<Writer> {
         Some(FormatId::Tei) => Dialect::Tei,
         _ => return None,
     };
-    Some(Writer::Text(Arc::new(write::XmlWriter(dialect))))
+    Some(Writer::text_tagged(
+        dialect as u8,
+        dialect != Dialect::Fb2,
+        write::write_tagged,
+    ))
 }
 
 fn xml_error(error: XmlError) -> BoxError {

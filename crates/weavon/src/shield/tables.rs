@@ -8,11 +8,9 @@ use format::{PATTERN_END, STEP_END};
 
 const SECTION_SEP: char = '\u{1C}';
 const RULES: usize = 0;
-const COLORS: usize = 1;
-const PATTERNS: usize = 2;
+const PATTERNS: usize = 1;
 #[cfg(feature = "format-markdown")]
-const KNOWN_KEYS: usize = 3;
-const AUDIT_TARGET_RULES: usize = 4;
+const KNOWN_KEYS: usize = 2;
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/weavon_tables.lzma"));
 
@@ -30,22 +28,6 @@ fn section(index: usize) -> &'static str {
 #[cfg(feature = "format-markdown")]
 pub(crate) fn config_known_keys() -> &'static str {
     section(KNOWN_KEYS)
-}
-
-pub(crate) fn audit_target_rule(index: usize) -> &'static str {
-    section(AUDIT_TARGET_RULES)
-        .split('\n')
-        .nth(index)
-        .unwrap_or_default()
-}
-
-fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
-    let mut fields = text.split('\0');
-    let mut pairs = Vec::new();
-    while let (Some(first), Some(second)) = (fields.next(), fields.next()) {
-        pairs.push((first, second));
-    }
-    pairs
 }
 
 macro_rules! messages {
@@ -77,24 +59,12 @@ impl Message {
 }
 
 fn field(index: usize) -> &'static str {
-    static TABLE: OnceLock<Vec<&str>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| section(RULES).split('\0').collect())
-        .get(index)
-        .copied()
-        .unwrap_or_default()
+    section(RULES).split('\0').nth(index).unwrap_or_default()
 }
 
 pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str, &'static str) {
     let start = index * FIELDS_PER_RULE;
     (field(start), field(start + 1), field(start + 2))
-}
-
-pub(crate) fn color(name: &str) -> Option<&'static str> {
-    static TABLE: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| pairs(section(COLORS)));
-    let index = table.binary_search_by(|&(key, _)| key.cmp(name)).ok()?;
-    table.get(index).map(|&(_, hex)| hex)
 }
 
 pub(crate) struct Pattern {

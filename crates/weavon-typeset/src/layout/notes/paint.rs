@@ -1,5 +1,6 @@
 use super::plan::{GUTTER, UnitKind};
 use super::*;
+use weavon_ast::SortColdFn as _;
 
 impl<'d> Layout<'d, '_> {
     /// Draws the note area of each page from the top of its reservation
@@ -23,7 +24,7 @@ impl<'d> Layout<'d, '_> {
                 Some(notes) if !notes.parts.is_empty() => std::mem::take(&mut notes.parts),
                 _ => continue,
             };
-            parts.sort_cold_by_key(|part| part.note);
+            parts.sort_cold_fn(|a, b| a.note.cmp(&b.note));
             let current = self.page;
             if let Some(buf) = self.pages.get_mut(current) {
                 self.tags.set_offset(&mut buf.fg, 0.0);

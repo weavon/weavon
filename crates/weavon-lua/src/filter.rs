@@ -233,14 +233,14 @@ pub(crate) fn is_version_check(message: &str) -> bool {
 
 /// The note that native mode adds to a failed version check.
 pub(crate) fn version_hint() -> String {
-    format!(
+    say!(
         "\nWeavon runs Lua filters as Pandoc {}: PANDOC_VERSION is {} and \
          PANDOC_API_VERSION is {}. The filter needs a newer version; use a \
          version of the filter for Pandoc {}.",
         weavon_core::PANDOC_VERSION,
         weavon_core::PANDOC_VERSION,
         weavon_ast::json::show_version(weavon_ast::PANDOC_API_VERSION),
-        weavon_core::PANDOC_VERSION,
+        weavon_core::PANDOC_VERSION
     )
 }
 
@@ -370,8 +370,8 @@ pub(crate) fn run_init(cx: &Cx, environment: &FilterEnvironment) -> Peek<()> {
         globals.raw_set(name, value)?;
     }
     match error {
-        Some(message) => Err(PeekError::throw(weavon_ast::join_text!(
-            "Couldn't load 'init.lua':\n",
+        Some(message) => Err(PeekError::throw(say!(
+            "Couldn't load 'init.lua':\n{}",
             message
         ))),
         None => Ok(()),
@@ -499,9 +499,9 @@ fn run_scoped_op(
             )?;
             crate::tree::check_can_alloc_lua(lua, stats.weigh(64, 2))?;
             let mut doc = Pandoc::from(&sdoc);
-            let process = environment
-                .citeproc
-                .ok_or_else(|| PeekError::throw("pandoc.utils.citeproc is not available".into()))?;
+            let process = environment.citeproc.ok_or_else(|| {
+                PeekError::throw(cold!("pandoc.utils.citeproc is not available").into())
+            })?;
             let mut context = borrow(context, BUSY)?;
             let context = &mut *LuaContext::new(environment.mode, &mut context);
             process(context, &mut doc, environment)
@@ -561,11 +561,22 @@ pub(crate) fn in_scope<T>(
     mut body: impl FnMut(&Cx) -> Peek<T>,
 ) -> Peek<T> {
     let mut out = None;
-    in_scope_dyn(runtime, environment, context, &mut |cx| {
+    let mut runner = |cx: &Cx| {
         out = Some(body(cx)?);
         Ok(())
-    })?;
-    out.ok_or_else(|| PeekError::throw("internal error: scope did not run".into()))
+    };
+    in_scope_dyn(runtime, environment, context, &mut runner)?;
+    out.ok_or_else(|| PeekError::throw(cold!("internal error: scope did not run").into()))
+}
+
+trait ScopeBody {
+    fn run(&mut self, cx: &Cx) -> Peek<()>;
+}
+
+impl<F: FnMut(&Cx) -> Peek<()>> ScopeBody for F {
+    fn run(&mut self, cx: &Cx) -> Peek<()> {
+        self(cx)
+    }
 }
 
 #[inline(never)]
@@ -573,7 +584,7 @@ fn in_scope_dyn(
     runtime: &LuaRuntime,
     environment: &FilterEnvironment,
     context: &mut Context,
-    body: &mut dyn FnMut(&Cx) -> Peek<()>,
+    body: &mut dyn ScopeBody,
 ) -> Peek<()> {
     let max_depth = context.limits.max_nesting_depth;
     runtime
@@ -635,7 +646,7 @@ fn in_scope_dyn(
         if environment.mode == Mode::Full {
             push::call_void(&native, "system_functions", functions(&[ScopedOp::System])?)?;
         }
-        let mut result = body(&cx).and_then(|()| cx.check_budget());
+        let mut result = body.run(&cx).and_then(|()| cx.check_budget());
         if let Some(fatal) = crate::runtime::take_fatal(lua) {
             result = Err(PeekError::fatal(fatal));
         }
@@ -745,7 +756,7 @@ pub(crate) fn open_error(path: &str, error: &std::io::Error) -> String {
             && error.kind() == std::io::ErrorKind::PermissionDenied
             && std::path::Path::new(path).is_dir());
     if is_dir {
-        return weavon_ast::join_text!("cannot read ", path, ": Is a directory");
+        return say!("cannot read {}: Is a directory", path);
     }
     let reason = match error.kind() {
         std::io::ErrorKind::NotFound => "No such file or directory".to_owned(),
@@ -758,7 +769,7 @@ pub(crate) fn open_error(path: &str, error: &std::io::Error) -> String {
                 .to_owned()
         }
     };
-    weavon_ast::join_text!("cannot open ", path, ": ", reason)
+    say!("cannot open {}: {}", path, reason)
 }
 
 /// The result of a system function for the Lua wrapper of the prelude:

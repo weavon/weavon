@@ -1,5 +1,6 @@
 use super::*;
 use crate::display::Turn;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::EditExt as _;
 
 impl Fonts {
@@ -509,7 +510,7 @@ impl Fonts {
                 groups.push((key, vec![c]));
             }
         }
-        groups.sort_cold_by_key(|&(k, _)| k);
+        groups.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         for ((script, pack), chars) in groups {
             let mut shown = String::new();
             for (idx, &c) in chars.iter().take(8).enumerate() {

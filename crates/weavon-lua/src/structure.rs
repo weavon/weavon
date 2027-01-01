@@ -70,10 +70,9 @@ fn sections(call: &Call) -> Peek<Value> {
             value if is_none(value) || matches!(value, Value::Nil | Value::String(_)) => {
                 Ok(Value::Nil)
             }
-            other => Err(PeekError::throw(weavon_ast::join_text!(
-                "attempt to index a ",
-                crate::peek::lua_type_name(other),
-                " value"
+            other => Err(PeekError::throw(say!(
+                "attempt to index a {} value",
+                crate::peek::lua_type_name(other)
             ))),
         }
     };
@@ -310,16 +309,15 @@ fn property(call: &Call) -> Peek<Value> {
             Ok(Value::Nil)
         } else {
             Err(PeekError::string_error(
-                "Cannot set unknown property.".into(),
+                cold!("Cannot set unknown property.").into(),
             ))
         };
     };
     if call.name == "set" {
         if chunked.is_some() {
-            return Err(PeekError::string_error(weavon_ast::join_text!(
-                "'",
-                name,
-                "' is a read-only property."
+            return Err(PeekError::string_error(say!(
+                "'{}' is a read-only property.",
+                name
             )));
         }
         push::raw_set_value_key(&ensure_cache(lua, &value)?, key, call.argument(2))?;

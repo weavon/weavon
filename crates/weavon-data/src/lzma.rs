@@ -1,3 +1,6 @@
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 const LC: usize = 2;
 const NUM_STATES: usize = 12;
 const BIT_MODEL_BITS: u32 = 11;
@@ -6,6 +9,14 @@ const MOVE_BITS: u32 = 5;
 const MATCH_MIN_LEN: usize = 2;
 const ALIGN_BITS: u32 = 4;
 const END_POS_MODEL_INDEX: u32 = 14;
+
+static HAS_RUN: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when this process has unpacked an LZMA stream.
+#[doc(hidden)]
+pub fn lzma_has_run() -> bool {
+    HAS_RUN.load(Ordering::Relaxed)
+}
 
 /// Decompresses the first `limit` bytes of a clean-room LZMA1 (`lc=2, lp=0, pb=0`)
 /// stream from `weavon_buildutil::lzma_compress`.
@@ -16,6 +27,7 @@ pub fn lzma_decompress_prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     if target_len == 0 {
         return Some(Vec::new());
     }
+    HAS_RUN.store(true, Ordering::Relaxed);
     let payload = data.get(4..)?;
     let mut rpos = 0usize;
     let mut code = 0u32;
@@ -298,4 +310,19 @@ fn decode_distance(dec: &mut Dec<'_>, probs: &mut Probs, len: usize) -> u32 {
         let direct = dec.direct_bits(footer - ALIGN_BITS);
         base + (direct << ALIGN_BITS) + dec.rev_tree(&mut probs.align, 0, ALIGN_BITS)
     }
+}
+
+/// Decodes up to `limit` bytes of `blob` as UTF-8 into `cell` once and returns it.
+#[cold]
+#[inline(never)]
+pub fn lzma_str_once(
+    cell: &'static OnceLock<String>,
+    blob: &'static [u8],
+    limit: usize,
+) -> &'static str {
+    cell.get_or_init(|| {
+        lzma_decompress_prefix(blob, limit)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    })
 }

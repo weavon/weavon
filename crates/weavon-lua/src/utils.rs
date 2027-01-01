@@ -96,7 +96,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
         },
         "to_roman_numeral" => {
             let number = call.integral(0, "n")?;
-            Ok(push::text(lua, &roman_numeral(number))?)
+            let roman = weavon_ast::roman_numeral(number, true);
+            Ok(push::text(lua, roman.as_deref().unwrap_or("?"))?)
         },
         "slide_level" => {
             let blocks = call.required(0, "blocks", document_blocks)?;
@@ -111,14 +112,11 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             let used = call.argument(1);
             if !is_none_or_nil(&used) && !matches!(used, Value::Table(_)) {
                 return Err(PeekError::failure_with_context(
-                    weavon_ast::join_text!(
-                        "table expected, got ",
-                        crate::peek::described_type(cx.lua, &used)
-                    ),
+                    say!("table expected, got {}", crate::peek::described_type(cx.lua, &used)),
                     vec![
                         "retrieving Set".into(),
-                        "retrieving function argument used".into(),
-                        "retrieving arguments for function unique_identifier".into(),
+                        cold!("retrieving function argument used").into(),
+                        cold!("retrieving arguments for function unique_identifier").into(),
                     ],
                 )
                 .thrown());
@@ -153,10 +151,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             }
             Ok(push::text(lua, &id)?)
         },
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown function ",
-            other
-        ))),
+        other => Err(PeekError::throw(say!("internal error: unknown function {}", other))),
     }
 }
 
@@ -454,7 +449,7 @@ fn match_form(chars: &[char], parts: &[Part]) -> Option<Fields> {
             Part::MonthAbbreviation | Part::MonthName => {
                 let (month, length) =
                     crate::vfs::MONTHS
-                        .iter()
+                        .split(' ')
                         .enumerate()
                         .find_map(|(month, name)| {
                             let name: &str = if matches!(part, Part::MonthAbbreviation) {
@@ -497,26 +492,6 @@ fn number(digits: &[char]) -> u64 {
             .saturating_mul(10)
             .saturating_add(u64::from(digit.to_digit(10).unwrap_or(0)))
     })
-}
-
-/// An upper-case Roman numeral. A number below 0 or above 3999 gives `?`,
-/// and 0 gives the empty string.
-pub(crate) fn roman_numeral(number: i64) -> String {
-    const VALS: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    const SYMS: &str = "M CM D CD C XC L XL X IX V IV I";
-    if !(0..4000).contains(&number) {
-        return "?".into();
-    }
-    let mut rest = number;
-    let mut text = String::new();
-    for (&value, digits) in VALS.iter().zip(SYMS.split(' ')) {
-        let value = i64::from(value);
-        while rest >= value {
-            text.push_str(digits);
-            rest -= value;
-        }
-    }
-    text
 }
 
 /// The blocks of a `Pandoc` object, or a value that can stand for blocks.

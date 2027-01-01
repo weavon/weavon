@@ -19,7 +19,7 @@ use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
 use weavon_core::{Context, Diagnostic, PathKind};
 
 use crate::{PdfResult as Result, pdf_err};
-use weavon_data::fonts::{FONT_PACKS, FontPackSpec, arimo_bold, arimo_regular, cousine_regular};
+use weavon_data::fonts::{FontPackSpec, arimo_bold, arimo_regular, cousine_regular, font_packs};
 use weavon_font::{
     Collection, Direction, EmbeddingMethod, FaceData, FaceStyle, FontError, FontLimits, FontStack,
     GlyphId, GlyphSet, ShapedGlyph, mirror_bidi_char, needs_complex_shaper, normalize_nfc,

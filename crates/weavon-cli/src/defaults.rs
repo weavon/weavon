@@ -208,7 +208,7 @@ fn apply_file(
             // chain inside the stack. Pandoc has no limit.
             if !names.is_empty() && stack.len() >= context.loader.max_depth() {
                 let mut msg = weavon_data::prefix_u64(
-                    "Error: Defaults files are nested deeper than ",
+                    cold!("Error: Defaults files are nested deeper than "),
                     context.loader.max_depth() as u64,
                 );
                 weavon_data::push3(&mut msg, " levels in '", &file, "'");

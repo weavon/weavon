@@ -45,6 +45,11 @@
 
 #![forbid(unsafe_code)]
 
+#[macro_use(cold, say, text_id)]
+extern crate weavon_data;
+
+mod cold_text;
+
 pub mod audit;
 
 pub(crate) use weavon_core::error::BoxError;
@@ -204,10 +209,9 @@ pub fn convert(input: &str, from: &str, to: &str) -> Result<String> {
     match result.output {
         Output::Text(text) => Ok(text.into_string()),
         Output::Binary(_) => Err(Error::Option(
-            weavon_ast::join_text!(
-                "format '",
-                to,
-                "' produces binary output; use weavon::convert_bytes instead"
+            say!(
+                "format '{}' produces binary output; use weavon::convert_bytes instead",
+                to
             )
             .into(),
         )),

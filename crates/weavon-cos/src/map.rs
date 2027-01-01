@@ -14,7 +14,7 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
-use weavon_core::SortCold as _;
+use weavon_core::{SortCold as _, SortColdFn as _};
 
 const EMPTY: u32 = u32::MAX;
 const MIN_SLOTS: usize = 8;
@@ -247,7 +247,7 @@ impl<K, V> CosMap<K, V> {
     where
         K: Ord,
     {
-        self.entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        self.entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         self.entries
     }
 
@@ -256,7 +256,7 @@ impl<K, V> CosMap<K, V> {
         K: Ord,
     {
         let mut out: Vec<(&K, &V)> = self.iter().collect();
-        out.sort_cold_by(|a, b| a.0.cmp(b.0));
+        out.sort_cold_fn(|a, b| a.0.cmp(b.0));
         out
     }
 }

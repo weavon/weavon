@@ -1,4 +1,4 @@
-use weavon_core::SortCold as _;
+use weavon_core::SortColdFn as _;
 use weavon_cos::{Dict, Name, ObjRef, Object, Rect};
 
 use super::Diff;
@@ -288,7 +288,7 @@ impl Diff<'_> {
     }
 
     pub(super) fn opaque_overlays(&mut self) -> Step<Vec<Overlay>> {
-        self.thin_lines.sort_cold_by_key(|line| line.page);
+        self.thin_lines.sort_cold_fn(|a, b| a.page.cmp(&b.page));
         for lines in self.thin_lines.chunk_by(|a, b| a.page == b.page) {
             let page = lines[0].page;
             let areas = hidden_areas(lines, &mut self.budget)?;
@@ -304,7 +304,7 @@ impl Diff<'_> {
                 }));
         }
         let mut overlays = std::mem::take(&mut self.overlays);
-        overlays.sort_cold_by_key(|overlay| overlay.page);
+        overlays.sort_cold_fn(|a, b| a.page.cmp(&b.page));
         let (mut opaque, see_through): (Vec<Overlay>, Vec<Overlay>) = overlays
             .into_iter()
             .partition(|overlay| is_dark(overlay.light));

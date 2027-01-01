@@ -113,8 +113,8 @@ impl Cx<'_> {
             Value::String(text) => self.attr_node(self.lua_text(text)?, Vec::new(), Vec::new()),
             Value::UserData(_) => self.object("Attr", value),
             Value::Table(table) => self.attr_table(value, table),
-            other => Err(PeekError::failure(weavon_ast::join_text!(
-                "Cannot get Attr from ",
+            other => Err(PeekError::failure(say!(
+                "Cannot get Attr from {}",
                 haskell_type_name(other)
             ))),
         };
@@ -137,8 +137,8 @@ impl Cx<'_> {
             other if is_none_or_nil(other) => {
                 self.attr_node(Text::default(), Vec::new(), Vec::new())
             }
-            other => Err(PeekError::throw(weavon_ast::join_text!(
-                "Cannot create Attr from ",
+            other => Err(PeekError::throw(say!(
+                "Cannot create Attr from {}",
                 haskell_type_name(other)
             ))),
         }
@@ -172,7 +172,7 @@ impl Cx<'_> {
         let result = or_else(result, || {
             Err(mismatch(
                 self.lua,
-                "Caption, list of Blocks, or compatible element",
+                cold!("Caption, list of Blocks, or compatible element"),
                 value,
             ))
         });
@@ -290,9 +290,9 @@ impl Cx<'_> {
                     || table.raw_len() > 0;
                 if seen.contains(&ptr) {
                     let message = if is_list {
-                        "stack overflow (retrieving a list)"
+                        cold!("stack overflow (retrieving a list)")
                     } else {
-                        "stack overflow (retrieving key-value pairs)"
+                        cold!("stack overflow (retrieving key-value pairs)")
                     };
                     return Err(PeekError::throw(message.to_string()));
                 }

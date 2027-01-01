@@ -79,7 +79,7 @@ fn charge(remaining: &Cell<usize>, source: &Source) -> Peek<()> {
     let left = remaining
         .get()
         .checked_sub(length)
-        .ok_or_else(|| PeekError::throw("sources exceed the size limit".into()))?;
+        .ok_or_else(|| PeekError::throw(cold!("sources exceed the size limit").into()))?;
     remaining.set(left);
     Ok(())
 }
@@ -99,8 +99,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 call.named("srcs", sources)?
             } else {
                 let source = source(cx, &value).map_err(|_| {
-                    PeekError::throw(weavon_ast::join_text!(
-                        "table expected, got ",
+                    PeekError::throw(say!(
+                        "table expected, got {}",
                         described_type(cx.lua, &value)
                     ))
                 })?;
@@ -140,15 +140,14 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         _ if call.name == "get" => return Ok(Value::Nil),
         _ => {
             return Err(PeekError::string_error(
-                "Cannot set unknown property.".into(),
+                cold!("Cannot set unknown property.").into(),
             ));
         }
     };
     if call.name == "set" {
-        return Err(PeekError::string_error(weavon_ast::join_text!(
-            "'",
-            name,
-            "' is a read-only property."
+        return Err(PeekError::string_error(say!(
+            "'{}' is a read-only property.",
+            name
         )));
     }
     push::text(cx.lua, &text)

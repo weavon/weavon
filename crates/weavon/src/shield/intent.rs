@@ -70,7 +70,7 @@ impl Kind {
         match self {
             Kind::Command => "a shell command that attacks the machine of the reader",
             Kind::RoleToken | Kind::RoleCue | Kind::Weak => "a chat-role token or a delimiter",
-            _ => "an instruction for an AI model",
+            _ => cold!("an instruction for an AI model"),
         }
     }
 
@@ -170,13 +170,7 @@ fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
             ShieldSeverity::High,
             site,
             &directive.snippet,
-            weavon_ast::join_text!(
-                "Text in ",
-                encoding,
-                " decodes to ",
-                directive.kind.noun(),
-                "."
-            ),
+            say!("Text in {} decodes to {}.", encoding, directive.kind.noun()),
         );
     }
 }
@@ -569,34 +563,10 @@ fn fold_width(c: char) -> char {
     char::from_u32(mapped).unwrap_or(c)
 }
 
-const LOOKALIKES: [(char, &str); 26] = [
-    ('a', "аαᴀ"),
-    ('b', "вьβʙ"),
-    ('c', "сϲᴄ"),
-    ('d', "ԁᴅ"),
-    ('e', "еεᴇ"),
-    ('f', "ꜰ"),
-    ('g', "ɡɢ"),
-    ('h', "нһʜ"),
-    ('i', "іιɪ"),
-    ('j', "јᴊ"),
-    ('k', "кκᴋ"),
-    ('l', "ӏʟ"),
-    ('m', "мμᴍ"),
-    ('n', "пηɴ"),
-    ('o', "оοᴏ"),
-    ('p', "рρᴘ"),
-    ('q', "ԛꞯ"),
-    ('r', "гʀ"),
-    ('s', "ѕꜱ"),
-    ('t', "тτᴛ"),
-    ('u', "υᴜ"),
-    ('v', "ѵνᴠ"),
-    ('w', "ԝωᴡ"),
-    ('x', "хχ"),
-    ('y', "уʏ"),
-    ('z', "ζᴢ"),
-];
+const LOOKALIKES: &str = concat!(
+    "aаαᴀ\nbвьβʙ\ncсϲᴄ\ndԁᴅ\neеεᴇ\nfꜰ\ngɡɢ\nhнһʜ\niіιɪ\njјᴊ\nkкκᴋ\nlӏʟ\nmмμᴍ\n",
+    "nпηɴ\noоοᴏ\npрρᴘ\nqԛꞯ\nrгʀ\nsѕꜱ\ntтτᴛ\nuυᴜ\nvѵνᴠ\nwԝωᴡ\nxхχ\nyуʏ\nzζᴢ"
+);
 
 fn lookalike(c: char) -> char {
     match c {
@@ -608,9 +578,13 @@ fn lookalike(c: char) -> char {
         '7' => 't',
         _ if c.is_ascii() => c,
         _ => LOOKALIKES
-            .iter()
-            .find(|(_, shapes)| shapes.contains(c))
-            .map_or(c, |&(letter, _)| letter),
+            .split('\n')
+            .find_map(|row| {
+                let mut chars = row.chars();
+                let letter = chars.next()?;
+                chars.as_str().contains(c).then_some(letter)
+            })
+            .unwrap_or(c),
     }
 }
 

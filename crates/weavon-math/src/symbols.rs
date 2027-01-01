@@ -1,6 +1,6 @@
 //! Lookups in the compressed math symbol tables.
 
-use std::{io::Read, sync::OnceLock};
+use std::sync::OnceLock;
 
 use crate::parse::{TEMPLATES, Tokens};
 use crate::tree::Class;
@@ -185,12 +185,7 @@ fn table() -> &'static Table {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     static TABLE: OnceLock<Box<Table>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let bytes = BYTES.get_or_init(|| {
-            let mut bytes = Vec::new();
-            // A failure leaves a short column, which `load` refuses.
-            let _ = flate2::read::ZlibDecoder::new(BLOB).read_to_end(&mut bytes);
-            bytes
-        });
+        let bytes = BYTES.get_or_init(|| weavon_data::inflate_zlib(BLOB).unwrap_or_default());
         Table::load(bytes).unwrap_or_default()
     })
 }

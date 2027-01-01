@@ -102,7 +102,7 @@ fn write_vector_resources(
 ) -> Result<u32> {
     let id = file.alloc();
     let xobject_ids = file.alloc_many(vector.xobjects.len());
-    let mut dict = join_text!("<< /Font <<", font_entries, " >> /ExtGState <<");
+    let mut dict = say!("<< /Font <<{} >> /ExtGState <<", font_entries);
     for gs in &vector.gstates {
         dict.push_str(&say!(
             " /{} << /Type /ExtGState /ca {} /CA {} >>",
@@ -237,7 +237,7 @@ pub(super) fn write_imported_documents(
                 file.flate_stream(content_id, "", &content)?;
 
                 let gs_entry = watermark_gs_id.map_or(String::new(), |gs_id| {
-                    join_text!(" /ExtGState << /", WATERMARK_GS_NAME, " ", gs_id, " 0 R >>")
+                    say!(" /ExtGState << /{} {} 0 R >>", WATERMARK_GS_NAME, gs_id)
                 });
                 say!(
                     "<< /XObject << /WvnImpPage {} 0 R >> /Font <<{} >>{} /ProcSet [/PDF /Text /ImageB /ImageC /ImageI] >>",
@@ -259,10 +259,9 @@ pub(super) fn write_imported_documents(
                 .filter(|&angle| angle != 0)
                 .map_or(String::new(), |angle| join_text!(" /Rotate ", angle));
             let annots = page.annots.as_ref().map_or(String::new(), |obj| {
-                join_text!(
-                    " /Annots ",
-                    doc.serialize(obj, &obj_ids, &imported_page_obj_ids),
-                    " /Tabs /S"
+                say!(
+                    " /Annots {} /Tabs /S",
+                    doc.serialize(obj, &obj_ids, &imported_page_obj_ids)
                 )
             });
             let group = page.group.as_ref().map_or(String::new(), |obj| {

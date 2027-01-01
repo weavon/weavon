@@ -1,6 +1,6 @@
 use crate::Result;
 use weavon_ast::{
-    Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, SortCold as _, Table, TableBody,
+    Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, SortColdFn as _, Table, TableBody,
     TableHead,
 };
 use weavon_core::Context;
@@ -492,7 +492,7 @@ fn find(parent: &mut [usize], mut index: usize) -> usize {
 }
 
 fn distinct(mut values: Vec<f32>) -> Vec<f32> {
-    values.sort_cold_by(f32::total_cmp);
+    values.sort_cold_fn(f32::total_cmp);
     values.dedup_by(|later, earlier| *later - *earlier <= ALIGN);
     values
 }
@@ -579,7 +579,7 @@ fn add_rule(from: Point, to: Point, horizontal: &mut Vec<Rule>, vertical: &mut V
 }
 
 fn merge_collinear(mut rules: Vec<Rule>) -> Vec<Rule> {
-    rules.sort_cold_by(|a, b| a.at.total_cmp(&b.at));
+    rules.sort_cold_fn(|a, b| a.at.total_cmp(&b.at));
     let mut lines: Vec<Vec<Rule>> = Vec::new();
     for rule in rules {
         match lines.last_mut() {
@@ -590,7 +590,7 @@ fn merge_collinear(mut rules: Vec<Rule>) -> Vec<Rule> {
     let mut merged = Vec::new();
     for mut line in lines {
         let at = line[0].at;
-        line.sort_cold_by(|a, b| a.from.total_cmp(&b.from));
+        line.sort_cold_fn(|a, b| a.from.total_cmp(&b.from));
         let mut pieces: Vec<Rule> = Vec::new();
         for rule in line {
             match pieces.last_mut() {
@@ -703,7 +703,7 @@ fn fit(bands: &[Gap], cells: &[Gap]) -> Option<Vec<Gap>> {
             _ => return None,
         }
     }
-    joined.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
+    joined.sort_cold_fn(|a, b| a.0.total_cmp(&b.0));
     joined
         .windows(2)
         .all(|pair| pair[0].1 < pair[1].0)

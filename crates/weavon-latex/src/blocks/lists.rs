@@ -20,21 +20,6 @@ fn task_marker(inlines: &[Inline]) -> Option<(&'static str, &[Inline])> {
     }
 }
 
-/// Writes a number in lower-case Roman numerals, for LaTeX counter names.
-fn roman(mut number: usize) -> String {
-    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    const NUMERALS: &str = "m cm d cd c xc l xl x ix v iv i";
-    let mut out = String::new();
-    for (value, numeral) in VALUES.into_iter().zip(NUMERALS.split(' ')) {
-        let value = usize::from(value);
-        while number >= value {
-            out.push_str(numeral);
-            number -= value;
-        }
-    }
-    out
-}
-
 impl LatexWriter<'_> {
     fn write_list_item(&mut self, blocks: &[Block], task_list: bool) -> Result<()> {
         let task = match blocks.split_first() {
@@ -135,7 +120,10 @@ impl LatexWriter<'_> {
             2 => std::borrow::Cow::Borrowed("enumii"),
             3 => std::borrow::Cow::Borrowed("enumiii"),
             4 => std::borrow::Cow::Borrowed("enumiv"),
-            _ => std::borrow::Cow::Owned(weavon_ast::join_text!("enum", roman(level))),
+            _ => {
+                let roman = weavon_ast::roman_numeral(level as i64, false).unwrap_or_default();
+                std::borrow::Cow::Owned(weavon_ast::join_text!("enum", roman))
+            }
         };
         let style = attributes.style;
         let delim = attributes.delim;

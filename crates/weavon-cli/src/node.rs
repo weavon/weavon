@@ -2,7 +2,7 @@
 //! defaults file or a metadata file through Aeson.
 
 use crate::lists::CollectVec as _;
-use weavon::ast::sort::SortCold;
+use weavon::ast::SortColdFn as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon_yaml::{Mark, Node, Value, YamlError};
@@ -113,7 +113,7 @@ impl NodeExt for Node {
                         value.to_variable_json(),
                     ));
                 }
-                fields.sort_cold_by(|a, b| a.0.cmp(&b.0));
+                fields.sort_cold_fn(|a, b| a.0.cmp(&b.0));
                 fields.dedup_by(|a, b| a.0 == b.0);
                 VarJson::Object(fields)
             }
@@ -160,7 +160,7 @@ fn write_node_json(node: &Node, writer: &mut JsonWriter) {
                     sorted.push((key, v));
                 }
             }
-            sorted.sort_cold_by(|a, b| a.0.cmp(&b.0));
+            sorted.sort_cold_fn(|a, b| a.0.cmp(&b.0));
             writer.object(|w| {
                 for (k, v) in sorted {
                     w.field(&k, |w| write_node_json(v, w));

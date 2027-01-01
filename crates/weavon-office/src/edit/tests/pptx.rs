@@ -4,7 +4,7 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::locator::{BlockNo, Part};
 use weavon_core::revision::{EditChange, Sha256Digest};
-use weavon_core::{BinaryWriter, Context, Limits, WriterOptions};
+use weavon_core::{Context, Limits, WriterOptions};
 
 use super::{
     PNG, STRICT, TRANSITIONAL, block, changed_entries, deck, loc, mapping, names, options, page,
@@ -563,9 +563,7 @@ fn a_deck_from_the_writer_takes_edits_and_fills() {
         ..Pandoc::default()
     };
     let mut context = Context::pure();
-    let input = crate::pptx::PptxWriter
-        .write(&doc, &WriterOptions::default(), &mut context)
-        .unwrap();
+    let input = crate::pptx::write_pptx(&doc, &WriterOptions::default(), &mut context).unwrap();
     let filled = values(&[("team", "Ops"), ("amount", "€5")]);
     let outcome = fill_pptx(&input, &filled, FillMode::Strict, &options()).unwrap();
     let slide = paras(outcome.bytes(), SLIDE1);

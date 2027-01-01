@@ -16,7 +16,11 @@ const EP_STRICT_NS: &str = "http://purl.oclc.org/ooxml/officeDocument/extendedPr
 
 const WML_UNWRAP_ELEMENTS: &str = "ins moveTo";
 
-pub(super) const WML_FORBIDDEN_REVISIONS: &str = "ins del delText moveFrom moveTo rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange";
+pub(super) fn wml_forbidden_revisions() -> &'static str {
+    cold!(
+        "ins del delText moveFrom moveTo rPrChange pPrChange tblPrChange trPrChange tcPrChange sectPrChange numberingChange"
+    )
+}
 
 pub(super) const WML_FORBIDDEN_COMMENTS: &str =
     "comment commentRangeStart commentRangeEnd commentReference";
@@ -127,7 +131,7 @@ impl OmittedParts {
                     {
                         properties += 1;
                     } else if elem.name.local != "delText"
-                        && is_wml_element(elem, WML_FORBIDDEN_REVISIONS)
+                        && is_wml_element(elem, wml_forbidden_revisions())
                     {
                         changes += 1;
                     }
@@ -257,7 +261,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 /// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
 ///   refuses a malformed one.
 pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Vec<u8>> {
-    let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
+    let mut archive = open_package(bytes, cold!("Cannot open DOCX archive for deep scrub"))?;
     let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
     for name in names {
@@ -356,7 +360,7 @@ fn scrub_wml_element_tree(root: &mut XmlElement) {
                     elem.children.append(&mut child.children);
                     continue;
                 }
-                if is_wml_element(child, WML_FORBIDDEN_REVISIONS)
+                if is_wml_element(child, wml_forbidden_revisions())
                     || is_wml_element(child, WML_FORBIDDEN_COMMENTS)
                 {
                     continue;

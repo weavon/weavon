@@ -49,7 +49,7 @@ impl Level {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ctx {
     pub(super) level: Level,
-    pub(super) alphabet: Option<&'static Alphabet>,
+    pub(super) alphabet: Option<Alphabet>,
     pub(super) depth: usize,
 }
 

@@ -67,21 +67,22 @@ pub(crate) struct Theme {
 }
 
 /// The twelve fill and border colors of the default Mermaid 12.4.1 "neo"
-/// look. The index is the node, actor or cluster order modulo the palette.
-pub(crate) const NEO_PALETTE: [(&str, &str); 12] = [
-    ("#FDF4FF", "#E879F9"),
-    ("#F0FDFA", "#2DD4BF"),
-    ("#FFF7ED", "#FB923C"),
-    ("#ECFEFF", "#22D3EE"),
-    ("#F0FDF4", "#4ADE80"),
-    ("#F5F3FF", "#A78BFA"),
-    ("#FEF2F2", "#F87171"),
-    ("#FEFCE8", "#FACC15"),
-    ("#EEF2FF", "#818CF8"),
-    ("#F7FEE7", "#A3E635"),
-    ("#F0F9FF", "#38BDF8"),
-    ("#FFF1F2", "#FB7185"),
-];
+/// look, packed back to back as 7-byte hex pairs.
+const NEO_PALETTE_BYTES: &str = concat!(
+    "#FDF4FF#E879F9",
+    "#F0FDFA#2DD4BF",
+    "#FFF7ED#FB923C",
+    "#ECFEFF#22D3EE",
+    "#F0FDF4#4ADE80",
+    "#F5F3FF#A78BFA",
+    "#FEF2F2#F87171",
+    "#FEFCE8#FACC15",
+    "#EEF2FF#818CF8",
+    "#F7FEE7#A3E635",
+    "#F0F9FF#38BDF8",
+    "#FFF1F2#FB7185",
+);
+const NEO_PALETTE_LEN: usize = 12;
 
 impl Theme {
     /// The colors of item `index` in the default "neo" look. Returns `None`
@@ -90,8 +91,11 @@ impl Theme {
         if !self.neo {
             return None;
         }
-        let slot = index % NEO_PALETTE.len();
-        Some(NEO_PALETTE[slot])
+        let start = (index % NEO_PALETTE_LEN) * 14;
+        Some((
+            NEO_PALETTE_BYTES.get(start..start + 7)?,
+            NEO_PALETTE_BYTES.get(start + 7..start + 14)?,
+        ))
     }
 
     pub(crate) fn box_colors(&self, index: usize) -> (&'static str, &'static str, &'static str) {
@@ -368,7 +372,8 @@ mod tests {
         assert_eq!(theme.neo_color(12), theme.neo_color(0));
         assert_eq!(Theme::mermaid_dark().neo_color(0), None);
         assert_eq!(Theme::weavon_default().neo_color(0), None);
-        for (fill, stroke) in NEO_PALETTE {
+        for index in 0..NEO_PALETTE_LEN {
+            let (fill, stroke) = theme.neo_color(index).expect("neo color");
             for color in [fill, stroke] {
                 assert!(
                     color.len() == 7

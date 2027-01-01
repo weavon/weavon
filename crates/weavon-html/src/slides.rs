@@ -6,8 +6,6 @@ use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::sections::prepare_slides;
 use weavon_core::{Context, FormatId};
 
-use crate::Version;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlideFormat {
     RevealJs,
@@ -28,13 +26,6 @@ impl SlideFormat {
             Some(FormatId::S5) => Self::S5,
             _ => return None,
         })
-    }
-
-    pub(crate) fn version(self) -> Version {
-        match self {
-            Self::RevealJs | Self::DzSlides => Version::Html5,
-            Self::Slidy | Self::Slideous | Self::S5 => Version::Html4,
-        }
     }
 
     pub(crate) fn fragment_class(self) -> &'static str {

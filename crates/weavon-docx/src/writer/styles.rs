@@ -13,21 +13,29 @@ use super::xml::{Arg, Budget, DECL, W, Xml, end_tag, start_tag, write_nodes};
 
 /// The values that the default Pandoc output defines for a heading level.
 struct Heading {
-    before: Option<u32>,
-    after: u32,
+    before: u16,
+    after: u16,
     display_font: bool,
     italic: bool,
-    colour: &'static str,
-    half_points: Option<u32>,
+    colour: u8,
+    half_points: u8,
+}
+
+impl Heading {
+    fn colour_hex(&self) -> &'static str {
+        const HEX: &str = "0F4761595959272727";
+        let start = usize::from(self.colour) * 6;
+        HEX.get(start..start + 6).unwrap_or("0F4761")
+    }
 }
 
 const fn heading(
-    before: Option<u32>,
-    after: u32,
+    before: u16,
+    after: u16,
     display_font: bool,
     italic: bool,
-    colour: &'static str,
-    half_points: Option<u32>,
+    colour: u8,
+    half_points: u8,
 ) -> Heading {
     Heading {
         before,
@@ -40,18 +48,16 @@ const fn heading(
 }
 
 const PANDOC_HEADINGS: [Heading; 9] = [
-    heading(Some(360), 80, true, false, "0F4761", Some(40)),
-    heading(Some(160), 80, true, false, "0F4761", Some(32)),
-    heading(Some(160), 80, false, false, "0F4761", Some(28)),
-    heading(Some(80), 40, false, true, "0F4761", None),
-    heading(Some(80), 40, false, false, "0F4761", None),
-    heading(Some(40), 0, false, true, "595959", None),
-    heading(Some(40), 0, false, false, "595959", None),
-    heading(None, 0, false, true, "272727", None),
-    heading(None, 0, false, false, "272727", None),
+    heading(360, 80, true, false, 0, 40),
+    heading(160, 80, true, false, 0, 32),
+    heading(160, 80, false, false, 0, 28),
+    heading(80, 40, false, true, 0, 0),
+    heading(80, 40, false, false, 0, 0),
+    heading(40, 0, false, true, 1, 0),
+    heading(40, 0, false, false, 1, 0),
+    heading(0, 0, false, true, 2, 0),
+    heading(0, 0, false, false, 2, 0),
 ];
-
-const DISPLAY_FONT: &str = "Aptos Display";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -496,8 +502,8 @@ fn compat_heading(level: usize, heading: &Heading) -> String {
     out.push_str(crate::cold::get(crate::cold::COMPAT_HEADING_OPEN));
     weavon_data::push_usize(&mut out, level);
     out.push_str(crate::cold::get(crate::cold::COMPAT_HEADING_MID));
-    if let Some(before) = heading.before {
-        weavon_data::push_wrap_u64(&mut out, " w:before=\"", u64::from(before), "\"");
+    if heading.before != 0 {
+        weavon_data::push_wrap_u64(&mut out, " w:before=\"", u64::from(heading.before), "\"");
     }
     weavon_data::push_wrap_u64(&mut out, " w:after=\"", u64::from(heading.after), "\" />");
     weavon_data::push_wrap_u64(
@@ -507,23 +513,14 @@ fn compat_heading(level: usize, heading: &Heading) -> String {
         "\" /></w:pPr><w:rPr>",
     );
     if heading.display_font {
-        weavon_data::push_slices(
-            &mut out,
-            &[
-                "<w:rFonts w:ascii=\"",
-                DISPLAY_FONT,
-                "\" w:hAnsi=\"",
-                DISPLAY_FONT,
-                "\" />",
-            ],
-        );
+        out.push_str("<w:rFonts w:ascii=\"Aptos Display\" w:hAnsi=\"Aptos Display\" />");
     }
     if heading.italic {
         out.push_str("<w:i /><w:iCs />");
     }
-    weavon_data::push3(&mut out, "<w:color w:val=\"", heading.colour, "\" />");
-    if let Some(size) = heading.half_points {
-        let s = u64::from(size);
+    weavon_data::push3(&mut out, "<w:color w:val=\"", heading.colour_hex(), "\" />");
+    if heading.half_points != 0 {
+        let s = u64::from(heading.half_points);
         weavon_data::push_wrap_u64(&mut out, "<w:sz w:val=\"", s, "\" />");
         weavon_data::push_wrap_u64(&mut out, "<w:szCs w:val=\"", s, "\" />");
     }

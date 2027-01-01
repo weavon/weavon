@@ -25,14 +25,15 @@ count of records. Four columns follow in this order.
    character of the previous record, as a zigzag number.
 4. The other characters of each NFKD.
 
-zlib compresses the numbers. `check` compares the numbers in the file with
+LZMA1 compresses the numbers. `check` compares the numbers in the file with
 the numbers of the input.
 """
 
 import hashlib
+import lzma
 import pathlib
+import struct
 import sys
-import zlib
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "src" / "reader" / "decrypt" / "compat.bin"
 SHA256 = "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950"
@@ -86,16 +87,42 @@ def records(decompositions):
     return bytes(out)
 
 
+LZMA_FILTERS = [
+    {
+        "id": lzma.FILTER_LZMA1,
+        "lc": 2,
+        "lp": 0,
+        "pb": 0,
+        "dict_size": 65536,
+        "preset": 9 | lzma.PRESET_EXTREME,
+    }
+]
+
+
+def compress_lzma1(raw):
+    enc = lzma.compress(raw, format=lzma.FORMAT_RAW, filters=LZMA_FILTERS)
+    return struct.pack("<I", len(raw)) + enc[1:]
+
+
+def decompress_lzma1(data):
+    raw_len = struct.unpack_from("<I", data, 0)[0]
+    return lzma.decompress(
+        b"\x00" + data[4:],
+        format=lzma.FORMAT_RAW,
+        filters=[{"id": lzma.FILTER_LZMA1, "lc": 2, "lp": 0, "pb": 0, "dict_size": 65536}],
+    )[:raw_len]
+
+
 def main():
     if len(sys.argv) != 3 or sys.argv[1] not in ("write", "check"):
         print(__doc__, file=sys.stderr)
         return 2
     table = records(read_decompositions(sys.argv[2]))
     if sys.argv[1] == "write":
-        OUT.write_bytes(zlib.compress(table, 9))
+        OUT.write_bytes(compress_lzma1(table))
         print(f"wrote {OUT.name} ({OUT.stat().st_size} bytes)")
         return 0
-    same = zlib.decompress(OUT.read_bytes()) == table
+    same = decompress_lzma1(OUT.read_bytes()) == table
     print(f"{'ok' if same else 'FAIL'} {OUT.name}")
     return 0 if same else 1
 

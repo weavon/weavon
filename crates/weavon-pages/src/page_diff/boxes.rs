@@ -85,7 +85,7 @@ fn text_lines(mut runs: Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
         runs.into_iter().partition(|(_, run)| is_upright(run));
     sort_by_keys(
         &mut level,
-        &[&|(_, run)| total_cmp_key(run.bbox.center().y())],
+        &[|(_, run)| total_cmp_key(run.bbox.center().y())],
     );
     let mut line: Vec<(u32, &GlyphRun)> = Vec::new();
     for next in level {
@@ -107,7 +107,7 @@ fn text_lines(mut runs: Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
 
 /// Splits a line at each wide gap, for example between two columns.
 fn finish_line(line: &mut Vec<(u32, &GlyphRun)>, out: &mut Vec<PageBox>) {
-    sort_by_keys(line, &[&|(_, run)| total_cmp_key(run.bbox.x0())]);
+    sort_by_keys(line, &[|(_, run)| total_cmp_key(run.bbox.x0())]);
     let near = |a: &(u32, &GlyphRun), b: &(u32, &GlyphRun)| {
         let size = a.1.font_size.max(b.1.font_size).max(1.0);
         b.1.bbox.x0() - a.1.bbox.x1() <= COLUMN_GAP * size
@@ -147,7 +147,7 @@ fn text_box(runs: &[(u32, &GlyphRun)]) -> Option<PageBox> {
         .iter()
         .map(|word| Hash::new().bytes(word.as_bytes()).finish())
         .collect();
-    hashes.sort_unstable();
+    crate::sort::sort_u64(&mut hashes);
     hashes.truncate(LINE_WORDS);
     Some(PageBox {
         kind: BoxKind::Text,

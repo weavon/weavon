@@ -115,7 +115,8 @@ impl Reader {
     /// (ISO 19005-2, 6.6.2.1).
     fn check_instruction(&mut self, text: &str) {
         if self.values.is_in_rdf() {
-            self.values.refuse("RDF has a processing instruction");
+            self.values
+                .refuse(cold!("RDF has a processing instruction"));
         }
         let mut words = text.split_whitespace();
         if words.next() == Some("xpacket")
@@ -247,7 +248,7 @@ impl Xmp {
         let visit = &mut |event: Event<'_>| reader.event(event);
         read(packet, Grammar::Packet, limits, visit)?;
         if !reader.values.has_rdf {
-            reader.values.refuse("the packet has no RDF element");
+            reader.values.refuse(cold!("the packet has no RDF element"));
         }
         reader.xmp.rdf_defect = reader.values.defect;
         Ok(reader.xmp)
@@ -339,7 +340,7 @@ impl Xmp {
             return Some(defect.to_owned());
         }
         let name = value::repeated(self.properties.iter().map(|item| &item.name).gather())?;
-        Some(format!("the property {} occurs two times", name.local))
+        Some(say!("the property {} occurs two times", name.local))
     }
 
     /// Returns the first reason why PDF/A-2 does not permit the packet (ISO
@@ -352,13 +353,13 @@ impl Xmp {
         if let Some(defect) = self.defect().or_else(form) {
             return Some(defect);
         }
-        let defect = |name: &QName, reason| Some(format!("the property {} {reason}", name.local));
+        let defect = |name: &QName, reason| Some(say!("the property {} {}", name.local, reason));
         let mut extensions = Structures::new();
         let mut schemas = self.properties.iter();
         if let Some(schemas) = schemas.find(|property| property.name.is(EXTENSION, "schemas")) {
             match schemas.value.as_ref().and_then(extension::read) {
                 Some(found) => extensions = found,
-                None => return defect(&schemas.name, "does not describe each schema"),
+                None => return defect(&schemas.name, cold!("does not describe each schema")),
             }
         }
         let own = Structures::new();

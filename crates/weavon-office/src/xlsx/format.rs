@@ -139,7 +139,7 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
             }
         }
     }
-    custom_formats.sort_cold_by_key(|&(id, _)| id);
+    custom_formats.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let mut fonts: Vec<(bool, bool)> = Vec::new();
     if let Some(font_list) = root.child(ns, "fonts") {
         for font in font_list.children_ns(ns, "font") {

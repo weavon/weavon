@@ -1,6 +1,5 @@
 //! The `json` reader and writer.
 
-use std::sync::Arc;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::{Pandoc, Text, json};
@@ -11,12 +10,12 @@ use weavon_core::{
 
 /// Returns the reader when the format name is `json`.
 pub(crate) fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Json).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Json).then(|| Reader::text_fn(read))
 }
 
 /// Returns the writer when the format name is `json`.
 pub(crate) fn writer(format: &str) -> Option<Writer> {
-    (format == FormatId::Json).then(|| Writer::Text(Arc::new(write)))
+    (format == FormatId::Json).then(|| Writer::text_fn(write))
 }
 
 /// The JSON nesting levels that one level of the document tree can use.
@@ -63,11 +62,14 @@ fn decode(text: &str, limits: &Limits) -> std::result::Result<Pandoc, json::Json
 /// `scientific` cannot convert a number of an `Int` field
 /// ([`json::JsonError::stops_scientific`]).
 pub fn scientific_stop() -> Error {
-    Error::uncaught("magnitude: with negative argument", Uncaught::Scientific)
+    Error::uncaught(
+        cold!("magnitude: with negative argument"),
+        Uncaught::Scientific,
+    )
 }
 
 fn parse_error(error: &json::JsonError) -> Error {
-    Error::Parse(weavon_ast::join_text!("JSON parse error: ", error).into_text())
+    Error::Parse(say!("JSON parse error: {}", error).into_text())
 }
 
 /// Pandoc gives the JSON parser the source text with a final newline and one

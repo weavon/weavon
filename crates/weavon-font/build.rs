@@ -1,11 +1,7 @@
-//! Writes the character tables in a packed form.
+//! Writes the character tables and the cold messages in a packed form.
 
 #[path = "src/bidi/classes.rs"]
 mod classes;
-#[path = "src/nfc/ccc_table.rs"]
-mod combining_class;
-#[path = "src/nfc/composition_table.rs"]
-mod composition;
 #[path = "src/runs.rs"]
 #[expect(dead_code, reason = "only the crate searches in the runs")]
 mod runs;
@@ -176,41 +172,6 @@ fn grapheme() -> io::Result<String> {
     })
 }
 
-fn nfc() -> io::Result<String> {
-    let mut out = value_table("COMBINING_CLASSES", "COMBINING_CLASS_VALUES", |c| {
-        let c = u32::from(c);
-        let ranges = combining_class::CCC_RANGES.iter();
-        ranges
-            .filter(|&&(lo, hi, _)| (u32::from(lo)..=u32::from(hi)).contains(&c))
-            .map(|&(_, _, class)| class)
-            .next()
-            .unwrap_or_default()
-    })?;
-    let mut compositions = composition::COMP.to_vec();
-    compositions.sort_by_key(|&(_, _, composed)| composed);
-    let seconds: BTreeSet<u16> = compositions.iter().map(|&(_, second, _)| second).collect();
-    let mut bits = BitWriter::default();
-    bits.exp_golomb(seconds.len(), 0);
-    let mut last = 0;
-    for &second in &seconds {
-        bits.exp_golomb(usize::from(second - last), 4);
-        last = second;
-    }
-    bits.exp_golomb(compositions.len(), 0);
-    let mut recent = MoveToFront::new();
-    let (mut last_first, mut last_composed) = (0, 0);
-    for (first, second, composed) in compositions {
-        bits.exp_golomb(usize::from(composed - last_composed), 0);
-        bits.zigzag(i32::from(first) - last_first, 5);
-        let second = seconds.iter().position(|&known| known == second);
-        let second = u8::try_from(second.unwrap_or(usize::MAX)).map_err(io::Error::other)?;
-        bits.exp_golomb(recent.index(second), 0);
-        (last_first, last_composed) = (i32::from(first), composed);
-    }
-    out += &bits.source("PACKED_COMPOSITIONS");
-    Ok(out)
-}
-
 fn bidi() -> io::Result<String> {
     let mut out = run_table("CLASSES", |c| {
         let class = HardcodedBidiData.bidi_class(c);
@@ -325,22 +286,12 @@ fn line_break_state_machine() -> io::Result<String> {
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    for file in [
-        "bidi/classes.rs",
-        "grapheme",
-        "nfc",
-        "properties",
-        "runs.rs",
-        "script.rs",
-    ] {
-        println!("cargo:rerun-if-changed=src/{file}");
-    }
+    weavon_buildutil::messages::pack(&["cold!(", "text_id!("])?;
     let out = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
     fs::write(out.join("bidi.rs"), bidi()?)?;
     fs::write(out.join("grapheme.rs"), grapheme()?)?;
-    fs::write(out.join("nfc.rs"), nfc()?)?;
     fs::write(out.join("properties.rs"), properties()?)?;
     fs::write(out.join("line_break.rs"), line_break_state_machine()?)
 }

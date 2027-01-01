@@ -24,7 +24,6 @@ mod table;
 mod tag;
 mod text;
 
-use std::sync::Arc;
 use weavon_archive::xml::{DomCharge, XmlBudget};
 use weavon_ast::SortCold as _;
 
@@ -44,7 +43,7 @@ pub use crate::readability::{
 
 /// Returns the reader when the format name is `html`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Html).then(|| Reader::Text(Arc::new(read)))
+    (format == FormatId::Html).then(|| Reader::text_fn(read))
 }
 
 /// The source name in each position of a message. Pandoc reads the tokens,

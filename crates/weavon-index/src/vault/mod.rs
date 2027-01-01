@@ -5,11 +5,10 @@
 mod pages;
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonWriter;
-use weavon_core::inflate_text;
 
 use crate::analyze::{CharClass, char_class};
 use crate::document::BlockKind;
@@ -18,16 +17,14 @@ use crate::fold::fold;
 use crate::index::{CorpusIndex, DocumentInfo};
 use crate::limits::Interrupt;
 
-static ASSETS: LazyLock<String> = LazyLock::new(|| {
-    inflate_text(
-        include_bytes!(concat!(env!("OUT_DIR"), "/vault.zlib")),
-        ASSET_BYTES,
-    )
-});
-const ASSET_BYTES: usize = 8 << 10;
-const PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
-const SEARCH_POLICY: &str =
-    "default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'";
+static ASSETS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vault.lzma"));
+static ASSETS: OnceLock<String> = OnceLock::new();
+fn page_policy() -> &'static str {
+    cold!("default-src 'none'; style-src 'unsafe-inline'")
+}
+fn search_policy() -> &'static str {
+    cold!("default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'")
+}
 const MAX_TOKEN_BYTES: usize = 64;
 const MAX_BLOCKS_PER_POSTING: usize = 8;
 const LEAD_CHARS: usize = 200;
@@ -349,7 +346,8 @@ enum Asset {
 }
 
 fn asset(asset: Asset) -> &'static str {
-    ASSETS.split('\0').nth(asset as usize).unwrap_or_default()
+    let texts = weavon_data::lzma_str_once(&ASSETS, ASSETS_BLOB, usize::MAX);
+    texts.split('\0').nth(asset as usize).unwrap_or_default()
 }
 
 fn head(title: &str, policy: &str) -> String {
@@ -359,7 +357,7 @@ fn head(title: &str, policy: &str) -> String {
 }
 
 fn search_page(title: &str) -> String {
-    head(title, SEARCH_POLICY) + &asset(Asset::Search).replace("{title}", &html(title))
+    head(title, search_policy()) + &asset(Asset::Search).replace("{title}", &html(title))
 }
 
 fn page(vault_title: &str, info: DocumentInfo<'_>) -> String {
@@ -369,7 +367,7 @@ fn page(vault_title: &str, info: DocumentInfo<'_>) -> String {
     } else {
         info.title()
     };
-    let mut out = head(title, PAGE_POLICY);
+    let mut out = head(title, page_policy());
     out.push_str("<body>\n<main>\n<p><a href=\"../index.html\">");
     push_html(&mut out, vault_title);
     out.push_str("</a></p>\n<section id=\"k0\"><h1>");

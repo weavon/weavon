@@ -353,7 +353,7 @@ fn wait_for_change(before: &Snapshot, interval: Duration) {
 /// `weavon.yaml` changes to JSON diagnostics, removes it before the pass
 /// starts.
 fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) -> Step {
-    let (mut host, log) = RecordingHost::new(GuardedNativeHost::default());
+    let (mut host, log) = RecordingHost::new(GuardedNativeHost::default().boxed());
     let tracked = |inputs: &[String], output: Option<&str>, failed: bool| -> Snapshot {
         // The conversion does not read the temporary file of the output,
         // so only the output itself can be in the log.
@@ -411,12 +411,12 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
     }
     let mut bytes = None;
     // The options give the network policy of the conversion.
-    *host.inner_mut() = crate::native_host(&settings, &inputs);
+    *host.inner_mut() = crate::native_host(&settings, &inputs).boxed();
     let hooks = RunHooks {
         capture: None,
         post_process: None,
         output: Some(&mut bytes),
-        host: Some(Box::new(host)),
+        host: Some(host.boxed()),
         process_exits: false,
         ..RunHooks::default()
     };
@@ -438,7 +438,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
 /// exit code as the inner error.
 fn prepare(
     rest: &[String],
-    host: &mut RecordingHost<GuardedNativeHost>,
+    host: &mut RecordingHost<Box<dyn weavon::Host>>,
 ) -> Result<std::result::Result<Prepared, i32>> {
     let (settings, positional) = match crate::native_settings(
         "weavon",

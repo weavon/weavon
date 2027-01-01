@@ -52,7 +52,7 @@ impl Scan {
             return;
         };
         self.watch(dir, times);
-        names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
+        names.sort_cold_fn(|a, b| a.as_str().cmp(b.as_str()));
         let prefix = dir.trim_end_matches('/');
         for entry in names {
             if self.remaining == 0 {

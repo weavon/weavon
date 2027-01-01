@@ -193,13 +193,7 @@ fn acl(entry: &UnixEntry, accounts: &UnixAccounts) -> Option<Cause> {
 /// The accounts that can change each file of the system: SYSTEM, the
 /// Administrators group and TrustedInstaller. `CREATOR OWNER` and `OWNER
 /// RIGHTS` stand for the owner, which the owner row checks.
-const SYSTEM_ACCOUNTS: [&str; 5] = [
-    "S-1-5-18",
-    "S-1-5-32-544",
-    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
-    "S-1-3-0",
-    "S-1-3-4",
-];
+const SYSTEM_ACCOUNTS: &str = "S-1-5-18 S-1-5-32-544 S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464 S-1-3-0 S-1-3-4";
 
 /// The rights that let an account change a file: write data, append data,
 /// delete, change the permissions, take ownership, and the generic all and
@@ -234,7 +228,7 @@ fn change_rights(kind: PathKind, holds_program: bool) -> u32 {
 }
 
 fn trusted_account(sid: &str, accounts: &WindowsAccounts) -> bool {
-    sid == accounts.user.as_str() || SYSTEM_ACCOUNTS.contains(&sid)
+    sid == accounts.user.as_str() || SYSTEM_ACCOUNTS.split(' ').any(|known| known == sid)
 }
 
 fn shown(account: &WindowsAccount) -> String {

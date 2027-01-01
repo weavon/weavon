@@ -138,7 +138,7 @@ fn list_items(entries: &[TocEntry], options: TocOptions) -> Vec<Vec<Block>> {
 }
 
 fn depth_error() -> Error {
-    Error::App("The table of contents is nested too deeply.".into_text())
+    Error::App(cold!("The table of contents is nested too deeply.").into_text())
 }
 
 /// Keeps link labels and citation identifiers, dropping notes and citation affixes.

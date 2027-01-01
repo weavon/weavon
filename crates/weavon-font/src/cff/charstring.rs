@@ -52,11 +52,11 @@ impl<'a> Subrs<'a> {
 
     fn get(&self, number: i32) -> Result<&'a [u8]> {
         let k = usize::try_from(i64::from(number) + i64::from(self.bias))
-            .map_err(|_| Fault::Bad("a subroutine number is out of range"))?;
+            .map_err(|_| Fault::Bad(text_id!("a subroutine number is out of range")))?;
         self.index
-            .ok_or(Fault::Bad(
-                "a charstring calls a subroutine that does not exist",
-            ))?
+            .ok_or(Fault::Bad(text_id!(
+                "a charstring calls a subroutine that does not exist"
+            )))?
             .get(k)
     }
 }
@@ -130,7 +130,7 @@ impl<'a> Font<'a> {
     /// Returns the glyph ID of the standard encoding code `code`, for
     /// `seac`.
     fn seac_glyph(&self, code: i32) -> Result<u16> {
-        let bad = Fault::Bad("seac names a glyph that the font does not have");
+        let bad = Fault::Bad(text_id!("seac names a glyph that the font does not have"));
         let sid = u8::try_from(code)
             .ok()
             .and_then(standard_encoding_sid)
@@ -248,9 +248,9 @@ impl<'f, 'a> Run<'f, 'a> {
             .binary_search_by_key(&fd, |e| e.fd)
             .ok()
             .and_then(|k| font.locals.get(k))
-            .ok_or(Fault::Bad(
-                "FDSelect selects a Font DICT that does not exist",
-            ))?;
+            .ok_or(Fault::Bad(text_id!(
+                "FDSelect selects a Font DICT that does not exist"
+            )))?;
         Ok(Self {
             font,
             local: local.subrs,
@@ -280,7 +280,7 @@ impl<'f, 'a> Run<'f, 'a> {
     fn step(&mut self) -> Result<()> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
-            return Err(Fault::Bad("a charstring takes too many steps"));
+            return Err(Fault::Bad(text_id!("a charstring takes too many steps")));
         }
         if self.out.len() > MAX_OUTPUT {
             return Err(Fault::Overflow);
@@ -290,16 +290,18 @@ impl<'f, 'a> Run<'f, 'a> {
 
     fn push(&mut self, v: i32) -> Result<()> {
         if self.stack.len() >= self.max_stack {
-            return Err(Fault::Bad("the charstring operand stack is too deep"));
+            return Err(Fault::Bad(text_id!(
+                "the charstring operand stack is too deep"
+            )));
         }
         self.stack.push(v);
         Ok(())
     }
 
     fn pop(&mut self) -> Result<i32> {
-        self.stack
-            .pop()
-            .ok_or(Fault::Bad("a charstring operator has too few operands"))
+        self.stack.pop().ok_or(Fault::Bad(text_id!(
+            "a charstring operator has too few operands"
+        )))
     }
 
     fn pop_int(&mut self) -> Result<i32> {
@@ -382,7 +384,9 @@ impl<'f, 'a> Run<'f, 'a> {
                     };
                     let sub = subrs.get(number)?;
                     if depth + 1 > MAX_DEPTH {
-                        return Err(Fault::Bad("charstring subroutines are nested too deeply"));
+                        return Err(Fault::Bad(text_id!(
+                            "charstring subroutines are nested too deeply"
+                        )));
                     }
                     if self.exec(sub, depth + 1)? == Flow::End {
                         return Ok(Flow::End);
@@ -396,7 +400,9 @@ impl<'f, 'a> Run<'f, 'a> {
                         return self.seac();
                     }
                     if !self.stack.is_empty() {
-                        return Err(Fault::Bad("endchar has operands that are not valid"));
+                        return Err(Fault::Bad(text_id!(
+                            "endchar has operands that are not valid"
+                        )));
                     }
                     if self.hints() {
                         self.out.push(ENDCHAR);
@@ -405,7 +411,7 @@ impl<'f, 'a> Run<'f, 'a> {
                 }
                 15 if kind.cff2 => {
                     self.vsindex = usize::try_from(self.pop_int()?)
-                        .map_err(|_| Fault::Bad("vsindex has a negative operand"))?;
+                        .map_err(|_| Fault::Bad(text_id!("vsindex has a negative operand")))?;
                 }
                 16 if kind.cff2 => self.blend()?,
                 1 | 3 | 18 | VSTEMHM => self.stems(b0)?,
@@ -433,9 +439,9 @@ impl<'f, 'a> Run<'f, 'a> {
                         (22, &[dx]) => (dx, 0),
                         (4, &[dy]) => (0, dy),
                         _ => {
-                            return Err(Fault::Bad(
-                                "a moveto operator has a wrong number of operands",
-                            ));
+                            return Err(Fault::Bad(text_id!(
+                                "a moveto operator has a wrong number of operands"
+                            )));
                         }
                     };
                     self.moveto(b0, &args, dx, dy);
@@ -450,7 +456,7 @@ impl<'f, 'a> Run<'f, 'a> {
                     pos += 1;
                     self.escape(b1)?;
                 }
-                _ => return Err(Fault::Bad("a charstring has an unknown operator")),
+                _ => return Err(Fault::Bad(text_id!("a charstring has an unknown operator"))),
             }
         }
         Ok(Flow::Return)
@@ -464,14 +470,14 @@ impl<'f, 'a> Run<'f, 'a> {
                 .font
                 .regions
                 .get(self.vsindex)
-                .ok_or(Fault::Bad("vsindex selects no variation data"))?,
+                .ok_or(Fault::Bad(text_id!("vsindex selects no variation data")))?,
         );
         let n = usize::try_from(self.pop_int()?)
-            .map_err(|_| Fault::Bad("blend has a negative count"))?;
+            .map_err(|_| Fault::Bad(text_id!("blend has a negative count")))?;
         let total = n
             .checked_mul(k + 1)
             .filter(|&t| t <= self.stack.len())
-            .ok_or(Fault::Bad("blend has too few operands"))?;
+            .ok_or(Fault::Bad(text_id!("blend has too few operands")))?;
         let first = self.stack.len() - total;
         self.stack.truncate(first + n);
         Ok(())
@@ -497,7 +503,7 @@ impl<'f, 'a> Run<'f, 'a> {
                     11 => a.wrapping_sub(b),
                     12 => {
                         if b == 0 {
-                            return Err(Fault::Bad("a charstring divides by zero"));
+                            return Err(Fault::Bad(text_id!("a charstring divides by zero")));
                         }
                         ((i64::from(a) << 16) / i64::from(b)) as i32
                     }
@@ -514,9 +520,9 @@ impl<'f, 'a> Run<'f, 'a> {
                     14 => self.push(a.wrapping_neg())?,
                     26 => {
                         if a < 0 {
-                            return Err(Fault::Bad(
-                                "a charstring takes the root of a negative number",
-                            ));
+                            return Err(Fault::Bad(text_id!(
+                                "a charstring takes the root of a negative number"
+                            )));
                         }
                         let root = (f64::from(a) / 65536.0).sqrt();
                         self.push((root * 65536.0).round() as i32)?;
@@ -536,7 +542,9 @@ impl<'f, 'a> Run<'f, 'a> {
                 let slot = usize::try_from(i)
                     .ok()
                     .and_then(|i| self.transient.get_mut(i))
-                    .ok_or(Fault::Bad("put uses an index outside the transient array"))?;
+                    .ok_or(Fault::Bad(text_id!(
+                        "put uses an index outside the transient array"
+                    )))?;
                 *slot = v;
             }
             21 => {
@@ -544,7 +552,9 @@ impl<'f, 'a> Run<'f, 'a> {
                 let v = usize::try_from(i)
                     .ok()
                     .and_then(|i| self.transient.get(i).copied())
-                    .ok_or(Fault::Bad("get uses an index outside the transient array"))?;
+                    .ok_or(Fault::Bad(text_id!(
+                        "get uses an index outside the transient array"
+                    )))?;
                 self.push(v)?;
             }
             22 => {
@@ -567,23 +577,23 @@ impl<'f, 'a> Run<'f, 'a> {
                 let v = len
                     .checked_sub(k + 1)
                     .and_then(|p| self.stack.get(p).copied())
-                    .ok_or(Fault::Bad("index reads below the operand stack"))?;
+                    .ok_or(Fault::Bad(text_id!("index reads below the operand stack")))?;
                 self.push(v)?;
             }
             30 => {
                 let j = self.pop_int()?;
                 let n = usize::try_from(self.pop_int()?)
-                    .map_err(|_| Fault::Bad("roll has a negative count"))?;
+                    .map_err(|_| Fault::Bad(text_id!("roll has a negative count")))?;
                 let len = self.stack.len();
                 let start = len
                     .checked_sub(n)
-                    .ok_or(Fault::Bad("roll reads below the operand stack"))?;
+                    .ok_or(Fault::Bad(text_id!("roll reads below the operand stack")))?;
                 if n > 0 {
                     let shift = j.rem_euclid(n as i32) as usize;
                     self.stack[start..].rotate_right(shift);
                 }
             }
-            _ => return Err(Fault::Bad("a charstring has an unknown operator")),
+            _ => return Err(Fault::Bad(text_id!("a charstring has an unknown operator"))),
         }
         Ok(())
     }
@@ -623,12 +633,15 @@ impl<'f, 'a> Run<'f, 'a> {
     /// `rrcurveto` operators.
     fn path(&mut self, op: &[u8], args: &[i32]) -> Result<()> {
         if !self.moved && matches!(self.mode, Mode::Component { .. }) {
-            return Err(Fault::Bad("a seac component draws before its first moveto"));
+            return Err(Fault::Bad(text_id!(
+                "a seac component draws before its first moveto"
+            )));
         }
         let mut segs = std::mem::take(&mut self.segs);
         segs.clear();
-        expand(op, args, &mut segs)
-            .ok_or(Fault::Bad("a path operator has a wrong number of operands"))?;
+        expand(op, args, &mut segs).ok_or(Fault::Bad(text_id!(
+            "a path operator has a wrong number of operands"
+        )))?;
         for seg in &segs {
             let mut to = |dx: i32, dy: i32| {
                 self.point.0 += i64::from(dx);
@@ -723,7 +736,9 @@ impl<'f, 'a> Run<'f, 'a> {
     /// (`adx ady bchar achar endchar`) as one outline.
     fn seac(&mut self) -> Result<Flow> {
         if !self.hints() {
-            return Err(Fault::Bad("a seac component is itself a seac glyph"));
+            return Err(Fault::Bad(text_id!(
+                "a seac component is itself a seac glyph"
+            )));
         }
         let achar = self.pop_int()?;
         let bchar = self.pop_int()?;

@@ -3,13 +3,14 @@
 //! The standard `sort_by` makes one copy of its algorithm for each element type
 //! and each comparison.
 
-pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[&dyn Fn(&T) -> u32]) {
+pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[fn(&T) -> u32]) {
     if items.len() < 2 {
         return;
     }
     let mut sources = {
         let items = &*items;
-        sorted_indices(items.len(), keys.len(), &|at, key| keys[key](&items[at]))
+        let mut get = |at: usize, key: usize| keys[key](&items[at]);
+        sorted_indices(items.len(), keys.len(), &mut get)
     };
     for start in 0..items.len() {
         let mut place = start;
@@ -33,14 +34,55 @@ pub(crate) fn total_cmp_key(value: f32) -> u32 {
     }
 }
 
-fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32) -> Vec<u64> {
+#[inline(never)]
+pub(crate) fn sort_u64(items: &mut [u64]) {
+    let len = items.len();
+    if len < 2 {
+        return;
+    }
+    let sift = |slice: &mut [u64], mut root: usize, end: usize| {
+        while let Some(mut child) = root.checked_mul(2).and_then(|c| c.checked_add(1)) {
+            if child >= end {
+                break;
+            }
+            if child + 1 < end && slice[child] < slice[child + 1] {
+                child += 1;
+            }
+            if slice[root] < slice[child] {
+                slice.swap(root, child);
+                root = child;
+            } else {
+                break;
+            }
+        }
+    };
+    for start in (0..len / 2).rev() {
+        sift(items, start, len);
+    }
+    for end in (1..len).rev() {
+        items.swap(0, end);
+        sift(items, 0, end);
+    }
+}
+
+trait KeyOf {
+    fn key(&mut self, at: usize, key: usize) -> u32;
+}
+
+impl<F: FnMut(usize, usize) -> u32> KeyOf for F {
+    fn key(&mut self, at: usize, key: usize) -> u32 {
+        self(at, key)
+    }
+}
+
+fn sorted_indices(len: usize, keys: usize, key_of: &mut dyn KeyOf) -> Vec<u64> {
     let mut entries: Vec<u64> = (0..len as u64).collect();
     let mut before = Vec::new();
     for key in (0..keys).rev() {
         for (place, entry) in (0u64..).zip(&mut entries) {
-            *entry = u64::from(key_of(*entry as u32 as usize, key)) << 32 | place;
+            *entry = u64::from(key_of.key(*entry as u32 as usize, key)) << 32 | place;
         }
-        entries.sort_unstable();
+        sort_u64(&mut entries);
         for entry in &mut entries {
             *entry = before
                 .get(*entry as u32 as usize)
@@ -83,10 +125,7 @@ mod tests {
                 .collect();
             let mut expected = items.clone();
             expected.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
-            sort_by_keys(
-                &mut items,
-                &[&|item| total_cmp_key(item.0), &|item| !item.1],
-            );
+            sort_by_keys(&mut items, &[|item| total_cmp_key(item.0), |item| !item.1]);
             assert_eq!(format!("{items:?}"), format!("{expected:?}"));
         }
     }

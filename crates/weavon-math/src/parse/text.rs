@@ -2,7 +2,7 @@ use weavon_ast::Text;
 
 use super::arguments::Gap;
 use super::commands::{
-    MEDIUM, NEGATIVE, NORMAL, TEXT_EDGE, THICK, THIN, lookup_text_style, symbol_text_command,
+    MEDIUM, NEGATIVE, TEXT_EDGE, THICK, THIN, lookup_text_style, symbol_text_command,
 };
 use super::failure::{Before, Expect, Follow, Parsed, Slot};
 use super::text_commands::{Skipped, TextCommand, accented, starts_text_command, text_command};
@@ -38,7 +38,7 @@ impl Parser<'_> {
         if let Some(name) = name_text(&items) {
             return Ok(Exp::Sym(function_class(class, &name), name));
         }
-        let styled = Exp::Styled(&NORMAL, items);
+        let styled = Exp::Styled(Alphabet::Normal, items);
         Ok(if star {
             Exp::Limits(Box::new(styled))
         } else {
@@ -71,11 +71,7 @@ impl Parser<'_> {
     /// `\text{...}` and its relatives: text with math in `$...$` or `\(...\)`.
     /// Without a brace, the argument of the command `name` is one character
     /// or one text command.
-    pub(super) fn text_command(
-        &mut self,
-        name: &str,
-        style: Option<&'static Alphabet>,
-    ) -> Parsed<Exp> {
+    pub(super) fn text_command(&mut self, name: &str, style: Option<Alphabet>) -> Parsed<Exp> {
         self.skip_space()?;
         match self.peek() {
             Some('{') => self.pos += 1,
@@ -102,11 +98,7 @@ impl Parser<'_> {
         Ok(single(pieces))
     }
 
-    fn text_pieces(
-        &mut self,
-        style: Option<&'static Alphabet>,
-        pieces: &mut Vec<Exp>,
-    ) -> Parsed<()> {
+    fn text_pieces(&mut self, style: Option<Alphabet>, pieces: &mut Vec<Exp>) -> Parsed<()> {
         self.enter()?;
         let mut text = Text::default();
         let flush = |text: &mut Text, pieces: &mut Vec<Exp>| {
@@ -225,7 +217,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn unbraced_text_command(&mut self, style: Option<&'static Alphabet>) -> Parsed<Exp> {
+    fn unbraced_text_command(&mut self, style: Option<Alphabet>) -> Parsed<Exp> {
         let width = match self.peek() {
             Some(',') => THIN,
             Some('!') => NEGATIVE,
@@ -261,7 +253,7 @@ impl Parser<'_> {
 
     fn text_mode_command(
         &mut self,
-        style: Option<&'static Alphabet>,
+        style: Option<Alphabet>,
         text: &mut Text,
         pieces: &mut Vec<Exp>,
     ) -> Parsed<()> {
@@ -331,7 +323,7 @@ impl Parser<'_> {
     }
 }
 
-pub(super) fn padded_text(style: Option<&'static Alphabet>, text: Text) -> Exp {
+pub(super) fn padded_text(style: Option<Alphabet>, text: Text) -> Exp {
     let (before, after) = (text.starts_with(' '), text.ends_with(' '));
     let piece = Exp::Text(style, text);
     if !before && !after {
@@ -386,11 +378,11 @@ fn push_name_text(out: &mut Text, items: &[Exp], pairs: &[(char, char)], depth: 
             Exp::Sym(_, text) | Exp::Num(text) => push_name_chars(out, text, pairs),
             Exp::Space(space) => out.push_str(space.text.as_deref().unwrap_or_default()),
             Exp::Text(style, text) => {
-                let pairs = style.map_or(&[][..], |style| variant_chars(style.other));
+                let pairs = style.map_or(&[][..], |style| variant_chars(style.other()));
                 push_name_chars(out, text, pairs);
             }
             Exp::Styled(alphabet, inner) => {
-                push_name_text(out, inner, variant_chars(alphabet.other), 1)?;
+                push_name_text(out, inner, variant_chars(alphabet.other()), 1)?;
             }
             Exp::Group(inner) => {
                 if depth >= 1 && inner.len() != 1 {

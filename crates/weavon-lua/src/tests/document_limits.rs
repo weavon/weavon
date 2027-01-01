@@ -751,16 +751,16 @@ fn a_caption_over_the_limit_gives_the_depth_error_at_the_next_conversion() {
         for divs in 120.. {
             let deep =
                 format!("local x = pandoc.Para 'a' for i = 1, {divs} do x = pandoc.Div{{x}} end");
-            if outcome(eval_or_error(&runtime, &format!("{deep} return 'built'"))) == "too deep" {
+            if outcome(eval_or_error(&runtime, &say!("{} return 'built'", deep))) == "too deep" {
                 break;
             }
             for (constructor, set) in &cases {
                 let constructed = outcome(eval_or_error(
                     &runtime,
-                    &format!("{deep} return {constructor}.tag"),
+                    &say!("{} return {}.tag", deep, constructor),
                 ));
                 assert_eq!(
-                    eval_or_error(&runtime, &format!("{deep} {set} return 'kept'")),
+                    eval_or_error(&runtime, &say!("{} {} return 'kept'", deep, set)),
                     "kept",
                     "{divs} {set}"
                 );
@@ -1271,7 +1271,11 @@ fn json_encode_of_escaped_text_stays_within_max_memory() {
     });
     for value in ["text", "{ [text] = 1 }"] {
         let code = |count| {
-            format!("local text = string.rep('\\1', {count}) return #pandoc.json.encode({value})")
+            say!(
+                "local text = string.rep('\\1', {}) return #pandoc.json.encode({})",
+                count,
+                value
+            )
         };
         let result = eval_or_error(&runtime, &code(2_200_000));
         assert!(result.contains("not enough memory"), "{value}: {result}");
@@ -1582,9 +1586,9 @@ for i = 1, 800 do t[i] = x end\n";
 
     for (name, call) in cases {
         let body = if call.contains("return ") {
-            format!("function() {call} end")
+            say!("function() {} end", call)
         } else {
-            format!("function() return {call} end")
+            say!("function() return {} end", call)
         };
         let script = format!(
             "function Pandoc(doc)\n\

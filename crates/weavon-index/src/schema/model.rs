@@ -128,7 +128,7 @@ pub(super) fn parse(text: &str) -> Result<Node> {
     let mut fields = 0;
     let root = node(tape.root(), "", "", 0, &mut fields)?;
     if !matches!(root.shape, Shape::Object(_)) {
-        return Err(invalid("", "the root schema is not of type object"));
+        return Err(invalid("", cold!("the root schema is not of type object")));
     }
     Ok(root)
 }
@@ -141,13 +141,13 @@ fn node(
     fields: &mut usize,
 ) -> Result<Node> {
     if !matches!(value.kind(), JsonKind::Object) {
-        return Err(invalid(pointer, "a schema is not a JSON object"));
+        return Err(invalid(pointer, cold!("a schema is not a JSON object")));
     }
     *fields += 1;
     check_limit("max_schema_fields", *fields as u64, MAX_FIELDS as u64)?;
     check_limit("max_schema_depth", depth as u64, MAX_DEPTH as u64)?;
     if value.lookup("$ref").is_some() {
-        return Err(invalid(pointer, "$ref is not supported"));
+        return Err(invalid(pointer, cold!("$ref is not supported")));
     }
     let text = |key: &str| value.lookup(key).and_then(|v| v.as_str());
     let shape = match schema_type(value, pointer)? {
@@ -155,7 +155,7 @@ fn node(
         "array" => {
             let items_pointer = weavon_data::concat2(pointer, "/items");
             let Some(items) = value.lookup("items") else {
-                return Err(invalid(pointer, "an array has no items schema"));
+                return Err(invalid(pointer, cold!("an array has no items schema")));
             };
             Shape::Array(Box::new(node(
                 items,
@@ -187,7 +187,7 @@ fn node(
         each_string(
             extra,
             pointer,
-            "a label of x-labels is not a string",
+            cold!("a label of x-labels is not a string"),
             &mut |label| {
                 add(label);
                 Ok(())
@@ -217,7 +217,7 @@ fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
         match found.kind() {
             JsonKind::String(only) => name(only)?,
             JsonKind::Array => each_string(found, pointer, "a type is not a string", &mut name)?,
-            _ => return Err(invalid(pointer, "type is not a string or an array")),
+            _ => return Err(invalid(pointer, cold!("type is not a string or an array"))),
         }
     } else if value.lookup("properties").is_some() {
         return Ok("object");
@@ -226,10 +226,10 @@ fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
     } else if value.lookup("enum").is_some() {
         return Ok("string");
     } else {
-        return Err(invalid(pointer, "the schema has no type"));
+        return Err(invalid(pointer, cold!("the schema has no type")));
     }
     if types != 1 {
-        return Err(invalid(pointer, "the schema has more than one type"));
+        return Err(invalid(pointer, cold!("the schema has more than one type")));
     }
     if weavon_ast::is_name!(
         kind,
@@ -237,7 +237,7 @@ fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
     ) {
         Ok(kind)
     } else {
-        Err(invalid(pointer, "the type is not known"))
+        Err(invalid(pointer, cold!("the type is not known")))
     }
 }
 
@@ -250,7 +250,7 @@ fn properties(
     let mut children = Vec::new();
     if let Some(properties) = value.lookup("properties") {
         if !matches!(properties.kind(), JsonKind::Object) {
-            return Err(invalid(pointer, "properties is not an object"));
+            return Err(invalid(pointer, cold!("properties is not an object")));
         }
         for (name, child) in properties.entries() {
             let child_pointer =
@@ -262,7 +262,7 @@ fn properties(
         each_string(
             required,
             pointer,
-            "a required name is not a string",
+            cold!("a required name is not a string"),
             &mut |name| match children.iter_mut().find(|child| child.name == name) {
                 Some(child) => {
                     child.required = true;
@@ -315,7 +315,7 @@ fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar> {
                 _ => {
                     return Err(invalid(
                         pointer,
-                        "an enum value is not a string, number or boolean",
+                        cold!("an enum value is not a string, number or boolean"),
                     ));
                 }
             });
@@ -365,7 +365,7 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
         });
     }
     if let Some(found) = value.lookup("x-not-before") {
-        let name = string(found, pointer, "x-not-before is not a string")?;
+        let name = string(found, pointer, cold!("x-not-before is not a string"))?;
         checks.push(Check::NotBefore(name.to_owned()));
     }
     Ok(checks)
@@ -381,7 +381,7 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
             if !want_numeric(own) {
                 return fails(&weavon_data::concat2(
                     check.rule(),
-                    " is on a field that is not a number",
+                    cold!(" is on a field that is not a number"),
                 ));
             }
             for operand in operands {
@@ -409,7 +409,7 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
             if own != Some(Kind::Date)
                 || sibling(name).and_then(Node::scalar_kind) != Some(Kind::Date)
             {
-                return fails("x-not-before needs two date fields");
+                return fails(cold!("x-not-before needs two date fields"));
             }
         }
     }

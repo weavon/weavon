@@ -683,22 +683,9 @@ fn parse_declarations(decls: &str) -> InlineStyle {
 }
 
 fn is_monospace_font_family(val_lower: &str) -> bool {
-    const MONO_FAMILIES: &[&str] = &[
-        "courier",
-        "roboto mono",
-        "consolas",
-        "source code",
-        "fira code",
-        "inconsolata",
-        "jetbrains mono",
-        "menlo",
-        "monaco",
-        "monospace",
-        "dejavu sans mono",
-        "ubuntu mono",
-        "ibm plex mono",
-    ];
-    MONO_FAMILIES.iter().any(|fam| val_lower.contains(fam))
+    "courier\0roboto mono\0consolas\0source code\0fira code\0inconsolata\0jetbrains mono\0menlo\0monaco\0monospace\0dejavu sans mono\0ubuntu mono\0ibm plex mono"
+        .split('\0')
+        .any(|fam| val_lower.contains(fam))
 }
 
 fn is_gdocs_noise_class(class: &str) -> bool {

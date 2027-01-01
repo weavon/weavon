@@ -24,7 +24,7 @@ impl Font {
                 violations: one(Violation {
                     rule: PdfXRuleId::Unreadable,
                     object: value.and_then(Object::as_reference),
-                    message: "a font that shows text is missing".to_owned(),
+                    message: cold!("a font that shows text is missing").to_owned(),
                 }),
                 type3: None,
             });
@@ -64,12 +64,13 @@ impl Font {
         let violations = match program {
             Program::Missing => one(violation(
                 PdfXRuleId::FontEmbedding,
-                format!("the font {name} is not embedded"),
+                say!("the font {} is not embedded", name),
             )),
             Program::OpenType if check.profile.is_opaque() => one(violation(
                 PdfXRuleId::FontFormat,
-                format!(
-                    "the font {name} is an OpenType font file, which {} does not permit",
+                say!(
+                    "the font {} is an OpenType font file, which {} does not permit",
+                    name,
                     check.profile
                 ),
             )),

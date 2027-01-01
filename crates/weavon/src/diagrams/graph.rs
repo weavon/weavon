@@ -25,7 +25,7 @@ pub(crate) use edge::{EdgeLabel, End, draw_edge_labels, label_room, node_boxes, 
 pub(crate) use layout::{BoxLayout, Layout, compute_layout};
 
 use std::collections::HashMap;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use super::budget::Budget;
 use super::style::{Property, Style, StyleMap};
@@ -167,18 +167,16 @@ impl Limits {
 /// than 16 lines.
 pub(crate) fn check_label(label: &str) -> crate::StrResult<()> {
     if label.chars().count() > MAX_LABEL_CHARS {
-        return Err(weavon_ast::join_text!(
-            "a label has more than ",
-            MAX_LABEL_CHARS,
-            " characters (the label limit)"
+        return Err(say!(
+            "a label has more than {} characters (the label limit)",
+            MAX_LABEL_CHARS
         )
         .into());
     }
     if label_lines(label).len() > MAX_LABEL_LINES {
-        return Err(weavon_ast::join_text!(
-            "a label has more than ",
-            MAX_LABEL_LINES,
-            " lines (the label limit)"
+        return Err(say!(
+            "a label has more than {} lines (the label limit)",
+            MAX_LABEL_LINES
         )
         .into());
     }
@@ -230,10 +228,9 @@ impl Graph {
             return Ok(index);
         }
         if self.nodes.len() >= self.limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_nodes,
-                " nodes (the node limit)"
+            return Err(say!(
+                "the diagram has more than {} nodes (the node limit)",
+                self.limits.max_nodes
             )
             .into());
         }
@@ -264,10 +261,9 @@ impl Graph {
     /// Adds an edge.
     pub(crate) fn edge(&mut self, edge: Edge) -> crate::StrResult<()> {
         if self.edges.len() >= self.limits.max_edges {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                self.limits.max_edges,
-                " edges (the edge limit)"
+            return Err(say!(
+                "the diagram has more than {} edges (the edge limit)",
+                self.limits.max_edges
             )
             .into());
         }
@@ -284,18 +280,16 @@ impl Graph {
         depth: usize,
     ) -> crate::StrResult<usize> {
         if self.groups.len() >= MAX_GROUPS {
-            return Err(weavon_ast::join_text!(
-                "the diagram has more than ",
-                MAX_GROUPS,
-                " groups (the group limit)"
+            return Err(say!(
+                "the diagram has more than {} groups (the group limit)",
+                MAX_GROUPS
             )
             .into());
         }
         if depth >= MAX_GROUP_DEPTH {
-            return Err(weavon_ast::join_text!(
-                "the groups are nested more than ",
-                MAX_GROUP_DEPTH,
-                " deep (the group limit)"
+            return Err(say!(
+                "the groups are nested more than {} deep (the group limit)",
+                MAX_GROUP_DEPTH
             )
             .into());
         }
@@ -536,7 +530,7 @@ pub(crate) fn render_with(
     let bridges = if metrics.drawing.orthogonal_edges {
         let mut bridges = geometry::analyze(&routes, false, budget)?.bridges;
         for crossings in &mut bridges {
-            crossings.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
+            crossings.sort_cold_fn(|a, b| a.0.total_cmp(&b.0));
         }
         bridges
     } else {

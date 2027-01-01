@@ -2,25 +2,16 @@
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-mod gather;
+pub(crate) use weavon_core::gather;
 mod reader;
 mod writer;
-
-use std::sync::Arc;
 
 use weavon_core::{FormatId, Reader, TemplateWriter, Writer};
 
 /// Returns the reader for `rst`.
 pub fn reader(format: &str) -> Option<Reader> {
-    (format == FormatId::Rst).then(|| {
-        Reader::Text(Arc::new(
-            |s: &weavon_core::Sources,
-             o: &weavon_core::ReaderOptions,
-             c: &mut weavon_core::Context| {
-                reader::read(s, o, c).map_err(Into::into)
-            },
-        ))
-    })
+    (format == FormatId::Rst)
+        .then(|| Reader::text_fn(|s, o, c| reader::read(s, o, c).map_err(Into::into)))
 }
 
 /// Returns the writer for `rst`.

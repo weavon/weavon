@@ -10,7 +10,7 @@ use super::{
     single, takes_limits,
 };
 use crate::symbols::{is_delimiter, is_sized_delimiter, negation};
-use crate::tree::{Aligns, Alphabet, Class, Exp, Mark, Space, Wrap};
+use crate::tree::{Aligns, Alphabet, Class, Exp, Mark, Space};
 
 const fn space(width: &'static str, text: &'static str) -> Space {
     Space {
@@ -53,125 +53,71 @@ const fn mark(mathml: &'static str, inline: Option<&'static str>, under: bool) -
 }
 
 fn lookup_accent(name: &str) -> Option<Mark> {
+    let spec = weavon_ast::map_name! { name,
+        "acute" => "\u{301}|\u{301}",
+        "bar" => "\u{203e}|\u{304}",
+        "breve" => "\u{306}|\u{306}",
+        "check" => "\u{30c}|\u{30c}",
+        "Dot" | "dot" => "\u{307}|\u{307}",
+        "Vec" | "overrightarrow" | "vec" => "\u{2192}|\u{20d7}",
+        "ddddot" => "\u{20dc}",
+        "dddot" => "\u{20db}",
+        "ddot" => "\u{308}",
+        "grave" => "\u{300}|\u{300}",
+        "hat" | "widehat" => "\u{302}|\u{302}",
+        "mathring" => "\u{30a}|\u{30a}",
+        "overbrace" => "\u{23de}",
+        "overleftarrow" => "\u{20d6}|\u{20d6}",
+        "overleftrightarrow" => "\u{20e1}",
+        "overbracket" => "\u{23b4}",
+        "overline" => "\u{af}",
+        "overparen" => "\u{23dc}",
+        "tilde" | "widetilde" => "\u{303}|\u{303}",
+        "underbrace" => "u\u{23df}",
+        "underbracket" => "u\u{23b5}",
+        "underleftarrow" => "\u{20ee}",
+        "underline" => "u_",
+        "underparen" => "u\u{23dd}",
+        "underrightarrow" => "\u{20ef}",
+        "utilde" => "\u{330}",
+    }?;
+    if let Some(mathml) = spec.strip_prefix('u') {
+        return Some(mark(mathml, None, true));
+    }
+    let (mathml, inline) = match spec.split_once('|') {
+        Some((mathml, inline)) => (mathml, Some(inline)),
+        None => (spec, None),
+    };
+    Some(mark(mathml, inline, false))
+}
+
+pub(super) fn lookup_alphabet(name: &str) -> Option<Alphabet> {
     Some(weavon_ast::match_name! { name,
-        "acute" => mark("\u{301}", Some("\u{301}"), false),
-        "bar" => mark("\u{203e}", Some("\u{304}"), false),
-        "breve" => mark("\u{306}", Some("\u{306}"), false),
-        "check" => mark("\u{30c}", Some("\u{30c}"), false),
-        "Dot" | "dot" => mark("\u{307}", Some("\u{307}"), false),
-        "Vec" | "overrightarrow" | "vec" => mark("\u{2192}", Some("\u{20d7}"), false),
-        "ddddot" => mark("\u{20dc}", None, false),
-        "dddot" => mark("\u{20db}", None, false),
-        "ddot" => mark("\u{308}", None, false),
-        "grave" => mark("\u{300}", Some("\u{300}"), false),
-        "hat" | "widehat" => mark("\u{302}", Some("\u{302}"), false),
-        "mathring" => mark("\u{30a}", Some("\u{30a}"), false),
-        "overbrace" => mark("\u{23de}", None, false),
-        "overleftarrow" => mark("\u{20d6}", Some("\u{20d6}"), false),
-        "overleftrightarrow" => mark("\u{20e1}", None, false),
-        "overbracket" => mark("\u{23b4}", None, false),
-        "overline" => mark("\u{af}", None, false),
-        "overparen" => mark("\u{23dc}", None, false),
-        "tilde" | "widetilde" => mark("\u{303}", Some("\u{303}"), false),
-        "underbrace" => mark("\u{23df}", None, true),
-        "underbracket" => mark("\u{23b5}", None, true),
-        "underleftarrow" => mark("\u{20ee}", None, false),
-        "underline" => mark("_", None, true),
-        "underparen" => mark("\u{23dd}", None, true),
-        "underrightarrow" => mark("\u{20ef}", None, false),
-        "utilde" => mark("\u{330}", None, false),
+        "mathrm" | "mathup" => Alphabet::Normal,
+        "bm" | "boldsymbol" | "pmb" => Alphabet::Bold,
+        "mathbf" => Alphabet::BoldFont,
+        "mathbb" | "mathds" => Alphabet::DoubleStruck,
+        "mathcal" | "mathscr" => Alphabet::Script,
+        "mathbfcal" => Alphabet::BoldScript,
+        "mathbffrak" => Alphabet::BoldFraktur,
+        "mathbfit" => Alphabet::BoldItalic,
+        "mathfrak" => Alphabet::Fraktur,
+        "mathit" => Alphabet::Italic,
+        "mathsf" => Alphabet::Sans,
+        "mathsfit" => Alphabet::SansItalic,
+        "mathtt" => Alphabet::Monospace,
         _ => return None,
     })
 }
 
-const fn alphabet(
-    ident: &'static str,
-    other: &'static str,
-    wrap: Wrap,
-    inline_chars: bool,
-) -> Alphabet {
-    Alphabet {
-        ident,
-        other,
-        wrap,
-        inline_chars,
-        font_command: true,
-    }
-}
-
-pub(crate) const NORMAL: Alphabet = alphabet("normal", "normal", Wrap::Plain, false);
-const BOLD: Alphabet = Alphabet {
-    font_command: false,
-    ..alphabet("bold-italic", "bold", Wrap::Strong, false)
-};
-const BOLD_FONT: Alphabet = alphabet("bold-italic", "bold", Wrap::Strong, false);
-const DOUBLE_STRUCK: Alphabet = alphabet("double-struck", "double-struck", Wrap::Plain, true);
-const SCRIPT: Alphabet = alphabet("script", "script", Wrap::Plain, true);
-
-pub(crate) const UPRIGHT_BOLD: Alphabet = alphabet("bold", "bold", Wrap::Strong, false);
-pub(crate) const BOLD_SCRIPT: Alphabet = alphabet("bold-script", "bold-script", Wrap::Strong, true);
-pub(crate) const BOLD_FRAKTUR: Alphabet =
-    alphabet("bold-fraktur", "bold-fraktur", Wrap::Strong, true);
-pub(crate) const BOLD_ITALIC: Alphabet =
-    alphabet("bold-italic", "bold-italic", Wrap::StrongEmph, false);
-pub(crate) const ITALIC: Alphabet = alphabet("italic", "italic", Wrap::Emph, false);
-pub(crate) const SANS: Alphabet = alphabet("sans-serif", "sans-serif", Wrap::Plain, false);
-pub(crate) const SANS_ITALIC: Alphabet =
-    alphabet("sans-serif-italic", "sans-serif-italic", Wrap::Emph, false);
-pub(crate) const BOLD_SANS: Alphabet =
-    alphabet("bold-sans-serif", "bold-sans-serif", Wrap::Strong, false);
-pub(crate) const SANS_BOLD_ITALIC: Alphabet = alphabet(
-    "sans-serif-bold-italic",
-    "sans-serif-bold-italic",
-    Wrap::StrongEmph,
-    false,
-);
-
-static ALPHABET_POOL: [Alphabet; 13] = [
-    NORMAL,                                                // 0
-    BOLD,                                                  // 1
-    BOLD_FONT,                                             // 2
-    DOUBLE_STRUCK,                                         // 3
-    SCRIPT,                                                // 4
-    BOLD_SCRIPT,                                           // 5
-    BOLD_FRAKTUR,                                          // 6
-    BOLD_ITALIC,                                           // 7
-    alphabet("fraktur", "fraktur", Wrap::Plain, true),     // 8
-    ITALIC,                                                // 9
-    SANS,                                                  // 10
-    SANS_ITALIC,                                           // 11
-    alphabet("monospace", "monospace", Wrap::Code, false), // 12
-];
-
-pub(super) fn lookup_alphabet(name: &str) -> Option<&'static Alphabet> {
-    let index = weavon_ast::match_name! { name,
-        "mathrm" | "mathup" => 0,
-        "bm" | "boldsymbol" | "pmb" => 1,
-        "mathbf" => 2,
-        "mathbb" | "mathds" => 3,
-        "mathcal" | "mathscr" => 4,
-        "mathbfcal" => 5,
-        "mathbffrak" => 6,
-        "mathbfit" => 7,
-        "mathfrak" => 8,
-        "mathit" => 9,
-        "mathsf" => 10,
-        "mathsfit" => 11,
-        "mathtt" => 12,
+pub(super) fn lookup_text_style(name: &str) -> Option<Alphabet> {
+    Some(weavon_ast::match_name! { name,
+        "textbf" => Alphabet::Bold,
+        "textit" => Alphabet::Italic,
+        "textsf" => Alphabet::Sans,
+        "texttt" => Alphabet::Monospace,
         _ => return None,
-    };
-    ALPHABET_POOL.get(index)
-}
-
-pub(super) fn lookup_text_style(name: &str) -> Option<&'static Alphabet> {
-    let idx = weavon_ast::match_name! { name,
-        "textbf" => 1,
-        "textit" => 9,
-        "textsf" => 10,
-        "texttt" => 12,
-        _ => return None,
-    };
-    ALPHABET_POOL.get(idx)
+    })
 }
 
 fn lookup_size(name: &str) -> Option<&'static str> {
@@ -355,27 +301,27 @@ impl Parser<'_> {
         };
         let arg = self.argument()?;
         let items = flatten(arg);
-        if !alphabet.font_command {
+        if !alphabet.font_command() {
             return Ok(Some(Exp::Styled(alphabet, items)));
         }
         let is_mathbf = name == "mathbf";
         let wrap = |run: Vec<Exp>| {
             if is_mathbf {
-                Exp::Styled(alphabet, vec![Exp::Styled(&NORMAL, run)])
+                Exp::Styled(alphabet, vec![Exp::Styled(Alphabet::Normal, run)])
             } else {
                 Exp::Styled(alphabet, run)
             }
         };
         if !items
             .iter()
-            .any(|item| matches!(item, Exp::Styled(inner, _) if inner.font_command))
+            .any(|item| matches!(item, Exp::Styled(inner, _) if inner.font_command()))
         {
             return Ok(Some(wrap(items)));
         }
         let mut out = Vec::with_capacity(items.len());
         let mut run = Vec::new();
         for item in items {
-            if matches!(&item, Exp::Styled(inner, _) if inner.font_command) {
+            if matches!(&item, Exp::Styled(inner, _) if inner.font_command()) {
                 if !run.is_empty() {
                     out.push(wrap(std::mem::take(&mut run)));
                 }

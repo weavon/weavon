@@ -51,22 +51,12 @@ enum OptionValue<'a> {
 }
 
 fn long_option(name: &str, native: bool) -> Option<&'static str> {
-    const COMPAT_NAMES: &[&str] = &["port", "timeout", "help", "version"];
-    const NATIVE_NAMES: &[&str] = &[
-        "port",
-        "timeout",
-        "host",
-        "bind",
-        "ui",
-        "max-memory",
-        "cors-allow-origin",
-        "help",
-        "version",
-    ];
+    const COMPAT_NAMES: &str = "port timeout help version";
+    const NATIVE_NAMES: &str =
+        "port timeout host bind ui max-memory cors-allow-origin help version";
     let names = if native { NATIVE_NAMES } else { COMPAT_NAMES };
     let mut matches = names
-        .iter()
-        .copied()
+        .split(' ')
         .filter(|option| !name.is_empty() && option.starts_with(name));
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
@@ -116,7 +106,7 @@ fn push_option<'a>(
                 errors.push_str(&weavon_data::concat3(
                     "option `",
                     spelling,
-                    "' doesn't allow an argument\n",
+                    cold!("' doesn't allow an argument\n"),
                 ));
                 return;
             }
@@ -184,7 +174,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                     'h' => "help",
                     'v' => "version",
                     _ => {
-                        errors.push_str(&weavon_ast::join_text!("Unknown option: -", key, "\n"));
+                        errors.push_str(&say!("Unknown option: -{}\n", display: key));
                         continue;
                     }
                 };
@@ -213,11 +203,9 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
         return Err(ServerArgError(errors));
     }
     if !positionals.is_empty() {
-        return Err(ServerArgError(weavon_ast::join_text!(
-            "Unknown arguments: ",
-            positionals.join(" "),
-            "\n"
-        )));
+        return Err(ServerArgError(
+            say!("Unknown arguments: {}\n", display: positionals.join(" ")),
+        ));
     }
 
     let mut config = ServerConfig::default();
@@ -235,19 +223,18 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                 .into();
                 if native && !help.contains("native-only") {
                     help = help
-                        .replace("(default 127.0.0.1)", "(default 127.0.0.1; native-only)")
-                        .replace("same as --host", "same as --host (native-only)");
+                        .replace(
+                            "(default 127.0.0.1)",
+                            cold!("(default 127.0.0.1; native-only)"),
+                        )
+                        .replace("same as --host", cold!("same as --host (native-only)"));
                 }
                 return Ok(ServerCliAction::Help(help));
             }
             OptionValue::Version => {
-                return Ok(ServerCliAction::Version(weavon_ast::join_text!(
-                    "weavon ",
-                    weavon::WEAVON_VERSION,
-                    " (compatible with Pandoc ",
-                    weavon::PANDOC_VERSION,
-                    ")\nFeatures: +server\n"
-                )));
+                return Ok(ServerCliAction::Version(
+                    say!("weavon {} (compatible with Pandoc {})\nFeatures: +server\n", display: weavon::WEAVON_VERSION, weavon::PANDOC_VERSION),
+                ));
             }
             OptionValue::Port(value) => config.port = number(value)?,
             OptionValue::Timeout(value) => config.timeout_secs = number(value)?,
@@ -259,7 +246,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
             OptionValue::Ui(value) => {
                 let Some(dir) = std::fs::canonicalize(value).ok().filter(|dir| dir.is_dir()) else {
                     return Err(ServerArgError(
-                        "The --ui option requires an existing directory.\n".into(),
+                        cold!("The --ui option requires an existing directory.\n").into(),
                     ));
                 };
                 config.ui = Some(dir);

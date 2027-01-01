@@ -1,6 +1,6 @@
 //! The attribute lists of a Markdown, CommonMark or Djot text.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::ops::Range;
 use weavon::FormatId;
 use weavon_ast::slicing::SliceExt as _;
@@ -41,7 +41,7 @@ pub(super) fn attribute_lists(
             Some(FormatId::Djot) => Syntax::Djot,
             _ => Syntax::Markdown,
         },
-        endings: BTreeMap::new(),
+        endings: HashMap::new(),
         word: 0..0,
         lists: Vec::new(),
     };
@@ -68,7 +68,7 @@ struct Reader<'t> {
     text: &'t str,
     syntax: Syntax,
     /// The ending for the offset of each attribute and brace that `list` read.
-    endings: BTreeMap<usize, Option<Ending>>,
+    endings: HashMap<usize, Option<Ending>>,
     /// The byte range of the last value without quotation marks.
     word: Range<usize>,
     lists: Vec<AttributeList>,

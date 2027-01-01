@@ -138,7 +138,7 @@ fn parse_block(
     depth: usize,
 ) -> crate::StrResult<Value> {
     if depth > MAX_DEPTH {
-        return Err("the front matter is nested too deeply".into());
+        return Err(cold!("the front matter is nested too deeply").into());
     }
     let mut entries: Vec<(String, Value)> = Vec::new();
     while let Some(&(line_number, line_indent, text)) = lines.get(*at) {
@@ -149,7 +149,9 @@ fn parse_block(
             return Err(unexpected_indentation(line_number));
         }
         let Some((key, rest)) = text.split_once(':') else {
-            return Err(crate::StrErr::from("a front matter line has no ':'").at_line(line_number));
+            return Err(
+                crate::StrErr::from(cold!("a front matter line has no ':'")).at_line(line_number)
+            );
         };
         let key = unquote(key.trim());
         *at += 1;
@@ -177,7 +179,7 @@ fn parse_block(
             value
         };
         let Some(existing) = entry(&mut entries, key) else {
-            return Err("the front matter has too many entries".into());
+            return Err(cold!("the front matter has too many entries").into());
         };
         *existing = value;
     }
@@ -185,7 +187,7 @@ fn parse_block(
 }
 
 fn unexpected_indentation(line_number: usize) -> crate::StrErr {
-    crate::StrErr::from("unexpected indentation in the front matter").at_line(line_number)
+    crate::StrErr::from(cold!("unexpected indentation in the front matter")).at_line(line_number)
 }
 
 fn is_sequence_item(text: &str) -> bool {

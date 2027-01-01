@@ -186,7 +186,7 @@ pub fn select(
     let wanted = range.sheet();
     let Some(sheet) = sheets.iter().find(|sheet| sheet.name == *wanted) else {
         let names: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
-        return Err(PartError::Address(format!(
+        return Err(PartError::Address(say!(
             "{} has no sheet {}. Its sheets are {}.",
             shown(path),
             wanted.as_str(),
@@ -204,10 +204,15 @@ pub fn select(
     }
     Err(PartError::Address(match sheet.used() {
         Some(used) => {
-            format!("{range} holds no text. The cells with text are in {used}.")
+            say!(
+                "{} holds no text. The cells with text are in {}.",
+                range,
+                used
+            )
         }
-        None => format!(
-            "{range} holds no text. The sheet {} has no text.",
+        None => say!(
+            "{} holds no text. The sheet {} has no text.",
+            range,
             wanted.as_str()
         ),
     }))
@@ -335,8 +340,11 @@ fn table(
     let width = usize::from(last - first) + 1;
     let empty = empty_cells_of_rows_with_text(cells, width);
     if empty > max_empty {
-        return Err(PartError::TooLarge(format!(
-            "{range} has {empty} empty cells between its texts, and the limit is {max_empty}. Read a smaller range."
+        return Err(PartError::TooLarge(say!(
+            "{} has {} empty cells between its texts, and the limit is {}. Read a smaller range.",
+            range,
+            empty,
+            max_empty
         )));
     }
     let mut text = String::new();

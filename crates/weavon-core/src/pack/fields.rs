@@ -138,7 +138,7 @@ impl<'t> Object<'t> {
         match self.required(key)?.kind() {
             JsonKind::Number(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => text
                 .parse()
-                .map_err(|_| self.wrong_type(key, "an integer that fits in 64 bits")),
+                .map_err(|_| self.wrong_type(key, cold!("an integer that fits in 64 bits"))),
             _ => Err(self.wrong_type(key, "an integer of zero or more")),
         }
     }
@@ -146,7 +146,7 @@ impl<'t> Object<'t> {
     pub(super) fn sha256(&self, key: &str) -> Result<Sha256Digest, String> {
         self.str(key)?
             .parse()
-            .map_err(|_| self.wrong_type(key, "64 lowercase hexadecimal digits"))
+            .map_err(|_| self.wrong_type(key, cold!("64 lowercase hexadecimal digits")))
     }
 
     pub(super) fn array(&self, key: &str) -> Result<JsonItems<'t>, String> {

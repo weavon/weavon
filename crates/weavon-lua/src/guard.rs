@@ -124,9 +124,9 @@ fn decide(check: &LoadCheck, path: &LuaString, kind: LoadKind) -> LoadDecision {
             }
             decision => decision,
         },
-        Err(_) => {
-            LoadDecision::Refuse("the path is not UTF-8, so Weavon cannot check it".to_owned())
-        }
+        Err(_) => LoadDecision::Refuse(
+            cold!("the path is not UTF-8, so Weavon cannot check it").to_owned(),
+        ),
     }
 }
 
@@ -142,10 +142,11 @@ fn file_name(lua: &Lua, value: Option<&Value>) -> mlua::Result<Option<LuaString>
 }
 
 fn module_error(name: &LuaString, path: &LuaString, message: &str) -> String {
-    format!(
-        "error loading module '{}' from file '{}':\n\t{message}",
+    say!(
+        "error loading module '{}' from file '{}':\n\t{}",
         name.text(),
-        path.text()
+        path.text(),
+        message
     )
 }
 

@@ -1,3 +1,4 @@
+use weavon_ast::SortColdFn as _;
 use weavon_ast::source::{NodeKind, NodeRef, for_each_node};
 
 use super::*;
@@ -18,7 +19,7 @@ fn math_paths(blocks: &[Block]) -> Vec<(usize, NodePath)> {
         }
         true
     });
-    paths.sort_cold_by_key(|&(k, _)| k);
+    paths.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     paths
 }
 

@@ -157,16 +157,16 @@ fn starts_with_preamble(text: &str) -> bool {
 }
 
 fn is_verbatim(environment: &str) -> bool {
-    [
-        "Verbatim",
-        "comment",
-        "filecontents",
-        "filecontents*",
-        "lstlisting",
-        "minted",
-        "verbatim",
-    ]
-    .contains(&environment)
+    weavon_ast::is_name!(
+        environment,
+        "Verbatim"
+            | "comment"
+            | "filecontents"
+            | "filecontents*"
+            | "lstlisting"
+            | "minted"
+            | "verbatim"
+    )
 }
 
 fn is_condition(name: &str) -> bool {
@@ -274,26 +274,8 @@ fn has_verbatim_argument(text: &str) -> bool {
 }
 
 fn is_definition(name: &str) -> bool {
-    const STARTS: [&str; 17] = [
-        "Declare",
-        "ExplSyntax",
-        "New",
-        "Provide",
-        "Renew",
-        "catcode",
-        "csname",
-        "def",
-        "edef",
-        "gdef",
-        "global",
-        "let",
-        "makeat",
-        "new",
-        "provide",
-        "renew",
-        "xdef",
-    ];
-    STARTS.iter().any(|start| name.starts_with(start)) && !["newline", "newpage"].contains(&name)
+    const STARTS: &str = "Declare ExplSyntax New Provide Renew catcode csname def edef gdef global let makeat new provide renew xdef";
+    STARTS.split(' ').any(|start| name.starts_with(start)) && !matches!(name, "newline" | "newpage")
 }
 
 pub(super) fn definitions(text: &str) -> impl Iterator<Item = usize> {

@@ -174,10 +174,7 @@ fn operation(lua: &Lua, context: &mut Context, arguments: &[Value]) -> Result<Ve
             }
             Value::Boolean(true)
         },
-        other => return Err(Failure::Raised(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown sandbox operation ",
-            other
-        )))),
+        other => return Err(Failure::Raised(PeekError::throw(say!("internal error: unknown sandbox operation {}", other)))),
     };
     Ok(push::one(value)?)
 }
@@ -359,29 +356,9 @@ fn broken_down(seconds: i64) -> Tm {
     }
 }
 
-const WEEKDAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
-pub(crate) const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
+const WEEKDAYS: &str = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday";
+pub(crate) const MONTHS: &str =
+    "January February March April May June July August September October November December";
 
 fn is_leap(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
@@ -489,8 +466,16 @@ fn strftime(format: &[u8], tm: &Tm, offset: i64, out: &mut dyn Sink) -> Result<(
             strftime(sub, tm, offset, out)?;
             continue;
         }
-        let weekday = WEEKDAYS.at(tm.weekday as usize).as_bytes();
-        let month = MONTHS.at(usize::from(tm.month) - 1).as_bytes();
+        let weekday = WEEKDAYS
+            .split(' ')
+            .nth(tm.weekday as usize)
+            .unwrap_or_default()
+            .as_bytes();
+        let month = MONTHS
+            .split(' ')
+            .nth(usize::from(tm.month) - 1)
+            .unwrap_or_default()
+            .as_bytes();
         match spec {
             b'a' => out.put(&weekday[..3]),
             b'A' => out.put(weekday),

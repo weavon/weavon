@@ -455,7 +455,7 @@ impl Special {
             .copied()
             .flatten()?;
         let name = collect(chars, at + 1, name_end);
-        let name = *MATH_ENVIRONMENTS.iter().find(|known| **known == name)?;
+        let name = MATH_ENVIRONMENTS.get(MATH_ENVIRONMENTS.find(&name)?);
         if self.no_environment_end.contains(&name) {
             return None;
         }

@@ -58,6 +58,33 @@ impl TokenScan<'_> {
     }
 }
 
+/// A delimiter with its mark. It holds its text, so a table of markers has no
+/// pointers.
+struct Marker {
+    text: [u8; 10],
+    length: u8,
+    mark: Mark,
+}
+
+impl Marker {
+    const fn new(text: &str, mark: Mark) -> Self {
+        let mut bytes = [0; 10];
+        let (start, _) = bytes.split_at_mut(text.len());
+        start.copy_from_slice(text.as_bytes());
+        Self {
+            text: bytes,
+            length: text.len() as u8,
+            mark,
+        }
+    }
+
+    fn text(&self) -> &[u8] {
+        self.text
+            .get(..usize::from(self.length))
+            .unwrap_or_default()
+    }
+}
+
 impl Parser<'_> {
     pub(crate) fn parse(&mut self, text: &str, depth: usize) -> Result<Vec<Inline>> {
         let mut xs = self.parse_unresolved(text, depth, true)?;
@@ -572,60 +599,74 @@ impl Parser<'_> {
         {
             return Some((Span, MUSE_CLASS, size));
         }
-        let markers: &[(&str, Mark)] = match self.format {
-            Format::Textile => &[
-                ("**", Strong),
-                ("__", Emph),
-                ("??", Cite),
-                ("*", Strong),
-                ("_", Emph),
-                ("+", Underline),
-                ("-", Strike),
-                ("^", Sup),
-                ("~", Sub),
-                ("%", Span),
-                ("'", Single),
-                ("\"", Double),
-            ],
-            Format::Muse => &[
-                ("***", StrongEmph),
-                ("**", Strong),
-                ("*", Emph),
-                ("<strong>", Strong),
-                ("<em>", Emph),
-                ("<del>", Strike),
-                ("<sup>", Sup),
-                ("<sub>", Sub),
-                ("<sc>", SmallCaps),
-                ("<verbatim>", Verbatim),
-                ("<class>", Span),
-            ],
-            Format::T2t => &[
-                ("**", Strong),
-                ("//", Emph),
-                ("__", Underline),
-                ("--", Strike),
-            ],
-            Format::Haddock => &[("__", Strong), ("/", Emph)],
+        let markers: &[Marker] = match self.format {
+            Format::Textile => {
+                const {
+                    &[
+                        Marker::new("**", Strong),
+                        Marker::new("__", Emph),
+                        Marker::new("??", Cite),
+                        Marker::new("*", Strong),
+                        Marker::new("_", Emph),
+                        Marker::new("+", Underline),
+                        Marker::new("-", Strike),
+                        Marker::new("^", Sup),
+                        Marker::new("~", Sub),
+                        Marker::new("%", Span),
+                        Marker::new("'", Single),
+                        Marker::new("\"", Double),
+                    ]
+                }
+            }
+            Format::Muse => {
+                const {
+                    &[
+                        Marker::new("***", StrongEmph),
+                        Marker::new("**", Strong),
+                        Marker::new("*", Emph),
+                        Marker::new("<strong>", Strong),
+                        Marker::new("<em>", Emph),
+                        Marker::new("<del>", Strike),
+                        Marker::new("<sup>", Sup),
+                        Marker::new("<sub>", Sub),
+                        Marker::new("<sc>", SmallCaps),
+                        Marker::new("<verbatim>", Verbatim),
+                        Marker::new("<class>", Span),
+                    ]
+                }
+            }
+            Format::T2t => {
+                const {
+                    &[
+                        Marker::new("**", Strong),
+                        Marker::new("//", Emph),
+                        Marker::new("__", Underline),
+                        Marker::new("--", Strike),
+                    ]
+                }
+            }
+            Format::Haddock => const { &[Marker::new("__", Strong), Marker::new("/", Emph)] },
             _ => &[],
         };
-        let first = rest.as_bytes().first()?;
+        let rest = rest.as_bytes();
+        let first = rest.first()?;
         markers
             .iter()
             .enumerate()
-            .filter(|(_, (prefix, _))| prefix.as_bytes().first() == Some(first))
-            .find_map(|(index, (prefix, mark))| {
-                if matches!(mark, Single | Double) && !self.smart() {
+            .filter(|(_, marker)| marker.text.first() == Some(first))
+            .find_map(|(index, marker)| {
+                if matches!(marker.mark, Single | Double) && !self.smart() {
                     return None;
                 }
-                if rest.starts_with(prefix) {
-                    Some((*mark, index, prefix.len()))
-                } else if let Some(tail) = prefix.strip_prefix('<')
+                let text = marker.text();
+                if rest.starts_with(text) {
+                    Some((marker.mark, index, text.len()))
+                } else if let Some(tail) = text.strip_prefix(b"<")
                     && rest
-                        .strip_prefix("</")
+                        .strip_prefix(b"</")
                         .is_some_and(|rest| rest.starts_with(tail))
                 {
-                    Some((*mark, index, prefix.len() + 1))
+                    Some((marker.mark, index, text.len() + 1))
                 } else {
                     None
                 }

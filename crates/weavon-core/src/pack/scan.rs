@@ -4,7 +4,7 @@ pub(super) fn top_level_str(bytes: &[u8], key: &str) -> Result<String, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "The manifest is not UTF-8.".to_owned())?;
     let mut scan = Scan { text, at: 0 };
     if !scan.eat(b'{') {
-        return Err("The manifest is not a JSON object.".to_owned());
+        return Err(cold!("The manifest is not a JSON object.").to_owned());
     }
     let mut found = None;
     if !scan.eat(b'}') {

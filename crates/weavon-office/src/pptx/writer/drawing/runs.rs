@@ -90,9 +90,9 @@ impl<'c> Builder<'_, '_, 'c> {
         let max_depth = self.state.context.limits.max_nesting_depth;
         while let Some(item) = work.pop() {
             if out.size() as u64 > limit {
-                return Err(crate::BoxError::from(crate::app_err(
-                    "PPTX exceeds the output limit",
-                )));
+                return Err(crate::BoxError::from(crate::app_err(cold!(
+                    "PPTX exceeds the output limit"
+                ))));
             }
             let (text, style) = match item {
                 Run::Text(text, style) => (text, style),
@@ -218,9 +218,9 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         out.close();
         if out.size() as u64 > limit {
-            return Err(crate::BoxError::from(crate::app_err(
-                "PPTX exceeds the output limit",
-            )));
+            return Err(crate::BoxError::from(crate::app_err(cold!(
+                "PPTX exceeds the output limit"
+            ))));
         }
         Ok(())
     }

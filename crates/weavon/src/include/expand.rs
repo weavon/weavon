@@ -152,8 +152,8 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_DIRECTIVE",
-                "an include directive has no file".to_owned(),
-                "add a file path, for example `!include chapter.md`",
+                cold!("an include directive has no file").to_owned(),
+                cold!("add a file path, for example `!include chapter.md`"),
             ));
         }
         let path = join_path(dir, &directive.file);
@@ -167,8 +167,8 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_CYCLE",
-                weavon_ast::join_text!("include cycle: ", chain),
-                "remove one include directive of the chain",
+                say!("include cycle: {}", chain),
+                cold!("remove one include directive of the chain"),
             ));
         }
         self.check_depth(1, &path, context)?;
@@ -201,8 +201,8 @@ impl State<'_> {
                 bad_directive(
                     context,
                     &path,
-                    &weavon_ast::join_text!("`shift-headings` is not a number: ", shift),
-                    "use a whole number, for example `shift-headings=1`",
+                    &say!("`shift-headings` is not a number: {}", shift),
+                    cold!("use a whole number, for example `shift-headings=1`"),
                 )
             })?;
             shift_headings(&mut blocks, shift);
@@ -232,8 +232,10 @@ impl State<'_> {
                 return Err(fail(
                     context,
                     "E_INCLUDE_READ",
-                    weavon_ast::join_text!("cannot read the included file ", path, ": ", error),
-                    "check the path; a relative path starts at the folder of the including file",
+                    say!("cannot read the included file {}: {}", path, error),
+                    cold!(
+                        "check the path; a relative path starts at the folder of the including file"
+                    ),
                 ));
             }
         };
@@ -285,7 +287,7 @@ impl State<'_> {
                     context,
                     path,
                     &message,
-                    "check the `lines`, `start` and `end` attributes",
+                    cold!("check the `lines`, `start` and `end` attributes"),
                 )
             })?;
         }
@@ -408,11 +410,14 @@ impl State<'_> {
         Err(fail(
             context,
             "E_INCLUDE_OUTSIDE_ROOT",
-            format!(
-                "the included file {file} is outside the include root {}",
+            say!(
+                "the included file {} is outside the include root {}",
+                file,
                 self.root
             ),
-            "use a relative path inside the root folder, or give --include-root DIR or --allow-include-outside",
+            cold!(
+                "use a relative path inside the root folder, or give --include-root DIR or --allow-include-outside"
+            ),
         ))
     }
 
@@ -424,11 +429,12 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_DEPTH",
-                format!(
-                    "the include depth limit of {} is reached at {path}",
-                    self.options.max_depth
+                say!(
+                    "the include depth limit of {} is reached at {}",
+                    self.options.max_depth,
+                    path
                 ),
-                "use fewer nested includes, or set a higher depth limit",
+                cold!("use fewer nested includes, or set a higher depth limit"),
             ));
         }
         Ok(())
@@ -449,20 +455,22 @@ impl State<'_> {
             return Err(fail(
                 context,
                 "E_INCLUDE_BUDGET",
-                format!(
-                    "the include budget of {} expansions is used up at {path}",
-                    self.options.max_expansions
+                say!(
+                    "the include budget of {} expansions is used up at {}",
+                    self.options.max_expansions,
+                    path
                 ),
-                "include each file fewer times",
+                cold!("include each file fewer times"),
             ));
         }
         if self.total_bytes > self.max_total_bytes {
             return Err(fail(
                 context,
                 "E_INCLUDE_BUDGET",
-                format!(
-                    "the include budget of {} bytes is used up at {path}",
-                    self.max_total_bytes
+                say!(
+                    "the include budget of {} bytes is used up at {}",
+                    self.max_total_bytes,
+                    path
                 ),
                 "include less text",
             ));

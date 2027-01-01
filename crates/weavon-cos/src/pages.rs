@@ -111,7 +111,7 @@ impl CosDoc<'_> {
         let root = self
             .catalog()?
             .get_ref(b"Pages")
-            .ok_or_else(|| Fault::malformed(0, "the catalog has no /Pages reference"))?;
+            .ok_or_else(|| Fault::malformed(0, cold!("the catalog has no /Pages reference")))?;
         let mut walk = Walk {
             doc: self,
             walk_limits,
@@ -164,12 +164,15 @@ impl Walk<'_, '_> {
             return Err(Fault::limit(Limit::Depth));
         }
         if !self.seen.insert(r) {
-            return Err(Fault::malformed(0, "a page tree node occurs two times"));
+            return Err(Fault::malformed(
+                0,
+                cold!("a page tree node occurs two times"),
+            ));
         }
         let Indirect::Object(Object::Dict(mut dict)) = self.doc.load_object(r)? else {
             return Err(Fault::malformed(
                 0,
-                "a /Kids item is not a reference to a dictionary",
+                cold!("a /Kids item is not a reference to a dictionary"),
             ));
         };
         let is_node = match dict.get_name(b"Type") {
@@ -180,13 +183,13 @@ impl Walk<'_, '_> {
             if !dict.has_name(b"Type", b"Page") {
                 return Err(Fault::malformed(
                     0,
-                    "a /Kids item is not a /Page or a /Pages dictionary",
+                    cold!("a /Kids item is not a /Page or a /Pages dictionary"),
                 ));
             }
             let Some(parent) = parent else {
                 return Err(Fault::malformed(
                     0,
-                    "the /Pages entry of the catalog is a page and not a page tree node",
+                    cold!("the /Pages entry of the catalog is a page and not a page tree node"),
                 ));
             };
             let mut sets = [false; INHERITABLE.len()];
@@ -216,7 +219,10 @@ impl Walk<'_, '_> {
         {
             Some(Indirect::Object(Object::Array(kids))) => kids,
             _ => {
-                return Err(Fault::malformed(0, "a page tree node has no /Kids array"));
+                return Err(Fault::malformed(
+                    0,
+                    cold!("a page tree node has no /Kids array"),
+                ));
             }
         };
         let index = self.nodes.len();
@@ -231,7 +237,7 @@ impl Walk<'_, '_> {
             let Object::Ref(kid) = kid else {
                 return Err(Fault::malformed(
                     0,
-                    "a /Kids item is not a reference to a dictionary",
+                    cold!("a /Kids item is not a reference to a dictionary"),
                 ));
             };
             count = count.saturating_add(self.pages_under(kid, Some(index))?);
@@ -248,7 +254,7 @@ impl Walk<'_, '_> {
         if declared != Some(count) {
             return Err(Fault::malformed(
                 0,
-                "the /Count of a page tree node is not the number of pages under it",
+                cold!("the /Count of a page tree node is not the number of pages under it"),
             ));
         }
         Ok(count)

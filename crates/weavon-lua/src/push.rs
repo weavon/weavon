@@ -191,7 +191,7 @@ pub(crate) fn call_void(table: &Table, key: &str, args: Vec<Value>) -> Peek<()> 
 #[inline(never)]
 pub(crate) fn const_fn(lua: &Lua, value: Value) -> Peek<Function> {
     let make = lua
-        .load("local v=... return function() return v end")
+        .load(cold!("local v=... return function() return v end"))
         .into_function()?;
     expect_function(call(&make, vec![value])?)
 }

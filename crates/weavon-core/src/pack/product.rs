@@ -89,9 +89,9 @@ impl PackProduct {
             Self::NativeCompanion => {
                 path == "companion.json" || Some(path) == manifest.companion_program()
             }
-            Self::TeXData => {
-                allowed(".tex .sty .cls .tfm .map .enc .def .cfg .fd .ltx .bst .bib .otf .ttf .pfb")
-            }
+            Self::TeXData => allowed(cold!(
+                ".tex .sty .cls .tfm .map .enc .def .cfg .fd .ltx .bst .bib .otf .ttf .pfb"
+            )),
             Self::IccData => allowed(".icc .icm"),
         }
     }

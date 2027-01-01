@@ -45,12 +45,8 @@ pub const PROTOCOL_VERSION: &str = ProtocolVersion::LATEST.as_str();
 const MAX_SESSIONS: usize = 256;
 /// A session that gets no request for this time ends.
 const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
-const CITATION_HOSTS: &[&str] = &[
-    "api.crossref.org",
-    "export.arxiv.org",
-    "api.ncbi.nlm.nih.gov",
-    "openlibrary.org",
-];
+const CITATION_HOSTS: &str =
+    "api.crossref.org export.arxiv.org api.ncbi.nlm.nih.gov openlibrary.org";
 
 /// The settings of the MCP server.
 #[derive(Debug, Clone)]
@@ -140,7 +136,7 @@ fn too_large(what: &str, limit: u64, max_input: u64) -> String {
             &(max_input / MIB).to_string()
         )
     } else {
-        weavon_ast::join_text!("the ", what, " is larger than ", limit, " bytes")
+        say!("the {} is larger than {} bytes", display: what, limit)
     }
 }
 
@@ -368,7 +364,7 @@ impl McpServer {
         let max_response = self.config.max_response();
         let json = rpc::dispatch_parsed(parsed, deadline, max_response, &mut |call| {
             if call.id.is_some_and(|id| !request_id(id)) {
-                let message = "an MCP request id is a string or an integer";
+                let message = cold!("an MCP request id is a string or an integer");
                 return Some(rpc::error("null", INVALID_REQUEST, message));
             }
             let result = match call.method {
@@ -431,16 +427,16 @@ impl McpServer {
                 let mut network = NetworkPolicy::Disabled;
                 if self.config.allow_network && tool.open_world() {
                     network = NetworkPolicy::Enabled;
-                    for host in CITATION_HOSTS {
-                        policy = policy.allow_network_host(*host);
+                    for host in CITATION_HOSTS.split(' ') {
+                        policy = policy.allow_network_host(host);
                     }
                 }
-                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network), policy)
+                let mut host = PolicyHost::new(ConfiguredNativeHost::new(network).boxed(), policy)
                     .allow_pinned_read_root(root);
                 if self.config.allow_write && tool.writes() {
                     host = host.allow_pinned_write_root(root);
                 }
-                Context::new(Box::new(host))
+                Context::new(host.boxed())
             }
         };
         context.set_compat_mode(CompatMode::Native);

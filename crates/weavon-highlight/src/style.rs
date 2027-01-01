@@ -4,7 +4,7 @@
 use std::fmt;
 use std::ops::Index;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonValue, JsonWriter, parse_value};
 
 use crate::token::TokenType;
@@ -806,7 +806,7 @@ impl Style {
             }
             named_styles.push((name, parse_token_style(name, value)?));
         }
-        named_styles.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
+        named_styles.sort_cold_fn(|(a, _), (b, _)| a.cmp(b));
 
         let mut editor_colors: Vec<(&str, Color)> = Vec::new();
         match top.lookup("editor-colors") {
@@ -891,7 +891,7 @@ impl Style {
                     .iter()
                     .map(|(token_type, style)| (token_type.name(), style))
                     .collect();
-                entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
+                entries.sort_cold_fn(|(a, _), (b, _)| a.cmp(b));
                 w.object(|w| {
                     for (name, style) in entries {
                         w.field(name, |w| {

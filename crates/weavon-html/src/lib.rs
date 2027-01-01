@@ -35,8 +35,6 @@ mod slides;
 mod standalone;
 mod table;
 
-use std::sync::Arc;
-
 use weavon_core::FormatId;
 use weavon_core::Writer;
 
@@ -119,23 +117,39 @@ pub fn write_epub_chapter(
 /// Returns the writer for an HTML document or slide deck.
 pub fn writer(format: &str) -> Option<Writer> {
     use slides::SlideFormat;
-    let (version, slides) = match FormatId::from_name(format) {
-        Some(FormatId::Html | FormatId::Html5) => (Version::Html5, None),
-        Some(FormatId::Html4) => (Version::Html4, None),
-        _ => {
-            let slides = SlideFormat::from_name(format)?;
-            (slides.version(), Some(slides))
-        }
-    };
-    Some(Writer::Text(Arc::new(weavon_core::TemplateWriter(
-        move |doc: &weavon_ast::Pandoc,
-              options: &weavon_core::WriterOptions,
-              context: &mut weavon_core::Context| {
-            Ok(html::write_with_slides(
-                doc, options, context, version, slides,
-            )?)
+    let tag = match FormatId::from_name(format) {
+        Some(FormatId::Html | FormatId::Html5) => 0,
+        Some(FormatId::Html4) => 1,
+        _ => match SlideFormat::from_name(format)? {
+            SlideFormat::RevealJs => 2,
+            SlideFormat::Slidy => 3,
+            SlideFormat::DzSlides => 4,
+            SlideFormat::Slideous => 5,
+            SlideFormat::S5 => 6,
         },
-    ))))
+    };
+    Some(Writer::text_tagged(tag, true, write_html_tagged))
+}
+
+fn write_html_tagged(
+    tag: u8,
+    doc: &weavon_ast::Pandoc,
+    options: &weavon_core::WriterOptions,
+    context: &mut weavon_core::Context,
+) -> weavon_core::Result<weavon_core::Text> {
+    use slides::SlideFormat;
+    let (version, slides) = match tag {
+        0 => (Version::Html5, None),
+        1 => (Version::Html4, None),
+        2 => (Version::Html5, Some(SlideFormat::RevealJs)),
+        3 => (Version::Html4, Some(SlideFormat::Slidy)),
+        4 => (Version::Html5, Some(SlideFormat::DzSlides)),
+        5 => (Version::Html4, Some(SlideFormat::Slideous)),
+        _ => (Version::Html4, Some(SlideFormat::S5)),
+    };
+    Ok(html::write_with_slides(
+        doc, options, context, version, slides,
+    )?)
 }
 
 /// Renders a standalone-free HTML4 or HTML5 document into ordered line-separated

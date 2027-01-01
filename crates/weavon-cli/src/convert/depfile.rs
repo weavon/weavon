@@ -101,7 +101,7 @@ impl Depfile {
         }
     }
 
-    pub(crate) fn host<H: Host>(&self, inner: H) -> RecordingHost<H> {
+    pub(crate) fn host(&self, inner: Box<dyn Host>) -> RecordingHost {
         RecordingHost {
             inner,
             depfile: self.clone(),
@@ -110,7 +110,7 @@ impl Depfile {
     }
 
     pub(crate) fn layer(&self, lent: LentHost) -> Box<dyn Host> {
-        Box::new(self.host(lent))
+        Box::new(self.host(lent.boxed()))
     }
 }
 
@@ -350,8 +350,8 @@ fn unwritable(path: &str) -> BoxError {
     )
 }
 
-pub(crate) struct RecordingHost<H> {
-    inner: H,
+pub(crate) struct RecordingHost {
+    inner: Box<dyn Host>,
     depfile: Depfile,
     temporary: Vec<Text>,
 }
@@ -376,7 +376,7 @@ macro_rules! forwarded {
     };
 }
 
-impl<H: Host> Host for RecordingHost<H> {
+impl Host for RecordingHost {
     fn is_sandboxed(&self) -> bool {
         self.inner.is_sandboxed()
     }
@@ -463,9 +463,9 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 }
 
-impl weavon_pdf::PdfHost for RecordingHost<weavon::NativeHost> {
+impl weavon_pdf::PdfHost for RecordingHost {
     fn create_new_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.inner.create_new_file(path, contents)?;
+        weavon::NativeHost.create_new_file(path, contents)?;
         self.temporary.push(path.into_text());
         Ok(())
     }
@@ -620,7 +620,7 @@ mod tests {
         }
         let depfile = Depfile::new("out.d".into());
         depfile.lock().named_fonts.insert("named.ttf".to_owned());
-        let mut host = depfile.host(inner);
+        let mut host = depfile.host(Box::new(inner));
         assert!(host.read_file("doc.md").is_ok());
         assert!(host.read_file_limited("part.md", 100).is_ok());
         assert!(host.read_regular_file("logo.png", None).is_ok());
@@ -643,7 +643,7 @@ mod tests {
             std::env::temp_dir().join(format!("weavon-depfile-temp-{}", std::process::id()));
         std::fs::create_dir_all(&parent).unwrap();
         let depfile = Depfile::new("out.d".into());
-        let mut host = depfile.host(weavon::NativeHost);
+        let mut host = depfile.host(Box::new(weavon::NativeHost));
         let dir = host
             .create_temporary_directory(&parent.to_string_lossy(), "fragment")
             .unwrap();

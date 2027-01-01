@@ -43,7 +43,7 @@ impl<'a> Evaluator<'a, '_> {
                 Interrupt::ControlValue(boxed) => boxed.2,
                 Interrupt::ReturnValue(boxed) => boxed.1,
             };
-            crate::BoxError::from(self.fail(pos, "Unexpected Typst control statement."))
+            crate::BoxError::from(self.fail(pos, cold!("Unexpected Typst control statement.")))
         })?;
         if flow.depth() > depth {
             return Err(crate::BoxError::from(limit_error(0, self.source)));
@@ -81,7 +81,7 @@ impl<'a> Evaluator<'a, '_> {
         };
         if include && self.budget.active.contains(&path) {
             return Err(crate::BoxError::from(
-                self.fail(pos, "The Typst include is recursive."),
+                self.fail(pos, cold!("The Typst include is recursive.")),
             ));
         }
         if self.context.host().is_sandboxed() {
@@ -258,7 +258,7 @@ impl<'a> Evaluator<'a, '_> {
             }
             value @ (Value::Element(_) | Value::Builtin(_)) => value,
             _ => {
-                let message = "Import requires a path or module or function";
+                let message = cold!("Import requires a path or module or function");
                 return self.stop(pos, message);
             }
         };
@@ -284,7 +284,8 @@ impl<'a> Evaluator<'a, '_> {
                     self.define(name, value.clone(), pos)?;
                 }
             } else {
-                let message = "An import of all names from a built-in module is not supported.";
+                let message =
+                    cold!("An import of all names from a built-in module is not supported.");
                 return self.stop(pos, message);
             }
         }

@@ -51,8 +51,8 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             replace_node(lua, object, node);
             Ok(Vec::new())
         }
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown operation ",
+        other => Err(PeekError::throw(say!(
+            "internal error: unknown operation {}",
             other
         ))),
     }

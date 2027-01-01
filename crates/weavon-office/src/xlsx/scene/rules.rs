@@ -86,7 +86,7 @@ pub(super) fn changes(
             });
         }
     }
-    rules.sort_cold_by_key(|rule| rule.priority);
+    rules.sort_cold_fn(|a, b| a.priority.cmp(&b.priority));
     let mut stopped = vec![false; if rules.is_empty() { 0 } else { cells.len() }];
     for Rule {
         element, ranges, ..
@@ -158,7 +158,7 @@ impl Numbers {
                 sorted.push(value);
             }
         }
-        sorted.sort_cold_by(f64::total_cmp);
+        sorted.sort_cold_fn(f64::total_cmp);
         Self(sorted)
     }
 

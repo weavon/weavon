@@ -172,7 +172,10 @@ pub(super) fn check(args: &[String], json: bool) -> Result<i32> {
     }
     if has_text {
         crate::write_output(
-            b"The specified terms were not found in file bytes, object strings, decoded streams or page text.\n",
+            cold!(
+                "The specified terms were not found in file bytes, object strings, decoded streams or page text.\n"
+            )
+            .as_bytes(),
         )?;
         if report.shows_text {
             note(cold!(

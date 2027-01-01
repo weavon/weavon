@@ -11,17 +11,78 @@ use weavon_ast::Text;
 /// preserving O(1) lookup for macro-heavy documents.
 const SMALL_LIMIT: usize = 8;
 
+#[derive(Debug, Clone, Default)]
+struct KeyIndex {
+    keys: Vec<Text>,
+    index: Option<HashMap<Text, usize>>,
+}
+
+impl KeyIndex {
+    #[inline]
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    #[inline(never)]
+    fn find_slot(&self, name: &str) -> Option<usize> {
+        if let Some(map) = &self.index {
+            return map.get(name).copied();
+        }
+        let len = name.len();
+        self.keys
+            .iter()
+            .position(|key| key.len() == len && key == name)
+    }
+
+    #[inline(never)]
+    fn insert_slot(&mut self, name: Text) -> Result<usize, usize> {
+        if let Some(slot) = self.find_slot(&name) {
+            return Ok(slot);
+        }
+        let slot = self.keys.len();
+        if let Some(map) = &mut self.index {
+            map.insert(name.clone(), slot);
+        } else if slot >= SMALL_LIMIT {
+            let mut map = HashMap::with_capacity(slot + 1);
+            for (i, key) in self.keys.iter().enumerate() {
+                map.insert(key.clone(), i);
+            }
+            map.insert(name.clone(), slot);
+            self.index = Some(map);
+        }
+        self.keys.push(name);
+        Err(slot)
+    }
+
+    #[inline(never)]
+    fn remove_slot(&mut self, name: &str) -> Option<usize> {
+        let slot = self.find_slot(name)?;
+        if let Some(map) = &mut self.index {
+            map.remove(name);
+            self.keys.swap_remove(slot);
+            if let Some(moved) = self.keys.get(slot)
+                && let Some(entry) = map.get_mut(moved)
+            {
+                *entry = slot;
+            }
+        } else {
+            self.keys.swap_remove(slot);
+        }
+        Some(slot)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Store<V> {
-    entries: Vec<(Text, (V, u32))>,
-    index: Option<HashMap<Text, usize>>,
+    keys: KeyIndex,
+    values: Vec<(V, u32)>,
 }
 
 impl<V> Default for Store<V> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
-            index: None,
+            keys: KeyIndex::default(),
+            values: Vec::new(),
         }
     }
 }
@@ -29,70 +90,39 @@ impl<V> Default for Store<V> {
 impl<V> Store<V> {
     #[inline]
     fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[inline]
-    fn find_slot(&self, name: &str) -> Option<usize> {
-        if let Some(map) = &self.index {
-            return map.get(name).copied();
-        }
-        let len = name.len();
-        self.entries
-            .iter()
-            .position(|(key, _)| key.len() == len && key == name)
+        self.keys.len()
     }
 
     #[inline]
     fn get(&self, name: &str) -> Option<&(V, u32)> {
-        self.find_slot(name).map(|slot| &self.entries[slot].1)
+        self.keys.find_slot(name).map(|slot| &self.values[slot])
     }
 
     #[inline]
     fn contains_key(&self, name: &str) -> bool {
-        self.find_slot(name).is_some()
+        self.keys.find_slot(name).is_some()
     }
 
     #[inline(never)]
     fn insert(&mut self, name: Text, value: (V, u32)) -> Option<(V, u32)> {
-        if let Some(slot) = self.find_slot(&name) {
-            return Some(std::mem::replace(&mut self.entries[slot].1, value));
-        }
-        let slot = self.entries.len();
-        if let Some(map) = &mut self.index {
-            map.insert(name.clone(), slot);
-        } else if slot >= SMALL_LIMIT {
-            let mut map = HashMap::with_capacity(slot + 1);
-            for (i, (key, _)) in self.entries.iter().enumerate() {
-                map.insert(key.clone(), i);
+        match self.keys.insert_slot(name) {
+            Ok(slot) => Some(std::mem::replace(&mut self.values[slot], value)),
+            Err(_) => {
+                self.values.push(value);
+                None
             }
-            map.insert(name.clone(), slot);
-            self.index = Some(map);
         }
-        self.entries.push((name, value));
-        None
     }
 
     #[inline(never)]
     fn remove(&mut self, name: &str) {
-        let Some(slot) = self.find_slot(name) else {
-            return;
-        };
-        if let Some(map) = &mut self.index {
-            map.remove(name);
-            self.entries.swap_remove(slot);
-            if let Some((moved, _)) = self.entries.get(slot)
-                && let Some(entry) = map.get_mut(moved)
-            {
-                *entry = slot;
-            }
-        } else {
-            self.entries.swap_remove(slot);
+        if let Some(slot) = self.keys.remove_slot(name) {
+            self.values.swap_remove(slot);
         }
     }
 
     fn for_each_mut(&mut self, mut f: impl FnMut(&mut V)) {
-        for (_, (value, _)) in &mut self.entries {
+        for (value, _) in &mut self.values {
             f(value);
         }
     }
@@ -111,6 +141,9 @@ pub struct Scoped<V> {
     /// Fast boolean flag indicating whether at least one entry is currently active.
     has_entries: bool,
 }
+
+/// Gets the name of an ended local definition, its value and the value before it.
+type Ended<'a, V> = &'a mut dyn FnMut(&Text, &V, Option<&V>);
 
 /// The value that a local definition replaced.
 #[derive(Debug, Clone)]
@@ -206,15 +239,20 @@ impl<V> Scoped<V> {
     /// set stays. It gives true when a local definition ended.
     #[inline]
     pub fn end_groups(&mut self, level: u32) -> bool {
-        self.end_groups_with(level, |_, _, _| {})
+        self.end_groups_dyn(level, None)
     }
 
-    #[inline(never)]
+    #[inline]
     pub fn end_groups_with(
         &mut self,
         level: u32,
         mut ended: impl FnMut(&Text, &V, Option<&V>),
     ) -> bool {
+        self.end_groups_dyn(level, Some(&mut ended))
+    }
+
+    #[inline(never)]
+    fn end_groups_dyn(&mut self, level: u32, mut ended: Option<Ended<'_, V>>) -> bool {
         if self.saved.is_empty() {
             return false;
         }
@@ -226,7 +264,11 @@ impl<V> Scoped<V> {
             popped = true;
             match self.values.get(&name) {
                 Some((_, 0)) => continue,
-                Some((value, _)) => ended(&name, value, old.as_ref().map(|(value, _)| value)),
+                Some((value, _)) => {
+                    if let Some(cb) = ended.as_deref_mut() {
+                        cb(&name, value, old.as_ref().map(|(value, _)| value));
+                    }
+                }
                 None => {}
             }
             match old {

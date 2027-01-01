@@ -29,7 +29,7 @@ impl ContentTypes {
         {
             overrides.push((join(&["/", key], fuel)?, ty), fuel)?;
         }
-        overrides.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
+        crate::sort_by(&mut overrides, |a, b| cmp(&a.0, &b.0));
         let mut writer = XmlWriter::new(fuel);
         writer.start("Types", &[("xmlns", CT_NS)])?;
         for (ext, ty) in &self.defaults {
@@ -165,7 +165,7 @@ impl Package<'_> {
     fn apply(&mut self, changes: Changes, fuel: &mut Fuel) -> Result<()> {
         let mut staged = changes.0.into_vec();
         charge_sort(staged.len(), staged.len(), fuel)?;
-        staged.sort_unstable_by(|a, b| cmp(&a.name, &b.name));
+        crate::sort_by(&mut staged, |a, b| cmp(&a.name, &b.name));
         let update = self.check(&staged, fuel)?;
         let sets = update.sets.into_vec();
         self.reserve(staged.len(), fuel)?;
@@ -356,7 +356,7 @@ impl Package<'_> {
         for name in names.iter() {
             charge_sort(names.len(), name.len(), fuel)?;
         }
-        names.sort_unstable();
+        crate::sort_by(&mut names, Ord::cmp);
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Error::InvalidEdit);
         }

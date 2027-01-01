@@ -884,11 +884,7 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
                 if !font.readable {
                     self.sink.incomplete(
                         self.site,
-                        weavon_ast::join_text!(
-                            "The font ",
-                            name,
-                            " has no map to Unicode, so the scan could not read its text."
-                        ),
+                        say!("The font {} has no map to Unicode, so the scan could not read its text.", name),
                     );
                 }
                 if let Some(number) = number {

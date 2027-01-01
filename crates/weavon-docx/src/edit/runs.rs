@@ -5,7 +5,7 @@ use weavon_archive::ooxml::{
     Dialect, RunPiece, RunText, RunTextError, extract_run_text_with_namespaces,
 };
 use weavon_archive::xml::escape_xml_text;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::error::{DocxEditError, EditResult};
@@ -46,7 +46,7 @@ pub(super) struct Cuts<'a>(Vec<Cut<'a>>);
 
 impl<'a> From<Vec<Cut<'a>>> for Cuts<'a> {
     fn from(mut cuts: Vec<Cut<'a>>) -> Self {
-        cuts.sort_cold_by_key(|cut| cut.range.start);
+        cuts.sort_cold_fn(|a, b| a.range.start.cmp(&b.range.start));
         Cuts(cuts)
     }
 }

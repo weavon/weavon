@@ -271,7 +271,7 @@ impl Parser<'_> {
             self.blank_groups(self.blanks_newest_first(item))
         } else {
             child_blanks.extend(self.blanks_newest_first(item));
-            weavon_ast::SortCold::sort_cold_by(child_blanks.as_mut_slice(), |a, b| b.cmp(a));
+            weavon_ast::sort_by_fn(child_blanks.as_mut_slice(), |a, b| b.cmp(a));
             self.blank_groups(child_blanks.into_iter())
         };
         if let Some(node) = self.nodes.get_mut(item) {

@@ -145,18 +145,18 @@ impl fmt::Display for CosError {
                 write!(f, "the PDF is malformed at byte {offset} ({reason})")
             }
             CosError::Limit(limit) => write!(f, "the PDF passed the limit {limit}"),
-            CosError::Encrypted => f.write_str("the PDF is encrypted"),
+            CosError::Encrypted => f.write_str(cold!("the PDF is encrypted")),
             CosError::UnsupportedFilter(name) => write!(
                 f,
                 "the stream filter /{} is not supported",
                 String::from_utf8_lossy(name.as_bytes())
             ),
             CosError::Cycle(r) => write!(f, "the reference {r} refers back to itself"),
-            CosError::DamagedXref => f.write_str(
-                "the cross-reference data is damaged, so an incremental update cannot follow it",
-            ),
-            CosError::Cancelled => f.write_str("the read was cancelled"),
-            CosError::Timeout => f.write_str("the read passed its deadline"),
+            CosError::DamagedXref => f.write_str(cold!(
+                "the cross-reference data is damaged, so an incremental update cannot follow it"
+            )),
+            CosError::Cancelled => f.write_str(cold!("the read was cancelled")),
+            CosError::Timeout => f.write_str(cold!("the read passed its deadline")),
             CosError::Overflow(reason) => write!(f, "the update cannot be written ({reason})"),
             CosError::Pages(error) => {
                 write!(f, "the page list does not fit the document ({error})")

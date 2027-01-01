@@ -112,39 +112,40 @@ impl TokenType {
     /// ```
     #[inline(never)]
     pub fn name(self) -> &'static str {
-        match self {
-            TokenType::Keyword => "Keyword",
-            TokenType::DataType => "DataType",
-            TokenType::DecVal => "DecVal",
-            TokenType::BaseN => "BaseN",
-            TokenType::Float => "Float",
-            TokenType::Constant => "Constant",
-            TokenType::Char => "Char",
-            TokenType::SpecialChar => "SpecialChar",
-            TokenType::String => "String",
-            TokenType::VerbatimString => "VerbatimString",
-            TokenType::SpecialString => "SpecialString",
-            TokenType::Import => "Import",
-            TokenType::Comment => "Comment",
-            TokenType::Documentation => "Documentation",
-            TokenType::Annotation => "Annotation",
-            TokenType::CommentVar => "CommentVar",
-            TokenType::Other => "Other",
-            TokenType::Function => "Function",
-            TokenType::Variable => "Variable",
-            TokenType::ControlFlow => "ControlFlow",
-            TokenType::Operator => "Operator",
-            TokenType::BuiltIn => "BuiltIn",
-            TokenType::Extension => "Extension",
-            TokenType::Preprocessor => "Preprocessor",
-            TokenType::Attribute => "Attribute",
-            TokenType::RegionMarker => "RegionMarker",
-            TokenType::Information => "Information",
-            TokenType::Warning => "Warning",
-            TokenType::Alert => "Alert",
-            TokenType::Error => "Error",
-            TokenType::Normal => "Normal",
-        }
+        const NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
+            "Keyword",
+            "DataType",
+            "DecVal",
+            "BaseN",
+            "Float",
+            "Constant",
+            "Char",
+            "SpecialChar",
+            "String",
+            "VerbatimString",
+            "SpecialString",
+            "Import",
+            "Comment",
+            "Documentation",
+            "Annotation",
+            "CommentVar",
+            "Other",
+            "Function",
+            "Variable",
+            "ControlFlow",
+            "Operator",
+            "BuiltIn",
+            "Extension",
+            "Preprocessor",
+            "Attribute",
+            "RegionMarker",
+            "Information",
+            "Warning",
+            "Alert",
+            "Error",
+            "Normal",
+        ]);
+        NAMES.get(self as usize)
     }
 
     /// Finds a token type by its name without the suffix `Tok`.
@@ -161,39 +162,9 @@ impl TokenType {
     /// The short HTML class of the token type, for example `kw` for
     /// `Keyword`. `Normal` has no class: its text has no `span`.
     pub fn html_class(self) -> &'static str {
-        match self {
-            TokenType::Keyword => "kw",
-            TokenType::DataType => "dt",
-            TokenType::DecVal => "dv",
-            TokenType::BaseN => "bn",
-            TokenType::Float => "fl",
-            TokenType::Char => "ch",
-            TokenType::String => "st",
-            TokenType::Comment => "co",
-            TokenType::Other => "ot",
-            TokenType::Alert => "al",
-            TokenType::Function => "fu",
-            TokenType::RegionMarker => "re",
-            TokenType::Error => "er",
-            TokenType::Constant => "cn",
-            TokenType::SpecialChar => "sc",
-            TokenType::VerbatimString => "vs",
-            TokenType::SpecialString => "ss",
-            TokenType::Import => "im",
-            TokenType::Documentation => "do",
-            TokenType::Annotation => "an",
-            TokenType::CommentVar => "cv",
-            TokenType::Variable => "va",
-            TokenType::ControlFlow => "cf",
-            TokenType::Operator => "op",
-            TokenType::BuiltIn => "bu",
-            TokenType::Extension => "ex",
-            TokenType::Preprocessor => "pp",
-            TokenType::Attribute => "at",
-            TokenType::Information => "in",
-            TokenType::Warning => "wa",
-            TokenType::Normal => "",
-        }
+        const CLASSES: &str = "kwdtdvbnflcnchscstvsssimcodoancvotfuvacfopbuexppatreinwaaler";
+        let start = (self as usize) * 2;
+        CLASSES.get(start..start + 2).unwrap_or_default()
     }
 
     /// The name of the LaTeX macro of the token type, without the backslash.

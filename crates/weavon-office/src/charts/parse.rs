@@ -16,27 +16,6 @@ const VALUES_PER_CELL: usize = 4;
 
 const METADATA_VALUES: usize = 4096;
 
-const NAMED_COLORS: &[(&str, [u8; 3])] = &[
-    ("black", [0x00, 0x00, 0x00]),
-    ("silver", [0xC0, 0xC0, 0xC0]),
-    ("gray", [0x80, 0x80, 0x80]),
-    ("grey", [0x80, 0x80, 0x80]),
-    ("white", [0xFF, 0xFF, 0xFF]),
-    ("maroon", [0x80, 0x00, 0x00]),
-    ("red", [0xFF, 0x00, 0x00]),
-    ("purple", [0x80, 0x00, 0x80]),
-    ("fuchsia", [0xFF, 0x00, 0xFF]),
-    ("green", [0x00, 0x80, 0x00]),
-    ("lime", [0x00, 0xFF, 0x00]),
-    ("olive", [0x80, 0x80, 0x00]),
-    ("yellow", [0xFF, 0xFF, 0x00]),
-    ("navy", [0x00, 0x00, 0x80]),
-    ("blue", [0x00, 0x00, 0xFF]),
-    ("teal", [0x00, 0x80, 0x80]),
-    ("aqua", [0x00, 0xFF, 0xFF]),
-    ("orange", [0xFF, 0xA5, 0x00]),
-];
-
 impl ChartSpec {
     /// Reads a chart block. A chart block is the YAML or JSON mapping of a
     /// fenced `chart` block of `x_charts`, or a Vega-Lite specification with
@@ -120,14 +99,11 @@ fn number(value: &Val, series: &str, point: usize) -> Result<f64, ChartError> {
 }
 
 fn numbers(value: &Val, series: &str) -> Result<Vec<f64>, ChartError> {
-    seq(
-        value,
-        &weavon_ast::join_text!("data of the series ", series),
-    )?
-    .iter()
-    .enumerate()
-    .map(|(at, item)| number(item, series, at + 1))
-    .collect()
+    seq(value, &say!("data of the series {}", series))?
+        .iter()
+        .enumerate()
+        .map(|(at, item)| number(item, series, at + 1))
+        .collect()
 }
 
 fn seq<'v>(value: &'v Val, what: &str) -> Result<&'v [Val], ChartError> {
@@ -161,11 +137,32 @@ fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
             _ => Err(bad()),
         };
     }
-    NAMED_COLORS
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(text))
-        .map(|(_, rgb)| Some(*rgb))
-        .ok_or_else(bad)
+    let lower = text.to_ascii_lowercase();
+    if weavon_ast::is_name!(
+        lower.as_str(),
+        "black"
+            | "silver"
+            | "gray"
+            | "grey"
+            | "white"
+            | "maroon"
+            | "red"
+            | "purple"
+            | "fuchsia"
+            | "green"
+            | "lime"
+            | "olive"
+            | "yellow"
+            | "navy"
+            | "blue"
+            | "teal"
+            | "aqua"
+            | "orange"
+    ) && let Some(rgb) = weavon_core::shared::color::lookup(&lower)
+    {
+        return Ok(Some(rgb));
+    }
+    Err(bad())
 }
 
 fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
@@ -293,12 +290,9 @@ fn points(value: &Val, kind: ChartKind, series: &str) -> Result<Points, ChartErr
         xs: Vec::new(),
         labels: Vec::new(),
     };
-    for (at, item) in seq(
-        value,
-        &weavon_ast::join_text!("data of the series ", series),
-    )?
-    .iter()
-    .enumerate()
+    for (at, item) in seq(value, &say!("data of the series {}", series))?
+        .iter()
+        .enumerate()
     {
         let point = at + 1;
         let pair = match item {

@@ -1,4 +1,4 @@
-use weavon_core::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use super::scale::{RANGE_ERROR, format_value};
 use super::{category_count, has_slot_numbers, slot};
@@ -36,7 +36,7 @@ impl Marks {
                 ChartKind::Pie | ChartKind::Histogram | ChartKind::Box
             );
         if one_axis && chart.series.iter().any(|s| s.right) {
-            return Err("this chart type cannot use the right axis".into());
+            return Err(cold!("this chart type cannot use the right axis").into());
         }
         Ok(match chart.kind {
             ChartKind::Bar if chart.stacked => Self::Stacked,
@@ -65,7 +65,7 @@ fn bin_values(chart: &ResolvedChart) -> crate::StrResult<Bins> {
             |(lo, hi, n), y| (lo.min(y), hi.max(y), n + 1),
         );
     if n == 0 {
-        return Err("the histogram has no finite values".into());
+        return Err(cold!("the histogram has no finite values").into());
     }
     if hi <= lo {
         let delta = if lo.abs() < 1e-12 {
@@ -110,7 +110,7 @@ fn five_numbers(points: &[(f64, f64)]) -> Option<[f64; 5]> {
         .map(|&(_, y)| y)
         .filter(|y| y.is_finite())
         .collect();
-    values.sort_cold_by(f64::total_cmp);
+    values.sort_cold_fn(f64::total_cmp);
     let (&min, &max) = (values.first()?, values.last()?);
     let quantile = |p: f64| {
         let pos = p * (values.len() - 1) as f64;
@@ -125,15 +125,15 @@ fn five_numbers(points: &[(f64, f64)]) -> Option<[f64; 5]> {
 
 fn pie_slices(chart: &ResolvedChart) -> crate::StrResult<Vec<Slice>> {
     let [series] = chart.series.as_slice() else {
-        return Err("a pie chart takes one series".into());
+        return Err(cold!("a pie chart takes one series").into());
     };
     let cat_count = category_count(chart);
     let use_slot_x = has_slot_numbers(series, cat_count);
     let mut slices = Vec::new();
     for (pt_idx, &(x, value)) in series.points.iter().enumerate() {
         if value < 0.0 {
-            return Err(weavon_ast::join_text!(
-                "a pie chart cannot show the negative value ",
+            return Err(say!(
+                "a pie chart cannot show the negative value {}",
                 format_value(value)
             )
             .into());
@@ -148,13 +148,12 @@ fn pie_slices(chart: &ResolvedChart) -> crate::StrResult<Vec<Slice>> {
         }
     }
     if slices.is_empty() {
-        return Err("the pie chart values add up to zero".into());
+        return Err(cold!("the pie chart values add up to zero").into());
     }
     if slices.len() > MAX_SLICES {
-        return Err(weavon_ast::join_text!(
-            "the pie chart has more than ",
-            MAX_SLICES,
-            " slices (the slice limit)"
+        return Err(say!(
+            "the pie chart has more than {} slices (the slice limit)",
+            MAX_SLICES
         )
         .into());
     }

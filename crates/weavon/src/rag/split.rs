@@ -411,10 +411,9 @@ fn split_oversized_table_group(
         *total_bytes = total_bytes.saturating_add(part.len());
         if *total_bytes > byte_limit {
             return Err(Error::App(
-                weavon_ast::join_text!(
-                    "The chunks exceed the output limit of ",
-                    byte_limit,
-                    " bytes."
+                say!(
+                    "The chunks exceed the output limit of {} bytes.",
+                    byte_limit
                 )
                 .into_text(),
             ));

@@ -454,9 +454,9 @@ impl EntryWriter<'_> {
                 let name = usize::try_from(month)
                     .ok()
                     .and_then(|month| month.checked_sub(1))
-                    .and_then(|index| MONTHS.get(index));
+                    .and_then(|index| MONTHS.split(' ').nth(index));
                 if let Some(vec) = &mut months {
-                    vec.push(name.map_or_else(|| month.to_string(), |name| (*name).to_owned()));
+                    vec.push(name.map_or_else(|| month.to_string(), str::to_owned));
                 }
             }
             if let Some(months) = months {

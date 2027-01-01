@@ -102,7 +102,7 @@ This Mac has no Segoe UI and no Aptos Display, so the pairs for these fonts are 
 
 ## The office font pack
 
-`weavon setup --fonts office` installs one open font for each of seven Office fonts. `crates/weavon-data/src/fonts/office.rs` pins the URL and the SHA-256 of each file. The strings equal are for Regular, Bold, Italic, and Bold Italic, measured on the installed files against the Word files, and against the macOS files for Courier New and Georgia.
+`weavon setup --fonts office` installs one open font for each of seven Office fonts. `crates/weavon-data/data/office_fonts.tsv` pins the URL and the SHA-256 of each file. The strings equal are for Regular, Bold, Italic, and Bold Italic, measured on the installed files against the Word files, and against the macOS files for Courier New and Georgia.
 
 | Office font | Open font | Licence | Strings equal |
 | --- | --- | --- | --- |

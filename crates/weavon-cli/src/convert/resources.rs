@@ -328,7 +328,7 @@ fn fetch_media_for_url(
         weavon::LocalResource::InvalidFileUri => {
             context.report(LogMessage::CouldNotFetchResource(
                 url.as_str().into_text(),
-                "replacing image with description".into_text(),
+                cold!("replacing image with description").into_text(),
             ));
             return MediaFetch::Missing(url);
         }
@@ -373,7 +373,7 @@ fn fetch_media_for_url(
     } else {
         context.report(LogMessage::CouldNotFetchResource(
             url.as_str().into_text(),
-            "replacing image with description".into_text(),
+            cold!("replacing image with description").into_text(),
         ));
         MediaFetch::Missing(url)
     }

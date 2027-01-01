@@ -1,7 +1,7 @@
 use std::fmt;
 
 use weavon_archive::xml::Splice;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_core::locator::{Cell, CellRange, ColNo, Part, RowNo, SheetName};
 
 use crate::edit::markup;
@@ -484,7 +484,7 @@ pub(super) fn plan(
 ) -> EditResult<Vec<Splice>> {
     let styles = ColStyles::read(tree);
     let mut writes = writes.to_vec();
-    writes.sort_cold_by_key(|(cell, _)| (cell.row, cell.col));
+    writes.sort_cold_fn(|a, b| (a.0.row, a.0.col).cmp(&(b.0.row, b.0.col)));
     let mut splices = Vec::new();
     let mut appended = Vec::new();
     let mut added: Vec<Cell> = Vec::new();
@@ -630,7 +630,7 @@ impl Locks {
                     (Some("array"), Some(area)) => (area, "an array formula"),
                     (Some("dataTable"), Some(area)) => (area, "a data table"),
                     (Some("shared"), Some(_)) => match cell_at(cell.col, row.number) {
-                        Some(at) => (Area::cell(at), "the master cell of a shared formula"),
+                        Some(at) => (Area::cell(at), cold!("the master cell of a shared formula")),
                         None => continue,
                     },
                     _ => continue,

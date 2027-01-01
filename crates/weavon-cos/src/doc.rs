@@ -159,7 +159,7 @@ impl<'s> CosDoc<'s> {
             Some(Indirect::Object(Object::Dict(catalog))) => Ok(catalog),
             _ => Err(Fault::malformed(
                 0,
-                "the trailer names no catalog dictionary",
+                cold!("the trailer names no catalog dictionary"),
             )),
         }
     }
@@ -518,7 +518,7 @@ impl<'s> CosDoc<'s> {
         let Indirect::Stream(stream) = self.load(ObjRef::new(num, 0), stack)? else {
             return Err(Fault::malformed(
                 0,
-                "a compressed object names an object stream that is not a stream",
+                cold!("a compressed object names an object stream that is not a stream"),
             ));
         };
         let data = self.decode_in(&stream, stack)?;

@@ -28,9 +28,13 @@
 //! The crate is empty in a WebAssembly build.
 #![cfg(not(target_arch = "wasm32"))]
 
+#[macro_use(cold, say)]
+extern crate weavon_data;
+
 mod bridge;
 mod c_os;
 mod chunks;
+mod cold_text;
 mod construct;
 mod convert;
 mod encodings;

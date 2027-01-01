@@ -33,7 +33,7 @@ fn inspect_tree_dyn<'a>(
     while let Some((depth, node)) = pending.pop() {
         if depth > max_depth {
             return Err(Error::Parse(
-                "the document is nested too deeply".into_text(),
+                cold!("the document is nested too deeply").into_text(),
             ));
         }
         let child = depth + 1;

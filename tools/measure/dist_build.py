@@ -100,6 +100,9 @@ LOOP_SETUP = (
 LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
 LTO_INLINE_COST = ("-Cllvm-args=-inline-threshold=0", "-Cllvm-args=-inlinehint-threshold=20")
 SHORT_TAILS = ("-Cllvm-args=-tail-merge-size=1",)
+# The functions that call Lua have code for an exception that goes through them. An
+# error of Lua is a `longjmp`, so this code never runs.
+NO_LANDING_PADS = ("-Cpasses=lower-invoke,function(simplifycfg)",)
 LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
@@ -125,6 +128,7 @@ SIZE_STEPS = (
     SizeStep("short-tails", "aarch64-apple-darwin", SHORT_TAILS, lto_only=True),
     SizeStep("short-tails", "x86_64-unknown-linux-gnu", SHORT_TAILS, lto_only=True),
     SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
+    SizeStep("no-landing-pads", "aarch64-apple-darwin", NO_LANDING_PADS, lto_only=True),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",

@@ -19,8 +19,7 @@ use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::shared::sections::{prepare_slides, slide_level};
 use weavon_core::shared::{archive_timestamp, stringify_meta};
 use weavon_core::{
-    BinaryWriter, Context, Error, OfficeFamily, OfficeShadow, SlideShadow, SourcePackage,
-    WriterOptions,
+    Context, Error, OfficeFamily, OfficeShadow, SlideShadow, SourcePackage, WriterOptions,
 };
 
 use crate::package::{rel_kind, resource_path};
@@ -41,17 +40,12 @@ pub(super) fn source_shadow<'a>(
     }
 }
 
-pub(crate) struct PptxWriter;
-
-impl BinaryWriter for PptxWriter {
-    fn write(
-        &self,
-        doc: &Pandoc,
-        options: &WriterOptions,
-        context: &mut Context,
-    ) -> weavon_core::Result<Vec<u8>> {
-        write_inner(doc, options, context).map_err(Into::into)
-    }
+pub(crate) fn write_pptx(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Vec<u8>> {
+    write_inner(doc, options, context).map_err(Into::into)
 }
 
 fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Vec<u8>> {
@@ -61,7 +55,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
         .unwrap_or_else(|| slide_level(&doc.blocks));
     if !(0..=6).contains(&level) {
         return Err(crate::BoxError::from(Error::Option(
-            weavon_core::shared::text_from("Slide level must be between 0 and 6"),
+            weavon_core::shared::text_from(cold!("Slide level must be between 0 and 6")),
         )));
     }
     let mut slides = plan(&doc.blocks, level, depth)?;
@@ -74,9 +68,9 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
         insert_toc_slide(&mut slides);
     }
     if slides.len() > context.limits.max_archive_entries {
-        return Err(crate::BoxError::from(crate::app_err(
-            "PPTX exceeds the archive entry limit",
-        )));
+        return Err(crate::BoxError::from(crate::app_err(cold!(
+            "PPTX exceeds the archive entry limit"
+        ))));
     }
     if let Some(shadow) = source_shadow(options, context)
         && !toc
@@ -241,9 +235,9 @@ fn insert_toc_slide(slides: &mut Vec<Slide<'_>>) {
 fn stored_archive(bytes: &[u8], package: &SourcePackage, context: &Context) -> Result<Vec<u8>> {
     context.check_deadline()?;
     if package.entries.len() > context.limits.max_archive_entries {
-        return Err(crate::BoxError::from(crate::app_err(
-            "PPTX exceeds the archive entry limit",
-        )));
+        return Err(crate::BoxError::from(crate::app_err(cold!(
+            "PPTX exceeds the archive entry limit"
+        ))));
     }
     let limit = output_limit(context);
     if bytes.len() as u64 > limit
@@ -254,9 +248,9 @@ fn stored_archive(bytes: &[u8], package: &SourcePackage, context: &Context) -> R
             .sum::<u64>()
             > limit
     {
-        return Err(crate::BoxError::from(crate::app_err(
-            "PPTX exceeds the output limit",
-        )));
+        return Err(crate::BoxError::from(crate::app_err(cold!(
+            "PPTX exceeds the output limit"
+        ))));
     }
     Ok(bytes.to_vec())
 }
@@ -505,7 +499,7 @@ fn check_depth(depth: usize, max: usize) -> Result<()> {
     if depth > max {
         return Err(crate::BoxError::from(Error::App(
             weavon_core::shared::text_owned(weavon_data::wrap_u64(
-                "the value is nested deeper than the limit of ",
+                cold!("the value is nested deeper than the limit of "),
                 (max) as u64,
                 " levels",
             )),
@@ -561,7 +555,7 @@ impl DocumentState<'_, '_> {
             .assembly_bytes
             .checked_add(bytes as u64)
             .filter(|total| *total <= output_limit(self.context))
-            .ok_or_else(|| crate::app_err("PPTX exceeds the output limit"))?;
+            .ok_or_else(|| crate::app_err(cold!("PPTX exceeds the output limit")))?;
         Ok(())
     }
 
@@ -573,9 +567,9 @@ impl DocumentState<'_, '_> {
         let mut mime_name: Option<String> = None;
         let (bytes, declared) = if let Some(item) = self.context.media.get(source) {
             if item.contents.len() as u64 > limit {
-                return Err(crate::BoxError::from(crate::app_err(
-                    "Image exceeds the resource limit",
-                )));
+                return Err(crate::BoxError::from(crate::app_err(cold!(
+                    "Image exceeds the resource limit"
+                ))));
             }
             (item.contents.clone(), Some(item.mime_type.clone()))
         } else if source.starts_with("data:") {
@@ -630,9 +624,9 @@ impl DocumentState<'_, '_> {
             (bytes, None)
         };
         if bytes.len() as u64 > limit {
-            return Err(crate::BoxError::from(crate::app_err(
-                "Image exceeds the resource limit",
-            )));
+            return Err(crate::BoxError::from(crate::app_err(cold!(
+                "Image exceeds the resource limit"
+            ))));
         }
         let hash = sha1_hex(&bytes);
         if let Some(&at) = self.media_hashes.get(&hash) {

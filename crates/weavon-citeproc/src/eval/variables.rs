@@ -201,7 +201,10 @@ impl<'a> Eval<'a, '_> {
         };
         match form {
             NumberForm::Numeric => Ok(Output::Literal(output::from_text(&decimal))),
-            NumberForm::Roman => Ok(Output::Literal(output::from_text(&roman(i)))),
+            NumberForm::Roman => {
+                let roman = weavon_ast::roman_numeral(i, false).unwrap_or_else(|| i.to_string());
+                Ok(Output::Literal(output::from_text(&roman)))
+            }
             NumberForm::LongOrdinal if (1..=10).contains(&i) => {
                 let name = prefix_i64_padded("long-ordinal-", i, 2);
                 match self.lookup_term(numbered(&name)) {
@@ -432,37 +435,6 @@ fn split_nums(text: &str) -> Vec<Val<Vec<Inline>>> {
             None => Val::Text(run.to_owned()),
         })
         .collect()
-}
-
-/// `toRomanNumeral`: lower-case roman numerals below 4000.
-fn roman(x: i64) -> String {
-    if !(0..4000).contains(&x) {
-        return x.to_string();
-    }
-    const TABLE: [(i64, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut rest = x;
-    let mut out = String::new();
-    for (value, letters) in TABLE {
-        while rest >= value {
-            out.push_str(letters);
-            rest -= value;
-        }
-    }
-    out
 }
 
 /// `isSepPunct`: the punctuation between the pages of a range.

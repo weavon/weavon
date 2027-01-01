@@ -53,6 +53,7 @@ pub mod diff;
 pub mod display;
 mod drop;
 pub mod json;
+mod roman;
 #[doc(hidden)]
 pub mod slicing;
 pub mod sort;
@@ -63,5 +64,9 @@ pub use weavon_ast_core::ucd;
 pub mod walk;
 
 pub use drop::{DropDeep, drop_deep};
+#[doc(hidden)]
+pub use roman::roman_numeral;
 pub use sort::SortCold;
+#[doc(hidden)]
+pub use sort::{SortColdFn, sort_by_fn};
 pub use weavon_ast_core::*;

@@ -17,17 +17,7 @@ use crate::texts::Quoted;
 use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.
-const AFTER_DRAWING: &[&str] = &[
-    "legacyDrawing",
-    "legacyDrawingHF",
-    "drawingHF",
-    "picture",
-    "oleObjects",
-    "controls",
-    "webPublishItems",
-    "tableParts",
-    "extLst",
-];
+const AFTER_DRAWING: &str = "legacyDrawing legacyDrawingHF drawingHF picture oleObjects controls webPublishItems tableParts extLst";
 
 /// A spreadsheet program refuses a sheet name longer than this.
 const MAX_SHEET_NAME_CHARS: usize = 31;
@@ -332,7 +322,10 @@ fn attach(
     );
     let later = tree.children(0).find(|&child| {
         held_elements(tree, child).into_iter().any(|held| {
-            tree.vocab(held) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(held))
+            tree.vocab(held) == Vocab::Spreadsheet
+                && AFTER_DRAWING
+                    .split(' ')
+                    .any(|name| name == tree.local(held))
         })
     });
     let splice = match later {

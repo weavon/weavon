@@ -99,46 +99,48 @@ impl fmt::Display for IndexError {
         let mut out = String::new();
         match self {
             IndexError::Io(error) => {
-                f.write_str("The index file could not be read or written (")?;
+                f.write_str(cold!("The index file could not be read or written ("))?;
                 fmt::Display::fmt(error, f)?;
                 return f.write_str(").");
             }
-            IndexError::NotAnIndex => return f.write_str("The file is not a Weavon index."),
+            IndexError::NotAnIndex => return f.write_str(cold!("The file is not a Weavon index.")),
             IndexError::UnsupportedVersion(version) => {
                 weavon_data::push_wrap_u64(
                     &mut out,
-                    "The index has format version ",
+                    cold!("The index has format version "),
                     u64::from(*version),
-                    ", and this build reads version ",
+                    cold!(", and this build reads version "),
                 );
                 weavon_data::push_u64(&mut out, u64::from(crate::codec::VERSION));
                 out.push('.');
             }
             IndexError::UnsupportedFlags(flags) => {
-                out.push_str("The index sets the unknown flags 0x");
+                out.push_str(cold!("The index sets the unknown flags 0x"));
                 weavon_data::push_hex(&mut out, u64::from(*flags), 4, false);
                 out.push('.');
             }
             IndexError::ChecksumMismatch => {
-                return f.write_str("The index checksum does not match, so the file is damaged.");
+                return f.write_str(cold!(
+                    "The index checksum does not match, so the file is damaged."
+                ));
             }
             IndexError::Corrupt { section, reason } => {
                 weavon_data::push3(
                     &mut out,
                     "The ",
                     section,
-                    " section of the index is damaged (",
+                    cold!(" section of the index is damaged ("),
                 );
                 weavon_data::push2(&mut out, reason, ").");
             }
             IndexError::SegmenterMismatch { index, given } => {
                 weavon_data::push3(
                     &mut out,
-                    "The index uses the CJK segmenter ",
+                    cold!("The index uses the CJK segmenter "),
                     index,
                     ", not ",
                 );
-                weavon_data::push2(&mut out, given, ". Rebuild the index to change it.");
+                weavon_data::push2(&mut out, given, cold!(". Rebuild the index to change it."));
             }
             IndexError::LimitExceeded { limit, value, max } => {
                 weavon_data::push_wrap_u64(
@@ -151,56 +153,60 @@ impl fmt::Display for IndexError {
                 weavon_data::push_u64(&mut out, *max);
                 out.push('.');
             }
-            IndexError::Cancelled => return f.write_str("The index operation was cancelled."),
-            IndexError::Timeout => return f.write_str("The index operation passed its deadline."),
+            IndexError::Cancelled => {
+                return f.write_str(cold!("The index operation was cancelled."));
+            }
+            IndexError::Timeout => {
+                return f.write_str(cold!("The index operation passed its deadline."));
+            }
             IndexError::InvalidPath(path) => {
                 weavon_data::push_debug_str(&mut out, path);
-                out.push_str(" is not a valid document path.");
+                out.push_str(cold!(" is not a valid document path."));
             }
             IndexError::InvalidLocator(locator) => {
                 weavon_data::push_debug_str(&mut out, locator);
-                out.push_str(" is not a valid block locator.");
+                out.push_str(cold!(" is not a valid block locator."));
             }
             IndexError::InvalidDictionary { line, reason } => {
                 weavon_data::push_wrap_u64(
                     &mut out,
                     "Line ",
                     *line as u64,
-                    " of the CJK word list is not valid (",
+                    cold!(" of the CJK word list is not valid ("),
                 );
                 weavon_data::push2(&mut out, reason, ").");
             }
             IndexError::Source { path, message } => {
-                weavon_data::push3(&mut out, "The corpus could not read ", path, " (");
+                weavon_data::push3(&mut out, cold!("The corpus could not read "), path, " (");
                 weavon_data::push2(&mut out, message, ").");
             }
             IndexError::DuplicatePath(path) => {
-                weavon_data::push3(&mut out, "The corpus lists ", path, " two times.");
+                weavon_data::push3(&mut out, cold!("The corpus lists "), path, " two times.");
             }
             IndexError::InvalidSourceSpan { start, end } => {
-                weavon_data::push_wrap_u64(&mut out, "The source span ", *start, "..");
+                weavon_data::push_wrap_u64(&mut out, cold!("The source span "), *start, "..");
                 weavon_data::push_u64(&mut out, *end);
-                out.push_str(" of a block ends before it starts.");
+                out.push_str(cold!(" of a block ends before it starts."));
             }
             IndexError::TokenLimitMismatch { index, given } => {
                 weavon_data::push_wrap_u64(
                     &mut out,
-                    "The index uses a token limit of ",
+                    cold!("The index uses a token limit of "),
                     u64::from(*index),
                     " bytes, not ",
                 );
                 weavon_data::push_u64(&mut out, u64::from(*given));
-                out.push_str(". Rebuild the index to change it.");
+                out.push_str(cold!(". Rebuild the index to change it."));
             }
             IndexError::InvalidSchema { pointer, reason } => {
-                out.push_str("The schema at ");
+                out.push_str(cold!("The schema at "));
                 weavon_data::push_debug_str(&mut out, pointer);
-                weavon_data::push3(&mut out, " is not valid (", reason, ").");
+                weavon_data::push3(&mut out, cold!(" is not valid ("), reason, ").");
             }
             IndexError::InvalidParameter { name, value } => {
-                f.write_str("The ranking parameter ")?;
+                f.write_str(cold!("The ranking parameter "))?;
                 f.write_str(name)?;
-                f.write_str(" is out of range (")?;
+                f.write_str(cold!(" is out of range ("))?;
                 fmt::Display::fmt(value, f)?;
                 return f.write_str(").");
             }

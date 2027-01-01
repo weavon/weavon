@@ -243,11 +243,7 @@ impl Pool {
             self.limit.ceiling(),
         )
         .inspect_err(|error| {
-            worker::log(&weavon_ast::join_text!(
-                "weavon: a conversion process did not start: ",
-                error,
-                "\n"
-            ));
+            worker::log(&say!("weavon: a conversion process did not start: {}\n", display: error));
         })
     }
 
@@ -303,7 +299,7 @@ impl Pool {
             Outcome::MemoryStop => {
                 if self.native {
                     let hint = self.limit.message(LimitOptions::Memory);
-                    worker::log(&weavon_ast::join_text!("weavon server: ", hint, "\n"));
+                    worker::log(&say!("weavon server: {}\n", display: hint));
                 }
                 memory_response(self.limit.message(LimitOptions::None), structured)
             }

@@ -203,7 +203,7 @@ fn set_default(vars: &mut TemplateContext, key: &str, value: Val) {
 }
 
 fn too_long() -> crate::BoxError {
-    weavon_core::error::app_err("The Typst document exceeds the output limit.").into()
+    weavon_core::error::app_err(cold!("The Typst document exceeds the output limit.")).into()
 }
 
 struct Renderer<'a> {

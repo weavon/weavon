@@ -237,9 +237,4 @@ impl<'a> Face<'a> {
         let ids: Vec<u16> = glyphs.iter().map(|g| g.0).collect();
         otl::ligature_subst(gsub, &lookups, &ids).map(|(g, n)| (GlyphId(g), n))
     }
-
-    /// Returns true when the font has a `GSUB` table.
-    pub fn has_gsub(&self) -> bool {
-        self.idx.gsub.is_some()
-    }
 }

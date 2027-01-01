@@ -31,7 +31,7 @@ fn color_number(name: &str) -> Option<f64> {
     if name == "none" || name == "off" {
         return Some(-1.0);
     }
-    let index = crate::diagrams::style::color_names().position(|known| known == name)?;
+    let index = weavon_core::shared::color::index_of(&name)?;
     Some((FIRST_NAMED_COLOR + index) as f64)
 }
 
@@ -47,8 +47,7 @@ pub(super) fn color_text(value: f64, ink: &str) -> Option<String> {
     match number.checked_sub(FIRST_NAMED_COLOR) {
         None => Some(format!("#{number:06x}")),
         Some(index) => Some(
-            crate::diagrams::style::color_names()
-                .nth(index)
+            weavon_core::shared::color::name_at(index)
                 .unwrap_or(ink)
                 .to_owned(),
         ),
@@ -59,7 +58,7 @@ impl Parser<'_> {
     pub(super) fn number(&mut self) -> Parsed<f64> {
         match self.sum()? {
             Value::Number(value) => Ok(value),
-            Value::Position(_) => self.fail("a number is expected and not a position"),
+            Value::Position(_) => self.fail(cold!("a number is expected and not a position")),
         }
     }
 
@@ -116,7 +115,7 @@ impl Parser<'_> {
                 let from = parser.position()?;
                 parser.expect_symbol(",", "'A<B,C>' must have a comma")?;
                 let to = parser.position()?;
-                parser.expect_symbol(">", "'A<B,C>' must have a '>'")?;
+                parser.expect_symbol(">", cold!("'A<B,C>' must have a '>'"))?;
                 return Ok(Value::Position(between(part, from, to)));
             }
             let Tok::Word(word) = parser.peek() else {
@@ -180,14 +179,14 @@ impl Parser<'_> {
                     Value::Position(add(a, (sign * b.0, sign * b.1)))
                 }
                 (Value::Position(a), Value::Number(x)) => {
-                    self.expect_symbol(",", "an offset must have two numbers")?;
+                    self.expect_symbol(",", cold!("an offset must have two numbers"))?;
                     let Value::Number(y) = self.product()? else {
-                        return self.fail("an offset must have two numbers");
+                        return self.fail(cold!("an offset must have two numbers"));
                     };
                     Value::Position(add(a, (sign * x, sign * y)))
                 }
                 (Value::Number(_), Value::Position(_)) => {
-                    return self.fail("a number and a position have no sum");
+                    return self.fail(cold!("a number and a position have no sum"));
                 }
             };
             value = self.checked(sum)?;
@@ -204,10 +203,10 @@ impl Parser<'_> {
             };
             self.next();
             let (Value::Number(a), Value::Number(b)) = (value, self.primary()?) else {
-                return self.fail("a position is not a factor");
+                return self.fail(cold!("a position is not a factor"));
             };
             if divide && b == 0.0 {
-                return self.fail("a division by zero is not possible");
+                return self.fail(cold!("a division by zero is not possible"));
             }
             value = Value::Number(self.finite(if divide { a / b } else { a * b })?);
         }
@@ -217,7 +216,7 @@ impl Parser<'_> {
         if value.is_finite() {
             Ok(value)
         } else {
-            self.fail("a number is too large")
+            self.fail(cold!("a number is too large"))
         }
     }
 
@@ -241,10 +240,9 @@ impl Parser<'_> {
 
     fn enter(&mut self) -> Parsed<()> {
         if self.depth >= MAX_VALUE_DEPTH {
-            return self.fail(&weavon_ast::join_text!(
-                "more than ",
-                MAX_VALUE_DEPTH,
-                " values are inside each other (the nesting limit)"
+            return self.fail(&say!(
+                "more than {} values are inside each other (the nesting limit)",
+                MAX_VALUE_DEPTH
             ));
         }
         self.depth += 1;
@@ -276,7 +274,7 @@ impl Parser<'_> {
             Tok::Symbol("(") => {
                 self.next();
                 let value = self.parentheses()?;
-                self.expect_symbol(")", "a closing parenthesis is missing")?;
+                self.expect_symbol(")", cold!("a closing parenthesis is missing"))?;
                 match value {
                     Value::Position(point) => self.coordinate(point),
                     Value::Number(_) => Ok(value),
@@ -294,11 +292,7 @@ impl Parser<'_> {
                     .copied()
                     .or_else(|| color_number(&word));
                 let Some(value) = value else {
-                    return self.fail(&weavon_ast::join_text!(
-                        "the name '",
-                        word,
-                        "' has no value"
-                    ));
+                    return self.fail(&say!("the name '{}' has no value", word));
                 };
                 self.next();
                 Ok(Value::Number(value))
@@ -313,7 +307,7 @@ impl Parser<'_> {
                 self.place()
             }
             Tok::Nth(_) | Tok::Symbol("[") => self.place(),
-            _ => self.fail("a number or a position is expected"),
+            _ => self.fail(cold!("a number or a position is expected")),
         }
     }
 
@@ -327,15 +321,15 @@ impl Parser<'_> {
         match (first, self.value()?) {
             (Value::Number(x), Value::Number(y)) => Ok(Value::Position((x, y))),
             (Value::Position((x, _)), Value::Position((_, y))) => Ok(Value::Position((x, y))),
-            _ => self.fail("the two parts of a position must have the same kind"),
+            _ => self.fail(cold!("the two parts of a position must have the same kind")),
         }
     }
 
     fn function(&mut self, name: &str) -> Parsed<Value> {
-        self.expect_symbol("(", "a function must have its values in parentheses")?;
+        self.expect_symbol("(", cold!("a function must have its values in parentheses"))?;
         let value = if name == "dist" {
             let from = self.position()?;
-            self.expect_symbol(",", "'dist' must have two positions")?;
+            self.expect_symbol(",", cold!("'dist' must have two positions"))?;
             let way = sub(self.position()?, from);
             way.0.hypot(way.1)
         } else {
@@ -346,11 +340,11 @@ impl Parser<'_> {
                 "sin" => first.sin(),
                 "int" => first.trunc(),
                 "sqrt" if first < 0.0 => {
-                    return self.fail("a negative number has no square root");
+                    return self.fail(cold!("a negative number has no square root"));
                 }
                 "sqrt" => first.sqrt(),
                 _ => {
-                    self.expect_symbol(",", "'max' and 'min' must have two numbers")?;
+                    self.expect_symbol(",", cold!("'max' and 'min' must have two numbers"))?;
                     let second = self.number()?;
                     if name == "max" {
                         first.max(second)
@@ -360,7 +354,7 @@ impl Parser<'_> {
                 }
             }
         };
-        self.expect_symbol(")", "a closing parenthesis is missing")?;
+        self.expect_symbol(")", cold!("a closing parenthesis is missing"))?;
         Ok(Value::Number(value))
     }
 
@@ -392,7 +386,7 @@ impl Parser<'_> {
                 .checked_sub(1)
                 .and_then(|index| self.objects[object].path.get(index).copied());
             let Some(point) = point else {
-                return self.fail("the object does not have this vertex");
+                return self.fail(cold!("the object does not have this vertex"));
             };
             return self.coordinate(point);
         }
@@ -402,7 +396,7 @@ impl Parser<'_> {
             return Ok(Value::Position(object.center));
         }
         let Tok::Word(word) = self.peek_at(1) else {
-            return self.fail("an edge or a property is expected after the dot");
+            return self.fail(cold!("an edge or a property is expected after the dot"));
         };
         if let Some(edge) = Edge::parse(word) {
             let point = object.anchor(edge);
@@ -426,7 +420,7 @@ impl Parser<'_> {
         let value = match self.peek_at(1) {
             Tok::Word(word) if word == "x" => point.0,
             Tok::Word(word) if word == "y" => point.1,
-            _ => return self.fail("this edge or property is not known"),
+            _ => return self.fail(cold!("this edge or property is not known")),
         };
         self.next();
         self.next();
@@ -438,18 +432,14 @@ impl Parser<'_> {
         let mut object = match self.peek().clone() {
             Tok::Label(name) => {
                 let Some(object) = self.find_label(&name) else {
-                    return self.fail(&weavon_ast::join_text!(
-                        "no object has the name '",
-                        name,
-                        "'"
-                    ));
+                    return self.fail(&say!("no object has the name '{}'", name));
                 };
                 self.next();
                 object
             }
             Tok::Word(word) if word == "this" => {
                 let Some(object) = self.current else {
-                    return self.fail("'this' has a meaning only in an object");
+                    return self.fail(cold!("'this' has a meaning only in an object"));
                 };
                 self.next();
                 object
@@ -458,7 +448,7 @@ impl Parser<'_> {
                 let (nth, from_end) = self.ordinal()?;
                 let class = self.class_name();
                 if class.is_none() && (nth, from_end) != (1, true) {
-                    return self.fail("an object class is expected");
+                    return self.fail(cold!("an object class is expected"));
                 }
                 let container = if self.take_word("of") || self.take_word("in") {
                     Some(self.nested(Self::object)?)
@@ -466,7 +456,7 @@ impl Parser<'_> {
                     None
                 };
                 let Some(object) = self.find_nth(nth, from_end, class, container) else {
-                    return self.fail("there is no such object before this place");
+                    return self.fail(cold!("there is no such object before this place"));
                 };
                 object
             }
@@ -475,11 +465,7 @@ impl Parser<'_> {
             && let Tok::Label(name) = self.peek_at(1).clone()
         {
             let Some(child) = find_in(&self.objects, &self.objects[object].children, &name) else {
-                return self.fail(&weavon_ast::join_text!(
-                    "the block has no object '",
-                    name,
-                    "'"
-                ));
+                return self.fail(&say!("the block has no object '{}'", name));
             };
             self.next();
             self.next();
@@ -498,7 +484,7 @@ impl Parser<'_> {
             self.next();
         }
         match (nth, self.take_word("last")) {
-            (None, false) => self.fail("an object is expected"),
+            (None, false) => self.fail(cold!("an object is expected")),
             (nth, from_end) => Ok((nth.unwrap_or(1), from_end)),
         }
     }

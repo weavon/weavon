@@ -64,37 +64,37 @@ impl fmt::Display for MessageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MessageError::InputTooLarge { size, limit } => {
-                f.write_str("the message has ")?;
+                f.write_str(cold!("the message has "))?;
                 fmt::Display::fmt(size, f)?;
-                f.write_str(" bytes, more than the limit of ")?;
+                f.write_str(cold!(" bytes, more than the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::TooManyHeaders { path, limit } => {
-                f.write_str("the header fields up to part ")?;
+                f.write_str(cold!("the header fields up to part "))?;
                 f.write_str(path)?;
-                f.write_str(" pass the limit of ")?;
+                f.write_str(cold!(" pass the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::HeaderTooLarge { path, limit } => {
-                f.write_str("the header section of part ")?;
+                f.write_str(cold!("the header section of part "))?;
                 f.write_str(path)?;
-                f.write_str(" has more bytes than the limit of ")?;
+                f.write_str(cold!(" has more bytes than the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::TooManyParts { limit } => {
-                f.write_str("the message has more parts than the limit of ")?;
+                f.write_str(cold!("the message has more parts than the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::TooDeep { path, limit } => {
-                f.write_str("the parts under part ")?;
+                f.write_str(cold!("the parts under part "))?;
                 f.write_str(path)?;
-                f.write_str(" nest deeper than the limit of ")?;
+                f.write_str(cold!(" nest deeper than the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::PartTooLarge { path, limit } => {
-                f.write_str("the decoded body of part ")?;
+                f.write_str(cold!("the decoded body of part "))?;
                 f.write_str(path)?;
-                f.write_str(" has more bytes than the limit of ")?;
+                f.write_str(cold!(" has more bytes than the limit of "))?;
                 fmt::Display::fmt(limit, f)
             }
             MessageError::TotalTooLarge { limit } => {
@@ -104,7 +104,7 @@ impl fmt::Display for MessageError {
                 fmt::Display::fmt(limit, f)
             }
             MessageError::Io { detail } => {
-                f.write_str("the message cannot be read (")?;
+                f.write_str(cold!("the message cannot be read ("))?;
                 f.write_str(detail)?;
                 f.write_str(")")
             }
@@ -219,34 +219,34 @@ impl fmt::Display for MessageWarning {
         let path = self.path();
         match self {
             MessageWarning::MalformedHeader { .. } => {
-                f.write_str("a header line of part ")?;
+                f.write_str(cold!("a header line of part "))?;
                 f.write_str(path)?;
-                f.write_str(" is not a field")
+                f.write_str(cold!(" is not a field"))
             }
             MessageWarning::MissingBoundary { .. } => {
                 f.write_str("multipart ")?;
                 f.write_str(path)?;
-                f.write_str(" has no usable boundary")
+                f.write_str(cold!(" has no usable boundary"))
             }
             MessageWarning::MissingCloseDelimiter { .. } => {
                 f.write_str("multipart ")?;
                 f.write_str(path)?;
-                f.write_str(" ends before its close delimiter")
+                f.write_str(cold!(" ends before its close delimiter"))
             }
             MessageWarning::MalformedBase64 { .. } => {
-                f.write_str("the base64 body of part ")?;
+                f.write_str(cold!("the base64 body of part "))?;
                 f.write_str(path)?;
                 f.write_str(" is malformed")
             }
             MessageWarning::MalformedQuotedPrintable { .. } => {
-                f.write_str("the quoted-printable body of part ")?;
+                f.write_str(cold!("the quoted-printable body of part "))?;
                 f.write_str(path)?;
                 f.write_str(" is malformed")
             }
             MessageWarning::UnknownCharset { charset, .. } => {
                 f.write_str("part ")?;
                 f.write_str(path)?;
-                f.write_str(" uses the unknown character set '")?;
+                f.write_str(cold!(" uses the unknown character set '"))?;
                 f.write_str(charset)?;
                 f.write_str("'")
             }

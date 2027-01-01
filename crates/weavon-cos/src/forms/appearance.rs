@@ -156,9 +156,9 @@ fn style(
         (Some(named), Some(_)) if is_embedded || !fallback.needs_embedded_fonts => named,
         (_, Some((given, metrics))) => (Object::Ref(fallback.embed(overlay, given)?), metrics),
         (None, None) => {
-            return Err(Fault::invalid(
-                "no font of the form has a glyph for each character of the value",
-            ));
+            return Err(Fault::invalid(cold!(
+                "no font of the form has a glyph for each character of the value"
+            )));
         }
     };
     Ok(Style {

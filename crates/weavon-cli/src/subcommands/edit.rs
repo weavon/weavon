@@ -67,10 +67,9 @@ fn questions(asks: &[Ask], json: bool) -> Result<i32> {
     if json {
         crate::write_output(w.into_string().as_bytes())?;
     } else {
-        super::document::note(&say!(
-            "Choose one anchor per question with --choose ID=CAND. {}",
-            w.into_string()
-        ));
+        super::document::note(
+            &say!("Choose one anchor per question with --choose ID=CAND. {}", display: w.into_string()),
+        );
     }
     Ok(4)
 }

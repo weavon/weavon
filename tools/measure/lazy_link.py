@@ -10,7 +10,7 @@ The kernel loads a page of code at its first use. So the functions that
 `function_order.txt` names are next to each other at the start of the code.
 
 The program has no unwind tables. A panic stops it, and an error of Lua returns
-with `longjmp`.
+with `longjmp`. A build with `CARGO_PROFILE_DIST_DEBUG=true` keeps them.
 """
 
 from __future__ import annotations
@@ -50,6 +50,10 @@ FORKED_CHILD = {
     "fork", "execvp", "_NSGetEnviron", "chdir", "chroot", "setgid", "setgroups", "setpgid", "setsid", "setuid",
 }
 EAGER = HOT | RESOLVER_CALLS | OWN_CALL_RULES | SIGNAL_SAFE | FORKED_CHILD
+
+# A panic stops the program, and an error of Lua goes to its handler with `longjmp`. So no code reads these tables.
+UNWIND_TABLES = ("__TEXT,__eh_frame", "__TEXT,__gcc_except_tab", "__LD,__compact_unwind")
+NO_UNWIND = ("-fno-unwind-tables", "-fno-asynchronous-unwind-tables")
 
 RTLD_NOLOAD, RTLD_FIRST = 0x10, 0x100
 
@@ -168,34 +172,39 @@ def ordered_symbols(program: Path, names: Iterable[str]) -> list[str]:
     return [name for address in found for name in symbols[address]]
 
 
+def keeps_unwind_tables() -> bool:
+    return os.environ.get("CARGO_PROFILE_DIST_DEBUG") == "true"
+
+
 def link(arguments: list[str], functions: dict[str, str], order: Iterable[str] = ()) -> int:
     with tempfile.TemporaryDirectory(prefix="weavon-lazy-") as folder:
         stubs, listed = Path(folder) / "stubs.s", Path(folder) / "order.txt"
         stubs.write_text(assembly(functions), encoding="utf-8")
         listed.write_text("".join(f"{name}\n" for name in order), encoding="utf-8")
         # A plain `-Oz` also goes to the linker, and lld refuses it.
-        sources = ["-Xclang", "-Oz", str(RESOLVER), str(stubs)]
-        return subprocess.run(["cc", *arguments, f"-Wl,-order_file,{listed}", *sources]).returncode
+        flags = ["-Xclang", "-Oz", *(() if keeps_unwind_tables() else NO_UNWIND)]
+        return subprocess.run(["cc", *arguments, f"-Wl,-order_file,{listed}", *flags, str(RESOLVER), str(stubs)]).returncode
 
 
 def without_unwind_tables(arguments: list[str], folder: Path) -> list[str]:
-    """The arguments with a copy in `folder` of each object file.
-
-    A build with debug information and a toolchain without `rust-objcopy` keep their objects.
-    """
-    linker = next((flag.removeprefix("-fuse-ld=") for flag in arguments if flag.startswith("-fuse-ld=")), None)
-    if linker is None or os.environ.get("CARGO_PROFILE_DIST_DEBUG") == "true":
+    """The arguments with a copy of each object file and archive that has no unwind tables."""
+    if keeps_unwind_tables():
         return arguments
-    objcopy = Path(linker).parents[1] / "rust-objcopy"
-    if not objcopy.is_file():
+    linkers = [Path(argument.removeprefix("-fuse-ld=")) for argument in arguments if argument.startswith("-fuse-ld=/")]
+    tool = linkers[-1].parent.with_name("rust-objcopy") if linkers else None
+    if tool is None or not tool.is_file():
         return arguments
-    command = [str(objcopy), "-R", "__TEXT,__eh_frame", "-R", "__LD,__compact_unwind"]
+    removed = [f"--remove-section={section}" for section in UNWIND_TABLES]
     result = []
     for index, argument in enumerate(arguments):
-        if argument.endswith(".o") and Path(argument).is_file():
-            copy = folder / f"{index}-{Path(argument).name}"
-            subprocess.run([*command, argument, str(copy)], check=True)
-            argument = str(copy)
+        # The path after `-force_load` has this prefix.
+        prefix = "-Wl," if argument.startswith("-Wl,/") else ""
+        file = Path(argument.removeprefix(prefix))
+        if file.suffix in {".o", ".a", ".rlib"} and file.is_file():
+            copy = folder / str(index) / file.name
+            copy.parent.mkdir()
+            subprocess.run([tool, *removed, file, copy], check=True)
+            argument = f"{prefix}{copy}"
         result.append(argument)
     return result
 

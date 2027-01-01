@@ -48,9 +48,9 @@ impl<'a, 'context> Host<'a, 'context> {
         if self.environment.mode == Mode::Full {
             Ok(())
         } else {
-            Err(PeekError::throw(weavon_ast::join_text!(
-                name,
-                " needs the system functions of full mode"
+            Err(PeekError::throw(say!(
+                "{} needs the system functions of full mode",
+                name
             )))
         }
     }
@@ -67,10 +67,7 @@ pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
             host.system(|context| crate::template::file(call, context)).and_then(push::one)
         },
         "references" => crate::references::call,
-        other => return Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown host module ",
-            other
-        ))),
+        other => return Err(PeekError::throw(say!("internal error: unknown host module {}", other))),
     };
     handler(host, call)
 }
@@ -78,10 +75,5 @@ pub(crate) fn call(host: &Host, module: &str, call: &Call) -> Peek<Vec<Value>> {
 #[cold]
 #[inline(never)]
 pub(crate) fn missing(module: &str, name: &str) -> PeekError {
-    PeekError::throw(weavon_ast::join_text!(
-        module,
-        ".",
-        name,
-        " is not implemented in Weavon"
-    ))
+    PeekError::throw(say!("{}.{} is not implemented in Weavon", module, name))
 }

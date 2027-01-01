@@ -33,7 +33,7 @@ fn filter_value(code: &str) -> String {
 }
 
 fn run_until_the_deadline(source: &str) -> Error {
-    let filter_source = format!("function Pandoc(doc)\n{source}\nend");
+    let filter_source = say!("function Pandoc(doc)\n{}\nend", source);
     let filter = LuaFilter {
         path: "endless-hook.lua",
         source: filter_source.as_bytes(),
@@ -283,7 +283,7 @@ fn a_script_hook_does_not_remove_the_deadline() {
 }
 
 fn assert_reaches_the_step_limit(source: &str) {
-    let filter_source = format!("function Pandoc(doc)\n{source}\nend");
+    let filter_source = say!("function Pandoc(doc)\n{}\nend", source);
     let filter = LuaFilter {
         path: "endless-hook.lua",
         source: filter_source.as_bytes(),
@@ -337,11 +337,13 @@ fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
     let one_c_call = "string.rep('a', 30000):find('.-b')";
     for change in [delete, replace] {
         for work in [instructions, one_c_call] {
-            let source = format!(
+            let source = say!(
                 "local registry = debug.getregistry()
                 debug.sethook(function() end, 'l')
-                {change}
-                coroutine.wrap(function() {work} end)()"
+                {}
+                coroutine.wrap(function() {} end)()",
+                change,
+                work
             );
             assert_reaches_the_step_limit(&source);
             let error = run_until_the_deadline(&source);
@@ -369,7 +371,7 @@ fn m3_hook_gc_spin() {
             "setmetatable({}, { __gc = function() pcall(lose) end }) \
              debug.sethook(function() end, 'l') lose(1) collectgarbage()",
         ] {
-            let source = format!("{lose} {collect}");
+            let source = say!("{} {}", lose, collect);
             assert_reaches_the_step_limit(&source);
             let error = run_until_the_deadline(&source);
             assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
@@ -450,7 +452,7 @@ fn late_interrupt_coro() {
                 "co = coroutine.create(work) debug.sethook(co, function() end, '', 7)",
             ),
         ] {
-            let runtime = without_limits(mode, &format!("function work() {work} end {create}"));
+            let runtime = without_limits(mode, &say!("function work() {} end {}", work, create));
             let deadline = Instant::now() + Duration::from_millis(20);
             runtime.set_interrupt(Some(deadline), None).unwrap();
             let error = super::run(&runtime, "coroutine.resume(co)").unwrap_err();

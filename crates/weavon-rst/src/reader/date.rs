@@ -1,7 +1,6 @@
 //! The text of the `date` directive. It formats a time in UTC as the Haskell
 //! function `formatTime` does with the default locale.
 
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 use weavon_core::shared::{civil_date, str_from, str_to};
 
@@ -224,32 +223,16 @@ impl Numeric {
     }
 }
 
-const DAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
+const DAYS: &str = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday";
 
 const EPOCH_WEEK_DAY: usize = 4;
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
+const MONTHS: &str =
+    "January February March April May June July August September October November December";
+
+fn nth_word(words: &'static str, index: usize) -> &'static str {
+    words.split(' ').nth(index).unwrap_or_default()
+}
 
 const MONTH_STARTS: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
@@ -324,12 +307,24 @@ impl Fields {
         let hour = self.day_seconds / 3600;
         let pm = hour >= 12;
         let text = match letter {
-            'a' => str_to(DAYS.copy_at(self.week_day), 3),
-            'A' => DAYS.copy_at(self.week_day),
-            'b' | 'h' => str_to(MONTHS.copy_at(self.month - 1), 3),
-            'B' => MONTHS.copy_at(self.month - 1),
-            'p' => ["AM", "PM"][usize::from(pm)],
-            'P' => ["am", "pm"][usize::from(pm)],
+            'a' => str_to(nth_word(DAYS, self.week_day), 3),
+            'A' => nth_word(DAYS, self.week_day),
+            'b' | 'h' => str_to(nth_word(MONTHS, self.month - 1), 3),
+            'B' => nth_word(MONTHS, self.month - 1),
+            'p' => {
+                if pm {
+                    "PM"
+                } else {
+                    "AM"
+                }
+            }
+            'P' => {
+                if pm {
+                    "pm"
+                } else {
+                    "am"
+                }
+            }
             'Z' => "UTC",
             '%' => "%",
             't' => "\t",

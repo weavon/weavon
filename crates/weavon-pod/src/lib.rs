@@ -13,7 +13,6 @@ mod tests;
 mod trace;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::source::NodeKind;
@@ -32,11 +31,7 @@ const POD_SPACE: [char; 3] = [' ', '\t', '\n'];
 /// Returns the reader for a supported format.
 pub fn reader(format: &str) -> Option<Reader> {
     (format == FormatId::Pod).then(|| {
-        Reader::Text(Arc::new(
-            |sources: &Sources, options: &ReaderOptions, context: &mut Context| {
-                unboxed(read(sources, options, context))
-            },
-        ))
+        Reader::text_fn(|sources, options, context| unboxed(read(sources, options, context)))
     })
 }
 

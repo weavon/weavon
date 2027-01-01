@@ -56,8 +56,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
                 None => push::one(Value::Nil),
             }
         }
-        other => Err(PeekError::throw(weavon_ast::join_text!(
-            "internal error: unknown function ",
+        other => Err(PeekError::throw(say!(
+            "internal error: unknown function {}",
             other
         ))),
     }

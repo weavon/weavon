@@ -7,48 +7,46 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
 
 use crate::MathMlFlavor;
-use crate::parse::commands::{
-    BOLD_FRAKTUR, BOLD_ITALIC, BOLD_SANS, BOLD_SCRIPT, NORMAL, SANS, SANS_BOLD_ITALIC, SANS_ITALIC,
-    UPRIGHT_BOLD,
-};
 use crate::symbols::{is_accent_symbol, is_unprintable, symbols};
 use crate::tree::{Aligns, Alphabet, Class, Exp, Row, Wrap};
 
 /// Combines an enclosing math alphabet `outer` with a nested `inner` alphabet.
-pub(crate) fn compose_style(
-    outer: &'static Alphabet,
-    inner: &'static Alphabet,
-) -> &'static Alphabet {
-    match outer.ident {
-        "normal" => match inner.ident {
-            "italic" => &NORMAL,
-            "bold-italic" => &UPRIGHT_BOLD,
-            "sans-serif-italic" => &SANS,
-            "sans-serif-bold-italic" => &BOLD_SANS,
+pub(crate) fn compose_style(outer: Alphabet, inner: Alphabet) -> Alphabet {
+    match outer {
+        Alphabet::Normal => match inner {
+            Alphabet::Italic => Alphabet::Normal,
+            Alphabet::Bold | Alphabet::BoldFont | Alphabet::BoldItalic => Alphabet::UprightBold,
+            Alphabet::SansItalic => Alphabet::Sans,
+            Alphabet::SansBoldItalic => Alphabet::BoldSans,
             _ => inner,
         },
-        "bold-italic" if outer.other == "bold" => match inner.ident {
-            "normal" => &UPRIGHT_BOLD,
-            "italic" => &BOLD_ITALIC,
-            "script" => &BOLD_SCRIPT,
-            "fraktur" => &BOLD_FRAKTUR,
-            "sans-serif" => &BOLD_SANS,
-            "sans-serif-italic" => &SANS_BOLD_ITALIC,
+        Alphabet::Bold | Alphabet::BoldFont => match inner {
+            Alphabet::Normal => Alphabet::UprightBold,
+            Alphabet::Italic => Alphabet::BoldItalic,
+            Alphabet::Script => Alphabet::BoldScript,
+            Alphabet::Fraktur => Alphabet::BoldFraktur,
+            Alphabet::Sans => Alphabet::BoldSans,
+            Alphabet::SansItalic => Alphabet::SansBoldItalic,
             _ => inner,
         },
-        "bold" => match inner.ident {
-            "normal" | "italic" | "bold-italic" => &UPRIGHT_BOLD,
-            "script" => &BOLD_SCRIPT,
-            "fraktur" => &BOLD_FRAKTUR,
-            "sans-serif" | "sans-serif-italic" => &BOLD_SANS,
-            "sans-serif-bold-italic" => &BOLD_SANS,
+        Alphabet::UprightBold => match inner {
+            Alphabet::Normal
+            | Alphabet::Italic
+            | Alphabet::Bold
+            | Alphabet::BoldFont
+            | Alphabet::BoldItalic => Alphabet::UprightBold,
+            Alphabet::Script => Alphabet::BoldScript,
+            Alphabet::Fraktur => Alphabet::BoldFraktur,
+            Alphabet::Sans | Alphabet::SansItalic | Alphabet::SansBoldItalic => Alphabet::BoldSans,
             _ => inner,
         },
-        "italic" => match inner.ident {
-            "normal" => outer,
-            "bold" | "bold-italic" => &BOLD_ITALIC,
-            "sans-serif" => &SANS_ITALIC,
-            "bold-sans-serif" => &SANS_BOLD_ITALIC,
+        Alphabet::Italic => match inner {
+            Alphabet::Normal => outer,
+            Alphabet::UprightBold | Alphabet::Bold | Alphabet::BoldFont | Alphabet::BoldItalic => {
+                Alphabet::BoldItalic
+            }
+            Alphabet::Sans => Alphabet::SansItalic,
+            Alphabet::BoldSans => Alphabet::SansBoldItalic,
             _ => inner,
         },
         _ => outer,
@@ -56,9 +54,15 @@ pub(crate) fn compose_style(
 }
 
 /// Large operators that take their scripts above and below in display math.
-const LIMIT_OPS: &[&str] = &[
-    "\u{2210}", "\u{220f}", "\u{2211}", "\u{22c0}", "\u{22c1}", "\u{22c2}", "\u{22c3}", "\u{2a06}",
-];
+fn is_limit_op(text: &str) -> bool {
+    let mut chars = text.chars();
+    let first = chars.next();
+    chars.as_str().is_empty()
+        && matches!(
+            first,
+            Some('\u{2210}' | '\u{220f}' | '\u{2211}' | '\u{22c0}'..='\u{22c3}' | '\u{2a06}')
+        )
+}
 
 /// The class that a neighbour sees.
 pub(crate) fn class_of(exp: &Exp) -> Class {
@@ -245,7 +249,7 @@ struct MathMl<'a> {
     attr_mark: &'static str,
     display: bool,
     /// The math alphabet around the item.
-    style: Option<&'static Alphabet>,
+    style: Option<Alphabet>,
 }
 
 impl MathMl<'_> {
@@ -299,11 +303,11 @@ impl MathMl<'_> {
     }
 
     fn ident_variant(&self) -> Option<&'static str> {
-        self.style.map(|style| style.ident)
+        self.style.map(Alphabet::ident)
     }
 
     fn other_variant(&self) -> Option<&'static str> {
-        self.style.map(|style| style.other)
+        self.style.map(Alphabet::other)
     }
 
     fn root_list(&mut self, items: &[Exp]) {
@@ -420,7 +424,7 @@ impl MathMl<'_> {
             Exp::Styled(alphabet, items) => {
                 let effective = self
                     .style
-                    .map_or(*alphabet, |outer| compose_style(outer, alphabet));
+                    .map_or(*alphabet, |outer| compose_style(outer, *alphabet));
                 let outer = self.style.replace(effective);
                 self.list(items);
                 self.style = outer;
@@ -507,8 +511,8 @@ impl MathMl<'_> {
         self.token("mi", &[], Some(variant), name);
     }
 
-    fn text(&mut self, style: Option<&'static Alphabet>, text: &str) {
-        let variant = style.map_or("normal", |alphabet| alphabet.other);
+    fn text(&mut self, style: Option<Alphabet>, text: &str) {
+        let variant = style.map_or("normal", Alphabet::other);
         self.token("mtext", &[], Some(variant), text);
     }
 
@@ -675,7 +679,7 @@ impl MathMl<'_> {
 
 pub(crate) fn has_limits(base: &Exp) -> bool {
     match base {
-        Exp::Sym(Class::Op, text) => LIMIT_OPS.contains(&text.as_str()),
+        Exp::Sym(Class::Op, text) => is_limit_op(text),
         Exp::Sym(Class::FuncLimits, _) | Exp::Limits(_) => true,
         _ => false,
     }
@@ -697,13 +701,13 @@ fn str_(text: impl Into<weavon_ast::Text>) -> Inline {
 
 /// Appends one item of text in the alphabet `style`.
 /// Each space of the text is a `Space` (text of a class command).
-fn leaf(text: &str, style: Option<&Alphabet>, out: &mut Vec<Inline>) {
+fn leaf(text: &str, style: Option<Alphabet>, out: &mut Vec<Inline>) {
     let pairs = style
-        .filter(|style| style.inline_chars)
-        .map_or(&[][..], |style| variant_chars(style.other));
+        .filter(|style| style.inline_chars())
+        .map_or(&[][..], |style| variant_chars(style.other()));
     let mut inner = Vec::new();
     // A space after a `Space` adds none, as in text.
-    let plain = style.is_none_or(|style| style.wrap == Wrap::Plain);
+    let plain = style.is_none_or(|style| style.wrap() == Wrap::Plain);
     let mut after_space = plain && ends_with_space(out);
     for (i, word) in text.split(' ').enumerate() {
         if i > 0 && !after_space {
@@ -725,7 +729,7 @@ fn leaf(text: &str, style: Option<&Alphabet>, out: &mut Vec<Inline>) {
     }
     match style {
         None => out.append(&mut inner),
-        Some(style) => wrap(style.wrap, inner, out),
+        Some(style) => wrap(style.wrap(), inner, out),
     }
 }
 
@@ -753,18 +757,14 @@ fn wrap(kind: Wrap, mut inner: Vec<Inline>, out: &mut Vec<Inline>) {
 }
 
 /// Appends an identifier: `Emph` when no alphabet is set.
-fn ident(text: &str, style: Option<&Alphabet>, out: &mut Vec<Inline>) {
+fn ident(text: &str, style: Option<Alphabet>, out: &mut Vec<Inline>) {
     match style {
         None => out.push(Inline::Emph(vec![str_(text)])),
         Some(_) => leaf(text, style, out),
     }
 }
 
-fn list(
-    items: &[Exp],
-    style: Option<&'static Alphabet>,
-    out: &mut Vec<Inline>,
-) -> Result<(), Unsupported> {
+fn list(items: &[Exp], style: Option<Alphabet>, out: &mut Vec<Inline>) -> Result<(), Unsupported> {
     let classes = classes(items);
     let last = items.len().saturating_sub(1);
     for (i, (exp, class)) in items.iter().zip(&classes).enumerate() {
@@ -811,7 +811,7 @@ fn list(
 
 fn exp_inlines(
     exp: &Exp,
-    style: Option<&'static Alphabet>,
+    style: Option<Alphabet>,
     out: &mut Vec<Inline>,
 ) -> Result<(), Unsupported> {
     match exp {
@@ -869,7 +869,7 @@ fn exp_inlines(
             None => return Err(Unsupported),
         },
         Exp::Text(own, text) => {
-            if own.is_some_and(|alphabet| alphabet.wrap == Wrap::Code) {
+            if own.is_some_and(|alphabet| alphabet.wrap() == Wrap::Code) {
                 if !text.is_empty() {
                     out.push(Inline::code(Attr::default(), weavon_ast::Text::new(text)));
                 }
@@ -878,13 +878,13 @@ fn exp_inlines(
             if text.is_empty() {
                 return Ok(());
             }
-            match own.map(|alphabet| alphabet.wrap) {
+            match own.map(Alphabet::wrap) {
                 None | Some(Wrap::Plain) => out.push(str_(text.as_str())),
                 Some(kind) => wrap(kind, vec![str_(text.as_str())], out),
             }
         }
         Exp::Styled(alphabet, items) => {
-            let effective = style.map_or(*alphabet, |outer| compose_style(outer, alphabet));
+            let effective = style.map_or(*alphabet, |outer| compose_style(outer, *alphabet));
             list(items, Some(effective), out)?
         }
         Exp::Limits(base) => exp_inlines(base, style, out)?,
@@ -909,7 +909,7 @@ fn ends_with_space(out: &[Inline]) -> bool {
 }
 
 /// The content of a script. A function name alone has no space after it.
-fn script(exp: &Exp, style: Option<&'static Alphabet>) -> Result<Vec<Inline>, Unsupported> {
+fn script(exp: &Exp, style: Option<Alphabet>) -> Result<Vec<Inline>, Unsupported> {
     let mut inner = Vec::new();
     match exp {
         Exp::Sym(Class::Func | Class::FuncLimits, name) => leaf(name, style, &mut inner),

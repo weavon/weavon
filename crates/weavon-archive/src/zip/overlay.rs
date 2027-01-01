@@ -124,7 +124,7 @@ impl<'a> ArchiveOverlay<'a> {
                     *added = bytes;
                 }
             }
-            None => return Err(part_error(&name, "the package has no part")),
+            None => return Err(part_error(&name, cold!("the package has no part"))),
         }
         Ok(())
     }
@@ -147,7 +147,7 @@ impl<'a> ArchiveOverlay<'a> {
         check_safe_relative_path(&name)?;
         self.limits.check_entry(&name, bytes.len() as u64)?;
         if self.slot(&name).is_some() {
-            return Err(part_error(&name, "the package already has a part"));
+            return Err(part_error(&name, cold!("the package already has a part")));
         }
         if let Some(idx) = self.archive.position(&name)
             && let Some((entry, change)) = self.entries.get_mut(idx)
@@ -172,7 +172,7 @@ impl<'a> ArchiveOverlay<'a> {
             Some(Slot::Added(pos)) => {
                 self.added.remove(pos);
             }
-            None => return Err(part_error(name, "the package has no part")),
+            None => return Err(part_error(name, cold!("the package has no part"))),
         }
         Ok(())
     }
@@ -241,15 +241,15 @@ impl<'a> ArchiveOverlay<'a> {
 
 fn check_safe_relative_path(name: &str) -> Result<(), ArchiveError> {
     let fault = if name.is_empty() {
-        "the part name is empty"
+        cold!("the part name is empty")
     } else if name.starts_with('/') {
         "the part name starts with '/'"
     } else if name.contains(['\\', '\0']) {
-        "the part name has a backslash or a NUL character"
+        cold!("the part name has a backslash or a NUL character")
     } else if name.split('/').any(|segment| segment == "..") {
-        "the part name has a '..' segment"
+        cold!("the part name has a '..' segment")
     } else if name.len() > usize::from(u16::MAX) {
-        "the part name is longer than 65535 bytes"
+        cold!("the part name is longer than 65535 bytes")
     } else {
         return Ok(());
     };

@@ -22,9 +22,13 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use(cold, text_id)]
+extern crate weavon_data;
+
 mod bidi;
 mod bitmap;
 mod cff;
+mod cold_text;
 mod collection;
 mod color;
 mod embedding;

@@ -131,10 +131,10 @@ pub(crate) fn unframe<'a>(file: &'a [u8], limits: &IndexLimits) -> Result<[&'a [
     let count = header.u32()?;
     let length = header.u64()?;
     if count as usize != SECTIONS || length != file.len() as u64 || file.len() < BODY_AT {
-        return Err(header.corrupt("the length or the section count is wrong"));
+        return Err(header.corrupt(cold!("the length or the section count is wrong")));
     }
     if file[CHECKSUM_END..HEADER_LEN] != [0; HEADER_LEN - CHECKSUM_END] {
-        return Err(header.corrupt("the bytes after the checksum are not zero"));
+        return Err(header.corrupt(cold!("the bytes after the checksum are not zero")));
     }
     if checksum(file) != file[CHECKSUM_AT..CHECKSUM_END] {
         return Err(IndexError::ChecksumMismatch.into());
@@ -148,13 +148,13 @@ pub(crate) fn unframe<'a>(file: &'a [u8], limits: &IndexLimits) -> Result<[&'a [
         let end = offset.checked_add(len).filter(|&end| end <= length);
         let Some(end) = end.filter(|_| kind == section.kind() && zero == 0 && offset == expected)
         else {
-            return Err(table.corrupt("the section table is not in order"));
+            return Err(table.corrupt(cold!("the section table is not in order")));
         };
         *part = &file[offset as usize..end as usize];
         expected = end;
     }
     if expected != length {
-        return Err(table.corrupt("the sections do not end at the end of the file"));
+        return Err(table.corrupt(cold!("the sections do not end at the end of the file")));
     }
     Ok(parts)
 }

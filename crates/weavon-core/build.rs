@@ -28,6 +28,10 @@ mod packed {
 mod nfc_tables;
 
 #[rustfmt::skip]
+#[path = "data/css_colors.rs"]
+mod css_colors;
+
+#[rustfmt::skip]
 #[path = "data/schemes_table.rs"]
 mod schemes_table;
 
@@ -289,89 +293,7 @@ fn pack_pandoc_ascii() -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-const DIRECT_MACROS: [&str; 3] = ["cold!(", "say!(", "say_text!("];
-const FMT_MACROS: [&str; 2] = ["fmt_cold!(", "fmt_say!("];
-
-fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
-    if path.is_dir() {
-        for entry in fs::read_dir(path)? {
-            collect_messages(&entry?.path(), texts)?;
-        }
-    } else if path.extension().is_some_and(|ext| ext == "rs") {
-        let source = fs::read_to_string(path)?.replace("\r\n", "\n");
-        for name in DIRECT_MACROS {
-            for (at, _) in source.match_indices(name) {
-                if let Some(literal) = source[at + name.len()..].trim_start().strip_prefix('"') {
-                    texts.insert(parse_string_literal(literal).ok_or_else(|| {
-                        io::Error::other(format!("{}: bad text after {name}", path.display()))
-                    })?);
-                }
-            }
-        }
-        for name in FMT_MACROS {
-            for (at, _) in source.match_indices(name) {
-                let after = &source[at + name.len()..];
-                if let Some((_, rest)) = after.split_once(',')
-                    && let Some(literal) = rest.trim_start().strip_prefix('"')
-                {
-                    texts.insert(parse_string_literal(literal).ok_or_else(|| {
-                        io::Error::other(format!("{}: bad text after {name}", path.display()))
-                    })?);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn parse_string_literal(literal: &str) -> Option<String> {
-    let bytes = literal.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => return String::from_utf8(out).ok(),
-            b'\\' => {
-                i += 1;
-                let esc = *bytes.get(i)?;
-                i += 1;
-                match esc {
-                    b'n' => out.push(b'\n'),
-                    b't' => out.push(b'\t'),
-                    b'"' | b'\\' | b'\'' => out.push(esc),
-                    b'x' => {
-                        let hex = std::str::from_utf8(bytes.get(i..i + 2)?).ok()?;
-                        out.push(u8::from_str_radix(hex, 16).ok()?);
-                        i += 2;
-                    }
-                    b'\n' => {
-                        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-                            i += 1;
-                        }
-                    }
-                    _ => return None,
-                }
-            }
-            byte => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    None
-}
-
-fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
-    println!("cargo:rerun-if-changed=src");
-    let mut texts = BTreeSet::new();
-    collect_messages(&manifest.join("src"), &mut texts)?;
-    let texts: Vec<String> = texts.into_iter().collect();
-    fs::write(out_dir.join("messages.rs"), format!("&{texts:?}"))?;
-    fs::write(
-        out_dir.join("messages.bwt"),
-        weavon_buildutil::bwt_compress(texts.join("\u{c}").as_bytes())?,
-    )
-}
+const MESSAGE_MACROS: [&str; 5] = ["cold!(", "say!(", "say_text!(", "fmt_cold!(", "fmt_say!("];
 
 /// Joins sorted names to lines.
 fn name_lines(what: &str, names: &[&str]) -> io::Result<String> {
@@ -449,6 +371,8 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/nfc_tables.rs");
     println!("cargo:rerun-if-changed=data/emoji.txt");
     println!("cargo:rerun-if-changed=data/entities.txt");
+    println!("cargo:rerun-if-changed=data/css_colors.rs");
+    println!("cargo:rerun-if-changed=data/code_languages.txt");
     println!("cargo:rerun-if-changed=data/schemes_table.rs");
     println!("cargo:rerun-if-changed=src/shared/name_filter.rs");
     println!("cargo:rerun-if-changed=src/shared/tables.rs");
@@ -470,13 +394,20 @@ fn main() -> io::Result<()> {
         out_dir.join("pandoc_ascii.lzma"),
         weavon_buildutil::lzma_compress(&pack_pandoc_ascii()?)?,
     )?;
-    // The order of the constants in `src/shared/name_lists.rs`.
-    let names = [pack_html_attributes(&manifest)?, pack_schemes()?].join("\0");
-    fs::write(
-        out_dir.join("names.zlib"),
-        weavon_buildutil::zlib(names.as_bytes())?,
-    )?;
+    let code_languages =
+        fs::read_to_string(manifest.join("data/code_languages.txt"))?.replace("\r\n", "\n");
+    let code_languages = code_languages.trim_end_matches('\n');
+    let names = [
+        pack_html_attributes(&manifest)?,
+        pack_schemes()?,
+        code_languages.to_owned(),
+    ]
+    .join("\0");
+    let mut bundle = Vec::with_capacity(names.len() + 1 + css_colors::NAMED_CSS_COLORS.len());
+    bundle.extend_from_slice(names.as_bytes());
+    bundle.push(0);
+    bundle.extend_from_slice(css_colors::NAMED_CSS_COLORS);
+    fs::write(out_dir.join("names.zlib"), weavon_buildutil::zlib(&bundle)?)?;
     fs::write(out_dir.join("names.len"), names.len().to_string())?;
-    pack_messages(&manifest, &out_dir)?;
-    Ok(())
+    weavon_buildutil::messages::pack(&MESSAGE_MACROS)
 }

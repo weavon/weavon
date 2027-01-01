@@ -137,7 +137,7 @@ impl<'a> FrameReader<'a> {
                         return if lines == 0 {
                             Ok(None)
                         } else {
-                            Err(invalid("end of stream in a header block"))
+                            Err(invalid(cold!("end of stream in a header block")))
                         };
                     }
                     let field = line.trim_end_matches(['\r', '\n']);
@@ -147,7 +147,7 @@ impl<'a> FrameReader<'a> {
                     used += read;
                     lines += 1;
                     if used > MAX_HEADER_BYTES || lines > MAX_HEADER_LINES {
-                        return Err(invalid("header block too large"));
+                        return Err(invalid(cold!("header block too large")));
                     }
                     if field.is_empty() {
                         break;
@@ -157,16 +157,16 @@ impl<'a> FrameReader<'a> {
                     if name.trim().eq_ignore_ascii_case("content-length") {
                         let value = value.trim();
                         if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
-                            return Err(invalid("bad Content-Length"));
+                            return Err(invalid(cold!("bad Content-Length")));
                         }
                         length = Some(
                             value
                                 .parse::<usize>()
-                                .map_err(|_| invalid("bad Content-Length"))?,
+                                .map_err(|_| invalid(cold!("bad Content-Length")))?,
                         );
                     }
                 }
-                let length = length.ok_or_else(|| invalid("missing Content-Length"))?;
+                let length = length.ok_or_else(|| invalid(cold!("missing Content-Length")))?;
                 let declared = u64::try_from(length).unwrap_or(u64::MAX);
                 let mut frame = io::Read::take(&mut *self.reader, declared);
                 if length > self.max_frame {
@@ -422,7 +422,11 @@ pub fn dispatch_parsed(
                 Message::Call(call) => {
                     let id = call.id_json();
                     let safe_id = if id.len() <= 256 { id.as_str() } else { "null" };
-                    error(safe_id, INTERNAL_ERROR, "the batch response is too large")
+                    error(
+                        safe_id,
+                        INTERNAL_ERROR,
+                        cold!("the batch response is too large"),
+                    )
                 }
                 Message::Invalid(id) => {
                     let safe_id = if id.len() <= 256 { id.as_str() } else { "null" };
@@ -440,12 +444,16 @@ pub fn dispatch_parsed(
             capped = true;
             let id = id_of(value);
             let safe_id = if id.len() <= 256 { id.as_str() } else { "null" };
-            reply = error(safe_id, INTERNAL_ERROR, "the batch response is too large");
+            reply = error(
+                safe_id,
+                INTERNAL_ERROR,
+                cold!("the batch response is too large"),
+            );
             if out.len() + sep + reply.len() + 1 > max_response {
                 return Some(error(
                     "null",
                     INTERNAL_ERROR,
-                    "the batch response is too large",
+                    cold!("the batch response is too large"),
                 ));
             }
         }

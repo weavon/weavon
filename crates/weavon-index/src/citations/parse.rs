@@ -1,6 +1,6 @@
 use std::ops::{Range, RangeInclusive};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::fold::fold;
@@ -92,7 +92,7 @@ pub(super) fn arxiv_ids(text: &str) -> Vec<(Range<usize>, String)> {
             out.push((start..start + end, id));
         }
     }
-    out.sort_cold_by_key(|(span, _)| span.start);
+    out.sort_cold_fn(|a, b| a.0.start.cmp(&b.0.start));
     out
 }
 

@@ -90,13 +90,13 @@ pub(crate) fn parse_simple(data: &[u8]) -> Result<Simple, FontError> {
 
 fn read_simple(data: &[u8]) -> Option<Result<Simple, &'static str>> {
     let Ok(n_contours) = usize::try_from(i16_at(data, 0)?) else {
-        return Some(Err("negative contour count in simple glyph"));
+        return Some(Err(cold!("negative contour count in simple glyph")));
     };
     let mut end_pts: Vec<u16> = Vec::with_capacity(n_contours);
     for i in 0..n_contours {
         let end = u16_at(data, 10 + 2 * i)?;
         if end_pts.last().is_some_and(|&last| end <= last) {
-            return Some(Err("contour end points are not increasing"));
+            return Some(Err(cold!("contour end points are not increasing")));
         }
         end_pts.push(end);
     }
@@ -311,7 +311,7 @@ impl<'a> Face<'a> {
             return Ok(GlyphData::Empty);
         }
         if start > end {
-            return Err(bad(tag::LOCA, "glyph offsets are not increasing"));
+            return Err(bad(tag::LOCA, cold!("glyph offsets are not increasing")));
         }
         let data = glyf
             .get(start..end)

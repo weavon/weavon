@@ -4,7 +4,7 @@ use weavon_core::shared::{str_from, str_to, text_from};
 use weavon_data::{concat2, concat3};
 
 use crate::CrateResult as Result;
-use weavon_ast::{MetaValue, match_name};
+use weavon_ast::MetaValue;
 use weavon_core::Context;
 
 use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, sorted, string, words};
@@ -107,7 +107,7 @@ fn tag_value<'a>(
 
 /// Returns the name of the field that takes the first value of `tag`.
 fn field_name(tag: &str) -> Option<&'static str> {
-    Some(match_name! { tag,
+    weavon_ast::map_name! { tag,
         "TY" => "type",
         "ID" => "id",
         "PY" | "Y1" => "issued",
@@ -125,8 +125,7 @@ fn field_name(tag: &str) -> Option<&'static str> {
         "AB" => "abstract",
         "ET" => "edition",
         "LA" => "language",
-        _ => return None,
-    })
+    }
 }
 
 #[inline(never)]

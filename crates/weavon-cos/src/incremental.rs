@@ -253,8 +253,9 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             XrefStyle::Table => self.next_num,
             XrefStyle::Stream => self.next_num + 1,
         };
-        u32::try_from(size)
-            .map_err(|_| Fault::overflow("an object number of the update is above 4294967294"))
+        u32::try_from(size).map_err(|_| {
+            Fault::overflow(cold!("an object number of the update is above 4294967294"))
+        })
     }
 
     fn check_offsets(&self, rows: &CosMap<u32, Row>) -> Result<()> {
@@ -262,9 +263,9 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .values()
             .any(|row| matches!(*row, Row::InUse { offset, .. } if offset > MAX_TABLE_OFFSET));
         if matches!(self.style, XrefStyle::Table) && too_far {
-            return Err(Fault::overflow(
-                "an object offset of the update has more than the 10 digits of a cross-reference table",
-            ));
+            return Err(Fault::overflow(cold!(
+                "an object offset of the update has more than the 10 digits of a cross-reference table"
+            )));
         }
         Ok(())
     }

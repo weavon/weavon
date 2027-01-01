@@ -53,7 +53,10 @@ impl DocumentUri {
         if leaves_root(&path) {
             return Err((
                 RESOURCE_NOT_FOUND,
-                weavon_data::concat2(&path, ": outside the workspace root, permission denied"),
+                weavon_data::concat2(
+                    &path,
+                    cold!(": outside the workspace root, permission denied"),
+                ),
             ));
         }
         // An address writes only these two characters as escapes.
@@ -151,7 +154,7 @@ impl McpServer {
                 weavon_data::concat3(
                     "cannot read the document (",
                     name,
-                    "); the tool `read` gives the cause",
+                    cold!("); the tool `read` gives the cause"),
                 )
             },
             str::to_owned,

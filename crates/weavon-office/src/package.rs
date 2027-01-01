@@ -182,36 +182,15 @@ impl<'a> Package<'a> {
 /// Well-known OOXML extension namespace prefixes that producers such as
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> occasionally emit without a root `xmlns:*` declaration
 /// (for example `<a14:m>` math wrappers inside PPTX table cells).
-const OOXML_DEFAULT_NAMESPACES: &[(&str, &str)] = &[
-    (
-        "a14",
-        "http://schemas.microsoft.com/office/drawing/2010/main",
-    ),
-    (
-        "a15",
-        "http://schemas.microsoft.com/office/drawing/2012/main",
-    ),
-    (
-        "a16",
-        "http://schemas.microsoft.com/office/drawing/2014/main",
-    ),
-    (
-        "p14",
-        "http://schemas.microsoft.com/office/powerpoint/2010/main",
-    ),
-    (
-        "p15",
-        "http://schemas.microsoft.com/office/powerpoint/2012/main",
-    ),
-    (
-        "mc",
-        "http://schemas.openxmlformats.org/markup-compatibility/2006",
-    ),
-    (
-        "m",
-        "http://schemas.openxmlformats.org/officeDocument/2006/math",
-    ),
-];
+const OOXML_DEFAULT_NAMESPACES: &str = concat!(
+    "a14\thttp://schemas.microsoft.com/office/drawing/2010/main\n",
+    "a15\thttp://schemas.microsoft.com/office/drawing/2012/main\n",
+    "a16\thttp://schemas.microsoft.com/office/drawing/2014/main\n",
+    "p14\thttp://schemas.microsoft.com/office/powerpoint/2010/main\n",
+    "p15\thttp://schemas.microsoft.com/office/powerpoint/2012/main\n",
+    "mc\thttp://schemas.openxmlformats.org/markup-compatibility/2006\n",
+    "m\thttp://schemas.openxmlformats.org/officeDocument/2006/math",
+);
 
 pub(crate) struct PartXml(XmlDoc);
 
@@ -228,8 +207,16 @@ impl PartXml {
         text: &str,
         budget: &XmlBudget,
     ) -> std::result::Result<Self, XmlParseError> {
+        let mut namespaces = [("", ""); 7];
+        for (slot, row) in namespaces.iter_mut().zip(
+            OOXML_DEFAULT_NAMESPACES
+                .split('\n')
+                .filter_map(|row| row.split_once('\t')),
+        ) {
+            *slot = row;
+        }
         budget
-            .parse_with_namespaces(text, XmlOptions::default(), OOXML_DEFAULT_NAMESPACES)
+            .parse_with_namespaces(text, XmlOptions::default(), &namespaces)
             .map(Self)
     }
 }
@@ -299,7 +286,7 @@ pub(crate) fn internal_target(owner: &str, rel: &Relationship) -> Option<String>
 pub(crate) fn rel_attr<'a>(element: &'a XmlElement, name: &str) -> Option<&'a str> {
     element.attr(R, name).or_else(|| {
         element.attr(
-            "http://purl.oclc.org/ooxml/officeDocument/relationships",
+            cold!("http://purl.oclc.org/ooxml/officeDocument/relationships"),
             name,
         )
     })

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 use weavon_scene::{
     BasicBorder, Border, CellRange, ColIx, ColorRef, GridIndex as _, RowIx, SheetBorders,
 };
@@ -219,7 +219,9 @@ fn line_work(border: &Border, [x1, y1, x2, y2]: [f64; 4], scale: f64) -> usize {
 }
 
 fn join_heavier(mut edges: Vec<Edge>, track: &Track) -> Vec<Edge> {
-    edges.sort_cold_by_key(|edge| (edge.line, edge.cell_is_after, edge.at.start));
+    edges.sort_cold_fn(|a, b| {
+        (a.line, a.cell_is_after, a.at.start).cmp(&(b.line, b.cell_is_after, b.at.start))
+    });
     let mut out: Vec<Edge> = Vec::with_capacity(edges.len());
     for edges in edges.chunk_by(|a, b| a.line == b.line) {
         let (before, after) = edges.split_at(edges.partition_point(|edge| !edge.cell_is_after));

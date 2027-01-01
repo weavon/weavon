@@ -14,7 +14,7 @@ pub(super) fn compute_nice_scale(
     anchor_zero: bool,
 ) -> crate::StrResult<AxisScale> {
     if !raw_min.is_finite() || !raw_max.is_finite() {
-        return Err("the chart has non-finite numeric values".into());
+        return Err(cold!("the chart has non-finite numeric values").into());
     }
     let mut lo = raw_min;
     let mut hi = raw_max;

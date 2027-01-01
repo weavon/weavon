@@ -10,7 +10,7 @@ pub(super) fn classed(class: Class, arg: &Exp) -> Option<Exp> {
         }
         Exp::Text(None, text) => Some(Exp::Sym(class, text.clone())),
         Exp::Text(Some(style), text) => {
-            Some(Exp::Styled(style, vec![Exp::Sym(class, text.clone())]))
+            Some(Exp::Styled(*style, vec![Exp::Sym(class, text.clone())]))
         }
         Exp::PaddedText(items) => items.iter().find_map(|item| match item {
             Exp::Text(..) => classed(class, item),

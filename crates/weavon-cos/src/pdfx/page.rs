@@ -23,7 +23,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let pages = check.doc.page_list()?;
     let has_page_intents = check.profile.generation() == Generation::Interactive;
     if document_target.is_none() && (!has_page_intents || pages.is_empty()) {
-        let message = "the catalog has no output intent with /S /GTS_PDFX";
+        let message = cold!("the catalog has no output intent with /S /GTS_PDFX");
         check.report(PdfXRuleId::OutputIntent, Place::DOCUMENT, message);
     }
     let unknown: Rc<Target> = Rc::default();
@@ -37,7 +37,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
             None
         };
         if has_page_intents && own_target.is_none() && document_target.is_none() {
-            let message = "the page and the catalog have no output intent with /S /GTS_PDFX";
+            let message = cold!("the page and the catalog have no output intent with /S /GTS_PDFX");
             walker
                 .check
                 .report(PdfXRuleId::OutputIntent, place, message);
@@ -45,7 +45,7 @@ pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
         let target = own_target.or_else(|| document_target.clone());
         walker.start_page(number, target.as_ref().unwrap_or(&unknown));
         if page.dict.get(b"SeparationInfo").is_some() {
-            let message = "the page is one separation of a separated page";
+            let message = cold!("the page is one separation of a separated page");
             walker
                 .check
                 .report(PdfXRuleId::Preseparated, place, message);
@@ -79,7 +79,7 @@ fn boxes(check: &mut Check<'_, '_>, page: &Page, place: Place) -> Result<Areas> 
             } else {
                 PdfXRuleId::BoxNesting
             };
-            check.report(rule, place, format!("{} is not a rectangle", show(key)));
+            check.report(rule, place, say!("{} is not a rectangle", show(key)));
         }
         Ok(rect.map(Bounds::of_rect))
     };
@@ -93,11 +93,11 @@ fn boxes(check: &mut Check<'_, '_>, page: &Page, place: Place) -> Result<Areas> 
     }
     match (page.get(b"TrimBox"), page.get(b"ArtBox")) {
         (Some(_), Some(_)) => {
-            let message = "the page has both a /TrimBox and an /ArtBox";
+            let message = cold!("the page has both a /TrimBox and an /ArtBox");
             check.report(PdfXRuleId::TrimAndArtBox, place, message);
         }
         (None, None) => {
-            let message = "the page has no /TrimBox and no /ArtBox";
+            let message = cold!("the page has no /TrimBox and no /ArtBox");
             check.report(PdfXRuleId::TrimOrArtBox, place, message);
         }
         _ => {}
@@ -117,7 +117,7 @@ fn boxes(check: &mut Check<'_, '_>, page: &Page, place: Place) -> Result<Areas> 
             if let (Some(inner), Some(outer)) = (inner, *outer)
                 && !is_inside(inner, outer)
             {
-                let message = format!("{name} is not inside {outer_name}");
+                let message = say!("{} is not inside {}", name, outer_name);
                 check.report(PdfXRuleId::BoxNesting, place, message);
             }
         }
@@ -162,7 +162,7 @@ fn annotation(
     };
     let kind = kind.as_bytes();
     if matches!(kind, b"Sound" | b"Movie" | b"Screen" | b"3D" | b"RichMedia") {
-        let message = format!("the annotation type is {}", show(kind));
+        let message = say!("the annotation type is {}", show(kind));
         walker
             .check
             .report(PdfXRuleId::AnnotationType, place, message);
@@ -188,7 +188,7 @@ fn annotation(
         return Ok(());
     }
     if !is_interactive {
-        let message = format!("the annotation {} is in the printed area", show(kind));
+        let message = say!("the annotation {} is in the printed area", show(kind));
         walker
             .check
             .report(PdfXRuleId::AnnotationPlacement, place, message);
@@ -201,13 +201,13 @@ fn annotation(
         .and_then(|flags| flags.as_int())
         .unwrap_or(0);
     if flags & (HIDDEN | NO_VIEW) != 0 || flags & PRINT == 0 {
-        let message = format!("the annotation {} is hidden or does not print", show(kind));
+        let message = say!("the annotation {} is hidden or does not print", show(kind));
         walker
             .check
             .report(PdfXRuleId::AnnotationAppearance, place, message);
     }
     if !appearance(walker, &annotation)? {
-        let message = format!("the annotation {} has no appearance stream", show(kind));
+        let message = say!("the annotation {} has no appearance stream", show(kind));
         walker
             .check
             .report(PdfXRuleId::AnnotationAppearance, place, message);

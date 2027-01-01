@@ -21,7 +21,7 @@ pub fn fetch_resource(
     let max_bytes = max_bytes.min(context.limits.max_resource_size);
     let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     let too_large =
-        || Error::App(join_text!(source, ": the resource exceeds the size limit").into_text());
+        || Error::App(say!("{}: the resource exceeds the size limit", source).into_text());
     if let Some(data) = data_payload(source) {
         let (header, payload) = data.split_once(',').unwrap_or((data, ""));
         let (mime, bytes) = if let Some(mime) = header.strip_suffix(";base64") {

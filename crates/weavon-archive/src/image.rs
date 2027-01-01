@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use weavon_ast::match_name;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{join_text, match_name};
 
 use weavon_core::shared::png_dpi_from_ppm;
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
@@ -91,8 +91,8 @@ pub fn image_type(bytes: &[u8]) -> Option<ImageType> {
 /// Reads the dimensions and resolution of an image.
 /// Uses `svg_dpi` for SVG and WebP resolution and to convert SVG physical units.
 pub fn image_size(bytes: &[u8], svg_dpi: u32) -> Result<ImageSize, ImageError> {
-    let kind =
-        image_type(bytes).ok_or_else(|| ImageError("could not determine image type".into()))?;
+    let kind = image_type(bytes)
+        .ok_or_else(|| ImageError(cold!("could not determine image type").into()))?;
     let (size, name) = match kind {
         ImageType::Png => (png_size(bytes), "PNG"),
         ImageType::Gif => (gif_size(bytes), "GIF"),
@@ -107,7 +107,7 @@ pub fn image_size(bytes: &[u8], svg_dpi: u32) -> Result<ImageSize, ImageError> {
             "WebP",
         ),
     };
-    size.ok_or_else(|| ImageError(join_text!("could not determine ", name, " size")))
+    size.ok_or_else(|| ImageError(say!("could not determine {} size", name)))
 }
 
 impl ImageSize {

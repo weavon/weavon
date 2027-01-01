@@ -22,7 +22,6 @@ use inlines::Class;
 use weavon_commonmark_cold::{marks, meta, rebase, sourcepos, spans, steps};
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use weavon_ast::{Meta, Pandoc};
 use weavon_core::{Context, Extension, FormatId, Limits, Reader, ReaderOptions, Result, Sources};
@@ -63,9 +62,7 @@ const FORMATS: &[&str] = &["commonmark", "gfm", "commonmark_x"];
 
 /// Returns the reader for `commonmark`, `gfm` or `commonmark_x`.
 pub fn reader(format: &str) -> Option<Reader> {
-    FORMATS
-        .contains(&format)
-        .then(|| Reader::Text(Arc::new(read)))
+    FORMATS.contains(&format).then(|| Reader::text_fn(read))
 }
 
 /// The settings of one parse, taken from the extensions of the reader options.

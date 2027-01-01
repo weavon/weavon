@@ -1,5 +1,4 @@
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 
 use crate::geometry::Rect;
 use crate::page::{Page, PageItem, WritingDirection};
@@ -623,10 +622,10 @@ struct BandRun<'p> {
 fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSaving<String>; 2]) {
     let lines = band_lines(runs);
     for (keep_digits, count) in [false, true].into_iter().zip(counts) {
-        let mut texts = BTreeSet::new();
-        for line in &lines {
-            texts.insert(line_text(line, max_bytes, keep_digits));
-        }
+        let text = |line: &Vec<_>| line_text(line, max_bytes, keep_digits);
+        let mut texts: Vec<String> = lines.iter().map(text).collect();
+        texts.sort();
+        texts.dedup();
         for text in texts {
             if !text.is_empty() {
                 count.add(text, 1);
@@ -636,8 +635,13 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
 }
 
 fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
-    let left = |run: &BandRun<'_>| total_cmp_key(run.bbox.x0());
-    sort_by_keys(&mut runs, &[&|run| total_cmp_key(run.bbox.y0()), &left]);
+    fn left(run: &BandRun<'_>) -> u32 {
+        total_cmp_key(run.bbox.x0())
+    }
+    sort_by_keys(
+        &mut runs,
+        &[|run| total_cmp_key(run.bbox.y0()), |run| left(run)],
+    );
     let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
@@ -651,7 +655,7 @@ fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
     lines
         .into_iter()
         .map(|(_, mut line)| {
-            sort_by_keys(&mut line, &[&left]);
+            sort_by_keys(&mut line, &[|run| left(run)]);
             line
         })
         .collect()

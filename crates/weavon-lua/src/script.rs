@@ -35,7 +35,7 @@ pub(crate) const WRITE_CLASSIC: &str = "weavon.write_classic";
 pub fn read_script(path: &str, max_bytes: usize) -> Result<Vec<u8>, Error> {
     weavon_core::read_real_file_limited(path, max_bytes).map_err(|error| {
         let message = if error.kind() == std::io::ErrorKind::FileTooLarge {
-            weavon_ast::join_text!("cannot read ", path, ": ", error)
+            say!("cannot read {}: {}", path, error)
         } else {
             open_error(path, &error)
         };
@@ -142,9 +142,9 @@ impl CustomScript {
     /// of Pandoc (exit code 4).
     pub fn reader_kind(&self) -> Result<ScriptKind, Error> {
         self.kind(["Reader", "ByteStringReader"])?.ok_or_else(|| {
-            Error::App(weavon_core::shared::text_owned(weavon_ast::join_text!(
-                self.path,
-                " does not contain a custom reader"
+            Error::App(weavon_core::shared::text_owned(say!(
+                "{} does not contain a custom reader",
+                self.path
             )))
         })
     }
@@ -159,9 +159,10 @@ impl CustomScript {
         if matches!(self.global("Doc")?, Value::Function(_)) {
             return Ok(ScriptKind::Text);
         }
-        Err(Error::App(weavon_core::shared::text_owned(
-            weavon_ast::join_text!(self.path, " does not contain a custom writer"),
-        )))
+        Err(Error::App(weavon_core::shared::text_owned(say!(
+            "{} does not contain a custom writer",
+            self.path
+        ))))
     }
 
     /// The extensions of the format `FILE.lua+a-b`: the defaults of the
@@ -198,9 +199,9 @@ impl CustomScript {
             for pair in table.pairs::<Value, Value>() {
                 let (name, on) = pair.map_err(|error| Error::Lua(to(error.to_string())))?;
                 let name = cx.text(&name).map_err(|error| {
-                    Error::Lua(to(weavon_ast::join_text!(
-                        error.text(),
-                        "\n\twhile retrieving key\n\twhile retrieving key-value pair"
+                    Error::Lua(to(say!(
+                        "{}\n\twhile retrieving key\n\twhile retrieving key-value pair",
+                        error.text()
                     )))
                 })?;
                 let name = if name == "lhs" {
@@ -488,7 +489,9 @@ pub struct InterpreterRequest {
     pub arguments: Vec<String>,
 }
 
-const LUA_USAGE: &str = "\
+fn lua_option_error(reason: &str) -> Error {
+    let usage = cold!(
+        "\
 Usage: pandoc lua [options] [script [args]]
   -e stat    execute string 'stat'
   -i         interactive mode
@@ -497,15 +500,12 @@ Usage: pandoc lua [options] [script [args]]
              require library 'module' into global 'g'
   -v         show version information
   -E         ignore environment variables -- partially supported
-  -W         turn warnings on -- currently not supported";
-
-fn lua_option_error(reason: &str) -> Error {
-    Error::Fatal(weavon_core::shared::text_owned(weavon_ast::join_text!(
-        "pandoc: user error (",
+  -W         turn warnings on -- currently not supported"
+    );
+    Error::Fatal(weavon_core::shared::text_owned(say!(
+        "pandoc: user error ({}\n{}\n)",
         reason,
-        "\n",
-        LUA_USAGE,
-        "\n)"
+        usage
     )))
 }
 
@@ -560,11 +560,7 @@ pub fn parse_interpreter_args(
             break;
         }
         if arg.starts_with("--") {
-            return Err(lua_option_error(&weavon_ast::join_text!(
-                "unrecognized option `",
-                arg,
-                "'"
-            )));
+            return Err(lua_option_error(&say!("unrecognized option `{}'", arg)));
         }
         request.raw_options.push(arg.clone());
         let cluster = arg.at(1..);
@@ -583,10 +579,9 @@ pub fn parse_interpreter_args(
                         index += 1;
                         let Some(next) = arguments.get(index) else {
                             let label = if ch == 'e' { "stat" } else { "mod" };
-                            return Err(lua_option_error(&weavon_ast::join_text!(
-                                "option `-",
+                            return Err(lua_option_error(&say!(
+                                "option `-{}' requires an argument {}",
                                 ch,
-                                "' requires an argument ",
                                 label
                             )));
                         };
@@ -601,11 +596,7 @@ pub fn parse_interpreter_args(
                     break;
                 }
                 other => {
-                    return Err(lua_option_error(&weavon_ast::join_text!(
-                        "unrecognized option `-",
-                        other,
-                        "'"
-                    )));
+                    return Err(lua_option_error(&say!("unrecognized option `-{}'", other)));
                 }
             }
         }
@@ -694,7 +685,7 @@ pub fn run_interpreter(
         )?;
         let enter_repl = request.enters_repl(stdin_is_terminal);
         if request.show_version || enter_repl {
-            crate::repl::write_banner_stdout(lua, crate::repl::PANDOC_BANNER);
+            crate::repl::write_banner_stdout(lua, crate::repl::pandoc_banner_text());
         }
         if request.warnings {
             let warn = push::raw_get_value(&lua.globals(), "warn")?;

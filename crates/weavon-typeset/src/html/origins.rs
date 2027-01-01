@@ -1,6 +1,6 @@
 //! The paths of the prepared tree in the caller's tree.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use weavon_core::NodePath;
 
@@ -27,7 +27,7 @@ impl Origins {
 
     pub(super) fn finish(mut self) -> Self {
         // A later record for the same path replaces the earlier one.
-        self.0.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        self.0.sort_cold_fn(|a, b| a.0.cmp(&b.0));
         self
     }
 

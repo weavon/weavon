@@ -79,7 +79,7 @@ impl ScopedNativeHost {
     fn network(&mut self, url: &str) -> Result<&mut GuardedNativeHost> {
         self.network.as_mut().ok_or_else(|| Error::Http {
             url: crate::shared::text_from(url),
-            message: crate::shared::text_from("network access is not available"),
+            message: crate::shared::text_from(cold!("network access is not available")),
         })
     }
 
@@ -115,6 +115,10 @@ impl ScopedNativeHost {
 }
 
 impl Host for ScopedNativeHost {
+    fn uses_real_files(&self) -> bool {
+        true
+    }
+
     fn supports_single_hop_fetch(&self) -> bool {
         true
     }
@@ -421,7 +425,7 @@ fn check_abort(
     if cancel.is_some_and(crate::CancelToken::is_cancelled) {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "The conversion was cancelled.",
+            cold!("The conversion was cancelled."),
         ));
     }
     if deadline.is_some_and(|d| Instant::now() >= d) {
@@ -512,7 +516,7 @@ fn run_command(
             }
             PipeRecv::Disconnected => {
                 stop(&mut child, group_leader);
-                return Err(io::Error::other("process pipe channel disconnected"));
+                return Err(io::Error::other(cold!("process pipe channel disconnected")));
             }
         }
     }

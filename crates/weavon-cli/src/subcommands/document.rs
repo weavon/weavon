@@ -428,7 +428,7 @@ impl ExtractionCoverage {
     #[inline(never)]
     pub(crate) fn summary(&self) -> String {
         if !self.missing_pages.is_empty() {
-            let mut out = String::from("Missing or unreadable pages: ");
+            let mut out = String::from(cold!("Missing or unreadable pages: "));
             for (i, &page) in self.missing_pages.iter().enumerate() {
                 if i > 0 {
                     out.push_str(", ");
@@ -441,7 +441,7 @@ impl ExtractionCoverage {
         if let Some(first) = self.missing_sections.first() {
             return first.clone();
         }
-        "Text extraction was incomplete.".to_owned()
+        cold!("Text extraction was incomplete.").to_owned()
     }
 }
 
@@ -550,7 +550,7 @@ pub(crate) fn warn_if_skipped(doc: &Pandoc, context: &mut Context) {
     {
         context.emit_diagnostic(weavon::Diagnostic::warning(
             EMPTY_EXTRACTION,
-            "The reader skipped content and recovered no document body.",
+            cold!("The reader skipped content and recovered no document body."),
         ));
     }
 }
@@ -563,7 +563,7 @@ pub(crate) fn warn_if_empty(doc: &Pandoc, context: &mut Context) {
     {
         context.emit_diagnostic(weavon::Diagnostic::warning(
             EMPTY_EXTRACTION,
-            "The document contains text but the writer produced no output.",
+            cold!("The document contains text but the writer produced no output."),
         ));
     }
 }

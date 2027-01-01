@@ -16,14 +16,8 @@ use super::{
     CROSSREF_PREFIXES, Fail, Lifecycle, Lsp, Roots, diagnostic, str_at, value_at, x_options,
 };
 
-const DIV_CLASSES: &[&str] = &[
-    ".callout-note",
-    ".callout-tip",
-    ".callout-warning",
-    ".callout-important",
-    ".callout-caution",
-    ".include",
-];
+const DIV_CLASSES: &str =
+    ".callout-note .callout-tip .callout-warning .callout-important .callout-caution .include";
 
 /// A named root always selects [`Roots::Workspace`], also when it is not a
 /// folder. The server then does not read the folder of a document instead.
@@ -132,7 +126,7 @@ impl Lsp<'_> {
             if self.lifecycle != Lifecycle::Uninitialized {
                 return Err((
                     INVALID_REQUEST,
-                    "the server is already initialized".to_owned(),
+                    cold!("the server is already initialized").to_owned(),
                 ));
             }
             self.lifecycle = Lifecycle::Initialized;
@@ -286,10 +280,10 @@ impl Lsp<'_> {
             ]));
         };
         if let Some((_, rest)) = word.rsplit_once('@') {
-            let prefix = CROSSREF_PREFIXES.iter().find(|p| rest.starts_with(**p));
+            let prefix = CROSSREF_PREFIXES.split(' ').find(|p| rest.starts_with(p));
             let marks = self.doc(uri).map_or(&[][..], |doc| &doc.marks);
             for mark in marks.iter().filter(|mark| mark.kind == Kind::Label) {
-                if mark.name.starts_with(prefix.copied().unwrap_or(""))
+                if mark.name.starts_with(prefix.unwrap_or(""))
                     && (prefix.is_some() || mark.name.contains(':'))
                 {
                     add(&mark.name, "18", "cross-reference", typed(rest));
@@ -306,7 +300,7 @@ impl Lsp<'_> {
                 add(name, "10", summary, typed(option));
             }
         } else if before.trim_start().starts_with(":::") && word.starts_with('.') {
-            for class in DIV_CLASSES {
+            for class in DIV_CLASSES.split(' ') {
                 add(class, "12", "fenced div class", typed(word));
             }
         }

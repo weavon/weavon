@@ -127,14 +127,13 @@ impl RedactionVerifier {
             if !reported[category as usize] {
                 reported[category as usize] = true;
                 let cat_name = category.name();
-                let detail =
-                    weavon_ast::join_text!("Detected unredacted ", cat_name, " match in output.");
+                let detail = say!("Detected unredacted {} match in output.", cat_name);
                 push_leak(leaks, location, cat_name, detail);
             }
         }
 
         if !reported[Category::Term as usize] && holds(&self.redacted_tokens, text) {
-            let detail = "Previously redacted token survived in output.";
+            let detail = cold!("Previously redacted token survived in output.");
             push_leak(leaks, location, "REDACTED_TOKEN", detail.to_owned());
         }
     }
@@ -161,7 +160,7 @@ impl RedactionVerifier {
     ) {
         self.scan_text(location, text, leaks);
         if self.scrubs_metadata() && holds(&self.removed_metadata, text) {
-            let detail = "Stripped metadata value survived in output metadata.";
+            let detail = cold!("Stripped metadata value survived in output metadata.");
             push_leak(leaks, location, "METADATA", detail.to_owned());
         }
     }

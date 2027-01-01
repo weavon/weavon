@@ -122,7 +122,7 @@ impl Build for RawObject {
 
     fn number(cur: &Cursor<'_>, _: Object) -> Result<Self> {
         let text = std::str::from_utf8(cur.token_bytes())
-            .map_err(|_| Fault::malformed(cur.token_start(), "invalid number"))?;
+            .map_err(|_| Fault::malformed(cur.token_start(), cold!("invalid number")))?;
         Ok(Self::Number(RawNumber(text.into())))
     }
 }
@@ -177,7 +177,7 @@ impl CosDoc<'_> {
         }
         match Parser::new(&mut cur).object(0)? {
             RawObject::Dict(dict) => Ok(Some(dict)),
-            _ => Err(Fault::malformed(offset, "the trailer is not a dictionary").into()),
+            _ => Err(Fault::malformed(offset, cold!("the trailer is not a dictionary")).into()),
         }
     }
 }

@@ -418,14 +418,13 @@ fn tag_name(tag: &str) -> &str {
 }
 
 fn landmarks(html: &str) -> Vec<&str> {
-    const TITLES: [&str; 8] = ["h1", "h2", "h3", "h4", "h5", "h6", "caption", "figcaption"];
-    const OBJECTS: [&str; 8] = [
-        "figure", "img", "pre", "script", "section", "style", "svg", "table",
-    ];
     tags(html)
         .filter_map(|(at, tag)| {
             let name = tag_name(tag);
-            if TITLES.contains(&name) {
+            if weavon_ast::is_name!(
+                name,
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "caption" | "figcaption"
+            ) {
                 let rest = html.get(at..)?;
                 return rest.get(..rest.find(&weavon_ast::join_text!("</", name, ">"))?);
             }
@@ -435,7 +434,11 @@ fn landmarks(html: &str) -> Vec<&str> {
                     .and_then(|(_, rest)| rest.split('"').next());
                 value.is_some_and(|name| !(name.starts_with("cb") && name.contains('-')))
             });
-            (OBJECTS.contains(&name) || has_name).then_some(tag)
+            let is_object = weavon_ast::is_name!(
+                name,
+                "figure" | "img" | "pre" | "script" | "section" | "style" | "svg" | "table"
+            );
+            (is_object || has_name).then_some(tag)
         })
         .collect()
 }
@@ -752,21 +755,10 @@ impl Syntax {
     }
 
     fn fixed_words(self, text: &str, has_hidden_definition: bool) -> Option<Vec<&str>> {
-        const NAMES: [&str; 12] = [
-            "]:",
-            "\"cb",
-            "'cb",
-            "=cb",
-            "#cb",
-            "\\addtocounter",
-            "\\bibliography",
-            "\\graphicspath",
-            "\\include",
-            "\\input",
-            "\\refstepcounter",
-            "\\setcounter",
-        ];
-        if NAMES.iter().any(|name| text.contains(name)) || self.changes_meaning(text) {
+        let has_marker = cold!("]: \"cb 'cb =cb #cb \\addtocounter \\bibliography \\graphicspath \\include \\input \\refstepcounter \\setcounter")
+            .split(' ')
+            .any(|name| text.contains(name));
+        if has_marker || self.changes_meaning(text) {
             return None;
         }
         if self != Self::Markdown && !self.is_balanced(text) {
@@ -805,34 +797,32 @@ impl Syntax {
     }
 
     fn is_fixed(self, word: &str) -> bool {
-        const LATEX_STYLES: [&str; 14] = [
-            "",
-            "dots",
-            "emph",
-            "href",
-            "item",
-            "ldots",
-            "textbf",
-            "textit",
-            "textrm",
-            "textsc",
-            "textsf",
-            "texttt",
-            "underline",
-            "url",
-        ];
         let mut commands = word.split('\\').skip(1).map(command_name);
         match self {
             // An escape or an entity makes plain text of a mark.
-            Self::Markdown => [
-                "<", "@", "```", "~~~", ":::", "$$", "[^", "^[", "{{", "{=", "\\", "&",
-            ]
-            .iter()
-            .any(|mark| word.contains(mark)),
-            Self::Typst => ["<", "@", "#", "```", "\\"]
-                .iter()
+            Self::Markdown => "< @ ``` ~~~ ::: $$ [^ ^[ {{ {= \\ &"
+                .split(' ')
                 .any(|mark| word.contains(mark)),
-            Self::Latex => commands.any(|name| !LATEX_STYLES.contains(&name)),
+            Self::Typst => "< @ # ``` \\".split(' ').any(|mark| word.contains(mark)),
+            Self::Latex => commands.any(|name| {
+                !name.is_empty()
+                    && !weavon::ast::is_name!(
+                        name,
+                        "dots"
+                            | "emph"
+                            | "href"
+                            | "item"
+                            | "ldots"
+                            | "textbf"
+                            | "textit"
+                            | "textrm"
+                            | "textsc"
+                            | "textsf"
+                            | "texttt"
+                            | "underline"
+                            | "url"
+                    )
+            }),
         }
     }
 

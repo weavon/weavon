@@ -259,7 +259,7 @@ pub(super) fn write_external_pdf_output(
         .native
         .depfile
         .as_ref()
-        .map(|depfile| depfile.host(weavon::NativeHost));
+        .map(|depfile| depfile.host(weavon::NativeHost.boxed()));
     let host: &mut dyn weavon_pdf::PdfHost = match &mut recording {
         Some(recording) => recording,
         None => &mut native,
