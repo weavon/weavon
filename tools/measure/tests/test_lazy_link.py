@@ -1,3 +1,4 @@
+import os
 import platform
 import re
 import signal
@@ -143,6 +144,10 @@ STRICT = """
 """.split()
 
 
+def sections(file: Path) -> str:
+    return subprocess.run(["otool", "-l", str(file)], check=True, capture_output=True, text=True).stdout
+
+
 @unittest.skipUnless(sys.platform == "darwin" and platform.machine() == "arm64", "needs macOS on Apple silicon, I-SETUP-04")
 class LazyLink(unittest.TestCase):
     @classmethod
@@ -200,6 +205,46 @@ class LazyLink(unittest.TestCase):
         self.assertEqual(lazy_link.main(self.arguments(THREADS)), 0)
         for _ in range(50):
             self.assertEqual(self.run_program().returncode, 0)
+
+    def test_a_debug_build_keeps_its_unwind_tables(self) -> None:
+        *flags, main, _, program = self.arguments(CALLS)
+        unlinked = self.folder / "main.o"
+        subprocess.run(["cc", "-O1", "-fno-builtin", "-c", main, "-o", str(unlinked)], check=True)
+        for environ, kept in (({}, False), ({"CARGO_PROFILE_DIST_DEBUG": "true"}, True)):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
+                self.assertEqual(lazy_link.main([*flags, str(unlinked), "-o", program]), 0)
+                self.assertEqual("__unwind_info" in sections(Path(program)), kept)
+                self.assertEqual(self.run_program().returncode, 9)
+
+    def test_a_debug_build_keeps_the_unwind_tables_of_the_resolver(self) -> None:
+        *flags, main, _, program = self.arguments(CALLS)
+        unlinked = self.folder / "main.o"
+        subprocess.run(["cc", "-O1", "-fno-builtin", *lazy_link.NO_UNWIND, "-c", main, "-o", str(unlinked)], check=True)
+        for environ, kept in (({}, False), ({"CARGO_PROFILE_DIST_DEBUG": "true"}, True)):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
+                self.assertEqual(lazy_link.main([*flags, str(unlinked), "-o", program]), 0)
+                self.assertEqual("__unwind_info" in sections(Path(program)), kept)
+
+    def test_a_program_and_its_archives_have_no_unwind_tables(self) -> None:
+        *flags, main, _, program = self.arguments(CALLS.replace("return fma(", "return more() + fma("))
+        source = Path(main)
+        source.write_text(source.read_text(encoding="utf-8").replace("static int (*const", "int more(void);\nstatic int (*const"), encoding="utf-8")
+        library, archive = self.folder / "more.o", self.folder / "libmore.a"
+        code = 'int puts(const char *);\nint more(void) { puts("more"); return 0; }\n'
+        subprocess.run(["cc", "-c", "-x", "c", "-", "-o", str(library)], input=code, text=True, check=True)
+        subprocess.run(["ar", "-rcs", str(archive), str(library)], check=True, capture_output=True)
+        unlinked = self.folder / "main.o"
+        subprocess.run(["cc", "-O1", "-fno-builtin", "-c", main, "-o", str(unlinked)], check=True)
+
+        self.assertIn("compact_unwind", sections(unlinked))
+        before = unlinked.read_bytes(), archive.read_bytes()
+        arguments = [*flags, str(unlinked), "-Wl,-force_load", f"-Wl,{archive}", "-o", program]
+        self.assertEqual(lazy_link.main(arguments), 0)
+        for table in ("__unwind_info", "__eh_frame", "__gcc_except_tab"):
+            self.assertNotIn(table, sections(Path(program)))
+        done = self.run_program()
+        self.assertEqual((done.returncode, done.stdout), (9, "A 1 2.828 -7 3 1\n77 1\nNo such file or directory\nmore\n"))
+        self.assertEqual((unlinked.read_bytes(), archive.read_bytes()), before)
 
     def test_a_weak_import_stays_an_import(self) -> None:
         self.assertEqual(lazy_link.main(self.arguments(WEAK)), 0)
