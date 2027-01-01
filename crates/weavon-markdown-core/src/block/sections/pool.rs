@@ -21,116 +21,118 @@ pub(super) struct ResolveBatch {
     pub(super) budgets: Budgets,
     pub(super) stop: AtomicBool,
     pub(super) next: AtomicUsize,
+    /// Set when each part is read and only its citation numbers move.
+    pub(super) shifts: AtomicBool,
     pub(super) chunks: Vec<Mutex<ResolveChunk>>,
 }
 
-pub(super) enum PoolTask {
-    Idle,
-    Resolve(Arc<ResolveBatch>),
-    Shift(Arc<ResolveBatch>),
-    Exit,
+struct PoolState {
+    /// The number of threads that started.
+    threads: usize,
+    generation: u64,
+    /// The work of this generation. With `None`, the threads end.
+    batch: Option<Arc<ResolveBatch>>,
+    /// The threads that finished this generation.
+    done: usize,
+    /// The threads that ended, also after a panic.
+    gone: usize,
 }
 
-pub(super) struct PoolState {
-    pub(super) generation: u64,
-    pub(super) task: PoolTask,
-    pub(super) alive: usize,
-    pub(super) busy: usize,
-}
-
+/// Keeps the threads of the read for the inline phase.
 pub(super) struct WorkerPool {
-    pub(super) state: Mutex<PoolState>,
-    pub(super) wake_workers: Condvar,
-    pub(super) wake_main: Condvar,
+    state: Mutex<PoolState>,
+    wake_workers: Condvar,
+    wake_main: Condvar,
 }
 
 impl WorkerPool {
     pub(super) fn new() -> Self {
         WorkerPool {
             state: Mutex::new(PoolState {
+                threads: 0,
                 generation: 0,
-                task: PoolTask::Idle,
-                alive: 0,
-                busy: 0,
+                batch: None,
+                done: 0,
+                gone: 0,
             }),
             wake_workers: Condvar::new(),
             wake_main: Condvar::new(),
         }
     }
 
+    /// Runs `read` and then the batches of [`Self::run`] on a new thread.
+    pub(super) fn serve(&self, read: impl FnOnce() -> Parser) {
+        let _gone = Gone(self);
+        let mut worker = read();
+        let mut seen = 0;
+        loop {
+            let mut state = lock(&self.state);
+            state.done += 1;
+            self.wake_main.notify_one();
+            while state.generation == seen {
+                state = self
+                    .wake_workers
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            seen = state.generation;
+            let batch = state.batch.clone();
+            drop(state);
+            let Some(batch) = batch else { return };
+            batch.run(&mut worker);
+        }
+    }
+
+    /// Waits until all `threads` threads finished the read.
+    pub(super) fn join_read(&self, threads: usize) {
+        lock(&self.state).threads = threads;
+        self.wait();
+    }
+
     #[inline(never)]
-    pub(super) fn wait_busy_zero(&self) {
-        let mut st = lock(&self.state);
-        while st.busy > 0 {
-            st = self
+    fn wait(&self) {
+        let mut state = lock(&self.state);
+        while state.done + state.gone < state.threads {
+            state = self
                 .wake_main
-                .wait(st)
+                .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        state.batch = None;
     }
 
     #[inline(never)]
-    pub(super) fn dispatch(&self, task: PoolTask) -> bool {
-        let mut st = lock(&self.state);
-        if st.alive == 0 {
-            return false;
-        }
-        st.busy = st.alive;
-        st.task = task;
-        st.generation = st.generation.wrapping_add(1);
+    fn start(&self, batch: Option<Arc<ResolveBatch>>) {
+        let mut state = lock(&self.state);
+        state.done = 0;
+        state.batch = batch;
+        state.generation += 1;
         self.wake_workers.notify_all();
-        true
     }
 
-    #[inline(never)]
-    pub(super) fn clear_task(&self) {
-        lock(&self.state).task = PoolTask::Idle;
-    }
-
-    #[inline(never)]
-    pub(super) fn shutdown(&self) {
-        let mut st = lock(&self.state);
-        st.task = PoolTask::Exit;
-        st.generation = st.generation.wrapping_add(1);
-        self.wake_workers.notify_all();
+    /// Runs `batch` on the caller and on all threads.
+    pub(super) fn run(&self, caller: &mut Parser, batch: &Arc<ResolveBatch>) {
+        self.start(Some(Arc::clone(batch)));
+        batch.run(caller);
+        self.wait();
     }
 }
 
+/// Ends the threads of a pool.
 pub(super) struct PoolShutdown<'a>(pub(super) &'a WorkerPool);
 
 impl Drop for PoolShutdown<'_> {
-    #[inline(never)]
     fn drop(&mut self) {
-        self.0.shutdown();
+        self.0.start(None);
     }
 }
 
-pub(super) struct AliveGuard<'a>(pub(super) &'a WorkerPool);
+struct Gone<'a>(&'a WorkerPool);
 
-impl Drop for AliveGuard<'_> {
-    #[inline(never)]
+impl Drop for Gone<'_> {
     fn drop(&mut self) {
-        let mut st = lock(&self.0.state);
-        st.alive = st.alive.saturating_sub(1);
-        if st.busy > st.alive {
-            st.busy = st.alive;
-        }
-        if st.busy == 0 {
-            self.0.wake_main.notify_one();
-        }
-    }
-}
-
-pub(super) struct BusyGuard<'a>(pub(super) &'a WorkerPool);
-
-impl Drop for BusyGuard<'_> {
-    #[inline(never)]
-    fn drop(&mut self) {
-        let mut st = lock(&self.0.state);
-        st.busy = st.busy.saturating_sub(1);
-        if st.busy == 0 {
-            self.0.wake_main.notify_one();
-        }
+        lock(&self.0.state).gone += 1;
+        self.0.wake_main.notify_one();
     }
 }
 
@@ -171,8 +173,18 @@ pub(super) fn run_read_loop(worker: &mut Parser, job: &ReadJob<'_>) {
     }
 }
 
+impl ResolveBatch {
+    fn run(&self, thread: &mut Parser) {
+        if self.shifts.load(Relaxed) {
+            run_shift_loop(self);
+        } else {
+            run_resolve_loop(thread, self);
+        }
+    }
+}
+
 #[inline(never)]
-pub(super) fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
+fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
     thread.shared = Some(Arc::clone(&batch.shared));
     thread.expansions = Some(ThreadExpansions {
         all: Arc::clone(&batch.expansions),

@@ -20,7 +20,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use weavon_ast::SortCold as _;
 use weavon_core::Context;
-use weavon_core::parallel::ThreadSlot as Slot;
+use weavon_core::parallel::with_helpers;
 
 /// Makes a parser with the options and limits of the caller.
 pub type Fork<'r> = dyn Fn() -> Parser + Sync + 'r;
@@ -142,8 +142,7 @@ mod shift;
 mod spans;
 
 use pool::{
-    AliveGuard, BusyGuard, PoolShutdown, PoolTask, ReadJob, ResolveBatch, ResolveChunk, WorkerPool,
-    run_read_loop, run_resolve_loop, run_shift_loop,
+    PoolShutdown, ReadJob, ResolveBatch, ResolveChunk, WorkerPool, run_read_loop, run_shift_loop,
 };
 use shift::shift_cites_block;
 pub(super) use spans::Span;
@@ -286,14 +285,10 @@ impl ActiveThreads<'_, '_> {
             budgets,
             stop: AtomicBool::new(false),
             next: AtomicUsize::new(0),
+            shifts: AtomicBool::new(false),
             chunks,
         });
-        let dispatched = self.pool.dispatch(PoolTask::Resolve(Arc::clone(&batch)));
-        run_resolve_loop(&mut self.caller, &batch);
-        if dispatched {
-            self.pool.wait_busy_zero();
-            self.pool.clear_task();
-        }
+        self.pool.run(&mut self.caller, &batch);
         if batch.stop.load(Relaxed) {
             parser.doubtful = true;
             return true;
@@ -324,15 +319,11 @@ impl ActiveThreads<'_, '_> {
         }
         if cited_blocks > 0 {
             batch.next.store(0, Relaxed);
+            batch.shifts.store(true, Relaxed);
             if cited_blocks < 32 || cited_chunks <= 1 {
                 run_shift_loop(&batch);
             } else {
-                let dispatched = self.pool.dispatch(PoolTask::Shift(Arc::clone(&batch)));
-                run_shift_loop(&batch);
-                if dispatched {
-                    self.pool.wait_busy_zero();
-                    self.pool.clear_task();
-                }
+                self.pool.run(&mut self.caller, &batch);
             }
         }
         for (chunk_indices, slot) in top.chunks(size).zip(&batch.chunks) {
@@ -350,8 +341,6 @@ impl ActiveThreads<'_, '_> {
 pub(super) struct Threads<'r> {
     count: usize,
     section_size: usize,
-    /// The most threads of the process, without the callers.
-    most: usize,
     depth: usize,
     fork: &'r Fork<'r>,
 }
@@ -368,7 +357,6 @@ impl<'r> Threads<'r> {
             || Threads {
                 count,
                 section_size,
-                most: cores - 1,
                 depth: thread_depth(),
                 fork,
             },
@@ -379,31 +367,6 @@ impl<'r> Threads<'r> {
         let mut parser = (self.fork)();
         parser.thread_depth = self.depth;
         parser
-    }
-
-    /// Returns a slot for each thread that can help the caller with `jobs`
-    /// jobs, or `None` when the caller must do the work alone.
-    fn slots(&self, jobs: usize) -> Option<Vec<Slot>> {
-        let slots: Vec<Slot> = (1..self.count.min(jobs))
-            .map_while(|_| Slot::take(self.most))
-            .collect();
-        (!slots.is_empty() || (jobs > 1 && forced().is_some())).then_some(slots)
-    }
-
-    /// Runs `job` on the caller and on one thread for each slot. The job must
-    /// take its work from a shared queue, because the system can refuse to
-    /// start a thread.
-    #[cfg(test)]
-    fn run(slots: &[Slot], job: &(dyn Fn() + Sync)) {
-        std::thread::scope(|scope| {
-            for _ in slots {
-                let thread = std::thread::Builder::new().stack_size(STACK);
-                if thread.spawn_scoped(scope, job).is_err() {
-                    break;
-                }
-            }
-            job();
-        });
     }
 
     /// Returns `None` when one parser must read the whole text.
@@ -435,8 +398,7 @@ impl<'r> Threads<'r> {
         (spans.size, spans.most) = (self.section_size, usize::MAX);
         let next = spans.next().filter(|next| next.end < text.len())?;
         let rest = text.len() - next.end;
-        let slots = self.slots(1 + rest.div_ceil(self.section_size))?;
-        count(Count::Tried, 1);
+        let helpers = (self.count - 1).min(rest.div_ceil(self.section_size));
         let job = ReadJob {
             text,
             after: self.section_size / PART_AFTER,
@@ -449,68 +411,34 @@ impl<'r> Threads<'r> {
             stop: AtomicBool::new(false),
         };
         let pool = WorkerPool::new();
-        let result = std::thread::scope(|scope| {
-            for _ in &slots {
-                {
-                    let mut st = lock(&pool.state);
-                    st.alive += 1;
-                    st.busy += 1;
-                }
-                let thread = std::thread::Builder::new().stack_size(STACK);
-                if thread
-                    .spawn_scoped(scope, || {
-                        let _alive = AliveGuard(&pool);
-                        let mut worker = self.parser();
-                        {
-                            let _busy = BusyGuard(&pool);
-                            run_read_loop(&mut worker, &job);
-                        }
-                        let mut seen = 0u64;
-                        loop {
-                            let task = {
-                                let mut st = lock(&pool.state);
-                                while st.generation == seen {
-                                    st = pool
-                                        .wake_workers
-                                        .wait(st)
-                                        .unwrap_or_else(PoisonError::into_inner);
-                                }
-                                seen = st.generation;
-                                match &st.task {
-                                    PoolTask::Idle => continue,
-                                    PoolTask::Resolve(b) => PoolTask::Resolve(Arc::clone(b)),
-                                    PoolTask::Shift(b) => PoolTask::Shift(Arc::clone(b)),
-                                    PoolTask::Exit => break,
-                                }
-                            };
-                            let _busy = BusyGuard(&pool);
-                            match task {
-                                PoolTask::Resolve(batch) => run_resolve_loop(&mut worker, &batch),
-                                PoolTask::Shift(batch) => run_shift_loop(&batch),
-                                PoolTask::Idle | PoolTask::Exit => {}
-                            }
-                        }
-                    })
-                    .is_err()
-                {
-                    let mut st = lock(&pool.state);
-                    st.alive -= 1;
-                    st.busy -= 1;
-                    break;
-                }
-            }
+        let read = || {
+            pool.serve(|| {
+                let mut worker = self.parser();
+                run_read_loop(&mut worker, &job);
+                worker
+            });
+        };
+        let (mut lead_parser, mut result) = (Some(lead_parser), None);
+        with_helpers(helpers, STACK, &read, &mut |started| {
             let _shutdown = PoolShutdown(&pool);
+            if started == 0 && forced().is_none() {
+                return;
+            }
+            count(Count::Tried, 1);
             let mut caller = self.parser();
             run_read_loop(&mut caller, &job);
-            pool.wait_busy_zero();
-            let ready = std::mem::take(&mut *lock(&job.done));
+            pool.join_read(started);
             let mut active = ActiveThreads {
                 threads: self,
                 pool: &pool,
                 caller,
             };
-            self.join(lead_parser, text, ready, Some(&mut active))
-        })?;
+            let ready = std::mem::take(&mut *lock(&job.done));
+            result = lead_parser
+                .take()
+                .and_then(|parser| self.join(parser, text, ready, Some(&mut active)));
+        });
+        let result = result?;
         count(Count::Read, 1);
         Some(result)
     }
@@ -953,56 +881,5 @@ impl Parser {
             && !self.ordered_tex
             && !self.defs.ordered_lookups
             && self.finished_headers == self.defs.header_count()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Only one test at a time can compare [`ACTIVE`] with a number.
-    static ONE_TEST: Mutex<()> = Mutex::new(());
-
-    fn threads(most: usize) -> Threads<'static> {
-        Threads {
-            count: 8,
-            section_size: 1,
-            most,
-            depth: THREAD_DEPTH,
-            fork: &|| unreachable!("the test reads no text"),
-        }
-    }
-
-    #[test]
-    fn all_readers_share_the_threads_of_the_process() {
-        let _one_test = lock(&ONE_TEST);
-        assert!(threads(0).slots(100).is_none());
-        assert!(threads(7).slots(1).is_none());
-        let first = threads(5).slots(4).expect("three threads are free");
-        let second = threads(5).slots(100).expect("two threads are free");
-        assert_eq!((first.len(), second.len()), (3, 2));
-        assert!(threads(5).slots(100).is_none());
-        drop(first);
-        assert_eq!(threads(5).slots(100).map(|slots| slots.len()), Some(3));
-        drop(second);
-        assert_eq!(Slot::active(), 0);
-    }
-
-    #[test]
-    fn each_thread_gives_its_slot_back() {
-        let _one_test = lock(&ONE_TEST);
-        let caller = std::thread::current().id();
-        for panics in [false, true] {
-            let slots = threads(5).slots(100).expect("five threads are free");
-            let run = move || {
-                Threads::run(&slots, &|| {
-                    let on_caller = std::thread::current().id() == caller;
-                    assert!(on_caller || !panics, "a planned panic");
-                });
-            };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-            assert_eq!(result.is_err(), panics);
-            assert_eq!(Slot::active(), 0);
-        }
     }
 }
