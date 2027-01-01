@@ -801,6 +801,13 @@ class WorkflowAuditTests(GateTestCase):
                 )
                 self.assertEqual(selected, expected)
 
+    def test_platform_job_timeout_headroom(self) -> None:
+        workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = gate.workflow_audit.workflow_yaml.loads(workflow)["jobs"]["platform"]
+        timeout = int(job["timeout-minutes"])
+        self.assertGreaterEqual(timeout, 75)
+        self.assertLessEqual(timeout, gate.workflow_audit.MAX_JOB_MINUTES)
+
     def test_planted_fault_platform_job_with_another_condition_fails(self) -> None:
         reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("${{ !cancelled() && (", "${{ github.event_name == 'push' && (", 1))
         self.assertIn("the job of the required gate call '--profile platform' must not have `if:`", reason)

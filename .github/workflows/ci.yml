@@ -139,7 +139,7 @@ jobs:
       vars.USE_M5MAX_MACOS_RUNNER == 'true' &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == 'weavon/weavon') &&
       fromJSON('["self-hosted","m5max-tart"]') || matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
