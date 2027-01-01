@@ -2,23 +2,28 @@
 
 mod office;
 mod scan;
+mod tokens;
 #[cfg(feature = "format-office")]
 mod xlsx;
+mod xml;
 
 #[cfg(feature = "format-office")]
 pub(super) use office::{open_zip_sorted, read_utf8};
 
-use weavon_ast::SortCold as _;
 use weavon_core::{Context, FormatId, ReaderOptions, Result, TrackChanges};
 
 use super::{
     InventoryItem, InventoryState, LossCategory, LossEvent, LossOrigin, LossSeverity,
     OutputArtifact, SourceInput, cold_word,
 };
+#[cfg(feature = "format-office")]
+use scan::decode_annotation;
 use scan::{
-    TextScan, is_html_format, parse_text_doc, scan_combined_text, scan_pandoc_doc,
-    scan_plain_output,
+    META_ABSTRACT, META_ALL, META_ALT_BIT, META_AUTHOR, META_COUNT, META_DATE, META_SUBTITLE,
+    META_TITLE, MetaSlots, TextScan, is_html_format, parse_text_doc, parsed_meta_roles,
+    scan_pandoc_doc, scan_plain_output,
 };
+use tokens::{BAG_MATH, BAG_PUNCT, BAG_TEXT, TokenBag};
 
 pub(super) fn detail_text(idx: usize) -> &'static str {
     cold_word(38, idx)
@@ -31,78 +36,6 @@ pub(super) const DETAIL_EXCLUDED: usize = 3;
 
 pub(super) fn cap_u32(n: usize) -> u32 {
     n.min(u32::MAX as usize) as u32
-}
-
-#[derive(Default)]
-pub(super) struct TokenBag {
-    tokens: Vec<String>,
-}
-
-fn is_cjk_or_kana(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3040..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF
-    )
-}
-
-#[cold]
-#[inline(never)]
-fn push_tokens(text: &str, out: &mut Vec<String>) {
-    let mut current = String::new();
-    for ch in text.chars() {
-        if is_cjk_or_kana(ch) {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
-            out.push(ch.to_string());
-        } else if ch.is_alphanumeric() || matches!(ch, '£' | '€' | '¥' | '%') {
-            for lc in ch.to_lowercase() {
-                current.push(lc);
-            }
-        } else if !current.is_empty() {
-            out.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-}
-
-impl TokenBag {
-    #[cold]
-    #[inline(never)]
-    pub(super) fn from_text(text: &str) -> Self {
-        let mut tokens = Vec::new();
-        push_tokens(text, &mut tokens);
-        tokens.sort_cold();
-        Self { tokens }
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.tokens.is_empty()
-    }
-
-    /// Consumes every token in `needed` from `self`, preserving exact token
-    /// boundaries and multiplicity. Returns `true` only when every token had
-    /// sufficient remaining count.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn consume(&mut self, needed: &TokenBag) -> bool {
-        let mut ok = true;
-        let mut i = 0usize;
-        for tok in &needed.tokens {
-            while i < self.tokens.len() && self.tokens[i].as_str() < tok.as_str() {
-                i += 1;
-            }
-            if i < self.tokens.len() && self.tokens[i] == *tok {
-                self.tokens[i].clear();
-                i += 1;
-            } else {
-                ok = false;
-            }
-        }
-        ok
-    }
 }
 
 pub(super) struct InspectCtx<'a> {
@@ -231,6 +164,34 @@ impl InspectCtx<'_> {
             let ev = (!self.has_event("image-dropped") && !self.has_event("media-missing"))
                 .then_some(("image-dropped", LossCategory::Image));
             self.record_checked(kind, source, count, ref_kept, ev);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_math(&mut self, source: Option<&str>, expected: usize, math_text: &str) {
+        let count = cap_u32(expected);
+        let degraded = self.has_event("math-degraded") || self.has_event("W_PDF_MATH_FALLBACK");
+        let text_ok = self.replayed || self.view.consume_math_text(math_text);
+        let expects_markup = !self.replayed && self.view.format != Some(FormatId::Pdf);
+        let markup_ok = !expects_markup || self.view.math_count >= expected;
+        if degraded && (text_ok || self.view.non_empty) {
+            self.push_item(
+                "math",
+                source,
+                InventoryState::Changed,
+                count,
+                detail_text(DETAIL_VERIFIED),
+            );
+        } else {
+            let kept = text_ok && markup_ok;
+            self.record_checked(
+                "math",
+                source,
+                count,
+                kept,
+                Some(("source-math-lost", LossCategory::Math)),
+            );
         }
     }
 
@@ -374,10 +335,14 @@ fn parse_format(format: &str) -> Option<FormatId> {
 
 pub(super) struct OutputView {
     tokens: TokenBag,
+    punct_tokens: TokenBag,
+    math_tokens: TokenBag,
+    math_from_body: bool,
+    meta: MetaSlots,
+    meta_roles_supported: u8,
     zip_entries: Vec<String>,
     non_empty: bool,
     format: Option<FormatId>,
-    strict_links: bool,
     links: Vec<String>,
     pub(super) image_count: usize,
     pub(super) math_count: usize,
@@ -386,18 +351,7 @@ pub(super) struct OutputView {
         not(feature = "format-office"),
         allow(dead_code, reason = "used by Office inventory")
     )]
-    pub(super) tracked_change_markers: usize,
-    #[cfg_attr(
-        not(feature = "format-office"),
-        allow(dead_code, reason = "used by Office inventory")
-    )]
-    pub(super) comment_markers: usize,
-    #[cfg_attr(
-        not(feature = "format-office"),
-        allow(dead_code, reason = "used by Office inventory")
-    )]
-    attr_values: Vec<String>,
-    raw_text: String,
+    annotations: Vec<String>,
 }
 
 impl OutputView {
@@ -410,80 +364,162 @@ impl OutputView {
     ) -> Result<Self> {
         let mut zip_entries = Vec::new();
         let mut links = Vec::new();
-        let mut attr_values = Vec::new();
-        let mut raw_text = String::new();
+        let mut annotations = Vec::new();
+        let mut meta = MetaSlots::default();
+        let math_text;
+        let mut math_fallback_from_body = false;
         let image_count;
         let mut math_count = 0usize;
         let mut table_count = 0usize;
-        let mut tracked_change_markers = 0usize;
-        let mut comment_markers = 0usize;
-        let mut strict_links = false;
+        let meta_roles_supported;
 
-        let token_text = match fmt {
+        let body_text = match fmt {
             Some(f) if is_zip_format(f) => {
                 let z = office::extract_zip_output(output.bytes, &mut zip_entries, context)?;
                 links = z.links;
                 image_count = z.image_count;
                 math_count = z.math_count;
+                math_text = z.math_text;
                 table_count = z.table_count;
-                tracked_change_markers = z.tracked_change_markers;
-                comment_markers = z.comment_markers;
-                attr_values = z.attr_values;
-                strict_links = true;
+                annotations = z.annotations;
+                meta = z.meta;
+                meta_roles_supported = match f {
+                    FormatId::Docx | FormatId::Odt | FormatId::Chunkedhtml => META_ALL,
+                    FormatId::Epub | FormatId::Epub2 | FormatId::Epub3 => {
+                        (1 << META_TITLE)
+                            | (1 << META_SUBTITLE)
+                            | (1 << META_AUTHOR)
+                            | (1 << META_DATE)
+                            | (1 << META_ABSTRACT)
+                    }
+                    _ => 0,
+                };
                 z.text
             }
             Some(FormatId::Pdf) => {
                 image_count = count_bytes(output.bytes, b"/Subtype /Image")
                     + count_bytes(output.bytes, b"/Subtype/Image");
                 extract_pdf_uris(output.bytes, &mut links);
-                extract_pdf_text(output.bytes, context, true).unwrap_or_default()
+                meta_roles_supported = 0;
+                math_fallback_from_body = true;
+                let (body, pdf_math) = extract_pdf_parts(output.bytes, context).unwrap_or_default();
+                math_text = pdf_math;
+                body
             }
             _ => {
                 let s = String::from_utf8_lossy(output.bytes);
                 let scan = if is_html_format(fmt) || s.trim_start().starts_with('<') {
-                    strict_links = true;
-                    office::scan_html_text(&s, context)?
+                    meta_roles_supported = META_ALL;
+                    xml::scan_html_text(&s, context)?
                 } else if let Some(doc) = parse_text_doc(output.format, &s, context) {
-                    strict_links = true;
-                    scan_pandoc_doc(&doc, true)
+                    meta_roles_supported = parsed_meta_roles(fmt);
+                    scan_pandoc_doc(&doc, true, false)
                 } else {
+                    meta_roles_supported = 0;
+                    math_fallback_from_body = true;
                     scan_plain_output(&s)
                 };
-                raw_text = s.into_owned();
                 links = scan.links;
                 image_count = scan.image_count;
                 math_count = scan.math_count;
+                math_text = scan.math_text;
                 table_count = scan.table_count;
-                tracked_change_markers = scan.tracked_change_markers;
-                comment_markers = scan.comment_markers;
-                attr_values = scan.attr_values;
-                scan_combined_text(scan.body_text, &scan.meta_text, &scan.math_text)
+                annotations = scan.annotations;
+                meta = scan.meta;
+                scan.body_text
             }
         };
-        let tokens = TokenBag::from_text(&token_text);
-        let non_empty = !tokens.is_empty() || !zip_entries.is_empty() || image_count > 0;
+        let tokens = TokenBag::build(&body_text, BAG_TEXT);
+        let punct_tokens = TokenBag::build(&body_text, BAG_PUNCT);
+        let math_tokens = if math_text.is_empty() && math_fallback_from_body {
+            TokenBag::build(&body_text, BAG_MATH)
+        } else {
+            TokenBag::build(&math_text, BAG_MATH)
+        };
+        let non_empty = !tokens.is_empty()
+            || !punct_tokens.is_empty()
+            || !math_tokens.is_empty()
+            || !zip_entries.is_empty()
+            || image_count > 0;
         Ok(Self {
             tokens,
+            punct_tokens,
+            math_tokens,
+            math_from_body: math_fallback_from_body,
+            meta,
+            meta_roles_supported,
             zip_entries,
             non_empty,
             format: fmt,
-            strict_links,
             links,
             image_count,
             math_count,
             table_count,
-            tracked_change_markers,
-            comment_markers,
-            attr_values,
-            raw_text,
+            annotations,
         })
     }
 
     #[cold]
     #[inline(never)]
     pub(super) fn consume_source_text(&mut self, source_text: &str) -> bool {
-        let needed = TokenBag::from_text(source_text);
+        if self.math_from_body {
+            let body_math = TokenBag::build(source_text, BAG_MATH);
+            if !body_math.is_empty() {
+                let _ = self.math_tokens.consume(&body_math);
+            }
+        }
+        let needed = TokenBag::build(source_text, BAG_TEXT);
+        if needed.is_empty() {
+            if source_text.trim().is_empty() {
+                return true;
+            }
+            return self.consume_punct(source_text);
+        }
         self.tokens.consume(&needed)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn consume_punct(&mut self, source_text: &str) -> bool {
+        let needed = TokenBag::build(source_text, BAG_PUNCT);
+        if needed.is_empty() {
+            return source_text.trim().is_empty();
+        }
+        self.punct_tokens.consume(&needed)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn consume_math_text(&mut self, source_math: &str) -> bool {
+        let needed = TokenBag::build(source_math, BAG_MATH);
+        if needed.is_empty() {
+            return source_math.trim().is_empty();
+        }
+        self.math_tokens.consume(&needed)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn has_meta_field(&self, idx: u8, source_text: &str) -> bool {
+        let mut mode = BAG_TEXT;
+        let mut needed = TokenBag::build(source_text, BAG_TEXT);
+        if needed.is_empty() {
+            if source_text.trim().is_empty() {
+                return true;
+            }
+            mode = BAG_PUNCT;
+            needed = TokenBag::build(source_text, BAG_PUNCT);
+            if needed.is_empty() {
+                return false;
+            }
+        }
+        for slot in [idx, idx | META_ALT_BIT] {
+            let cand = self.meta.get(slot);
+            if !cand.is_empty() && TokenBag::build(cand, mode).consume(&needed) {
+                return true;
+            }
+        }
+        false
     }
 
     #[cold]
@@ -497,17 +533,37 @@ impl OutputView {
             self.links.swap_remove(pos);
             return true;
         }
-        if !self.strict_links && self.raw_text.contains(url) {
-            return true;
-        }
         false
     }
 
     #[cfg(feature = "format-office")]
     #[cold]
     #[inline(never)]
-    pub(super) fn has_attr_value(&self, val: &str) -> bool {
-        self.attr_values.iter().any(|candidate| candidate == val)
+    fn consume_annotations(&mut self, needed: &[String]) -> bool {
+        let mut ok = true;
+        for req in needed {
+            let pos = self
+                .annotations
+                .iter()
+                .position(|cand| cand == req)
+                .or_else(|| {
+                    let (r_role, r_author, r_date) = decode_annotation(req);
+                    (r_author.is_empty() || r_date.is_empty()).then(|| {
+                        self.annotations.iter().position(|cand| {
+                            let (c_role, c_author, c_date) = decode_annotation(cand);
+                            c_role == r_role
+                                && (r_author.is_empty() || c_author == r_author)
+                                && (r_date.is_empty() || c_date == r_date)
+                        })
+                    })?
+                });
+            if let Some(idx) = pos {
+                self.annotations.swap_remove(idx);
+            } else {
+                ok = false;
+            }
+        }
+        ok
     }
 
     #[cfg_attr(
@@ -579,21 +635,23 @@ fn extract_pdf_uris(bytes: &[u8], out: &mut Vec<String>) {
 #[cfg(feature = "reader-pdf")]
 #[cold]
 #[inline(never)]
-fn extract_pdf_text(bytes: &[u8], context: &Context, include_meta: bool) -> Option<String> {
+fn extract_pdf_parts(bytes: &[u8], context: &Context) -> Option<(String, String)> {
     let mut scratch = Context::pure();
     scratch.limits = context.limits;
     let doc = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut scratch).ok()?;
-    let scan = scan_pandoc_doc(&doc, include_meta);
-    Some(scan_combined_text(
-        scan.body_text,
-        &scan.meta_text,
-        &scan.math_text,
-    ))
+    let scan = scan_pandoc_doc(&doc, false, true);
+    Some((scan.body_text, scan.math_text))
 }
 
 #[cfg(not(feature = "reader-pdf"))]
-fn extract_pdf_text(_: &[u8], _: &Context, _: bool) -> Option<String> {
+fn extract_pdf_parts(_: &[u8], _: &Context) -> Option<(String, String)> {
     None
+}
+
+#[cold]
+#[inline(never)]
+fn extract_pdf_text(bytes: &[u8], context: &Context) -> Option<String> {
+    extract_pdf_parts(bytes, context).map(|(body, _)| body)
 }
 
 #[cold]
@@ -608,7 +666,7 @@ fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut Inspec
 
     let has_pages = find_bytes(source.bytes, b"/Type /Page").is_some()
         || find_bytes(source.bytes, b"/Type/Page").is_some();
-    if let Some(src_text) = extract_pdf_text(source.bytes, ctx.context, false)
+    if let Some(src_text) = extract_pdf_text(source.bytes, ctx.context)
         && !src_text.trim().is_empty()
     {
         let kept = ctx.view.consume_source_text(&src_text);
@@ -712,11 +770,11 @@ fn inspect_text_source(
 ) -> Result<()> {
     let raw = String::from_utf8_lossy(source.bytes);
     let scan = if is_html_format(src_fmt) {
-        office::scan_html_text(&raw, ctx.context)?
+        xml::scan_html_text(&raw, ctx.context)?
     } else if src_fmt != Some(FormatId::Plain)
         && let Some(doc) = parse_text_doc(source.format, &raw, ctx.context)
     {
-        scan_pandoc_doc(&doc, true)
+        scan_pandoc_doc(&doc, true, false)
     } else {
         TextScan {
             body_text: raw.into_owned(),
@@ -729,8 +787,17 @@ fn inspect_text_source(
         || scan.table_count > 0
         || !scan.links.is_empty();
 
-    if !TokenBag::from_text(&scan.body_text).is_empty() || !has_structure {
-        let kept = ctx.view.consume_source_text(&scan.body_text);
+    let has_body_tokens = !TokenBag::build(&scan.body_text, BAG_TEXT).is_empty();
+    let has_body_content = has_body_tokens || !scan.body_text.trim().is_empty();
+    if has_body_content || !has_structure {
+        let kept = if !has_body_content {
+            true
+        } else if !has_body_tokens {
+            ctx.view.consume_punct(&scan.body_text)
+        } else {
+            ctx.view.consume_source_text(&scan.body_text)
+                && (scan.fallback_punct.is_empty() || ctx.view.consume_punct(&scan.fallback_punct))
+        };
         ctx.record_checked(
             "body",
             label,
@@ -740,11 +807,48 @@ fn inspect_text_source(
         );
     }
 
-    if !scan.meta_text.trim().is_empty() && expects_meta_output(ctx.standalone, ctx.view.format) {
-        let kept = ctx.view.consume_source_text(&scan.meta_text);
-        let ev = (!ctx.has_event("metadata-dropped"))
-            .then_some(("metadata-dropped", LossCategory::Element));
-        ctx.record_checked("metadata", label, 1, kept, ev);
+    if expects_meta_output(ctx.standalone, ctx.view.format) {
+        let mut any_meta = false;
+        let mut any_lost = false;
+        let mut any_unchecked = false;
+        for i in 0..META_COUNT {
+            let primary = scan.meta.get(i);
+            let field = if !primary.trim().is_empty() {
+                primary
+            } else {
+                scan.meta.get(i | META_ALT_BIT)
+            };
+            if field.trim().is_empty() {
+                continue;
+            }
+            any_meta = true;
+            if ctx.view.meta_roles_supported & (1 << i) == 0 {
+                any_unchecked = true;
+            } else if !ctx.view.has_meta_field(i, field) {
+                any_lost = true;
+            }
+        }
+        if any_meta {
+            if any_lost {
+                let ev = (!ctx.has_event("metadata-dropped"))
+                    .then_some(("metadata-dropped", LossCategory::Element));
+                ctx.record_checked("metadata", label, 1, false, ev);
+            } else if any_unchecked {
+                if ctx.has_event("metadata-dropped") {
+                    ctx.record_checked("metadata", label, 1, false, None);
+                } else {
+                    ctx.push_item(
+                        "metadata",
+                        label,
+                        InventoryState::NotChecked,
+                        1,
+                        detail_text(DETAIL_NOT_VERIFIED),
+                    );
+                }
+            } else {
+                ctx.record_checked("metadata", label, 1, true, None);
+            }
+        }
     }
 
     if !scan.links.is_empty() {
@@ -764,29 +868,7 @@ fn inspect_text_source(
     }
 
     if scan.math_count > 0 {
-        let count = cap_u32(scan.math_count);
-        let degraded = ctx.has_event("math-degraded") || ctx.has_event("W_PDF_MATH_FALLBACK");
-        let text_ok = ctx.view.consume_source_text(&scan.math_text);
-        let expects_markup = ctx.view.format != Some(FormatId::Pdf);
-        let markup_ok = !expects_markup || ctx.view.math_count >= scan.math_count;
-        if degraded && (text_ok || ctx.view.non_empty) {
-            ctx.push_item(
-                "math",
-                label,
-                InventoryState::Changed,
-                count,
-                detail_text(DETAIL_VERIFIED),
-            );
-        } else {
-            let kept = text_ok && markup_ok;
-            ctx.record_checked(
-                "math",
-                label,
-                count,
-                kept,
-                Some(("source-math-lost", LossCategory::Math)),
-            );
-        }
+        ctx.record_math(label, scan.math_count, &scan.math_text);
     }
 
     if scan.table_count > 0 && expects_table_markup(ctx.view.format) {

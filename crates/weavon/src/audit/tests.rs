@@ -1263,3 +1263,63 @@ fn inventory_checks_all_units_order_multiplicity_boundaries_and_json_key_order()
     assert_eq!(items[0].state, InventoryState::Lost);
     assert!(events.iter().any(|e| e.code == "source-body-lost"));
 }
+
+#[test]
+fn html_math_span_svg_and_unicode_script_math_inventory() {
+    let ctx = native(&[]);
+    let check = |format: &str, src: &[u8], out_fmt: &str, out: &[u8]| {
+        let source = SourceInput {
+            name: "doc",
+            format,
+            bytes: src,
+        };
+        let artifact = OutputArtifact {
+            format: out_fmt,
+            bytes: out,
+            replayed_package: false,
+            layout_verified: false,
+        };
+        inspect_conversion(&[source], &artifact, &ReaderOptions::default(), &[], &ctx).unwrap()
+    };
+
+    let nested = br#"<p>See <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>+</mo><mi>y</mi></mrow></math></span>.</p>"#;
+    let (items, _) = check("html", nested, "latex", b"See $x+y$.\n");
+    let math = items.iter().find(|i| i.kind == "math").expect("math");
+    assert_eq!((math.state, math.count), (InventoryState::Kept, 1));
+
+    let svg_title = br#"<p>See <svg xmlns="http://www.w3.org/2000/svg" class="math inline"><title>2x+3y</title><g><path d="M0 0"/></g></svg>.</p>"#;
+    let (items, _) = check("markdown", b"See $2x+3y$.\n", "html", svg_title);
+    assert_eq!(
+        items.iter().find(|i| i.kind == "math").expect("math").state,
+        InventoryState::Kept
+    );
+
+    let svg_text = br#"<p>See <svg xmlns="http://www.w3.org/2000/svg" class="math display"><g><text>x</text><text>+</text><text>y</text></g></svg>.</p>"#;
+    let (items, _) = check("markdown", b"See $x+y$.\n", "html", svg_text);
+    assert_eq!(
+        items.iter().find(|i| i.kind == "math").expect("math").state,
+        InventoryState::Kept
+    );
+
+    let (items, _) = check(
+        "markdown",
+        b"See $mc^2$ and $x_1 \\le y_2$.\n",
+        "html",
+        b"<p>See <span class=\"math inline\">mc\xC2\xB2</span> and <span class=\"math inline\">x\xE2\x82\x81 \xE2\x89\xA4 y\xE2\x82\x82</span>.</p>",
+    );
+    assert_eq!(
+        items.iter().find(|i| i.kind == "math").expect("math").state,
+        InventoryState::Kept
+    );
+
+    let (items, _) = check(
+        "markdown",
+        b"See $mc^2$.\n",
+        "html",
+        b"<p>See <span class=\"math inline\">mc.\xC2\xB2</span>.</p>",
+    );
+    assert_eq!(
+        items.iter().find(|i| i.kind == "math").expect("math").state,
+        InventoryState::Lost
+    );
+}

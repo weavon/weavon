@@ -139,12 +139,18 @@ struct Style {
     script: Script,
 }
 
+fn same_script_line(a: &TextRun, b: &TextRun) -> bool {
+    let size = a.font_size.max(b.font_size).max(0.1);
+    let dy = (a.y - b.y).abs();
+    dy <= 0.4 * size || (a.font_size.min(b.font_size) <= 0.85 * size && dy <= 0.9 * size)
+}
+
 /// Joins runs in reading order into inlines. Bold runs become `Strong`,
 /// italic runs `Emph` and monospace runs `Code`.
 pub(crate) fn assemble(runs: &[&TextRun], ignore: Ignore) -> Vec<Inline> {
     let mut tagged = Vec::with_capacity(runs.len());
     for line in runs.chunk_by(|a, b| {
-        same_line(a, b) && (a.end_x - b.x).abs() <= 0.5 * a.font_size.max(b.font_size)
+        same_script_line(a, b) && (a.end_x - b.x).abs() <= 0.5 * a.font_size.max(b.font_size)
     }) {
         let mut anchor = line[0];
         for &run in line {

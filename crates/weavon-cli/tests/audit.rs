@@ -1174,3 +1174,7 @@ fn loss_reports_describe_only_recorded_events() {
 
 #[path = "audit/inventory.rs"]
 mod inventory;
+#[path = "audit/inventory_math.rs"]
+mod inventory_math;
+#[path = "audit/inventory_strict.rs"]
+mod inventory_strict;

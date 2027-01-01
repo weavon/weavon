@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::{TINY_PNG, Work, json, text, tracked_docx};
 
-fn write_zip(work: &Work, name: &str, entries: &[(&str, &[u8])]) {
+pub(super) fn write_zip(work: &Work, name: &str, entries: &[(&str, &[u8])]) {
     let mut writer = weavon_archive::zip::ArchiveWriter::new();
     for &(path, bytes) in entries {
         writer
@@ -13,18 +13,22 @@ fn write_zip(work: &Work, name: &str, entries: &[(&str, &[u8])]) {
     std::fs::write(work.0.join(name), bytes).expect("zip file is written");
 }
 
-const DOCX_ROOT_RELS: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+pub(super) const DOCX_ROOT_RELS: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>"#;
 
-const DOCX_CONTENT_TYPES: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+pub(super) const DOCX_CONTENT_TYPES: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
 </Types>"#;
 
-fn find_inventory<'a>(report: &'a Value, kind: &str, source: Option<&str>) -> Option<&'a Value> {
+pub(super) fn find_inventory<'a>(
+    report: &'a Value,
+    kind: &str,
+    source: Option<&str>,
+) -> Option<&'a Value> {
     report["inventory"].as_array()?.iter().find(|item| {
         item["kind"] == kind && (source.is_none() || item["source"].as_str() == source)
     })

@@ -113,6 +113,8 @@ impl NsKind {
 pub(crate) struct StartTag<'s, 'a> {
     pub(crate) ns: NsKind,
     pub(crate) local: &'a str,
+    pub(crate) depth: usize,
+    pub(crate) self_closing: bool,
     attrs_tail: &'a str,
     bindings: &'s [(&'a str, NsKind)],
 }
@@ -255,6 +257,25 @@ fn next_attr<'a>(rest: &mut &'a str) -> Option<(&'a str, &'a str)> {
     Some((name, value))
 }
 
+/// Looks up `key` in a NUL-separated table where each entry ends with its
+/// single-`char` value (for example `"amp&\0lt<"`).
+#[cold]
+#[inline(never)]
+pub(crate) fn lookup_packed_char(table: &str, key: &str, ci: bool) -> Option<char> {
+    for entry in table.split('\0') {
+        let ch = entry.chars().next_back()?;
+        let name = &entry[..entry.len() - ch.len_utf8()];
+        if if ci {
+            name.eq_ignore_ascii_case(key)
+        } else {
+            name == key
+        } {
+            return Some(ch);
+        }
+    }
+    None
+}
+
 /// Decodes common XML character and entity references into `out`.
 #[cold]
 #[inline(never)]
@@ -268,18 +289,14 @@ pub(crate) fn decode_xml_text(raw: &str, out: &mut String) {
             break;
         };
         let entity = &rest[..semi];
-        let named = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "pound" => Some('£'),
-            "euro" => Some('€'),
-            "yen" => Some('¥'),
-            _ if !entity.is_empty() && entity.bytes().all(|b| b.is_ascii_alphabetic()) => Some(' '),
-            _ => None,
-        };
+        let named = lookup_packed_char(
+            "amp&\0lt<\0gt>\0quot\"\0apos'\0cent¢\0pound£\0euro€\0yen¥\0copy©\0reg®\0trade™\0deg°\0plusmn±\0times×\0divide÷\0minus\u{2212}",
+            entity,
+            false,
+        )
+        .or_else(|| {
+            (!entity.is_empty() && entity.bytes().all(|b| b.is_ascii_alphabetic())).then_some(' ')
+        });
         let ch = named.or_else(|| {
             let b = entity.strip_prefix('#')?.as_bytes();
             let (digits, base) = match b.first() {
@@ -417,6 +434,8 @@ pub(crate) fn walk_xml<'a>(
             visit(XmlEvent::Start(StartTag {
                 ns,
                 local,
+                depth: stack.len(),
+                self_closing,
                 attrs_tail,
                 bindings: &bindings,
             }));
