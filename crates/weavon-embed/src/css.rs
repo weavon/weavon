@@ -279,7 +279,7 @@ impl Target<'_> {
         let Ok(url) = std::str::from_utf8(self.value) else {
             return Ok(None);
         };
-        if url.starts_with("data:") || url.starts_with('#') {
+        if crate::fetch::has_data_scheme(url) || url.starts_with('#') {
             return Ok(None);
         }
         let resolved = base.resolve(url);

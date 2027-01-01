@@ -48,6 +48,7 @@ pub(crate) struct WorkerLimits {
     pub(crate) max_depth: usize,
     pub(crate) max_table_cells: usize,
     pub(crate) max_output_size: usize,
+    pub(crate) strict_html: bool,
     pub(crate) deadline: Option<Instant>,
     pub(crate) cancel: Option<CancelToken>,
 }
@@ -58,6 +59,7 @@ impl WorkerLimits {
             max_depth: context.limits.max_nesting_depth,
             max_table_cells: context.limits.max_table_cells,
             max_output_size: usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
+            strict_html: context.compat_mode().is_native() || context.is_sandboxed(),
             deadline: context.deadline(),
             cancel: context.cancel_token().cloned(),
         }
@@ -128,6 +130,7 @@ impl<'a> Html<'a> {
             code_blocks: 0,
             wrote_highlighting: false,
             native: options.native_features,
+            strict_html: limits.strict_html || options.native_features,
             note_source: &[],
             taken_note_ids: None,
             math_buf: String::new(),

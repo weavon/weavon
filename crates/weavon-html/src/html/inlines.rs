@@ -1,4 +1,11 @@
+mod obfuscate;
+
 use super::*;
+pub(super) use obfuscate::obfuscate;
+use obfuscate::{
+    JS_ESCAPES, escape_ascii_tag_prefix, escape_js_script_string, format_js_email_attrs,
+    obfuscate_markup, replace_each,
+};
 use weavon_html_core::{FastInlineConfig, FillConfig, fast_plain_inlines_loop};
 
 impl Html<'_> {
@@ -474,30 +481,9 @@ impl Html<'_> {
     ) -> Result<()> {
         let (local, domain) = address.split_once('@').unwrap_or((address, ""));
         let address_text = format!("{local} at {}", domain.replace('.', " dot "));
-        // Pandoc writes the attributes in the script as they are. A name gets
-        // no `data-` prefix, a duplicate key stays, and a class gets no escape.
-        let class_suffix: String = attr
-            .classes
-            .iter()
-            .map(|class| weavon_ast::join_text!(" ", class))
-            .collect();
+        let harden = self.strict_html;
         let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
-        let pairs = attr
-            .attributes
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()));
-        let attributes: String = id
-            .iter()
-            .map(|id| ("id", id.as_str()))
-            .chain(pairs)
-            .map(|(key, value)| {
-                let value = replace_each(
-                    escape_attribute(value, false),
-                    &[("\\", "&#92;"), ("\n", "&#10;"), ("\r", "&#13;")],
-                );
-                weavon_ast::join_text!(" ", key, "=\"", value, "\"")
-            })
-            .collect();
+        let (class_suffix, attributes) = format_js_email_attrs(attr, id.as_deref(), harden);
         let (body, fallback) = if matches!(content, [Inline::Str(text)] if text == address) {
             ("'+e+'".to_owned(), obfuscate(&address_text))
         } else {
@@ -507,9 +493,22 @@ impl Html<'_> {
             let label = label?;
             let text = label.render(None);
             self.out.recycle(label);
+            let js_body = if harden {
+                escape_js_script_string(replace_each(text.clone(), JS_ESCAPES))
+            } else {
+                replace_each(text.clone(), JS_ESCAPES)
+            };
+            let noscript_text = if harden {
+                escape_ascii_tag_prefix(&text, b"</noscript", "&lt;/noscript")
+            } else {
+                Cow::Borrowed(text.as_str())
+            };
             (
-                weavon_ast::join_text!("'+'", replace_each(text.clone(), JS_ESCAPES), "'+'"),
-                format!("{text}{}", obfuscate(&format!(" ({address_text})"))),
+                weavon_ast::join_text!("'+'", js_body, "'+'"),
+                format!(
+                    "{noscript_text}{}",
+                    obfuscate(&format!(" ({address_text})"))
+                ),
             )
         };
         let definitions = [("h", domain), ("a", "@"), ("n", local)]
@@ -730,22 +729,6 @@ impl Html<'_> {
     }
 }
 
-/// The escapes of a text in a JavaScript string of a script element.
-const JS_ESCAPES: &[(&str, &str)] = &[
-    ("\\", "\\\\"),
-    ("'", "\\'"),
-    ("</", "<\\/"),
-    ("\n", "\\n"),
-    ("\r", "\\r"),
-];
-
-/// Replaces the first text of each pair with the second one, pair by pair.
-fn replace_each(text: String, pairs: &[(&str, &str)]) -> String {
-    pairs
-        .iter()
-        .fold(text, |text, (from, to)| text.replace(from, to))
-}
-
 /// Returns the native-mode tracked-change element of a span (`ins` or `del`).
 fn tracked_change_element(attr: &Attr) -> Option<&'static str> {
     match (attr.has_class("insertion"), attr.has_class("deletion")) {
@@ -812,12 +795,21 @@ pub(super) const IMAGES_WITHOUT_TABLE_LOOKUP: [&str; 6] =
 
 /// Selects an HTML element for the type of media in an image target.
 fn image_element(url: &str) -> &'static str {
-    if let Some(data) = url.strip_prefix("data:") {
-        return match data.split([';', ',']).next().unwrap_or_default() {
-            mime if mime.starts_with("image/") => "img",
-            mime if mime.starts_with("video/") => "video",
-            mime if mime.starts_with("audio/") => "audio",
-            _ => "embed",
+    if let Some(data) = url
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        .and_then(|_| url.get(5..))
+    {
+        let mime = data.split([';', ',']).next().unwrap_or_default().trim();
+        let head = mime.as_bytes().get(..6);
+        return if head.is_some_and(|h| h.eq_ignore_ascii_case(b"image/")) {
+            "img"
+        } else if head.is_some_and(|h| h.eq_ignore_ascii_case(b"video/")) {
+            "video"
+        } else if head.is_some_and(|h| h.eq_ignore_ascii_case(b"audio/")) {
+            "audio"
+        } else {
+            "embed"
         };
     }
     let path = url.split(['?', '#']).next().unwrap_or_default();
@@ -843,85 +835,4 @@ fn image_element(url: &str) -> &'static str {
         Some(_) => "embed",
         None => "img",
     }
-}
-
-/// Writes each character as a character reference: odd code points in
-/// hexadecimal, even code points in decimal, as Pandoc does.
-/// Obfuscates each text node of a MathML or SVG string, as Pandoc does in an
-/// e-mail link: the markup stays, and the text gets one character reference
-/// for each character of its decoded form.
-fn obfuscate_markup(xml: &str) -> String {
-    let mut out = String::with_capacity(xml.len() * 4);
-    let mut rest = xml;
-    while !rest.is_empty() {
-        let (part, after) = if rest.starts_with('<') {
-            let end = rest.find('>').map_or(rest.len(), |i| i + 1);
-            let (tag, after) = rest.split_at(end);
-            out.push_str(tag);
-            (None, after)
-        } else {
-            let end = rest.find('<').unwrap_or(rest.len());
-            let (text, after) = rest.split_at(end);
-            (Some(text), after)
-        };
-        if let Some(text) = part {
-            out.push_str(&obfuscate(&decode_references(text)));
-        }
-        rest = after;
-    }
-    out
-}
-
-/// Decodes the character references of XML text: the five named ones and
-/// the numeric ones. Other text stays.
-fn decode_references(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        let (before, reference) = rest.split_at(start);
-        out.push_str(before);
-        let decoded = reference.find(';').and_then(|end| {
-            let name = reference.get(1..end)?;
-            let c = weavon_ast::match_name! { name,
-                "lt" => '<',
-                "gt" => '>',
-                "amp" => '&',
-                "quot" => '"',
-                "apos" => '\'',
-                _ => {
-                    let code = match name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                        None => name.strip_prefix('#')?.parse().ok()?,
-                    };
-                    char::from_u32(code)?
-                }
-            };
-            Some((c, end + 1))
-        });
-        match decoded {
-            Some((c, length)) => {
-                out.push(c);
-                rest = reference.get(length..).unwrap_or_default();
-            }
-            None => {
-                out.push('&');
-                rest = reference.get(1..).unwrap_or_default();
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-pub(super) fn obfuscate(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let code = u32::from(c);
-            if code % 2 == 1 {
-                format!("&#x{code:x};")
-            } else {
-                weavon_ast::join_text!("&#", code, ";")
-            }
-        })
-        .collect()
 }

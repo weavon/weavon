@@ -1332,3 +1332,29 @@ fn cumulative_pairs_across_nested_loops_and_partials_stay_within_depth_on_small_
         );
     });
 }
+
+#[test]
+fn rejects_partial_traversal_and_absolute_paths() {
+    for source in [
+        "$../../../etc/hosts()$",
+        "$/etc/resolv.conf()$",
+        r"$..\..\secret.txt()$",
+        r"$C:\secret.txt()$",
+        "$sub/../escape()$",
+    ] {
+        let mut called = false;
+        let mut load = |_: &str| -> Result<String, &'static str> {
+            called = true;
+            Ok("LEAKED".to_owned())
+        };
+        let result = Template::compile("sub/main.html", source, 64, &mut load);
+        assert!(
+            result.is_err(),
+            "expected unsafe partial to be refused for {source}"
+        );
+        assert!(!called, "loader must not be invoked for {source}");
+    }
+    let mut load = |path: &str| -> Result<String, &'static str> { Ok(format!("loaded:{path}")) };
+    let ok = Template::compile("sub/main.html", "$part()$ $nested/item()$", 64, &mut load);
+    assert!(ok.is_ok(), "safe partials should compile: {ok:?}");
+}

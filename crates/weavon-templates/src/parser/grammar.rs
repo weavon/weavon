@@ -4,7 +4,7 @@ use weavon_layout::{literal, space};
 
 use super::{
     Fatal, MAX_BLOCK_WIDTH, MAX_OPEN_NESTS, MAX_PARTIAL_LOADS, MAX_PARTIAL_NESTING, Parser,
-    PartialKey, RESERVED, Reply, State, is_space, partial_path, to_breakable,
+    PartialKey, RESERVED, Reply, State, is_space, partial_path, safe_partial_path, to_breakable,
 };
 use crate::categories::is_alphanumeric;
 use crate::parsec::{Failure, PErr, Pos};
@@ -613,7 +613,14 @@ impl Parser<'_> {
     fn p_partial(&mut self, var: Option<Variable>, name: &str) -> Option<Node> {
         let old = self.state;
         let sep = self.p_optional_sep()?.unwrap_or_default();
-        let path = partial_path(self.template_path, name);
+        let path = if self.allow_unsafe_partial_paths {
+            partial_path(self.template_path, name)
+        } else {
+            let Some(path) = safe_partial_path(self.template_path, name) else {
+                return self.stop(Fatal::UnsafePartial);
+            };
+            path
+        };
         self.partial_loads += 1;
         if self.state.partial_nesting > 0 && self.partial_loads > MAX_PARTIAL_LOADS {
             return self.stop(Fatal::TooDeep);

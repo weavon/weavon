@@ -1,0 +1,204 @@
+use std::borrow::Cow;
+
+use weavon_ast::Attr;
+
+use crate::shared::escape_attribute;
+
+pub(super) const JS_ESCAPES: &[(&str, &str)] = &[
+    ("\\", "\\\\"),
+    ("'", "\\'"),
+    ("</", "<\\/"),
+    ("\n", "\\n"),
+    ("\r", "\\r"),
+];
+
+pub(super) fn replace_each(text: String, pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .fold(text, |text, (from, to)| text.replace(from, to))
+}
+
+#[inline(never)]
+pub(super) fn format_js_email_attrs(
+    attr: &Attr,
+    id: Option<&str>,
+    harden: bool,
+) -> (String, String) {
+    let mut class_suffix = String::new();
+    for class in &attr.classes {
+        class_suffix.push(' ');
+        if harden {
+            class_suffix.push_str(&escape_js_attr_value(class, true));
+        } else {
+            class_suffix.push_str(class);
+        }
+    }
+    let mut attributes = String::new();
+    let mut push_attr = |key: &str, value: &str| {
+        if harden && !is_valid_html_attr_name(key) {
+            return;
+        }
+        attributes.push(' ');
+        attributes.push_str(key);
+        attributes.push_str("=\"");
+        attributes.push_str(&escape_js_attr_value(value, harden));
+        attributes.push('"');
+    };
+    if let Some(id) = id {
+        push_attr("id", id);
+    }
+    for (key, value) in &attr.attributes {
+        push_attr(key, value);
+    }
+    (class_suffix, attributes)
+}
+
+#[inline(never)]
+fn escape_js_attr_value(value: &str, harden: bool) -> String {
+    let pairs: &[(&str, &str)] = if harden {
+        &[
+            ("\\", "&#92;"),
+            ("\n", "&#10;"),
+            ("\r", "&#13;"),
+            ("\u{2028}", "&#x2028;"),
+            ("\u{2029}", "&#x2029;"),
+        ]
+    } else {
+        &[("\\", "&#92;"), ("\n", "&#10;"), ("\r", "&#13;")]
+    };
+    replace_each(escape_attribute(value, false), pairs)
+}
+
+#[inline(never)]
+fn is_valid_html_attr_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            !b.is_ascii_control()
+                && !b.is_ascii_whitespace()
+                && !matches!(b, b'"' | b'\'' | b'>' | b'<' | b'/' | b'=' | b'\\')
+        })
+        && !name.contains(['\u{2028}', '\u{2029}'])
+}
+
+#[inline(never)]
+pub(super) fn escape_js_script_string(text: String) -> String {
+    let text = replace_each(
+        text,
+        &[
+            ("<!--", "<\\!--"),
+            ("-->", "--\\>"),
+            ("\u{2028}", "\\u2028"),
+            ("\u{2029}", "\\u2029"),
+        ],
+    );
+    escape_ascii_tag_prefix(&text, b"<script", "<\\script").into_owned()
+}
+
+#[inline(never)]
+pub(super) fn escape_ascii_tag_prefix<'a>(
+    text: &'a str,
+    needle: &[u8],
+    replacement: &str,
+) -> Cow<'a, str> {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut last = 0;
+    let mut i = 0;
+    while let Some(rel) = text[i..].find('<') {
+        let pos = i + rel;
+        if bytes
+            .get(pos..pos + needle.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle))
+        {
+            if out.is_empty() {
+                out.reserve(text.len() + 8);
+            }
+            out.push_str(&text[last..pos]);
+            out.push_str(replacement);
+            i = pos + needle.len();
+            last = i;
+        } else {
+            i = pos + 1;
+        }
+    }
+    if out.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        out.push_str(&text[last..]);
+        Cow::Owned(out)
+    }
+}
+
+pub(super) fn obfuscate_markup(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len() * 4);
+    let mut rest = xml;
+    while !rest.is_empty() {
+        let (part, after) = if rest.starts_with('<') {
+            let end = rest.find('>').map_or(rest.len(), |i| i + 1);
+            let (tag, after) = rest.split_at(end);
+            out.push_str(tag);
+            (None, after)
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            let (text, after) = rest.split_at(end);
+            (Some(text), after)
+        };
+        if let Some(text) = part {
+            out.push_str(&obfuscate(&decode_references(text)));
+        }
+        rest = after;
+    }
+    out
+}
+
+fn decode_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        let (before, reference) = rest.split_at(start);
+        out.push_str(before);
+        let decoded = reference.find(';').and_then(|end| {
+            let name = reference.get(1..end)?;
+            let c = weavon_ast::match_name! { name,
+                "lt" => '<',
+                "gt" => '>',
+                "amp" => '&',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => {
+                    let code = match name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => name.strip_prefix('#')?.parse().ok()?,
+                    };
+                    char::from_u32(code)?
+                }
+            };
+            Some((c, end + 1))
+        });
+        match decoded {
+            Some((c, length)) => {
+                out.push(c);
+                rest = reference.get(length..).unwrap_or_default();
+            }
+            None => {
+                out.push('&');
+                rest = reference.get(1..).unwrap_or_default();
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(in crate::html) fn obfuscate(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let code = u32::from(c);
+            if code % 2 == 1 {
+                format!("&#x{code:x};")
+            } else {
+                weavon_ast::join_text!("&#", code, ";")
+            }
+        })
+        .collect()
+}

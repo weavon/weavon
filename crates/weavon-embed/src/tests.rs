@@ -1074,3 +1074,112 @@ fn an_inline_svg_shares_the_raw_text_state_of_the_document() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn inline_svg_rejects_uppercase_data_uri_and_active_svg_markup() -> Result<()> {
+    let payload = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3NjcmlwdD48L3N2Zz4=";
+    let upper = format!(r#"<img class="inline-svg" src="DATA:image/svg+xml;base64,{payload}">"#);
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+        let out = embed_resources(&upper, &mut ctx)?;
+        assert!(!out.contains("<script"), "{mode:?}: {out}");
+        assert!(!out.contains("<svg"), "{mode:?}: {out}");
+        assert!(out.contains("<img"), "{mode:?}: {out}");
+    }
+
+    let active_svgs = [
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject><body onload=\"alert(1)\"/></foreignObject></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"javascript:alert(1)\"><rect/></a></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><animate attributeName=\"href\" values=\"javascript:alert(1)\"/></svg>".as_slice(),
+    ];
+    for (idx, svg) in active_svgs.iter().enumerate() {
+        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(weavon_core::CompatMode::Native);
+        ctx.media.insert(
+            "evil.svg",
+            MediaItem {
+                mime_type: "image/svg+xml".into(),
+                contents: svg.to_vec(),
+            },
+        );
+        let out = embed_resources(r#"<img class="inline-svg" src="evil.svg">"#, &mut ctx)?;
+        assert!(!out.contains("<svg"), "case {idx}: {out}");
+        assert!(!out.contains("<script"), "case {idx}: {out}");
+        assert!(!out.contains("onload="), "case {idx}: {out}");
+        assert!(!out.contains("javascript:"), "case {idx}: {out}");
+        assert!(
+            out.contains("src=\"data:image/svg+xml;base64,"),
+            "case {idx}: {out}"
+        );
+    }
+
+    let mut clean_ctx =
+        Context::new(Box::new(Sandbox)).with_compat(weavon_core::CompatMode::Native);
+    clean_ctx.media.insert(
+        "ok.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>".to_vec(),
+        },
+    );
+    let clean_out = embed_resources(r#"<img class="inline-svg" src="ok.svg">"#, &mut clean_ctx)?;
+    assert!(clean_out.contains("<svg"), "{clean_out}");
+    Ok(())
+}
+
+#[test]
+fn style_embedding_blocks_import_breakout_uppercase_data_and_unsafe_mime() -> Result<()> {
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+        let upper_import = r#"<style>@import "DATA:text/css;base64,PC9zdHlsZT48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+";</style>"#;
+        let out = embed_resources(upper_import, &mut ctx)?;
+        assert!(!out.contains("<script>"), "{mode:?}: {out}");
+        assert_eq!(out.matches("</style>").count(), 1, "{mode:?}: {out}");
+
+        ctx.media.insert(
+            "evil.css",
+            MediaItem {
+                mime_type: "text/css".into(),
+                contents: b"body{color:red}</style><script>alert(1)</script>".to_vec(),
+            },
+        );
+        let out = embed_resources(r#"<style>@import "evil.css";</style>"#, &mut ctx)?;
+        assert_eq!(
+            out.to_ascii_lowercase().matches("</style").count(),
+            1,
+            "{mode:?}: {out}"
+        );
+
+        ctx.media.insert(
+            "mime.css",
+            MediaItem {
+                mime_type: "text/css".into(),
+                contents: b"body{background:url(DATA:image/png;</style><script>x</script>,AA)}"
+                    .to_vec(),
+            },
+        );
+        let out = embed_resources(r#"<style>@import "mime.css";</style>"#, &mut ctx)?;
+        assert_eq!(
+            out.to_ascii_lowercase().matches("</style").count(),
+            1,
+            "{mode:?}: {out}"
+        );
+
+        let img_out = embed_resources(
+            r#"<img src="DATA:image/png;</style><script>,AA">"#,
+            &mut ctx,
+        )?;
+        assert!(
+            !img_out.contains("data:image/png;</style>"),
+            "{mode:?}: {img_out}"
+        );
+    }
+    Ok(())
+}

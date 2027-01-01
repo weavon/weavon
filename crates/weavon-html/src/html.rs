@@ -213,7 +213,12 @@ fn write_with_slides_serial(
     }
     #[cfg(test)]
     if options.template.is_none() && context.deadline().is_none() && !is_forcing_live_sink() {
-        let mut live_ctx = Context::pure().with_compat(context.compat_mode());
+        let mut live_ctx = if context.is_sandboxed() {
+            Context::new(Box::new(weavon_core::PureHost::sandboxed()))
+        } else {
+            Context::pure()
+        }
+        .with_compat(context.compat_mode());
         live_ctx.set_conversion_limits(context.conversion_limits());
         let live = with_forced_live_sink(|| {
             write_with_slides(doc, options, &mut live_ctx, version, format)
@@ -499,6 +504,7 @@ pub(crate) struct Html<'a> {
     /// `true` in native mode: the writer renders callouts and tracked
     /// changes with their own elements. Compat mode keeps the Pandoc output.
     pub(crate) native: bool,
+    pub(crate) strict_html: bool,
     /// The first notes section checks the identifiers of the entire document.
     note_source: &'a [Block],
     taken_note_ids: Option<Vec<Text>>,

@@ -45,6 +45,107 @@ pub(crate) fn source<'a>(attributes: &'a [BorrowedAttr<'_>]) -> Option<&'a str> 
     }
 }
 
+enum CachedSvg<'a> {
+    Inline(Attributes<'a>),
+    Passive(Option<String>),
+}
+
+#[inline(never)]
+fn passive_img<'a>(
+    image_attributes: &[BorrowedAttr<'a>],
+    uri: Option<&str>,
+    has_close: bool,
+) -> (Vec<TokenKind<'a>>, Attributes<'a>) {
+    let mut attrs = Vec::new();
+    for (name, value) in image_attributes {
+        if name != "src" {
+            attrs.push((name.clone(), value.clone()));
+        } else if let Some(uri) = uri {
+            attrs.push((name.clone(), uri.to_owned().into()));
+        }
+    }
+    let len = attrs.len() as u32;
+    let mut tokens = vec![TokenKind::Open("img".into(), AttrRange { start: 0, len })];
+    if has_close {
+        tokens.push(TokenKind::Close("img".into()));
+    }
+    (tokens, attrs)
+}
+
+#[inline(never)]
+fn matches_ci_list(value: &str, list: &str) -> bool {
+    list.split('\0')
+        .any(|item| value.eq_ignore_ascii_case(item))
+}
+
+#[inline(never)]
+fn is_dangerous_svg_href(value: &str) -> bool {
+    let mut buf = [0u8; 12];
+    let mut len = 0usize;
+    for b in value.bytes() {
+        if b.is_ascii_control() || b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b':' {
+            let Ok(scheme) = std::str::from_utf8(&buf[..len]) else {
+                return false;
+            };
+            return matches_ci_list(scheme, "javascript\0vbscript\0data");
+        }
+        if matches!(b, b'/' | b'?' | b'#') || len >= buf.len() {
+            return false;
+        }
+        buf[len] = b;
+        len += 1;
+    }
+    false
+}
+
+#[inline(never)]
+fn contains_active_svg_content(tokens: &[TokenKind<'_>], attrs: &[BorrowedAttr<'_>]) -> bool {
+    let mut in_style = false;
+    for token in tokens {
+        match token {
+            TokenKind::Open(name, range) => {
+                if matches_ci_list(
+                    name,
+                    "script\0foreignobject\0animate\0animatemotion\0animatetransform\0set\0handler\0iframe\0object\0embed\0meta\0base\0applet\0frame\0frameset",
+                ) {
+                    return true;
+                }
+                if name.eq_ignore_ascii_case("style") {
+                    in_style = true;
+                }
+                let has_active_attr =
+                    attrs
+                        .get(range.as_range())
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|(k, v)| {
+                            (k.len() >= 2 && k.as_bytes()[..2].eq_ignore_ascii_case(b"on"))
+                                || (matches_ci_list(k, "href\0xlink:href\0action\0formaction")
+                                    && is_dangerous_svg_href(v))
+                        });
+                if has_active_attr {
+                    return true;
+                }
+            }
+            TokenKind::Close(name) if name.eq_ignore_ascii_case("style") => {
+                in_style = false;
+            }
+            TokenKind::Text(text)
+                if in_style
+                    && (crate::contains_tag(text, b"</")
+                        || crate::contains_tag(text, b"<script")) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl Inliner {
     pub(crate) fn push(
         &mut self,
@@ -61,16 +162,16 @@ impl Inliner {
         });
     }
 
+    #[inline(never)]
     pub(crate) fn expand<'a>(
         &'a self,
         attrs: &[BorrowedAttr<'a>],
         fetcher: &mut Fetcher<'_>,
     ) -> Result<Vec<Replacement<'a>>> {
         let mut index = Index::default();
-        let mut definitions: Vec<Option<Attributes<'_>>> = Vec::new();
+        let mut definitions: Vec<CachedSvg<'_>> = Vec::new();
         let mut replacements = Vec::with_capacity(self.images.len());
         let mut rendered = String::new();
-        // Keep the last copy of each SVG. Earlier copies refer to its ID.
         for image in self.images.iter().rev() {
             fetcher.check_deadline()?;
             let image_attributes = attrs.get(image.attributes.as_range()).unwrap_or_default();
@@ -79,48 +180,51 @@ impl Inliner {
             let definition = index
                 .position_or_insert(digest.as_str().into())
                 .map(|found| definitions.at(found));
-            let (tokens, attrs) = if let Some(Some(root)) = definition {
-                duplicate(image_attributes, root)
-            } else if definition.is_none()
-                && let Some((svg_range, mut tokens, mut attrs)) = parse(bytes)
-            {
-                let svg_attributes = attrs.get(svg_range.as_range()).unwrap_or_default();
-                let id = value(image_attributes, "id")
-                    .or_else(|| value(svg_attributes, "id"))
-                    .cloned()
-                    .unwrap_or_else(|| weavon_ast::join_text!("svg_", &digest[..20]).into());
-                let start = vec![("id".into(), id.clone())];
-                let mut root = merge(start, image_attributes, svg_attributes);
-                dimensions(&mut root);
-                let mut prefixed = 0;
-                for (step, token) in tokens.at(1..).iter().enumerate() {
-                    if step.is_multiple_of(DEADLINE_CHECK_TOKENS) {
-                        fetcher.check_deadline()?;
+            let (tokens, attrs) = match definition {
+                Some(CachedSvg::Inline(root)) => duplicate(image_attributes, root),
+                Some(CachedSvg::Passive(uri)) => {
+                    passive_img(image_attributes, uri.as_deref(), image.has_close)
+                }
+                None => match parse(bytes) {
+                    Some((svg_range, mut tokens, mut attrs)) => {
+                        if contains_active_svg_content(&tokens, &attrs) {
+                            let uri = crate::data_uri::data_uri("image/svg+xml", bytes)?;
+                            let res = passive_img(image_attributes, Some(&uri), image.has_close);
+                            definitions.push(CachedSvg::Passive(Some(uri)));
+                            res
+                        } else {
+                            let svg_attributes =
+                                attrs.get(svg_range.as_range()).unwrap_or_default();
+                            let id = value(image_attributes, "id")
+                                .or_else(|| value(svg_attributes, "id"))
+                                .cloned()
+                                .unwrap_or_else(|| {
+                                    weavon_ast::join_text!("svg_", &digest[..20]).into()
+                                });
+                            let start = vec![("id".into(), id.clone())];
+                            let mut root = merge(start, image_attributes, svg_attributes);
+                            dimensions(&mut root);
+                            let mut prefixed = 0;
+                            for (step, token) in tokens.at(1..).iter().enumerate() {
+                                if step.is_multiple_of(DEADLINE_CHECK_TOKENS) {
+                                    fetcher.check_deadline()?;
+                                }
+                                if let TokenKind::Open(_, range) = token {
+                                    let attributes =
+                                        attrs.get_mut(range.as_range()).unwrap_or_default();
+                                    prefix_references(attributes, &id, &mut prefixed, fetcher)?;
+                                }
+                            }
+                            definitions.push(CachedSvg::Inline(root.clone()));
+                            tokens[0] = open("svg", root, &mut attrs);
+                            (tokens, attrs)
+                        }
                     }
-                    if let TokenKind::Open(_, range) = token {
-                        let attributes = attrs.get_mut(range.as_range()).unwrap_or_default();
-                        prefix_references(attributes, &id, &mut prefixed, fetcher)?;
+                    None => {
+                        definitions.push(CachedSvg::Passive(None));
+                        passive_img(image_attributes, None, image.has_close)
                     }
-                }
-                definitions.push(Some(root.clone()));
-                tokens[0] = open("svg", root, &mut attrs);
-                (tokens, attrs)
-            } else {
-                if definition.is_none() {
-                    definitions.push(None);
-                }
-                let mut attrs = Vec::new();
-                for (name, value) in image_attributes {
-                    if name != "src" {
-                        attrs.push((name.clone(), value.clone()));
-                    }
-                }
-                let len = attrs.len() as u32;
-                let mut tokens = vec![TokenKind::Open("img".into(), AttrRange { start: 0, len })];
-                if image.has_close {
-                    tokens.push(TokenKind::Close("img".into()));
-                }
-                (tokens, attrs)
+                },
             };
             rendered.clear();
             render(&tokens, &attrs, &mut None, &mut rendered);

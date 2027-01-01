@@ -19,8 +19,8 @@ use weavon_tagsoup::{
 };
 
 use crate::css::Base;
-use crate::data_uri::{data_uri, to_text};
-use crate::fetch::{DEADLINE_CHECK_TOKENS, Fetched, Fetcher, Resource};
+use crate::data_uri::{data_uri_checked, to_text};
+use crate::fetch::{DEADLINE_CHECK_TOKENS, Fetched, Fetcher, Resource, has_data_scheme};
 use crate::render::render;
 
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
@@ -62,8 +62,8 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
             let (processed, added) =
                 css::process(css.as_bytes(), &Base::Document, None, &mut fetcher)?;
             fetcher.charge(added)?;
-            // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> permits closing tags in the CSS of an existing style element.
-            *css = Cow::Owned(to_text(&processed)?.into_owned());
+            let text = to_text(&processed)?;
+            *css = Cow::Owned(escape_style_close(&text).into_owned());
             rewritten.push(TokenKind::Open(name, range));
             continue;
         }
@@ -98,6 +98,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
         } else {
             if name == "img"
                 && let Some(source) = svg::source(attributes)
+                && !has_data_scheme(source)
                 && let Fetched::Item(item) = fetcher.fetch(source, attribute(attributes, "type"))?
                 && item.mime == "image/svg+xml"
             {
@@ -164,9 +165,9 @@ fn external<'a>(
             });
         }
         if item.mime.starts_with("text/") {
-            data_uri(&item.mime, &processed)?
+            data_uri_checked(&item.mime, &processed, fetcher.is_native())?
         } else {
-            data_uri(&item.mime, text.as_bytes())?
+            data_uri_checked(&item.mime, text.as_bytes(), fetcher.is_native())?
         }
     } else if name == "script" && has_close && item.mime.contains("javascript") {
         let text = to_text(&item.bytes)?;
@@ -177,12 +178,43 @@ fn external<'a>(
                 text: text.into_owned(),
             });
         }
-        data_uri(&item.mime, &item.bytes)?
+        data_uri_checked(&item.mime, &item.bytes, fetcher.is_native())?
     } else {
         encode_resource(&item, fetcher)?
     };
     fetcher.charge(uri.len())?;
     Ok(External::Reference(uri.into()))
+}
+
+#[inline(never)]
+fn escape_style_close(css: &str) -> Cow<'_, str> {
+    let bytes = css.as_bytes();
+    let mut out = String::new();
+    let mut last = 0;
+    let mut i = 0;
+    while let Some(rel) = css.at(i..).find('<') {
+        let pos = i + rel;
+        if bytes
+            .get(pos..pos + 7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"</style"))
+        {
+            if out.is_empty() {
+                out.reserve(css.len() + 16);
+            }
+            out.push_str(css.at(last..pos));
+            out.push_str("<\\2f style");
+            i = pos + 7;
+            last = i;
+        } else {
+            i = pos + 1;
+        }
+    }
+    if out.is_empty() {
+        Cow::Borrowed(css)
+    } else {
+        out.push_str(css.at(last..));
+        Cow::Owned(out)
+    }
 }
 
 fn contains_tag(text: &str, start: &[u8]) -> bool {
@@ -214,12 +246,13 @@ fn rewrite_attributes(
 
 #[inline(never)]
 fn encode_resource(item: &Resource, fetcher: &mut Fetcher<'_>) -> Result<String> {
+    let strict = fetcher.is_native();
     if item.mime.starts_with("text/css") {
         let (processed, _) =
             css::process(&item.bytes, &item.base, Some(&item.import_key), fetcher)?;
-        data_uri(&item.mime, &processed)
+        data_uri_checked(&item.mime, &processed, strict)
     } else {
-        data_uri(&item.mime, &item.bytes)
+        data_uri_checked(&item.mime, &item.bytes, strict)
     }
 }
 
