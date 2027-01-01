@@ -40,6 +40,7 @@ impl McpServer {
         self.source_at(a.str("path"), a, cx)
     }
 
+    #[inline(never)]
     pub(super) fn source_at(
         &self,
         path: Option<&str>,
@@ -166,6 +167,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn convert(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let to = a.str("to").unwrap_or("html");
         let is_standalone = a.flag("standalone");
@@ -189,6 +191,7 @@ impl McpServer {
         Ok(output_with_standalone(result.output, to, is_standalone))
     }
 
+    #[inline(never)]
     pub(super) fn extract(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         for candidate in [a.str("path"), a.str("input")].into_iter().flatten() {
             if is_http_url(candidate) {
@@ -217,6 +220,7 @@ impl McpServer {
         Ok(output(result.output, to))
     }
 
+    #[inline(never)]
     pub(super) fn chunk(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let doc = self.read(a, cx)?.document;
         let mut options = ChunkOptions::default();
@@ -229,6 +233,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn lint(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let input = self.read(a, cx)?;
         let options = self.lint_options(a.str("path"));
@@ -242,6 +247,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn citations(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let lockfile = match a.str("mode").unwrap_or("verify") {
             "verify" => None,
@@ -322,6 +328,7 @@ impl McpServer {
     }
 }
 
+#[inline(never)]
 pub(super) fn io_error(path: &str, kind: io::ErrorKind, limit: u64) -> ToolError {
     let reason = match kind {
         io::ErrorKind::FileTooLarge => {
@@ -426,6 +433,7 @@ fn output(output: Output, to: &str) -> Out {
     output_with_standalone(output, to, false)
 }
 
+#[inline(never)]
 fn output_with_standalone(output: Output, to: &str, is_standalone: bool) -> Out {
     match output {
         Output::Text(text) => {
@@ -473,6 +481,7 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     })
 }
 
+#[inline(never)]
 pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     let from = a.str("from").unwrap_or("markdown");
     let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
@@ -490,6 +499,7 @@ pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     }
 }
 
+#[inline(never)]
 pub(super) fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     let width = a.num("width");
     let options = FmtOptions {
@@ -506,6 +516,7 @@ pub(super) fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     Ok(Out::Text(result.formatted))
 }
 
+#[inline(never)]
 pub(crate) fn pdf(
     bytes: &[u8],
     name: &str,
@@ -527,6 +538,7 @@ pub(crate) fn pdf(
     Ok((pdf, result.included_files))
 }
 
+#[inline(never)]
 pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context) -> WResult<()> {
     let name = formats::format_spec_with_mode(to, CompatMode::Native).name;
     let mut budget = crate::convert::file_budget();
@@ -540,6 +552,7 @@ pub(crate) fn standalone(options: &mut WriterOptions, to: &str, cx: &mut Context
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn write_doc(doc: &Pandoc, to: &str, cx: &mut Context) -> WResult<Output> {
     let spec = formats::format_spec_with_mode(to, CompatMode::Native);
     let writer = formats::writer_with_mode(&spec.name, CompatMode::Native)

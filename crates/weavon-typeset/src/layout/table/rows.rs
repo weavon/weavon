@@ -108,6 +108,7 @@ impl Layout<'_, '_> {
     }
 
     /// The lines from `start` of each cell that fit in the height `room`.
+    #[inline(never)]
     fn part(
         &self,
         row: &TableRow,
@@ -119,13 +120,7 @@ impl Layout<'_, '_> {
         if row.rule.exact {
             return cells.map(|(cell, &from)| from..cell.lines.len()).collect();
         }
-        let max_pad_y = row
-            .cells
-            .cells
-            .iter()
-            .map(|c| c.pad.unwrap_or(geometry.pad).y())
-            .reduce(f64::max)
-            .unwrap_or(geometry.pad.y());
+        let (_, _, max_pad_y) = row_pad_bounds(&row.cells.cells, geometry.pad);
         let room = room - max_pad_y;
         if !geometry.word {
             let count = (room / geometry.lh).floor().max(0.0) as usize;
@@ -167,6 +162,7 @@ impl Layout<'_, '_> {
     /// notes that it calls, or `None` when the row must go to the next page.
     /// With `force`, the lines stay unless an earlier note continues on the
     /// next pages.
+    #[inline(never)]
     fn admit_row_notes(
         &mut self,
         row: &TableRow,
@@ -210,6 +206,7 @@ impl Layout<'_, '_> {
     /// Draws the foot rows, starts a new page and draws the header rows. The
     /// repeated rows are artifact content, as one copy of them is the document
     /// content. A column that is too short for them and `least` stays empty.
+    #[inline(never)]
     fn table_break(
         &mut self,
         geometry: &TableGeometry<'_>,
@@ -233,6 +230,7 @@ impl Layout<'_, '_> {
 
     /// Draws the lines `part` of the cells of a row, with their fills and
     /// borders.
+    #[inline(never)]
     fn table_segment(
         &mut self,
         row: &TableRow,
@@ -344,6 +342,7 @@ impl Layout<'_, '_> {
         });
     }
 
+    #[inline(never)]
     fn segment_metrics(
         &self,
         row: &TableRow,
@@ -390,20 +389,7 @@ impl Layout<'_, '_> {
                 }
             }
         }
-        let row_pad_top = row
-            .cells
-            .cells
-            .iter()
-            .map(|c| c.pad.unwrap_or(pad).top)
-            .reduce(f64::max)
-            .unwrap_or(pad.top);
-        let row_pad_bottom = row
-            .cells
-            .cells
-            .iter()
-            .map(|c| c.pad.unwrap_or(pad).bottom)
-            .reduce(f64::max)
-            .unwrap_or(pad.bottom);
+        let (row_pad_top, row_pad_bottom, _) = row_pad_bounds(&row.cells.cells, pad);
         let mut line_offsets = Vec::with_capacity(line_count);
         let mut cursor = row_pad_top;
         for (above, below) in line_above.iter().zip(&line_below) {
@@ -431,6 +417,22 @@ impl Layout<'_, '_> {
 fn is_whole(row: &TableRow, part: &Part) -> bool {
     let mut cells = row.cells.cells.iter().zip(part);
     cells.all(|(cell, part)| part.end >= cell.lines.len())
+}
+
+#[inline(never)]
+fn row_pad_bounds(cells: &[CellLayout], default: Pad) -> (f64, f64, f64) {
+    let Some((first, rest)) = cells.split_first() else {
+        return (default.top, default.bottom, default.y());
+    };
+    let p = first.pad.unwrap_or(default);
+    let (mut top, mut bottom, mut y) = (p.top, p.bottom, p.y());
+    for cell in rest {
+        let p = cell.pad.unwrap_or(default);
+        top = top.max(p.top);
+        bottom = bottom.max(p.bottom);
+        y = y.max(p.y());
+    }
+    (top, bottom, y)
 }
 
 /// A cell of a row that starts has no line in `part`, or no cell of a row

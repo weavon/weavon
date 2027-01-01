@@ -11,6 +11,7 @@ const MAX_SELECTOR_PARTS: usize = u32::BITS as usize;
 /// `:last-child` or `:nth-child(An+B)`. Attribute selectors, other
 /// pseudo-classes and sibling combinators return `None` and the rule is
 /// skipped.
+#[inline(never)]
 pub(super) fn parse_box_selector(selector: &str) -> Option<BoxSelector> {
     let s = selector.trim();
     if s.is_empty() || s.len() > 4096 {
@@ -87,6 +88,7 @@ pub(super) fn parse_box_selector(selector: &str) -> Option<BoxSelector> {
 }
 
 /// Parses one compound selector.
+#[inline(never)]
 fn parse_compound(compound: &str) -> Option<Compound> {
     let s = compound.trim();
     if s.is_empty() {

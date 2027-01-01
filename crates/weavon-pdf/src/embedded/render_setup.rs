@@ -639,6 +639,7 @@ pub(super) fn apply_running_texts(
     ];
 }
 
+#[inline(never)]
 pub(super) fn parse_css_sheet(
     blocks: &DocumentCss,
     flag: &dyn Fn(&str) -> Option<String>,

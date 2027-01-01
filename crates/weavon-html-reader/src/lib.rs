@@ -329,6 +329,7 @@ fn read_document(
         blocks
     };
     parser.resolve_iframes(&mut blocks);
+    let (head_styles, head_style_truncated) = parser.head_styles.finish();
     Ok((
         Pandoc {
             meta: document_meta(parser.meta),
@@ -336,8 +337,8 @@ fn read_document(
         },
         messages.collect(),
         parser.spans.take(),
-        parser.head_styles,
-        parser.head_style_truncated,
+        head_styles,
+        head_style_truncated,
     ))
 }
 

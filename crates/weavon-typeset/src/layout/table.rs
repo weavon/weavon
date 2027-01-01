@@ -83,6 +83,7 @@ impl CellLayout {
     }
 }
 
+#[inline(never)]
 fn resolve_cell_align(
     table: &Table,
     col: usize,
@@ -116,6 +117,7 @@ fn resolve_cell_align(
     align
 }
 
+#[inline(never)]
 fn resolve_cell_box(
     word_edges: Edges,
     cell_rule: &css::BoxRule,
@@ -144,6 +146,7 @@ fn resolve_cell_box(
 }
 
 impl<'d> Layout<'d, '_> {
+    #[inline(never)]
     pub(super) fn table(&mut self, table: &'d Table, x: f64, w: f64, depth: usize) -> Result<()> {
         let table_rule = self.resolve_element_box_rule("table", &table.attr);
         if table_rule.display == Some(css::Display::None) {
@@ -382,6 +385,7 @@ impl<'d> Layout<'d, '_> {
             .unwrap_or_else(|| column_widths(table, natural, minimum, w, padding))
     }
 
+    #[inline(never)]
     fn band_row_layouts(
         &mut self,
         flows: &[(Vec<CellFlow>, Vec<SpannedGap>)],
@@ -453,6 +457,7 @@ impl<'d> Layout<'d, '_> {
         Ok(layouts)
     }
 
+    #[inline(never)]
     pub(super) fn build_table_flows(
         &mut self,
         table: &'d Table,
@@ -629,6 +634,7 @@ impl<'d> Layout<'d, '_> {
         })
     }
 
+    #[inline(never)]
     fn cell_flow(
         &mut self,
         blocks: &'d [Block],
@@ -657,6 +663,7 @@ impl<'d> Layout<'d, '_> {
     /// Adds the paragraphs of a Word cell to `out`. The paragraphs of a list
     /// and of a block quote, which the reader makes from an indent, keep their
     /// own formats.
+    #[inline(never)]
     fn word_flow(
         &mut self,
         blocks: &'d [Block],
@@ -767,6 +774,7 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn wrap_cell(
         &mut self,
         cell: &CellFlow,

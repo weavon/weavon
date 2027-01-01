@@ -31,6 +31,7 @@ fn main() -> io::Result<()> {
     let full_locales = env::var_os("CARGO_FEATURE_FULL_CSL_LOCALES").is_some();
     csl::pack(&data, full_locales, &mut texts)?;
     pack_labels(&data, &mut texts)?;
+    texts.flush_group()?;
     let cold_ids = pack_cold_tables(&data, &mut texts)?;
     fs::write(out.join("cold-tables.rs"), cold_ids)?;
     fs::write(out.join("texts.rs"), texts.index())?;
@@ -74,7 +75,7 @@ fn pack_files(data: &Path, texts: &mut Texts) -> io::Result<()> {
     let (names, mut files) = similar_together(files);
     let aliases = read(&data.join("babel_aliases.tsv"))?;
     files.extend(aliases.split_once('\n').map(|(_, rows)| rows.to_string()));
-    texts.add(&files)?;
+    texts.stage(&files)?;
     texts.list("FILES", &names);
     texts.list("DEFAULT_TEMPLATE_MARK", &[DEFAULT_TEMPLATE_MARK]);
     texts.number("BABEL_ALIASES", names.len());
@@ -115,7 +116,7 @@ fn pack_labels(data: &Path, texts: &mut Texts) -> io::Result<()> {
         .iter()
         .map(|(tag, _, values)| (*tag, values.join("\n")));
     let (tags, values) = similar_together(labels.collect());
-    let first = texts.add(&values)?;
+    let first = texts.stage(&values)?;
     texts.number("LABELS", first);
     texts.number("LABEL_TAG_COUNT", tags.len());
     texts.list("LABEL_TAGS", &tags);

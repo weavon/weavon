@@ -1,22 +1,25 @@
 mod format;
 
+use std::ops::Range;
 use std::str::Split;
 use std::sync::OnceLock;
 
 use super::intent::Kind;
 use format::{PATTERN_END, STEP_END};
 
-static RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_rules.zlib"));
-static COLORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_colors.zlib"));
-static PATTERNS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield_patterns.zlib"));
+include!(concat!(env!("OUT_DIR"), "/shield_tables.rs"));
 
-fn inflate(cell: &'static OnceLock<String>, blob: &[u8]) -> &'static str {
-    cell.get_or_init(|| {
-        weavon_data::inflate_zlib(blob)
-            .ok()
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shield.lzma"));
+
+#[inline(never)]
+fn section(range: Range<usize>) -> &'static str {
+    static TEXT: OnceLock<String> = OnceLock::new();
+    let text = TEXT.get_or_init(|| {
+        weavon_data::lzma_decompress_prefix(BLOB, usize::MAX)
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default()
-    })
+    });
+    text.get(range).unwrap_or_default()
 }
 
 fn pairs(text: &'static str) -> Vec<(&'static str, &'static str)> {
@@ -57,10 +60,9 @@ impl Message {
 }
 
 fn field(index: usize) -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<&str>> = OnceLock::new();
     TABLE
-        .get_or_init(|| inflate(&TEXT, RULES).split('\0').collect())
+        .get_or_init(|| section(RULES).split('\0').collect())
         .get(index)
         .copied()
         .unwrap_or_default()
@@ -72,9 +74,8 @@ pub(crate) fn rule_text(index: usize) -> (&'static str, &'static str, &'static s
 }
 
 pub(crate) fn color(name: &str) -> Option<&'static str> {
-    static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| pairs(inflate(&TEXT, COLORS)));
+    let table = TABLE.get_or_init(|| pairs(section(COLORS)));
     let index = table.binary_search_by(|&(key, _)| key.cmp(name)).ok()?;
     table.get(index).map(|&(_, hex)| hex)
 }
@@ -93,8 +94,7 @@ impl Pattern {
 }
 
 pub(crate) fn patterns(english_only: bool) -> impl Iterator<Item = Pattern> {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    inflate(&TEXT, PATTERNS)
+    section(PATTERNS)
         .split_terminator(PATTERN_END)
         .map_while(pattern)
         .filter(move |pattern| !english_only || pattern.english)
@@ -114,12 +114,12 @@ fn pattern(text: &'static str) -> Option<Pattern> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PATTERN_END, PATTERNS, STEP_END, patterns};
+    use super::{BLOB, PATTERN_END, PATTERNS, STEP_END, patterns};
 
     #[test]
     fn each_record_of_the_pattern_blob_parses_in_the_order_of_the_scan() {
-        let data = weavon_data::inflate_zlib(PATTERNS).unwrap_or_default();
-        let text = String::from_utf8_lossy(&data);
+        let data = weavon_data::lzma_decompress_prefix(BLOB, usize::MAX).unwrap_or_default();
+        let text = String::from_utf8_lossy(data.get(PATTERNS).unwrap_or_default());
         let records: Vec<_> = text.split_terminator(PATTERN_END).collect();
         let english = records.iter().filter(|row| row.starts_with('E')).count();
         assert!(english > 0 && english < records.len());

@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use weavon_buildutil::zlib;
+use weavon_buildutil::lzma_compress;
 
 const COLD_TEXTS: &[(&str, &str)] = &[
     (
@@ -145,6 +145,6 @@ fn main() -> io::Result<()> {
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Missing OUT_DIR"))?);
     fs::write(out.join("messages.rs"), format!("&{messages:?}"))?;
-    fs::write(out.join("cold_tables.zlib"), zlib(&raw)?)?;
+    fs::write(out.join("cold_tables.lzma"), lzma_compress(&raw)?)?;
     fs::write(out.join("cold_tables.rs"), ranges)
 }

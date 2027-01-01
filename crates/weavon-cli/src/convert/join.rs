@@ -83,80 +83,7 @@ pub(in crate::convert) struct JoinedRead {
     reusable: bool,
 }
 
-#[derive(Default)]
-pub(crate) struct HtmlStyleAccumulator {
-    styles: Vec<HtmlStyleEntry>,
-    bytes: usize,
-    unsupported: usize,
-    truncated: bool,
-}
-
-impl HtmlStyleAccumulator {
-    pub(crate) fn push(
-        &mut self,
-        styles: Vec<HtmlStyleEntry>,
-        truncated: bool,
-        block_offset: usize,
-    ) {
-        use weavon::shared::css_media::{
-            PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
-        };
-
-        const MAX_JOINED_STYLE_BYTES: usize = 1 << 20;
-        const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
-
-        self.truncated |= truncated;
-        for mut entry in styles {
-            entry.before_block = entry.before_block.saturating_add(block_offset);
-            let eval = match entry.media.as_deref() {
-                Some(query) => evaluate_print_media_query_list(query),
-                None => PrintMediaEval::Applies,
-            };
-            match eval {
-                PrintMediaEval::Skipped => {}
-                PrintMediaEval::Unsupported => {
-                    if self.unsupported < MAX_UNSUPPORTED_MEDIA_BLOCKS {
-                        self.unsupported += 1;
-                        self.styles.push(entry);
-                    }
-                }
-                PrintMediaEval::Applies => {
-                    let entry_bytes = entry.bytes.max(entry.css.len());
-                    let remaining = MAX_JOINED_STYLE_BYTES.saturating_sub(self.bytes);
-                    if entry_bytes <= remaining {
-                        self.bytes += entry_bytes;
-                        self.styles.push(entry);
-                    } else {
-                        let slice = truncate_utf8(&entry.css, remaining);
-                        self.bytes = MAX_JOINED_STYLE_BYTES;
-                        if remaining > 0 {
-                            let css = if slice.trim().is_empty() {
-                                Text::default()
-                            } else {
-                                Text::new(slice)
-                            };
-                            self.styles.push(HtmlStyleEntry {
-                                before_block: entry.before_block,
-                                media: entry.media,
-                                css,
-                                bytes: remaining,
-                            });
-                        }
-                        if let Some(tail) = entry.css.get(slice.len()..)
-                            && !tail.trim().is_empty()
-                        {
-                            self.truncated = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    pub(crate) fn finish(self) -> (Vec<HtmlStyleEntry>, bool) {
-        (self.styles, self.truncated)
-    }
-}
+pub(crate) use weavon::shared::css_media::HtmlStyleCollector as HtmlStyleAccumulator;
 
 #[derive(Clone)]
 struct JoinedPart {
@@ -183,6 +110,7 @@ impl JoinedRead {
         }
     }
 
+    #[inline(never)]
     pub(super) fn finish(
         self,
         writer: &str,
@@ -248,6 +176,7 @@ impl JoinReader {
         input::format_spec_with_mode(name, weavon::CompatMode::Native)
     }
 
+    #[inline(never)]
     pub(super) fn read(
         &mut self,
         format: &str,
@@ -261,6 +190,7 @@ impl JoinReader {
         joined.finish(writer, settings, None, context)
     }
 
+    #[inline(never)]
     pub(super) fn read_parts(
         &mut self,
         format: &str,
@@ -355,6 +285,7 @@ impl JoinReader {
         })
     }
 
+    #[inline(never)]
     fn read_in_own_format(
         &self,
         settings: &Settings,
@@ -467,6 +398,7 @@ fn resolve_image_paths(
 /// Joins the parts. An identifier that an earlier part has, and a media path
 /// that an earlier part or an image file has, get a new name in the later
 /// part.
+#[inline(never)]
 fn join_parts(
     parts: Vec<Part>,
     image_files: &HashSet<Text>,
@@ -523,6 +455,7 @@ fn join_parts(
     (joined, styles, truncated)
 }
 
+#[inline(never)]
 fn join_meta(joined: &mut Meta, part: Meta) {
     for (key, value) in part.0 {
         let keeps_all = matches!(key.as_str(), "references" | "bibliography");

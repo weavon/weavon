@@ -417,6 +417,21 @@ pub fn fixed_timestamp(context: &mut Context) -> Option<i64> {
     }
 }
 
+struct HtmlStyleGuard<'a> {
+    context: &'a mut Context,
+    previous_styles: Vec<HtmlStyleEntry>,
+    previous_truncated: bool,
+}
+
+impl Drop for HtmlStyleGuard<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {
+        let styles = std::mem::take(&mut self.previous_styles);
+        self.context
+            .set_html_head_styles(styles, self.previous_truncated);
+    }
+}
+
 impl Context {
     /// Sets or clears the conversion deadline.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
@@ -565,6 +580,7 @@ impl Context {
     /// Replaces the extracted HTML `<style>` entries and truncation flag for
     /// native PDF rendering.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn set_html_head_styles(&mut self, styles: Vec<HtmlStyleEntry>, truncated: bool) {
         self.inner.html_head_styles = styles;
         self.inner.html_head_styles_truncated = truncated;
@@ -572,6 +588,7 @@ impl Context {
 
     /// Clears the extracted HTML `<style>` entries and truncation flag.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn clear_html_head_styles(&mut self) {
         self.inner.html_head_styles.clear();
         self.inner.html_head_styles_truncated = false;
@@ -580,6 +597,7 @@ impl Context {
     /// Takes the extracted HTML `<style>` entries and truncation flag, resetting
     /// the stored state on this context.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn take_html_head_styles(&mut self) -> (Vec<HtmlStyleEntry>, bool) {
         let styles = std::mem::take(&mut self.inner.html_head_styles);
         let truncated = std::mem::replace(&mut self.inner.html_head_styles_truncated, false);
@@ -595,21 +613,9 @@ impl Context {
         truncated: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        struct Guard<'a> {
-            context: &'a mut Context,
-            previous_styles: Vec<HtmlStyleEntry>,
-            previous_truncated: bool,
-        }
-        impl Drop for Guard<'_> {
-            fn drop(&mut self) {
-                let styles = std::mem::take(&mut self.previous_styles);
-                self.context
-                    .set_html_head_styles(styles, self.previous_truncated);
-            }
-        }
         let (previous_styles, previous_truncated) = self.take_html_head_styles();
         self.set_html_head_styles(styles, truncated);
-        let guard = Guard {
+        let guard = HtmlStyleGuard {
             context: self,
             previous_styles,
             previous_truncated,
@@ -620,6 +626,7 @@ impl Context {
     /// Returns the extracted HTML `<style>` entries in document order.
     /// Always empty in compat mode.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn html_head_styles(&self) -> &[HtmlStyleEntry] {
         if self.inner.compat.is_native() {
             &self.inner.html_head_styles

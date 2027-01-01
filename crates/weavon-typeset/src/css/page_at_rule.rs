@@ -131,6 +131,7 @@ pub(super) fn parse_page_selector_body(rest: &str) -> Option<PageTarget> {
 
 /// Parses an `@page` rule prelude, supporting comma-separated pseudo-class
 /// lists like `@page :left, :right` and `@page :left, @page :right`.
+#[inline(never)]
 pub(super) fn parse_page_prelude(
     prelude: &str,
     selector_budget: &mut usize,
@@ -181,6 +182,7 @@ pub(super) fn parse_page_name(value: &str) -> Option<Option<String>> {
 }
 
 /// Parses declarations and nested margin-box rules inside an `@page` block.
+#[inline(never)]
 pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Notes, label: &str) {
     let bytes = body.as_bytes();
     let mut i = 0;
@@ -305,6 +307,7 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
     }
 }
 
+#[inline(never)]
 fn apply_page_border(
     notes: &mut Notes,
     label: &str,
@@ -328,6 +331,7 @@ fn apply_page_border(
 
 /// Parses a `counter-reset` or `counter-increment` list. Each entry is a
 /// counter name with an optional signed integer, defaulting to `default`.
+#[inline(never)]
 fn parse_counter_items(value: &str, default: i64) -> Option<Vec<(String, i64)>> {
     let trimmed = value.trim();
     if trimmed.eq_ignore_ascii_case("none") {
@@ -357,6 +361,7 @@ fn parse_counter_items(value: &str, default: i64) -> Option<Vec<(String, i64)>> 
     Some(out)
 }
 
+#[inline(never)]
 pub(super) fn apply_margin_box(
     mbox: &mut super::page_rules::MarginBoxStyle,
     decls: &[(String, String)],
@@ -410,6 +415,7 @@ pub(super) fn apply_margin_box(
     }
 }
 
+#[inline(never)]
 pub(crate) fn parse_page_size(value: &str) -> Option<PageSize> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -479,6 +485,7 @@ pub(super) fn parse_leader(args: &str) -> Option<LeaderKind> {
 
 /// Parses `target-counter(attr(href [url]), page [, style])`. Returns the
 /// counter style, or `None` when the expression is not one the engine uses.
+#[inline(never)]
 pub(super) fn parse_target_counter_page(args: &str) -> Option<CounterStyle> {
     let mut parts = split_top_level_commas(args);
     let p0 = parts.next()?;
@@ -562,6 +569,7 @@ fn next_content_token<'a>(input: &'a str, i: &mut usize) -> Option<Option<Conten
     Some(Some(ContentToken::Func(func, args)))
 }
 
+#[inline(never)]
 pub(super) fn parse_content_with(
     value: &str,
     notes: &mut Notes,
@@ -614,6 +622,7 @@ pub(super) fn parse_content_with(
     parsed_any.then_some(Some(items))
 }
 
+#[inline(never)]
 fn content_function(
     name: &str,
     args: &str,
@@ -670,6 +679,7 @@ fn content_function(
 
 /// Parses a CSS `string-set` declaration into its assignments. Each
 /// assignment is a comma-separated `name <content-list>` pair.
+#[inline(never)]
 pub(super) fn parse_string_sets(value: &str) -> Option<Vec<StringSet>> {
     let trimmed = value.trim();
     if trimmed.eq_ignore_ascii_case("none") {
@@ -707,6 +717,7 @@ pub(super) fn parse_string_sets(value: &str) -> Option<Vec<StringSet>> {
 }
 
 /// Parses the content list of one `string-set` assignment.
+#[inline(never)]
 fn parse_string_pieces(rest: &str) -> Option<Vec<StringPiece>> {
     let mut i = 0usize;
     let mut pieces = Vec::new();

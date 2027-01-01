@@ -34,6 +34,7 @@ fn split_url_suffix(url: &str) -> (&str, &str) {
     }
 }
 
+#[inline(never)]
 pub(super) fn rewrite_folder_markdown_links(doc: &mut Pandoc) {
     weavon::ast::walk::walk_inlines_mut(doc, |inline| {
         let Inline::Link(b) = inline else {
@@ -88,6 +89,7 @@ pub(super) fn next_unique_heading_id(
     (base, id)
 }
 
+#[inline(never)]
 pub(super) fn collect_chapter_anchor(
     chapter_path: &str,
     project_dir: &str,
@@ -118,6 +120,7 @@ pub(super) fn collect_chapter_anchor(
     }
 }
 
+#[inline(never)]
 pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[ChapterAnchor]) {
     weavon::ast::walk::walk_inlines_mut(doc, |inline| {
         let Inline::Link(b) = inline else {
@@ -160,6 +163,7 @@ pub(super) fn rewrite_book_markdown_links(doc: &mut Pandoc, chapter_anchors: &[C
     });
 }
 
+#[inline(never)]
 pub(super) fn normalize_chapter_image_urls(
     doc: &mut Pandoc,
     chapter_path: &str,
@@ -200,6 +204,7 @@ fn is_media(path: &Path) -> bool {
         .is_some_and(|mime| media.iter().any(|kind| mime.starts_with(kind)))
 }
 
+#[inline(never)]
 pub(super) fn copy_referenced_local_assets(
     doc: &mut Pandoc,
     source_dir: &Path,
@@ -219,6 +224,7 @@ pub(super) fn copy_referenced_local_assets(
     )
 }
 
+#[inline(never)]
 pub(super) fn copy_assets(
     doc: &mut Pandoc,
     source_dir: &Path,

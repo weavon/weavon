@@ -11,6 +11,7 @@ fn hash_dep_path(builder: CacheKeyBuilder, label: &str, path: &str) -> CacheKeyB
     }
 }
 
+#[inline(never)]
 pub(super) fn build_dep_hash_for_book(
     config: &ResolvedConfig,
     project_dir: &str,
@@ -92,6 +93,7 @@ pub(super) fn build_dep_hash_for_book(
     builder.finish()
 }
 
+#[inline(never)]
 pub(super) fn build_dep_hash_for_batch(settings: &Settings) -> String {
     let mut builder = CacheKeyBuilder::new("batch-deps")
         .field_bool("standalone", settings.standalone)

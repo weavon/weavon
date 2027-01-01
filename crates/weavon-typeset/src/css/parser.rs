@@ -17,6 +17,7 @@ pub(super) fn parse_blocks(blocks: &[StyleBlock<'_>], notes: Notes) -> (Sheet, V
     parse_cascade(blocks, false, None, notes)
 }
 
+#[inline(never)]
 pub(super) fn parse_cascade(
     document: &[StyleBlock<'_>],
     document_truncated: bool,
@@ -48,6 +49,7 @@ pub(super) fn parse_cascade(
 }
 
 impl SheetParser {
+    #[inline(never)]
     fn parse_block_group(&mut self, blocks: &[StyleBlock<'_>]) {
         let mut remaining_bytes = MAX_CSS_BYTES;
         for block in blocks {
@@ -80,6 +82,7 @@ impl SheetParser {
             self.parse_rules(&cleaned, 0);
         }
     }
+    #[inline(never)]
     fn parse_rules(&mut self, mut rest: &str, depth: usize) {
         while !rest.trim_start().is_empty() {
             if self.rule_count == MAX_RULES {

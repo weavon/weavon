@@ -668,6 +668,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads one `<style>` element inside `<head>` in native mode.
+    #[inline(never)]
     fn head_style(&mut self, attr_range: AttrRange) -> Parse<()> {
         let start = self.pos;
         let end = loop {
@@ -690,8 +691,9 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn is_in_template(&self, style_pos: usize) -> bool {
-        let ranges = self.template_ranges.get_or_init(|| {
+    #[inline(never)]
+    fn is_in_template(&mut self, style_pos: usize) -> bool {
+        if self.template_ranges.is_none() {
             let mut ranges = Vec::new();
             let mut depth = 0usize;
             let mut open_start = 0usize;
@@ -716,8 +718,9 @@ impl<'a> Parser<'a> {
             if depth > 0 {
                 ranges.push((open_start, self.marks.len()));
             }
-            ranges
-        });
+            self.template_ranges = Some(ranges);
+        }
+        let ranges = self.template_ranges.as_deref().unwrap_or(&[]);
         let idx = ranges.partition_point(|&(start, _)| start < style_pos);
         idx > 0 && style_pos < ranges[idx - 1].1
     }
@@ -725,92 +728,27 @@ impl<'a> Parser<'a> {
     /// Captures CSS text from tokens `start..end` of a `<style>` element when
     /// it is outside `<template>`, its `type` is absent, empty, or `text/css`,
     /// and its `media` query is not skipped for print output.
+    #[inline(never)]
     pub(super) fn capture_style_tokens(&mut self, attr_range: AttrRange, start: usize, end: usize) {
-        use weavon_core::shared::css_media::{
-            PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
-        };
-
-        const MAX_HEAD_STYLE_BYTES: usize = 1 << 20;
-        const MAX_UNSUPPORTED_PREVIEW_BYTES: usize = 192;
-        const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
-
         if self.is_in_template(start.saturating_sub(1)) {
             return;
         }
+        let mut head_styles = std::mem::take(&mut self.head_styles);
         let clean = self.clean_attrs(attr_range);
         let is_css = attribute(&clean, "type")
             .map(str::trim)
             .is_none_or(|kind| kind.is_empty() || kind.eq_ignore_ascii_case("text/css"));
-        if !is_css {
-            return;
-        }
-        let media = attribute(&clean, "media")
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(text_from);
-        let media_eval = match media.as_deref() {
-            Some(query) => evaluate_print_media_query_list(query),
-            None => PrintMediaEval::Applies,
-        };
-        match media_eval {
-            PrintMediaEval::Skipped => return,
-            PrintMediaEval::Unsupported => {
-                if self.head_style_unsupported >= MAX_UNSUPPORTED_MEDIA_BLOCKS {
-                    return;
-                }
-                let mut css = String::new();
-                for index in start..end {
-                    if let Some(Node::Text(text)) = self.node(index) {
-                        let remaining = MAX_UNSUPPORTED_PREVIEW_BYTES.saturating_sub(css.len());
-                        if remaining == 0 {
-                            break;
-                        }
-                        css.push_str(truncate_utf8(text, remaining));
-                    }
-                }
-                if !css.trim().is_empty() {
-                    self.head_style_unsupported += 1;
-                    self.head_styles.push(weavon_core::HtmlStyleEntry {
-                        before_block: self.top_block_len,
-                        media,
-                        css: Text::new(css),
-                        bytes: 0,
-                    });
-                }
-                return;
-            }
-            PrintMediaEval::Applies => {}
-        }
-        let mut css = String::new();
-        let mut consumed = 0usize;
-        for index in start..end {
-            if let Some(Node::Text(text)) = self.node(index) {
-                let remaining = MAX_HEAD_STYLE_BYTES.saturating_sub(self.head_style_bytes);
-                let slice = truncate_utf8(text, remaining);
-                let take = text.len().min(remaining);
-                css.push_str(slice);
-                self.head_style_bytes += take;
-                consumed += take;
-                if let Some(tail) = text.get(slice.len()..)
-                    && !tail.trim().is_empty()
-                {
-                    self.head_style_truncated = true;
-                }
-            }
-        }
-        if consumed > 0 {
-            let css = if css.trim().is_empty() {
-                Text::default()
-            } else {
-                Text::new(css)
-            };
-            self.head_styles.push(weavon_core::HtmlStyleEntry {
-                before_block: self.top_block_len,
-                media,
-                css,
-                bytes: consumed,
+        if is_css {
+            let media = attribute(&clean, "media");
+            let before_block = self.top_block_len;
+            let mut chunks = (start..end).filter_map(|index| match self.node(index) {
+                Some(Node::Text(text)) => Some(text),
+                _ => None,
             });
+            head_styles.push_chunks(before_block, media, 0, &mut chunks);
         }
+        drop(clean);
+        self.head_styles = head_styles;
     }
 }
 

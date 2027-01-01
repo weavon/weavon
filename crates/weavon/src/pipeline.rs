@@ -147,6 +147,7 @@ pub fn convert_bytes(
 /// HTML `<style>` entries and truncation flag scoped to the converted document.
 /// HTML style state on `context` is cleared on both entry and exit.
 #[doc(hidden)]
+#[inline(never)]
 pub fn convert_bytes_with_html_styles(
     bytes: &[u8],
     source_name: Option<&str>,
@@ -184,6 +185,7 @@ pub fn convert_bytes_with_html_styles(
     Ok((result?, styles, truncated))
 }
 
+#[inline(never)]
 fn convert_with_formats(
     bytes: &[u8],
     source_name: Option<&str>,

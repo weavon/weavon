@@ -50,7 +50,7 @@ pub(super) fn pack(data: &Path, full_locales: bool, texts: &mut Texts) -> io::Re
         }
         group.push(keys + &cells);
     }
-    let first = texts.add(&group)?;
+    let first = texts.stage(&group)?;
     for (index, name) in [
         "CSL_STYLE",
         "CSL_TAGS",

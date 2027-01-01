@@ -62,6 +62,7 @@ enum Place {
 }
 
 impl Converter<'_> {
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         sequence: &mut Sequence,
@@ -148,6 +149,7 @@ impl Converter<'_> {
     }
 
     /// Sorts one part of a `<table>` into its caption, groups and rows.
+    #[inline(never)]
     fn table_part(&mut self, sequence: &mut Sequence, part: Part, parts: &mut Parts) {
         let Part::Elem(elem) = part else {
             if !is_blank(sequence, &part) {
@@ -213,6 +215,7 @@ impl Converter<'_> {
         group
     }
 
+    #[inline(never)]
     fn group_part(
         &mut self,
         sequence: &mut Sequence,
@@ -278,6 +281,7 @@ impl Converter<'_> {
         Ok((group.attr, rows))
     }
 
+    #[inline(never)]
     fn cell(
         &mut self,
         sequence: &mut Sequence,
@@ -344,6 +348,7 @@ fn span(value: Option<&str>) -> i64 {
 }
 
 /// Moves the leading rows of `<th>` cells of the first body to the head.
+#[inline(never)]
 fn infer_head(sequence: &Sequence, parts: &mut Parts) {
     let Some(body) = parts.bodies.first_mut() else {
         return;
@@ -398,6 +403,7 @@ fn row_head_columns(rows: &[Row], builder: &Builder) -> i64 {
 
 /// Returns the role of each HTML cell by the address of the cell in the
 /// prepared tree, which no longer moves.
+#[inline(never)]
 pub(super) fn cell_addresses(
     blocks: &[Block],
     tables: Vec<(NodePath, Vec<CellRole>)>,

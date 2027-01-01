@@ -11,6 +11,7 @@ pub(super) struct BuiltTableFlows {
     pub(super) spanned_metrics: Vec<(usize, usize, f64, f64)>,
 }
 
+#[inline(never)]
 pub(super) fn collect_table_sections(table: &Table) -> Vec<Vec<(&Row, RowHeads)>> {
     let mut sections: Vec<Vec<(&Row, RowHeads)>> = Vec::new();
     if !table.head.rows.is_empty() {
@@ -52,6 +53,7 @@ pub(super) fn estimate_table_columns(table: &Table, sections: &[Vec<(&Row, RowHe
 /// Distributes `col_span > 1` cell natural and minimum widths across their
 /// spanned columns (CSS Tables Level 3 §4.2), ascending by span length so
 /// narrower column groups settle before wider banner spans.
+#[inline(never)]
 pub(super) fn distribute_spanned_widths(
     spanned: &[(usize, usize, f64, f64)],
     natural: &mut [f64],
@@ -114,6 +116,7 @@ pub(super) fn distribute_spanned_widths(
 /// Chooses compact horizontal padding and (when needed) a readable font size
 /// floor for wide portrait tables so dense business/academic tables with merged
 /// headers fit cleanly without requiring landscape orientation.
+#[inline(never)]
 pub(super) fn select_table_density(
     columns: usize,
     minimum: &[f64],
@@ -155,6 +158,7 @@ pub(super) fn select_table_density(
 /// Partitions an ultra-wide table into horizontal column bands, preferring
 /// column-span-safe cuts so merged column groups stay intact while still
 /// handling full-width banner spans cleanly.
+#[inline(never)]
 pub(super) fn plan_table_bands(
     columns: usize,
     minimum: &[f64],
@@ -240,6 +244,7 @@ pub(super) fn column_widths(
     }
 }
 
+#[inline(never)]
 pub(super) fn shared_widths_slice(
     natural: &[f64],
     minimum: &[f64],
@@ -296,6 +301,7 @@ pub(super) fn shared_widths_slice(
     }
 }
 
+#[inline(never)]
 pub(super) fn shared_widths(
     table: &Table,
     natural: &[f64],

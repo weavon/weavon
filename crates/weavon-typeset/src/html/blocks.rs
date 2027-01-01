@@ -40,6 +40,7 @@ impl BlockOut {
 }
 
 impl Converter<'_> {
+    #[inline(never)]
     pub(super) fn block_parts(
         &mut self,
         sequence: &mut Sequence,
@@ -64,6 +65,7 @@ impl Converter<'_> {
     }
 
     /// Ends the run of inline parts with a paragraph.
+    #[inline(never)]
     pub(super) fn flush_run(
         &mut self,
         sequence: &mut Sequence,
@@ -96,6 +98,7 @@ impl Converter<'_> {
     /// Moves a native block, or a raw block that the step keeps, to the
     /// output. Each token of a kept raw block stays in it, so the block
     /// moves once.
+    #[inline(never)]
     fn native_block(
         &mut self,
         sequence: &mut Sequence,
@@ -122,6 +125,7 @@ impl Converter<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block_elem(
         &mut self,
         sequence: &mut Sequence,
@@ -158,6 +162,7 @@ impl Converter<'_> {
 
     /// Makes a figure. The first direct `<figcaption>` is the caption; a
     /// later one is a paragraph of the figure.
+    #[inline(never)]
     fn figure(
         &mut self,
         sequence: &mut Sequence,

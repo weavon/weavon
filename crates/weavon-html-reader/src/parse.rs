@@ -224,10 +224,7 @@ struct Snapshot {
     notes: usize,
     headings: usize,
     meta: usize,
-    head_styles: usize,
-    head_style_bytes: usize,
-    head_style_truncated: bool,
-    head_style_unsupported: usize,
+    head_styles: weavon_core::shared::css_media::HtmlStyleSnapshot,
     in_endnotes: bool,
     in_note_list: bool,
 }
@@ -292,12 +289,9 @@ pub(crate) struct Parser<'a> {
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
     pub(crate) meta: Vec<MetaField>,
-    pub(crate) head_styles: Vec<weavon_core::HtmlStyleEntry>,
-    pub(crate) head_style_bytes: usize,
-    pub(crate) head_style_truncated: bool,
-    pub(crate) head_style_unsupported: usize,
+    pub(crate) head_styles: weavon_core::shared::css_media::HtmlStyleCollector,
     pub(crate) top_block_len: usize,
-    pub(crate) template_ranges: std::cell::OnceCell<Vec<(usize, usize)>>,
+    pub(crate) template_ranges: Option<Vec<(usize, usize)>>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -382,12 +376,9 @@ impl<'a> Parser<'a> {
             note_ref_use_values: Vec::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
-            head_styles: Vec::new(),
-            head_style_bytes: 0,
-            head_style_truncated: false,
-            head_style_unsupported: 0,
+            head_styles: weavon_core::shared::css_media::HtmlStyleCollector::default(),
             top_block_len: 0,
-            template_ranges: std::cell::OnceCell::new(),
+            template_ranges: None,
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -675,10 +666,7 @@ impl<'a> Parser<'a> {
             notes: self.notes.len(),
             headings: self.headings.len(),
             meta: self.meta.len(),
-            head_styles: self.head_styles.len(),
-            head_style_bytes: self.head_style_bytes,
-            head_style_truncated: self.head_style_truncated,
-            head_style_unsupported: self.head_style_unsupported,
+            head_styles: self.head_styles.snapshot(),
             in_endnotes: self.in_endnotes,
             in_note_list: self.in_note_list,
         }
@@ -695,10 +683,7 @@ impl<'a> Parser<'a> {
         self.notes.truncate(snapshot.notes);
         self.headings.truncate(snapshot.headings);
         self.meta.truncate(snapshot.meta);
-        self.head_styles.truncate(snapshot.head_styles);
-        self.head_style_bytes = snapshot.head_style_bytes;
-        self.head_style_truncated = snapshot.head_style_truncated;
-        self.head_style_unsupported = snapshot.head_style_unsupported;
+        self.head_styles.restore(snapshot.head_styles);
         self.in_endnotes = snapshot.in_endnotes;
         self.in_note_list = snapshot.in_note_list;
     }

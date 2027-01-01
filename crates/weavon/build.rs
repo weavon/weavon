@@ -1,6 +1,7 @@
-//! Packs the string tables of `weavon::shield` into zlib blobs.
+//! Packs the string tables of `weavon::shield` into an LZMA blob.
 
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -99,12 +100,26 @@ fn main() -> io::Result<()> {
     if fields.iter().any(|field| field.contains('\0')) {
         return Err(invalid("shield text with a null byte"));
     }
+    let mut raw = String::new();
+    let mut ranges = String::new();
     for (name, text) in [
-        ("shield_rules.zlib", fields.join("\0")),
-        ("shield_colors.zlib", pack_colors()?),
-        ("shield_patterns.zlib", pack_patterns()?),
+        ("RULES", fields.join("\0")),
+        ("COLORS", pack_colors()?),
+        ("PATTERNS", pack_patterns()?),
     ] {
-        fs::write(out_dir.join(name), weavon_buildutil::zlib(text.as_bytes())?)?;
+        let start = raw.len();
+        raw.push_str(&text);
+        writeln!(
+            ranges,
+            "const {name}: std::ops::Range<usize> = {start}..{};",
+            raw.len()
+        )
+        .map_err(io::Error::other)?;
     }
+    fs::write(
+        out_dir.join("shield.lzma"),
+        weavon_buildutil::lzma_compress(raw.as_bytes())?,
+    )?;
+    fs::write(out_dir.join("shield_tables.rs"), ranges)?;
     Ok(())
 }

@@ -1,172 +1,166 @@
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, Pandoc, Row};
 use weavon_core::HtmlStyleEntry;
-use weavon_core::shared::css_media::{
-    PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
-};
+use weavon_core::shared::css_media::HtmlStyleCollector;
 use weavon_tagsoup::{TokenKind, tokenize};
 
 use super::attribute;
 use crate::inline_html;
 
-const MAX_STYLE_BYTES: usize = 1 << 20;
-const MAX_UNSUPPORTED_PREVIEW_BYTES: usize = 192;
-const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CaptureMode {
-    Ignore,
-    Applies,
-    Unsupported,
-}
-
-#[derive(Default)]
 struct Collector {
-    out: Vec<(Option<String>, String)>,
-    bytes: usize,
-    truncated: bool,
-    unsupported_count: usize,
+    styles: HtmlStyleCollector,
     template_depth: usize,
 }
 
+#[inline(never)]
 fn has_style_or_template(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes
-        .windows(6)
-        .any(|w| w[0] == b'<' && w[1..6].eq_ignore_ascii_case(b"style"))
-        || bytes
-            .windows(9)
-            .any(|w| w[0] == b'<' && w[1..9].eq_ignore_ascii_case(b"template"))
-        || bytes
-            .windows(10)
-            .any(|w| w[0] == b'<' && w[1] == b'/' && w[2..10].eq_ignore_ascii_case(b"template"))
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'<' {
+            continue;
+        }
+        let rest = &bytes[i + 1..];
+        let rest = rest.strip_prefix(b"/").unwrap_or(rest);
+        if rest
+            .get(..5)
+            .is_some_and(|w| w.eq_ignore_ascii_case(b"style"))
+            || rest
+                .get(..8)
+                .is_some_and(|w| w.eq_ignore_ascii_case(b"template"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 impl Collector {
+    #[inline(never)]
     fn scan_raw_html(&mut self, format: &str, text: &str) {
         if !inline_html::is_html(format) || !has_style_or_template(text) {
             return;
         }
         let tokens = tokenize(text);
-        let mut in_style = false;
-        let mut mode = CaptureMode::Ignore;
-        let mut media: Option<String> = None;
-        let mut css = String::new();
-        for token in &tokens {
+        let mut i = 0usize;
+        while let Some(token) = tokens.get(i) {
             match &token.kind {
-                TokenKind::Open(name, _) if !in_style && name.eq_ignore_ascii_case("template") => {
+                TokenKind::Open(name, _) if name.eq_ignore_ascii_case("template") => {
                     self.template_depth += 1;
                 }
-                TokenKind::Close(name) if !in_style && name.eq_ignore_ascii_case("template") => {
+                TokenKind::Close(name) if name.eq_ignore_ascii_case("template") => {
                     self.template_depth = self.template_depth.saturating_sub(1);
                 }
-                TokenKind::Open(name, _) if name.eq_ignore_ascii_case("style") && !in_style => {
-                    in_style = true;
-                    css.clear();
+                TokenKind::Open(name, _) if name.eq_ignore_ascii_case("style") => {
+                    let start = i + 1;
+                    let mut end = start;
+                    while let Some(inner) = tokens.get(end) {
+                        if matches!(&inner.kind, TokenKind::Close(c) if c.eq_ignore_ascii_case("style"))
+                        {
+                            break;
+                        }
+                        end += 1;
+                    }
                     let is_css = self.template_depth == 0
                         && attribute(token, "type")
                             .map(str::trim)
                             .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"));
-                    if !is_css {
-                        mode = CaptureMode::Ignore;
-                        media = None;
-                        continue;
+                    if is_css {
+                        let media = attribute(token, "media");
+                        let mut chunks = tokens[start..end].iter().filter_map(|t| match &t.kind {
+                            TokenKind::Text(s) => Some(s.as_str()),
+                            _ => None,
+                        });
+                        self.styles.push_chunks(0, media, 0, &mut chunks);
                     }
-                    media = attribute(token, "media")
-                        .map(str::trim)
-                        .filter(|m| !m.is_empty())
-                        .map(str::to_owned);
-                    mode = match media.as_deref() {
-                        Some(query) => match evaluate_print_media_query_list(query) {
-                            PrintMediaEval::Applies => CaptureMode::Applies,
-                            PrintMediaEval::Skipped => CaptureMode::Ignore,
-                            PrintMediaEval::Unsupported => {
-                                if self.unsupported_count < MAX_UNSUPPORTED_MEDIA_BLOCKS {
-                                    CaptureMode::Unsupported
-                                } else {
-                                    CaptureMode::Ignore
-                                }
-                            }
-                        },
-                        None => CaptureMode::Applies,
-                    };
-                }
-                TokenKind::Close(name) if name.eq_ignore_ascii_case("style") && in_style => {
-                    in_style = false;
-                    self.finish_style(mode, &mut media, &mut css);
-                    mode = CaptureMode::Ignore;
-                }
-                TokenKind::Text(text) if in_style && mode == CaptureMode::Applies => {
-                    let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
-                    let slice = truncate_utf8(text, remaining);
-                    css.push_str(slice);
-                    self.bytes = self.bytes.saturating_add(text.len()).min(MAX_STYLE_BYTES);
-                    if let Some(tail) = text.get(slice.len()..)
-                        && !tail.trim().is_empty()
-                    {
-                        self.truncated = true;
-                    }
-                }
-                TokenKind::Text(text) if in_style && mode == CaptureMode::Unsupported => {
-                    let remaining = MAX_UNSUPPORTED_PREVIEW_BYTES.saturating_sub(css.len());
-                    css.push_str(truncate_utf8(text, remaining));
+                    i = end + 1;
+                    continue;
                 }
                 _ => {}
             }
-        }
-        if in_style {
-            self.finish_style(mode, &mut media, &mut css);
+            i += 1;
         }
     }
+}
 
-    fn push_captured(&mut self, entry: &HtmlStyleEntry) {
-        let media = entry
-            .media
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty());
-        let eval = match media {
-            Some(query) => evaluate_print_media_query_list(query),
-            None => PrintMediaEval::Applies,
-        };
-        let css = entry.css.as_str();
-        match eval {
-            PrintMediaEval::Skipped => {}
-            PrintMediaEval::Unsupported => {
-                if self.unsupported_count < MAX_UNSUPPORTED_MEDIA_BLOCKS {
-                    let preview = truncate_utf8(css, MAX_UNSUPPORTED_PREVIEW_BYTES);
-                    if !preview.trim().is_empty() {
-                        self.unsupported_count += 1;
-                        self.out
-                            .push((media.map(str::to_owned), preview.to_owned()));
+#[inline(never)]
+fn push_rows<'a>(blocks: &mut Vec<&'a Block>, rows: &'a [Row]) {
+    for row in rows.iter().rev() {
+        for cell in row.cells.iter().rev() {
+            blocks.extend(cell.content.iter().rev());
+        }
+    }
+}
+
+#[inline(never)]
+fn collect_top_block(collector: &mut Collector, top_block: &Block) {
+    let mut blocks: Vec<&Block> = vec![top_block];
+    let mut inlines: Vec<&Inline> = Vec::new();
+    while let Some(block) = blocks.pop() {
+        match block {
+            Block::RawBlock(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+            Block::Plain(xs) | Block::Para(xs) => inlines.extend(xs.iter().rev()),
+            Block::LineBlock(lines) => {
+                for line in lines.iter().rev() {
+                    inlines.extend(line.iter().rev());
+                }
+            }
+            Block::Header(h) => inlines.extend(h.2.iter().rev()),
+            Block::BlockQuote(children) => blocks.extend(children.iter().rev()),
+            Block::Div(d) => blocks.extend(d.1.iter().rev()),
+            Block::BulletList(items) => {
+                for item in items.iter().rev() {
+                    blocks.extend(item.iter().rev());
+                }
+            }
+            Block::OrderedList(o) => {
+                for item in o.1.iter().rev() {
+                    blocks.extend(item.iter().rev());
+                }
+            }
+            Block::DefinitionList(items) => {
+                for (term, defs) in items.iter().rev() {
+                    for def in defs.iter().rev() {
+                        blocks.extend(def.iter().rev());
                     }
+                    inlines.extend(term.iter().rev());
                 }
             }
-            PrintMediaEval::Applies => {
-                let entry_bytes = entry.bytes.max(css.len());
-                let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
-                let slice = truncate_utf8(css, remaining);
-                self.bytes = self.bytes.saturating_add(entry_bytes).min(MAX_STYLE_BYTES);
-                if !slice.trim().is_empty() {
-                    self.out.push((media.map(str::to_owned), slice.to_owned()));
-                }
-                if let Some(tail) = css.get(slice.len()..)
-                    && !tail.trim().is_empty()
-                {
-                    self.truncated = true;
-                }
+            Block::Figure(f) => {
+                blocks.extend(f.2.iter().rev());
+                blocks.extend(f.1.long.iter().rev());
             }
+            Block::Table(t) => {
+                push_rows(&mut blocks, &t.foot.rows);
+                for body in t.bodies.iter().rev() {
+                    push_rows(&mut blocks, &body.body);
+                    push_rows(&mut blocks, &body.head);
+                }
+                push_rows(&mut blocks, &t.head.rows);
+                blocks.extend(t.caption.long.iter().rev());
+            }
+            Block::CodeBlock(_) | Block::HorizontalRule => {}
         }
-    }
-
-    fn finish_style(&mut self, mode: CaptureMode, media: &mut Option<String>, css: &mut String) {
-        if mode != CaptureMode::Ignore && !css.trim().is_empty() {
-            if mode == CaptureMode::Unsupported {
-                self.unsupported_count += 1;
+        while let Some(inline) = inlines.pop() {
+            match inline {
+                Inline::RawInline(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+                Inline::Emph(xs)
+                | Inline::Underline(xs)
+                | Inline::Strong(xs)
+                | Inline::Strikeout(xs)
+                | Inline::Superscript(xs)
+                | Inline::Subscript(xs)
+                | Inline::SmallCaps(xs)
+                | Inline::Quoted(_, xs) => inlines.extend(xs.iter().rev()),
+                Inline::Cite(c) => inlines.extend(c.1.iter().rev()),
+                Inline::Link(l) | Inline::Image(l) => inlines.extend(l.1.iter().rev()),
+                Inline::Span(s) => inlines.extend(s.1.iter().rev()),
+                Inline::Note(note_blocks) => blocks.extend(note_blocks.iter().rev()),
+                Inline::Str(_)
+                | Inline::Space
+                | Inline::SoftBreak
+                | Inline::LineBreak
+                | Inline::Code(_)
+                | Inline::Math(..) => {}
             }
-            self.out.push((media.take(), std::mem::take(css)));
-        } else {
-            *media = None;
-            css.clear();
         }
     }
 }
@@ -182,109 +176,34 @@ pub fn extract_style_blocks(doc: &Pandoc) -> (Vec<(Option<String>, String)>, boo
 /// Extracts `<style>` elements from `doc` and interleaves side-channel
 /// `head_styles` at their recorded top-level block indices, enforcing one
 /// shared collection byte budget in true document order.
+#[inline(never)]
 pub fn extract_document_style_blocks(
     doc: &Pandoc,
     head_styles: &[HtmlStyleEntry],
     head_truncated: bool,
 ) -> (Vec<(Option<String>, String)>, bool) {
     let mut collector = Collector {
-        truncated: head_truncated,
-        ..Collector::default()
+        styles: HtmlStyleCollector::with_truncated(head_truncated),
+        template_depth: 0,
     };
-    let mut blocks: Vec<&Block> = Vec::new();
-    let mut inlines: Vec<&Inline> = Vec::new();
     let mut head_idx = 0usize;
     for (block_idx, top_block) in doc.blocks.iter().enumerate() {
         while let Some(entry) = head_styles.get(head_idx)
             && entry.before_block <= block_idx
         {
-            collector.push_captured(entry);
+            collector.styles.push_entry(entry, 0);
             head_idx += 1;
         }
-        blocks.push(top_block);
-        while let Some(block) = blocks.pop() {
-            match block {
-                Block::RawBlock(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
-                Block::Plain(xs) | Block::Para(xs) => inlines.extend(xs.iter().rev()),
-                Block::LineBlock(lines) => {
-                    for line in lines.iter().rev() {
-                        inlines.extend(line.iter().rev());
-                    }
-                }
-                Block::Header(h) => inlines.extend(h.2.iter().rev()),
-                Block::BlockQuote(children) => blocks.extend(children.iter().rev()),
-                Block::Div(d) => blocks.extend(d.1.iter().rev()),
-                Block::BulletList(items) => {
-                    for item in items.iter().rev() {
-                        blocks.extend(item.iter().rev());
-                    }
-                }
-                Block::OrderedList(o) => {
-                    for item in o.1.iter().rev() {
-                        blocks.extend(item.iter().rev());
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (term, defs) in items.iter().rev() {
-                        for def in defs.iter().rev() {
-                            blocks.extend(def.iter().rev());
-                        }
-                        inlines.extend(term.iter().rev());
-                    }
-                }
-                Block::Figure(f) => {
-                    blocks.extend(f.2.iter().rev());
-                    blocks.extend(f.1.long.iter().rev());
-                }
-                Block::Table(t) => {
-                    for row in t.foot.rows.iter().rev() {
-                        for cell in row.cells.iter().rev() {
-                            blocks.extend(cell.content.iter().rev());
-                        }
-                    }
-                    for body in t.bodies.iter().rev() {
-                        for row in body.body.iter().rev().chain(body.head.iter().rev()) {
-                            for cell in row.cells.iter().rev() {
-                                blocks.extend(cell.content.iter().rev());
-                            }
-                        }
-                    }
-                    for row in t.head.rows.iter().rev() {
-                        for cell in row.cells.iter().rev() {
-                            blocks.extend(cell.content.iter().rev());
-                        }
-                    }
-                    blocks.extend(t.caption.long.iter().rev());
-                }
-                Block::CodeBlock(_) | Block::HorizontalRule => {}
-            }
-            while let Some(inline) = inlines.pop() {
-                match inline {
-                    Inline::RawInline(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
-                    Inline::Emph(xs)
-                    | Inline::Underline(xs)
-                    | Inline::Strong(xs)
-                    | Inline::Strikeout(xs)
-                    | Inline::Superscript(xs)
-                    | Inline::Subscript(xs)
-                    | Inline::SmallCaps(xs) => inlines.extend(xs.iter().rev()),
-                    Inline::Quoted(_, xs) => inlines.extend(xs.iter().rev()),
-                    Inline::Cite(c) => inlines.extend(c.1.iter().rev()),
-                    Inline::Link(l) | Inline::Image(l) => inlines.extend(l.1.iter().rev()),
-                    Inline::Span(s) => inlines.extend(s.1.iter().rev()),
-                    Inline::Note(note_blocks) => blocks.extend(note_blocks.iter().rev()),
-                    Inline::Str(_)
-                    | Inline::Space
-                    | Inline::SoftBreak
-                    | Inline::LineBreak
-                    | Inline::Code(_)
-                    | Inline::Math(..) => {}
-                }
-            }
-        }
+        collect_top_block(&mut collector, top_block);
     }
     for entry in head_styles.get(head_idx..).unwrap_or(&[]) {
-        collector.push_captured(entry);
+        collector.styles.push_entry(entry, 0);
     }
-    (collector.out, collector.truncated)
+    let (entries, truncated) = collector.styles.finish();
+    let out = entries
+        .into_iter()
+        .filter(|entry| !entry.css.is_empty())
+        .map(|entry| (entry.media.map(String::from), String::from(entry.css)))
+        .collect();
+    (out, truncated)
 }
