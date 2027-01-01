@@ -782,6 +782,15 @@ fn read_scanned(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let mut doc = Pandoc::default();
+    if let [input] = raw.as_slice()
+        && job.settings.syntax_highlighting != "none"
+        && matches!(
+            FormatId::from_name(&format.to_spec.name),
+            Some(FormatId::Html | FormatId::Html5 | FormatId::Latex)
+        )
+    {
+        super::super::warm::start(format.from_spec.name == FormatId::Json, &input.bytes);
+    }
     scan_reads(facts, context, &mut |context| {
         let raw = std::mem::take(&mut raw);
         doc = reader.read(&format.from_spec.name, job.settings, raw, options, context)?;
