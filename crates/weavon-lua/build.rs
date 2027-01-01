@@ -6,17 +6,19 @@
 //! library holds the 6 C files of LPeg 1.1.0 without `LPEG_DEBUG`, as the
 //! reference has them (ADR 19).
 //!
-//! The build also compresses the Lua sources of the crate with zlib. The
-//! crate decompresses each source once, when a Lua state first needs it.
+//! The build also packs the Lua sources with LZMA, which the crate unpacks once
+//! when a Lua state first needs them, and the cold messages.
 
 use std::path::{Path, PathBuf};
+
+use weavon_buildutil::messages;
 
 #[path = "build/lpeg.rs"]
 mod lpeg;
 #[path = "build/lua.rs"]
 mod lua;
 
-/// The Lua sources that the crate embeds compressed in one solid zlib stream.
+/// The Lua sources that the crate embeds compressed in one solid LZMA stream.
 const LUA_SOURCES: [&str; 7] = [
     "src/prelude.lua",
     "src/docs.lua",
@@ -190,7 +192,7 @@ fn normalize_line_endings(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Writes `$OUT_DIR/chunks.bwt` with all Lua sources concatenated after u32 lengths.
+/// Writes `$OUT_DIR/chunks.lzma` with each Lua source after its u32 length.
 fn compress_lua_sources() -> std::io::Result<()> {
     let out =
         PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| io_other("OUT_DIR is missing"))?);
@@ -223,10 +225,10 @@ fn compress_lua_sources() -> std::io::Result<()> {
         bundle.extend_from_slice(&raw);
     }
     std::fs::write(
-        out.join("chunks.bwt"),
-        weavon_buildutil::bwt_compress(&bundle)?,
+        out.join("chunks.lzma"),
+        weavon_buildutil::lzma_compress(&bundle)?,
     )?;
-    Ok(())
+    messages::pack(&["cold!(", "say!("])
 }
 
 fn io_other(msg: &str) -> std::io::Error {

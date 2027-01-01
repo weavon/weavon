@@ -1090,6 +1090,9 @@ dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
  "weavon-ast",
+ "weavon-buildutil",
+ "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1617,6 +1620,7 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-core",
  "weavon-font",
  "weavon-tagsoup",
 ]

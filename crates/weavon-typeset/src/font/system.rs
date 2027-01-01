@@ -1,4 +1,5 @@
-use weavon_data::fonts::OFFICE_FONTS;
+use weavon_ast::SortColdFn as _;
+use weavon_data::fonts::office_fonts;
 
 use super::packs::font_pack_path;
 use super::*;
@@ -119,7 +120,7 @@ impl FamilyReader {
     }
 
     pub(super) fn family(&mut self, context: &mut Context, family: &str) -> Vec<Arc<FaceData>> {
-        let pack = OFFICE_FONTS.iter().find(|font| font.open == family);
+        let pack = office_fonts().iter().find(|font| font.open == family);
         let dir = context.state.user_data_dir.clone();
         let files: Vec<FontFile> = match (pack, &dir) {
             (Some(pack), Some(dir)) => pack
@@ -359,7 +360,7 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
 
     // Fast filename pass did not match; inspect the OpenType `name` table
     // (IDs 16, 1, 4, 6) of a bounded set of prioritized candidate font files.
-    candidates.sort_cold_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.sort_cold_fn(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let limits = FontLimits::default();
     let mut best_face: Option<(u8, u32, FontFile)> = None;
     for (_, path) in candidates.into_iter().take(MAX_NAME_SCAN_FILES) {

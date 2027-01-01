@@ -135,9 +135,9 @@ impl FaceData {
                 harfrust::Font::new(bytes as Arc<dyn AsRef<[u8]> + Send + Sync>, index)
             })
             .as_ref()
-            .ok_or(FontError::BadTable {
+            .ok_or_else(|| FontError::BadTable {
                 tag: crate::face::tag::SFNT,
-                reason: "the shaper cannot read the table directory",
+                reason: cold!("the shaper cannot read the table directory"),
             })
     }
 

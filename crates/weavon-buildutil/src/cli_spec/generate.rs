@@ -66,19 +66,9 @@ fn legacy(
         .ok_or_else(|| invalid("missing legacy command"))?;
     let mut spans = String::new();
     let mut variants = String::new();
-    let mut aliases = String::new();
     for row in commands {
         variants += &format!("#[doc={:?}] {},", row.summary, row.target);
         spans += &format!("{},", pool.span(row.words)?);
-    }
-    for alias in spec.rows("alias") {
-        if let Some((cmd, flag)) = alias.payload.split_once(' ')
-            && flag.starts_with('-')
-            && !alias.words.contains(' ')
-            && let Some(row) = commands.iter().find(|r| r.words == cmd)
-        {
-            aliases += &format!("{:?}=>Some((Self::{},{flag:?})),", alias.words, row.target);
-        }
     }
     *code += &format!(
         r#"
@@ -93,10 +83,6 @@ fn legacy(
             pub fn name(self)->&'static str {{
                 const NAMES:&[Span]=&[{spans}];
                 NAMES[self as usize].get(WORDS)
-            }}
-            #[doc="Return a legacy option alias."]
-            pub fn from_alias(word:&str)->Option<(Self,&'static str)>{{
-                match word {{{aliases} _=>None}}
             }}
         }}
     "#,

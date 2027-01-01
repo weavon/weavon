@@ -149,7 +149,7 @@ pub fn shape_harfrust(
         harfrust::shape(&ShaperFont::new(&font), &mut buffer, settings).map_err(|_| {
             FontError::BadTable {
                 tag: crate::face::tag::SFNT,
-                reason: "the shaper cannot shape text with the font",
+                reason: cold!("the shaper cannot shape text with the font"),
             }
         })?;
 
@@ -195,7 +195,7 @@ pub(crate) fn check_subtables(face: &Face<'_>) -> Result<(), FontError> {
         if count.is_some_and(|count| count > limit) {
             return Err(FontError::BadTable {
                 tag,
-                reason: "the table has too many subtables for the shaper",
+                reason: cold!("the table has too many subtables for the shaper"),
             });
         }
     }

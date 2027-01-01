@@ -222,7 +222,7 @@ impl<'a> Face<'a> {
         if u16_at(data, 0).ok_or_else(truncated)? != 1 {
             return Err(FontError::BadTable {
                 tag: tag::MATH,
-                reason: "the major version is not 1",
+                reason: cold!("the major version is not 1"),
             });
         }
         let section = |field: usize| match u16_at(data, field) {

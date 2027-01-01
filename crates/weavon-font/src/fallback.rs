@@ -45,7 +45,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use crate::emoji::is_sequence_part;
 use crate::facedata::FaceData;
@@ -117,7 +117,7 @@ impl FallbackChain {
     /// Sorts entries by [`FallbackTier`], preserving insertion order within
     /// each tier.
     pub fn sort_by_tier(&mut self) {
-        self.entries.sort_cold_by_key(|entry| entry.tier);
+        self.entries.sort_cold_fn(|a, b| a.tier.cmp(&b.tier));
     }
 
     /// Returns the ordered entries of the chain.

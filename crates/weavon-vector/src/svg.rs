@@ -1,6 +1,6 @@
 //! Pure-Rust SVG subset parser built on `weavon-tagsoup`.
 
-use weavon_ast::sort::SortCold;
+use weavon_ast::SortColdFn as _;
 
 use std::sync::Arc;
 
@@ -99,7 +99,7 @@ fn parse(
         let id = node.attr("id").filter(|id| !id.is_empty());
         parser.ids.extend(id.map(|id| (id, node)));
     }
-    parser.ids.sort_cold_by_key(|&(id, _)| id);
+    parser.ids.sort_cold_fn(|a, b| a.0.cmp(b.0));
     for css in &styles {
         for _ in 0..parser.stylesheet.add(css) {
             parser.note_unsupported("@font-face", "CSS @font-face rule ignored");

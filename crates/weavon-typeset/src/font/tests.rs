@@ -438,7 +438,7 @@ fn the_document_language_puts_its_fonts_first() {
         vec![system("/sys/zh.ttc")]
     );
     // The sandbox path list stays complete and independent of language.
-    assert_eq!(font_pack_paths("/data").len(), FONT_PACKS.len());
+    assert_eq!(font_pack_paths("/data").len(), font_packs().len());
     assert!(
         font_pack_paths("/data")
             .contains(&"/data/fonts/ChocolateClassicalSans-Regular.ttf".to_owned())

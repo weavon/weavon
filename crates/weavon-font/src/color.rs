@@ -4,7 +4,7 @@ use crate::reader::{
     KEY, RANGE, f2dot14_at, find_record, i16_at, offset32_at, slice, tail, u8_at, u16_at, u24_at,
     u32_at,
 };
-use weavon_ast::sort::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 const MAX_PAINT_STEPS: usize = 1 << 16;
 
@@ -241,7 +241,7 @@ impl Fill {
 
 /// How a layer mixes with the layer below it. The modes are the modes of the
 /// W3C standard Compositing and Blending Level 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the names are the names of the W3C standard")]
 pub enum CompositeMode {
     Clear,
@@ -314,7 +314,45 @@ impl CompositeMode {
             .copied()
             .unwrap_or(Self::Clear)
     }
+}
 
+impl std::fmt::Debug for CompositeMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
+            "Clear",
+            "Source",
+            "Destination",
+            "SourceOver",
+            "DestinationOver",
+            "SourceIn",
+            "DestinationIn",
+            "SourceOut",
+            "DestinationOut",
+            "SourceAtop",
+            "DestinationAtop",
+            "Xor",
+            "Plus",
+            "Screen",
+            "Overlay",
+            "Darken",
+            "Lighten",
+            "ColorDodge",
+            "ColorBurn",
+            "HardLight",
+            "SoftLight",
+            "Difference",
+            "Exclusion",
+            "Multiply",
+            "Hue",
+            "Saturation",
+            "Color",
+            "Luminosity",
+        ]);
+        f.write_str(NAMES.get(*self as usize))
+    }
+}
+
+impl CompositeMode {
     fn is_bounded(self, source_is_bounded: bool, backdrop_is_bounded: bool) -> bool {
         match self {
             Self::Clear => true,
@@ -432,14 +470,17 @@ impl<'a> Face<'a> {
         };
         if let Some(root) = root {
             if !painter.base_glyph(glyph, root) {
-                return Err(bad(tag::COLR, "a color glyph has no outer limit"));
+                return Err(bad(tag::COLR, cold!("a color glyph has no outer limit")));
             }
         } else if let Some(records) = records {
             painter.layer_records(records);
         }
         let Painter { ops, complete, .. } = painter;
         if !complete && !ops.iter().any(|op| matches!(op, PaintOp::Fill(_))) {
-            return Err(bad(tag::COLR, "no part of a color glyph can be read"));
+            return Err(bad(
+                tag::COLR,
+                cold!("no part of a color glyph can be read"),
+            ));
         }
         Ok(Some(ColorGlyph { ops, complete }))
     }
@@ -701,7 +742,7 @@ impl Painter<'_> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        stops.sort_cold_by(|a, b| a.offset.total_cmp(&b.offset));
+        stops.sort_cold_fn(|a, b| a.offset.total_cmp(&b.offset));
         Some(ColorLine { stops, extend })
     }
 }

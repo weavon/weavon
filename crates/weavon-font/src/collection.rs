@@ -204,11 +204,15 @@ fn directories(data: &[u8], limits: &FontLimits) -> Result<(Vec<usize>, Option<u
     let major = u16_at(data, 4).ok_or(TRUNCATED)?;
     let minor = u16_at(data, 6).ok_or(TRUNCATED)?;
     if !matches!(major, 1 | 2) || minor != 0 {
-        return Err(FontError::BadCollection("the version is not 1.0 or 2.0"));
+        return Err(FontError::BadCollection(cold!(
+            "the version is not 1.0 or 2.0"
+        )));
     }
     let count = u32_at(data, 8).ok_or(TRUNCATED)?;
     if count == 0 {
-        return Err(FontError::BadCollection("the collection has no faces"));
+        return Err(FontError::BadCollection(cold!(
+            "the collection has no faces"
+        )));
     }
     if count > limits.max_collection_faces {
         return Err(FontError::TooManyFaces(count));
@@ -228,12 +232,12 @@ fn directories(data: &[u8], limits: &FontLimits) -> Result<(Vec<usize>, Option<u
     for i in 0..count {
         let offset = u32_at(data, 12 + 4 * i).ok_or(TRUNCATED)?;
         let offset = usize::try_from(offset)
-            .map_err(|_| FontError::BadCollection("a face offset is too large"))?;
+            .map_err(|_| FontError::BadCollection(cold!("a face offset is too large")))?;
         // The offset table of the face (12 bytes) must be in the file.
         if offset < header_end || data.len().saturating_sub(12) < offset {
-            return Err(FontError::BadCollection(
-                "a face offset is outside the file",
-            ));
+            return Err(FontError::BadCollection(cold!(
+                "a face offset is outside the file"
+            )));
         }
         out.push(offset);
     }

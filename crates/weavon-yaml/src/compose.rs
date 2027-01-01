@@ -10,9 +10,6 @@ use crate::parser::{NodeId, Raw, RawDocument, RawKind, full_tag_size, node_name}
 use crate::resolve::{Value, resolve};
 use crate::{Kind, Limits, Mark, Node, Style};
 
-/// The tags of the core schema for scalars.
-const SCALAR_TAGS: [&str; 5] = ["!!str", "!!int", "!!float", "!!bool", "!!null"];
-
 #[derive(Clone, Default)]
 struct Info {
     mark: Mark,
@@ -264,7 +261,7 @@ impl<'b> Composer<'_, 'b> {
         let raw = self.raw(id);
         self.info[id].mark = self.lines.mark(raw.pos);
         if let Some(tag) = raw.tag.as_deref() {
-            let scalar = SCALAR_TAGS.contains(&tag);
+            let scalar = matches!(tag, "!!str" | "!!int" | "!!float" | "!!bool" | "!!null");
             let (what, allowed) = match &raw.kind {
                 RawKind::Scalar { .. } => ("scalar", !matches!(tag, "!!seq" | "!!map")),
                 RawKind::Sequence(_) => ("sequence", !scalar && tag != "!!map"),
@@ -368,7 +365,7 @@ impl<'b> Composer<'_, 'b> {
                     let pair = format!("p{},{}", self.identity(key), self.identity(value));
                     parts.push(self.intern(pair));
                 }
-                parts.sort_unstable();
+                sort_usize(&mut parts);
                 ('{', "")
             }
         };
@@ -571,5 +568,31 @@ fn named(label: &str, shown: &str) -> String {
         label.to_string()
     } else {
         format!("{label} {shown}")
+    }
+}
+
+#[inline(never)]
+fn sort_usize(values: &mut [usize]) {
+    let len = values.len();
+    let sift = |items: &mut [usize], mut root: usize, end: usize| loop {
+        let mut child = root * 2 + 1;
+        if child >= end {
+            break;
+        }
+        if child + 1 < end && items[child] < items[child + 1] {
+            child += 1;
+        }
+        if items[root] >= items[child] {
+            break;
+        }
+        items.swap(root, child);
+        root = child;
+    };
+    for start in (0..len / 2).rev() {
+        sift(values, start, len);
+    }
+    for end in (1..len).rev() {
+        values.swap(0, end);
+        sift(values, 0, end);
     }
 }

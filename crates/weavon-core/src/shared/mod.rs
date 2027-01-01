@@ -40,6 +40,8 @@ mod classes_reference;
 mod abbreviation_table;
 mod bare_uri;
 pub mod chunks;
+#[doc(hidden)]
+pub mod color;
 mod date;
 #[doc(hidden)]
 pub mod delimited;
@@ -105,6 +107,8 @@ pub use md5::md5_parts;
 
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
+#[doc(hidden)]
+pub use nfc::compose_pair;
 pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
 pub use schemes::{is_data_uri, is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
@@ -194,6 +198,18 @@ pub fn str_from(s: &str, start: usize) -> &str {
 #[inline(never)]
 pub fn str_to(s: &str, end: usize) -> &str {
     s.get(..end).unwrap_or("")
+}
+
+/// Returns the newline-separated list of highlight language names known to
+/// the Markdown code-fence writer.
+pub fn highlight_languages() -> &'static str {
+    name_lists::names(name_lists::CODE_LANGUAGES)
+}
+
+/// Returns `true` when `name` is a highlight language or extension known to
+/// the Markdown code-fence writer.
+pub fn is_highlight_language(name: &str) -> bool {
+    name_lists::has_name(name_lists::CODE_LANGUAGES, &name.to_ascii_lowercase())
 }
 
 /// Returns `true` when HTML5 permits the attribute name without a `data-`

@@ -1,10 +1,10 @@
-//! The Lua sources of the crate. `build.rs` packs them into one solid BWT
+//! The Lua sources of the crate. `build.rs` packs them into one solid LZMA
 //! stream; the crate decompresses the bundle once when a Lua state first needs it.
 
 use std::sync::OnceLock;
 use weavon_ast::slicing::SliceExt as _;
 
-static STREAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chunks.bwt"));
+static STREAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chunks.lzma"));
 
 const CHUNK_COUNT: usize = 10;
 
@@ -16,7 +16,7 @@ struct Bundle {
 fn bundle() -> &'static Bundle {
     static BUNDLE: OnceLock<Bundle> = OnceLock::new();
     BUNDLE.get_or_init(|| {
-        let raw = weavon_core::decompress_bwt(STREAM).unwrap_or_default();
+        let raw = weavon_core::lzma_decompress_prefix(STREAM, usize::MAX).unwrap_or_default();
         let mut ranges = [(0, 0); CHUNK_COUNT];
         let mut pos = 0usize;
         for slot in &mut ranges {

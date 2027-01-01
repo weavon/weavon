@@ -226,11 +226,19 @@ class PackScan(Repo):
 
     def test_an_office_font_with_a_licence_off_the_list_fails(self):
         office = (self.repo / licence_scan.OFFICE_SOURCE).read_text(encoding="utf-8")
-        self.write(licence_scan.OFFICE_SOURCE, office.replace('license: "Apache-2.0"', 'license: "GPL-3.0"', 1))
+        self.write(licence_scan.OFFICE_SOURCE, office.replace("\tApache-2.0\t", "\tGPL-3.0\t", 1))
         result = run_tool(self.repo, "packs")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("the file Caladea-Regular.ttf of the pack office has the licence GPL-3.0, which is not on the pack list",
                       result.stdout)
+
+    def test_a_font_with_no_licence_is_a_tool_error(self):
+        for name, licence in ((licence_scan.PACK_SOURCE, "\tApache-2.0\t"), (licence_scan.OFFICE_SOURCE, "\tOFL-1.1")):
+            with self.subTest(name=name):
+                text = (self.repo / name).read_text(encoding="utf-8")
+                self.write(name, text.replace(licence, licence.replace(licence.strip(), ""), 1))
+                self.assertEqual(run_tool(self.repo, "packs").returncode, 2)
+                self.write(name, text)
 
     def test_the_office_pack_with_no_row_fails(self):
         self.edit_table("| `office` | font | 26 files in 7 families with the widths of Office fonts | Apache-2.0 AND OFL-1.1 |\n", "")

@@ -1,4 +1,4 @@
-//! Sorted lists of names, which the first use inflates.
+//! Sorted lists of names and CSS colors, which the first use inflates.
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -7,20 +7,37 @@ use std::sync::OnceLock;
 pub(super) const HTML5_ATTRIBUTES: usize = 0;
 /// The position of the URI schemes in the text of `build.rs`.
 pub(super) const SCHEMES: usize = 1;
+/// The position of the Markdown fence highlight language names in `build.rs`.
+pub(super) const CODE_LANGUAGES: usize = 2;
+
+const NAMES_TEXT_LEN: usize = include!(concat!(env!("OUT_DIR"), "/names.len"));
+
+struct Bundle {
+    lists: Vec<&'static str>,
+    colors: &'static [u8],
+}
+
+fn bundle() -> &'static Bundle {
+    static DATA: OnceLock<Bundle> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data = include_bytes!(concat!(env!("OUT_DIR"), "/names.zlib"));
+        let data = weavon_data::inflate_zlib(data).unwrap_or_default().leak();
+        let (names, colors) = data.split_at_checked(NAMES_TEXT_LEN).unwrap_or_default();
+        let names = std::str::from_utf8(names).unwrap_or_default();
+        Bundle {
+            lists: names.split('\0').collect(),
+            colors: colors.get(1..).unwrap_or_default(),
+        }
+    })
+}
+
+pub(super) fn css_colors() -> &'static [u8] {
+    bundle().colors
+}
 
 /// Returns a list with one name on each line.
 pub(super) fn names(list: usize) -> &'static str {
-    static LISTS: OnceLock<String> = OnceLock::new();
-    LISTS
-        .get_or_init(|| {
-            crate::inflate_text(
-                include_bytes!(concat!(env!("OUT_DIR"), "/names.zlib")),
-                include!(concat!(env!("OUT_DIR"), "/names.len")),
-            )
-        })
-        .split('\0')
-        .nth(list)
-        .unwrap_or_default()
+    bundle().lists.get(list).copied().unwrap_or_default()
 }
 
 pub(super) fn has_name(list: usize, name: &str) -> bool {

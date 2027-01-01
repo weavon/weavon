@@ -769,6 +769,7 @@ dependencies = [
  "weavon-base",
  "weavon-buildutil",
  "weavon-core",
+ "weavon-data",
  "weavon-opc-kernel",
 ]
 
@@ -951,6 +952,9 @@ dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
  "weavon-ast",
+ "weavon-buildutil",
+ "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1156,9 +1160,9 @@ dependencies = [
 name = "weavon-math"
 version = "0.3.3"
 dependencies = [
- "flate2",
  "weavon-ast",
  "weavon-buildutil",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1205,6 +1209,7 @@ version = "0.3.3"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-core",
  "weavon-data",
  "weavon-highlight",
@@ -1394,6 +1399,7 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "weavon-ast",
+ "weavon-core",
  "weavon-font",
  "weavon-tagsoup",
 ]

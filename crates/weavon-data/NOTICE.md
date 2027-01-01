@@ -66,7 +66,7 @@ instructions and the tables `fpgm`, `prep`, `cvt `, `gasp`, `hdmx`, `VDMX`,
 wrote new `cmap`, `hmtx`, `loca`, `glyf` and `post` tables. The `name` table is
 not changed.
 
-Optional font packs (`fonts::FONT_PACKS`) are not part of this crate. The
+Optional font packs (`fonts::font_packs`) are not part of this crate. The
 program downloads them from the pinned URLs and checks their SHA-256 digests.
 
 ## sRGB profile

@@ -76,7 +76,9 @@ impl<'a> Source<'a> {
         let header = usize::from(u8_at(table, 2).ok_or(Fault::Truncated)?);
         let major = u8_at(table, 0).ok_or(Fault::Truncated)?;
         if major != if kind.cff2 { 2 } else { 1 } {
-            return Err(Fault::Bad("the table has an unknown major version"));
+            return Err(Fault::Bad(text_id!(
+                "the table has an unknown major version"
+            )));
         }
 
         // The header, the Name INDEX (`CFF ` only), the Top DICT and the
@@ -94,10 +96,10 @@ impl<'a> Source<'a> {
         let global = Subrs::new(non_empty(Index::parse(table, global_at, kind)?));
         let top = parse::dict(top, kind, &[])?;
         if parse::find_usize(&top, op::CHARSTRING_TYPE).is_some_and(|t| t != 2) {
-            return Err(Fault::Bad("the charstrings are not Type 2"));
+            return Err(Fault::Bad(text_id!("the charstrings are not Type 2")));
         }
         let char_strings_at = parse::find_usize(&top, op::CHAR_STRINGS)
-            .ok_or(Fault::Bad("the Top DICT has no CharStrings"))?;
+            .ok_or(Fault::Bad(text_id!("the Top DICT has no CharStrings")))?;
         let char_strings = Index::parse(table, char_strings_at, kind)?;
         let regions = match parse::find_usize(&top, op::VSTORE) {
             Some(at) if kind.cff2 => parse::region_counts(table, at)?,
@@ -116,14 +118,14 @@ impl<'a> Source<'a> {
                     Some(at) => FdSelect::parse(table, at, num_glyphs, kind)?,
                     None if fds.len() == 1 => FdSelect::Single,
                     None => {
-                        return Err(Fault::Bad(
-                            "the font has several Font DICTs and no FDSelect",
-                        ));
+                        return Err(Fault::Bad(text_id!(
+                            "the font has several Font DICTs and no FDSelect"
+                        )));
                     }
                 };
                 (select, fds.len())
             }
-            None if kind.cff2 => return Err(Fault::Bad("the Top DICT has no FDArray")),
+            None if kind.cff2 => return Err(Fault::Bad(text_id!("the Top DICT has no FDArray"))),
             None => (FdSelect::Single, 1),
         };
         Ok(Self {

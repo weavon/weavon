@@ -12,11 +12,6 @@ impl<'a> Face<'a> {
         self.name_string(16).or_else(|| self.name_string(1))
     }
 
-    /// Returns the legacy family name (`name` ID 1).
-    pub fn legacy_family_name(&self) -> Option<String> {
-        self.name_string(1)
-    }
-
     /// Returns the full font name (`name` ID 4).
     pub fn full_name(&self) -> Option<String> {
         self.name_string(4)

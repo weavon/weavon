@@ -27,9 +27,9 @@ pub(super) fn curl_arguments(
 ) -> Vec<Text> {
     use crate::shared::{text_from, text_owned, text_words};
     // `-q` must be first: it stops `curl` from reading `.curlrc`.
-    let mut arguments = text_words(
-        "-q --silent --show-error --globoff --compressed --proto =http,https --proto-redir =http,https --max-redirs 0 --max-filesize",
-    );
+    let mut arguments = text_words(cold!(
+        "-q --silent --show-error --globoff --compressed --proto =http,https --proto-redir =http,https --max-redirs 0 --max-filesize"
+    ));
     arguments.push(text_owned(request.max_bytes.to_string()));
     if idle_timeout.is_some() {
         arguments.push(text_from("--no-buffer"));

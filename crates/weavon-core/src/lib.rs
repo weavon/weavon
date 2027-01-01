@@ -14,6 +14,9 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use(cold, say)]
+extern crate weavon_data;
+
 #[macro_use]
 mod cold_text;
 mod bwt;
@@ -115,7 +118,10 @@ pub use spans::{
 pub use weavon_ast::SortColdFn;
 pub use weavon_ast::{SortCold, Text};
 #[doc(hidden)]
-pub use weavon_data::{inflate_text, lzma_decompress_prefix};
+pub use weavon_data::{
+    MessageId, MessageTable, format_template, inflate_text, lzma_decompress_prefix, message_id,
+    nth_message,
+};
 /// Template parser, compiler and renderer.
 pub use weavon_templates as templates;
 pub use weavon_templates::{Doc as TemplateDoc, Parts as TemplateParts};

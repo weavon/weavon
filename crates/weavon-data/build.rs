@@ -32,9 +32,20 @@ fn main() -> io::Result<()> {
     csl::pack(&data, full_locales, &mut texts)?;
     pack_labels(&data, &mut texts)?;
     let cold_ids = pack_cold_tables(&data, &mut texts)?;
+    pack_font_tables(&data, &mut texts)?;
     fs::write(out.join("cold-tables.rs"), cold_ids)?;
     fs::write(out.join("texts.rs"), texts.index())?;
     fs::write(out.join("texts.lzma"), &texts.blob)
+}
+
+/// These tables have their own group, because a conversion with an Office font reads them.
+fn pack_font_tables(data: &Path, texts: &mut Texts) -> io::Result<()> {
+    let packs = read(&data.join("font_packs.tsv"))?;
+    let office = read(&data.join("office_fonts.tsv"))?;
+    let first = texts.add(&[packs, office])?;
+    texts.number("FONT_PACKS", first);
+    texts.number("OFFICE_FONTS", first + 1);
+    Ok(())
 }
 
 fn read(path: &Path) -> io::Result<String> {

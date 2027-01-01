@@ -61,9 +61,9 @@ pub struct OfficeShadow {
     blocks: HashMap<BlockHash, Vec<Arc<str>>>,
     /// Citation key or marker id -> original Zotero field instruction JSON
     /// (`ADDIN ZOTERO_ITEM CSL_CITATION {...}`).
-    zotero_fields: BTreeMap<Text, Arc<str>>,
+    zotero_fields: HashMap<Text, Arc<str>>,
     /// Cross-reference bookmark / field payloads keyed by normalized target id.
-    live_fields: BTreeMap<Text, Arc<str>>,
+    live_fields: HashMap<Text, Arc<str>>,
     /// Layout and speaker notes metadata in source slide order.
     slides: Vec<SlideShadow>,
 }
@@ -89,8 +89,8 @@ impl OfficeShadow {
             package,
             archive: None,
             blocks: HashMap::new(),
-            zotero_fields: BTreeMap::new(),
-            live_fields: BTreeMap::new(),
+            zotero_fields: HashMap::new(),
+            live_fields: HashMap::new(),
             slides: Vec::new(),
         }
     }

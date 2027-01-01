@@ -297,35 +297,6 @@ fn decimal(text: &str) -> Option<i64> {
     }))
 }
 
-fn to_roman(mut x: i64) -> Option<String> {
-    const TABLE: [(i64, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    if !(0..4000).contains(&x) {
-        return None;
-    }
-    let mut out = String::new();
-    for (value, text) in TABLE {
-        while x >= value {
-            out.push_str(text);
-            x -= value;
-        }
-    }
-    Some(out)
-}
-
 fn to_pair(key: String, value: Val) -> Val {
     let mut m = Context::default();
     m.insert("key", Val::text(key));
@@ -398,13 +369,12 @@ fn apply_pipe(pipe: &Pipe, val: Val) -> Val {
             }
             _ => d,
         }),
-        Pipe::Roman => map_doc(
-            val,
-            &|d| match decimal(&rendered_text(&d)).and_then(to_roman) {
-                Some(r) => literal(r),
-                None => d,
-            },
-        ),
+        Pipe::Roman => map_doc(val, &|d| match decimal(&rendered_text(&d))
+            .and_then(|number| weavon_ast::roman_numeral(number, false))
+        {
+            Some(r) => literal(r),
+            None => d,
+        }),
         Pipe::NoWrap => map_doc(val, &nowrap),
         Pipe::Block(align, width, left, right) => {
             let val = match val {
@@ -736,15 +706,6 @@ fn render_loop<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn roman_numerals() {
-        assert_eq!(to_roman(1994).as_deref(), Some("mcmxciv"));
-        assert_eq!(to_roman(3999).as_deref(), Some("mmmcmxcix"));
-        assert_eq!(to_roman(4000), None);
-        assert_eq!(to_roman(0).as_deref(), Some(""));
-        assert_eq!(to_roman(-1), None);
-    }
 
     #[test]
     fn decimal_wraps_like_int() {

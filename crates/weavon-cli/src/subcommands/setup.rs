@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use weavon::{
     AddressPolicy, ConfiguredNativeHost, Error, FetchRequest, Host, NetworkPolicy, WEAVON_VERSION,
 };
-use weavon_data::fonts::{FONT_PACK_GROUPS, FONT_PACKS, FontPackSpec, OFFICE_FONTS, OFFICE_GROUP};
+use weavon_data::fonts::{FONT_PACK_GROUPS, FontPackSpec, OFFICE_GROUP, font_packs, office_fonts};
 
 use super::args::{Arg, Args};
 use super::font_archive;
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn the_help_names_each_font_pack() {
         let usage = super::super::Subcommand::Setup.usage();
-        let packs = FONT_PACKS.iter().map(|pack| pack.id);
+        let packs = font_packs().iter().map(|pack| pack.id);
         let groups = FONT_PACK_GROUPS.iter().map(|(group, _)| *group);
         for name in packs.chain(groups).chain([OFFICE_GROUP]) {
             assert!(
@@ -454,7 +454,7 @@ mod tests {
 
         let listed =
             install_font_packs("list", &dir.0, false, FontSource::Network(&mut host)).unwrap();
-        for pack in FONT_PACKS {
+        for pack in font_packs() {
             assert!(
                 listed.contains(pack.id) && listed.contains(pack.filename),
                 "{listed}"
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(office.len(), 26);
         assert!(office.iter().all(|file| file.id == OFFICE_GROUP));
         let all = select_font_packs("all").unwrap();
-        assert_eq!(all.len(), FONT_PACKS.len() + 26);
+        assert_eq!(all.len(), font_packs().len() + 26);
         let mixed = select_font_packs("math, OFFICE").unwrap();
         assert_eq!(mixed[0].id, "math");
         assert_eq!(mixed.len(), 27);

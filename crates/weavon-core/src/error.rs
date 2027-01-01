@@ -245,7 +245,7 @@ impl Error {
         let mut text = self.to_string();
         let call_stack = [
             "\nHasCallStack backtrace:",
-            "\nCallStack (from HasCallStack):",
+            cold!("\nCallStack (from HasCallStack):"),
         ]
         .iter()
         .filter_map(|start| text.find(start))

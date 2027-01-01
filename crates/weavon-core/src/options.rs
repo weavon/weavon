@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use weavon_ast::Text;
+use weavon_ast::{SortCold as _, Text};
 use weavon_templates::{Context as TemplateContext, Template};
 
 use crate::extensions::Extensions;
@@ -59,13 +59,15 @@ impl fmt::Debug for Password {
 
 /// The default abbreviations or a shared set of custom abbreviations.
 #[derive(Clone, Default)]
-pub struct Abbreviations(Option<Arc<BTreeSet<Text>>>);
+pub struct Abbreviations(Option<Arc<[Text]>>);
 
 impl Abbreviations {
     /// Returns `true` if the set contains `text`.
     pub fn contains(&self, text: &str) -> bool {
         match &self.0 {
-            Some(custom) => custom.contains(text),
+            Some(custom) => custom
+                .binary_search_by(|item| item.as_str().cmp(text))
+                .is_ok(),
             None => default_abbreviations().binary_search(&text).is_ok(),
         }
     }
@@ -117,17 +119,17 @@ impl Eq for Abbreviations {}
 
 impl From<BTreeSet<Text>> for Abbreviations {
     fn from(custom: BTreeSet<Text>) -> Self {
-        Self(Some(Arc::new(custom)))
+        let items: Vec<Text> = custom.into_iter().collect();
+        Self(Some(Arc::from(items)))
     }
 }
 
 impl FromIterator<Text> for Abbreviations {
     fn from_iter<T: IntoIterator<Item = Text>>(items: T) -> Self {
-        let mut custom = BTreeSet::new();
-        for item in items {
-            custom.insert(item);
-        }
-        Self::from(custom)
+        let mut custom: Vec<Text> = items.into_iter().collect();
+        custom.sort_cold();
+        custom.dedup();
+        Self(Some(Arc::from(custom)))
     }
 }
 

@@ -26,22 +26,23 @@ pub fn font_pack_paths(user_data_dir: &str) -> Vec<String> {
 
 /// The paths of the font packs in the user data folder, ordered for `lang`:
 /// Chinese first for Chinese, Korean first for Korean, and default
-/// `FONT_PACKS` order otherwise.
+/// `font_packs` order otherwise.
 pub(crate) fn font_pack_paths_for_lang(user_data_dir: &str, lang: Option<CjkLang>) -> Vec<String> {
+    let packs = font_packs();
     let preferred = lang.map(CjkLang::preferred_packs).unwrap_or(&[]);
     if preferred.is_empty() {
-        return FONT_PACKS
+        return packs
             .iter()
             .map(|pack| font_pack_path(user_data_dir, pack))
             .collect();
     }
-    let mut out = Vec::with_capacity(FONT_PACKS.len());
+    let mut out = Vec::with_capacity(packs.len());
     for &id in preferred {
-        if let Some(pack) = FONT_PACKS.iter().find(|pack| pack.id == id) {
+        if let Some(pack) = packs.iter().find(|pack| pack.id == id) {
             out.push(font_pack_path(user_data_dir, pack));
         }
     }
-    for pack in FONT_PACKS {
+    for pack in packs {
         let path = font_pack_path(user_data_dir, pack);
         if !out.contains(&path) {
             out.push(path);
@@ -79,7 +80,7 @@ pub(super) fn primary_pack_exists(context: &mut Context, dir: Option<&str>, lang
     let Some(dir) = dir else {
         return false;
     };
-    let Some(pack) = FONT_PACKS.iter().find(|pack| pack.id == lang.pack()) else {
+    let Some(pack) = font_packs().iter().find(|pack| pack.id == lang.pack()) else {
         return false;
     };
     context.host().file_exists(&font_pack_path(dir, pack))

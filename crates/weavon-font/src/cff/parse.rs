@@ -6,6 +6,7 @@
 //! count from the font sizes an allocation before the bytes that it counts
 //! are known to exist.
 
+use crate::cold_text::{MessageId, message};
 use crate::error::FontError;
 use crate::face::tag;
 use crate::reader::{slice, u8_at, u16_at, u32_at};
@@ -23,7 +24,7 @@ pub(super) struct Kind {
 pub(super) enum Fault {
     Truncated,
     Overflow,
-    Bad(&'static str),
+    Bad(MessageId),
 }
 
 pub(super) type Result<T> = std::result::Result<T, Fault>;
@@ -34,7 +35,10 @@ impl Kind {
         match fault {
             Fault::Truncated => FontError::Truncated(tag),
             Fault::Overflow => FontError::Overflow(tag::CFF),
-            Fault::Bad(reason) => FontError::BadTable { tag, reason },
+            Fault::Bad(reason) => FontError::BadTable {
+                tag,
+                reason: message(reason),
+            },
         }
     }
 }
@@ -75,7 +79,9 @@ impl<'a> Index<'a> {
         }
         let off_size = usize::from(u8_at(table, start).ok_or(Fault::Truncated)?);
         if !(1..=4).contains(&off_size) {
-            return Err(Fault::Bad("an INDEX has an offset size outside 1 to 4"));
+            return Err(Fault::Bad(text_id!(
+                "an INDEX has an offset size outside 1 to 4"
+            )));
         }
         let offsets = start + 1;
         // The offset array must exist before any offset is read, so a huge
@@ -95,7 +101,9 @@ impl<'a> Index<'a> {
             end: 0,
         };
         if index.offset(0)? != 1 {
-            return Err(Fault::Bad("the first offset of an INDEX is not 1"));
+            return Err(Fault::Bad(text_id!(
+                "the first offset of an INDEX is not 1"
+            )));
         }
         let end = base
             .checked_add(index.offset(count)?)
@@ -122,11 +130,13 @@ impl<'a> Index<'a> {
     /// Returns element `k`.
     pub(super) fn get(&self, k: usize) -> Result<&'a [u8]> {
         if k >= self.count {
-            return Err(Fault::Bad("an INDEX element is out of range"));
+            return Err(Fault::Bad(text_id!("an INDEX element is out of range")));
         }
         let (start, end) = (self.offset(k)?, self.offset(k + 1)?);
         if start == 0 || end < start {
-            return Err(Fault::Bad("the offsets of an INDEX are not in order"));
+            return Err(Fault::Bad(text_id!(
+                "the offsets of an INDEX are not in order"
+            )));
         }
         self.table
             .get(self.base + start..self.base + end)
@@ -290,7 +300,7 @@ pub(super) fn dict<'a>(data: &'a [u8], kind: Kind, regions: &[u16]) -> Result<Ve
                         .last()
                         .and_then(|v| v.int())
                         .and_then(|v| usize::try_from(v).ok())
-                        .ok_or(Fault::Bad("vsindex has no valid operand"))?;
+                        .ok_or(Fault::Bad(text_id!("vsindex has no valid operand")))?;
                     // The entry stays: the charstrings of a Private DICT
                     // start with its `vsindex`.
                 }
@@ -313,8 +323,9 @@ pub(super) fn dict<'a>(data: &'a [u8], kind: Kind, regions: &[u16]) -> Result<Ve
             }
             30 => {
                 let rest = data.get(pos + 1..).unwrap_or_default();
-                let (value, size) = parse_real(rest)
-                    .ok_or(Fault::Bad("a DICT has a real number that is not valid"))?;
+                let (value, size) = parse_real(rest).ok_or(Fault::Bad(text_id!(
+                    "a DICT has a real number that is not valid"
+                )))?;
                 let bytes = data.get(pos..pos + size).ok_or(Fault::Truncated)?;
                 (Operand::Real { bytes, value }, size)
             }
@@ -327,11 +338,11 @@ pub(super) fn dict<'a>(data: &'a [u8], kind: Kind, regions: &[u16]) -> Result<Ve
                 Operand::Int(-(i32::from(b0) - 251) * 256 - byte(1)? - 108),
                 2,
             ),
-            _ => return Err(Fault::Bad("a DICT has a reserved byte")),
+            _ => return Err(Fault::Bad(text_id!("a DICT has a reserved byte"))),
         };
         operands.push(operand);
         if operands.len() > MAX_DICT_OPERANDS {
-            return Err(Fault::Bad("a DICT has too many operands"));
+            return Err(Fault::Bad(text_id!("a DICT has too many operands")));
         }
         pos += size;
     }
@@ -341,16 +352,16 @@ pub(super) fn dict<'a>(data: &'a [u8], kind: Kind, regions: &[u16]) -> Result<Ve
 /// Applies a DICT `blend` at the default instance: of `n * (k + 1)`
 /// values and the count `n`, the first `n` values stay.
 fn blend_dict(operands: &mut Vec<Operand<'_>>, k: Option<u16>) -> Result<()> {
-    let k = usize::from(k.ok_or(Fault::Bad("vsindex selects no variation data"))?);
+    let k = usize::from(k.ok_or(Fault::Bad(text_id!("vsindex selects no variation data")))?);
     let n = operands
         .pop()
         .and_then(|v| v.int())
         .and_then(|v| usize::try_from(v).ok())
-        .ok_or(Fault::Bad("blend has no valid count"))?;
+        .ok_or(Fault::Bad(text_id!("blend has no valid count")))?;
     let total = n
         .checked_mul(k + 1)
         .filter(|&t| t <= operands.len())
-        .ok_or(Fault::Bad("blend has too few operands"))?;
+        .ok_or(Fault::Bad(text_id!("blend has too few operands")))?;
     let first = operands.len() - total;
     operands.truncate(first + n);
     Ok(())
@@ -378,10 +389,13 @@ pub(super) fn private_range(entries: &[Entry<'_>]) -> Result<(usize, usize)> {
         Some([size, offset]) => {
             let size = size.int().and_then(|v| usize::try_from(v).ok());
             let offset = offset.int().and_then(|v| usize::try_from(v).ok());
-            size.zip(offset)
-                .ok_or(Fault::Bad("the Private operator has a negative operand"))
+            size.zip(offset).ok_or(Fault::Bad(text_id!(
+                "the Private operator has a negative operand"
+            )))
         }
-        _ => Err(Fault::Bad("a font DICT has no valid Private operator")),
+        _ => Err(Fault::Bad(text_id!(
+            "a font DICT has no valid Private operator"
+        ))),
     }
 }
 
@@ -469,7 +483,7 @@ impl<'a> FdSelect<'a> {
                     format,
                 })
             }
-            _ => Err(Fault::Bad("FDSelect has an unknown format")),
+            _ => Err(Fault::Bad(text_id!("FDSelect has an unknown format"))),
         }
     }
 
@@ -481,7 +495,7 @@ impl<'a> FdSelect<'a> {
             Self::Format0(bytes) => usize::from(
                 *bytes
                     .get(usize::from(gid))
-                    .ok_or(Fault::Bad("FDSelect does not cover a glyph"))?,
+                    .ok_or(Fault::Bad(text_id!("FDSelect does not cover a glyph")))?,
             ),
             Self::Ranges {
                 data,
@@ -503,17 +517,17 @@ impl<'a> FdSelect<'a> {
                 }
                 let k = lo
                     .checked_sub(1)
-                    .ok_or(Fault::Bad("FDSelect does not cover a glyph"))?;
+                    .ok_or(Fault::Bad(text_id!("FDSelect does not cover a glyph")))?;
                 if first_of(k + 1).ok_or(Fault::Truncated)? <= gid {
-                    return Err(Fault::Bad("FDSelect does not cover a glyph"));
+                    return Err(Fault::Bad(text_id!("FDSelect does not cover a glyph")));
                 }
                 range_at(data, format, k).ok_or(Fault::Truncated)?.1
             }
         };
         if fd >= fd_count {
-            return Err(Fault::Bad(
-                "FDSelect selects a Font DICT that does not exist",
-            ));
+            return Err(Fault::Bad(text_id!(
+                "FDSelect selects a Font DICT that does not exist"
+            )));
         }
         Ok(fd)
     }

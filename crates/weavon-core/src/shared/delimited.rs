@@ -45,7 +45,9 @@ impl<'a> Records<'a> {
         ];
         let invalid = |b: u8| !b.is_ascii() || endings.contains(&char::from(b));
         if invalid(delimiter) || quote.is_some_and(|q| invalid(q) || q == delimiter) {
-            return Err(crate::error::app_err("invalid delimited text options"));
+            return Err(crate::error::app_err(cold!(
+                "invalid delimited text options"
+            )));
         }
         Ok(Self {
             input,

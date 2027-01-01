@@ -63,7 +63,9 @@ struct Converter<'a> {
 impl Converter<'_> {
     fn value(&mut self, value: &MetaValue, depth: usize) -> Result<Val> {
         if depth >= self.max_depth {
-            return Err(Error::App("The metadata is nested too deeply.".into_text()));
+            return Err(Error::App(
+                cold!("The metadata is nested too deeply.").into_text(),
+            ));
         }
         Ok(match value {
             MetaValue::MetaMap(map) => {
@@ -148,7 +150,7 @@ pub fn check_variable_depth(variables: &TemplateContext, max_depth: usize) -> Re
     while let Some((value, depth)) = pending.pop() {
         if depth > max_depth {
             return Err(Error::App(
-                "The template variables are nested too deeply.".into_text(),
+                cold!("The template variables are nested too deeply.").into_text(),
             ));
         }
         match value {

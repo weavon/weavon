@@ -17,7 +17,7 @@ pub(super) fn default_fonts_dir() -> PathBuf {
 
 /// The names that `--fonts` accepts, for the usage errors.
 fn font_pack_choices() -> String {
-    let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect_vec();
+    let mut names: Vec<&str> = font_packs().iter().map(|pack| pack.id).collect_vec();
     names.push_all(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
     names.push_all([OFFICE_GROUP, "all"]);
     weavon_data::concat2(&(names.join(", ")), ", or list")
@@ -25,9 +25,10 @@ fn font_pack_choices() -> String {
 
 /// Returns the packs that `spec` names: pack names, group names such as
 /// `cjk`, `office`, or `all`, separated by commas. Each pack comes once, in
-/// the order of [`FONT_PACKS`], then the files of [`OFFICE_FONTS`].
+/// the order of [`font_packs`], then the files of [`office_fonts`].
 #[inline(never)]
 pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>> {
+    let packs = font_packs();
     let mut wanted: Vec<&str> = Vec::new();
     let mut office = false;
     for raw in spec.split(',') {
@@ -36,13 +37,13 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
             continue;
         }
         if id == "all" {
-            wanted.push_all(FONT_PACKS.iter().map(|pack| pack.id));
+            wanted.push_all(packs.iter().map(|pack| pack.id));
             office = true;
         } else if id == OFFICE_GROUP {
             office = true;
         } else if let Some((_, members)) = FONT_PACK_GROUPS.iter().find(|(group, _)| *group == id) {
             wanted.extend_from_slice(members);
-        } else if let Some(pack) = FONT_PACKS.iter().find(|pack| pack.id == id) {
+        } else if let Some(pack) = packs.iter().find(|pack| pack.id == id) {
             wanted.push(pack.id);
         } else {
             return Err(usage_error(&say!(
@@ -52,12 +53,12 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
             )));
         }
     }
-    let mut selected: Vec<&'static FontPackSpec> = FONT_PACKS
+    let mut selected: Vec<&'static FontPackSpec> = packs
         .iter()
         .filter(|pack| wanted.contains(&pack.id))
         .collect_vec();
     if office {
-        selected.push_all(OFFICE_FONTS.iter().flat_map(|font| font.files()));
+        selected.push_all(office_fonts().iter().flat_map(|font| font.files()));
     }
     if selected.is_empty() {
         return Err(usage_error(&say!(
@@ -107,17 +108,15 @@ pub(super) fn is_installed(pack: &FontPackSpec, path: &Path) -> bool {
 
 #[inline(never)]
 pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
-    let mut out = list_packs(FONT_PACKS, fonts_dir);
-    let files: Vec<&FontPackSpec> = OFFICE_FONTS
-        .iter()
-        .flat_map(|font| font.files())
-        .collect_vec();
+    let mut out = list_packs(font_packs(), fonts_dir);
+    let office = office_fonts();
+    let files: Vec<&FontPackSpec> = office.iter().flat_map(|font| font.files()).collect_vec();
     let installed = files
         .iter()
         .filter(|file| is_installed(file, &fonts_dir.join(file.filename)))
         .count();
-    let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect_vec();
-    let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect_vec();
+    let opens: Vec<&str> = office.iter().map(|font| font.open).collect_vec();
+    let offices: Vec<&str> = office.iter().map(|font| font.office).collect_vec();
     out.push_str(&say!(
         "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n",
         display: OFFICE_GROUP,
@@ -242,7 +241,7 @@ fn archive_member<'a>(
 fn is_github_asset_url(url: &str) -> bool {
     [
         "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
+        cold!("release-assets.githubusercontent.com"),
     ]
     .iter()
     .any(|host| {
