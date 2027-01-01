@@ -170,6 +170,18 @@ pub fn prefix_message(mut error: Error, prefix: &str) -> Error {
     error
 }
 
+fn strip_operation_prefix(msg: &str) -> &str {
+    if let Some(rest) = msg.strip_prefix("Operation ") {
+        let after_digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if after_digits.len() < rest.len()
+            && let Some(after) = after_digits.strip_prefix(": ")
+        {
+            return after;
+        }
+    }
+    msg
+}
+
 impl Error {
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {
@@ -292,9 +304,12 @@ impl Error {
             }
             Self::Io(text) if text.starts_with("<stdout>:") => "E_OUTPUT",
             Self::Parse(text)
-                if text.contains("PDF: the file is encrypted")
-                    || text.contains("PDF: the password does not open")
-                    || text.contains("is encrypted with a password") =>
+                if {
+                    let body = strip_operation_prefix(text);
+                    body.starts_with("PDF: the file is encrypted")
+                        || body.starts_with("PDF: the password does not open")
+                        || text.contains("is encrypted with a password")
+                } =>
             {
                 "E_PASSWORD"
             }

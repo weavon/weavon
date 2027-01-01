@@ -1270,3 +1270,25 @@ fn partial_folder_reads_report_incomplete_diagnostics_for_grep_and_citations() -
     }
     Ok(())
 }
+
+#[test]
+fn reference_doc_filenames_with_pdf_password_phrases_stay_parse_errors() -> Result {
+    let work = Work::new("ref-doc-pdf-phrase")?;
+    for name in [
+        "ordinary.docx",
+        "PDF: the file is encrypted.docx",
+        "PDF: the password does not open.docx",
+    ] {
+        std::fs::write(work.0.join(name), b"bad")?;
+        let ref_arg = format!("--reference-doc={name}");
+        let (out, err) = work.stderr_json(&[
+            "notes.md", "-f", "markdown", "-t", "docx", &ref_arg, "-o", "ref.docx", "--json",
+        ])?;
+        assert_eq!(out.status.code(), Some(64), "{name}: {err}");
+        assert_eq!(err["schema"], "weavon.error", "{name}: {err}");
+        assert_eq!(err["schema_version"], 1, "{name}: {err}");
+        assert_eq!(err["code"], "E_PARSE", "{name}: {err}");
+        assert_eq!(err["fix"], "--from FORMAT", "{name}: {err}");
+    }
+    Ok(())
+}

@@ -953,4 +953,44 @@ mod tests {
             assert!(std::ffi::CString::new(name.as_str()).is_ok());
         }
     }
+
+    #[test]
+    fn pdf_password_phrases_inside_parse_messages_stay_parse_errors() {
+        for name in [
+            "ordinary.docx",
+            "PDF: the file is encrypted.docx",
+            "PDF: the password does not open.docx",
+        ] {
+            let msg = format!("Could not parse reference-doc \"{name}\": not enough bytes");
+            let error = Error::Parse(msg.clone().into());
+            let record = error.record(&msg, None);
+            assert_eq!(error.exit_code(), 64, "{name}");
+            assert_eq!(record.code, "E_PARSE", "{name}");
+            assert_eq!(record.fix, Some("--from FORMAT"), "{name}");
+        }
+
+        for msg in [
+            "Operation : PDF: the file is encrypted",
+            "Operation x: PDF: the password does not open the encrypted file",
+        ] {
+            let error = Error::Parse(msg.into());
+            let record = error.record(msg, None);
+            assert_eq!(error.exit_code(), 64, "{msg}");
+            assert_eq!(record.code, "E_PARSE", "{msg}");
+            assert_eq!(record.fix, Some("--from FORMAT"), "{msg}");
+        }
+
+        for msg in [
+            "PDF: the file is encrypted",
+            "PDF: the password does not open the encrypted file",
+            "Operation 2: PDF: the file is encrypted",
+            "Operation 1: PDF: the password does not open the encrypted file",
+        ] {
+            let error = Error::Parse(msg.into());
+            let record = error.record(msg, None);
+            assert_eq!(error.exit_code(), 64, "{msg}");
+            assert_eq!(record.code, "E_PASSWORD", "{msg}");
+            assert_eq!(record.fix, Some("--password-env NAME"), "{msg}");
+        }
+    }
 }
