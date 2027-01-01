@@ -4,7 +4,7 @@ use crate::Result;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use weavon::ast::SortCold as _;
+use weavon::ast::SortColdFn as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -312,7 +312,7 @@ pub(super) fn findings(
     }
     findings.push_all(book.note);
     // Sort findings deterministically by (file, start byte / line+col, end byte, code).
-    findings.sort_cold_by(|a, b| {
+    findings.sort_cold_fn(|a, b| {
         let loc_a = a
             .primary
             .map(|span| (span.file.index(), span.start, span.end))

@@ -13,25 +13,6 @@ const MAX_ENTRIES: usize = 1024;
 
 const MAX_NODE_CLASSES: usize = 32;
 
-const COLOR_NAMES: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black \
-blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral \
-cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen \
-darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon \
-darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink \
-deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro \
-ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo \
-ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan \
-lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen \
-lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen \
-magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen \
-mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream \
-mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid \
-palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum \
-powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown \
-seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen \
-steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow \
-yellowgreen";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Value(String);
 
@@ -98,16 +79,12 @@ impl Style {
     }
 }
 
-/// The color names that a source can use.
-pub(super) fn color_names() -> impl Iterator<Item = &'static str> {
-    COLOR_NAMES.split_whitespace()
-}
-
 fn color(value: &str) -> Option<Value> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
-    let allowed = value == "none" || hex_color(value) || color_names().any(|name| name == value);
+    let allowed =
+        value == "none" || hex_color(value) || weavon_core::shared::color::lookup(value).is_some();
     allowed.then(|| Value(value.to_owned()))
 }
 

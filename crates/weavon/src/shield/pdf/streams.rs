@@ -24,7 +24,9 @@ impl std::fmt::Display for FilterError {
             FilterError::Unsupported(filter) => {
                 write!(f, "the scan does not decode the {filter} filter")
             }
-            FilterError::TooLarge => f.write_str("the decoded stream is larger than the limit"),
+            FilterError::TooLarge => {
+                f.write_str(cold!("the decoded stream is larger than the limit"))
+            }
         }
     }
 }
@@ -53,10 +55,11 @@ pub(super) fn decode(
         }
         Some(Filter::Flate) => inflate(data, max, &mut counted, out),
         Some(Filter::Ascii85) => match repaired(Filter::Ascii85, data, max, out) {
-            Err(CosError::Malformed {
-                reason: "ASCII85Decode data ends in a group of one character",
-                ..
-            }) => Ok(()),
+            Err(CosError::Malformed { reason, .. })
+                if reason == cold!("ASCII85Decode data ends in a group of one character") =>
+            {
+                Ok(())
+            }
             result => result.map_err(|error| failed(&error, "ASCII85Decode")),
         },
         Some(Filter::RunLength) => repaired(Filter::RunLength, data, max, out)

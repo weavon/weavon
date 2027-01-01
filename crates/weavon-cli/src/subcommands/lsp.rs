@@ -102,7 +102,7 @@ impl<R: std::io::Read> std::io::Read for CrlfNormalizingLspReader<R> {
             self.pos = 0;
             std::io::Write::write_all(
                 &mut self.pending,
-                weavon::ast::join_text!("Content-Length: ", body.len(), "\r\n\r\n").as_bytes(),
+                say!("Content-Length: {}\r\n\r\n", display: body.len()).as_bytes(),
             )?;
             self.pending.extend_from_slice(body);
         }
@@ -280,7 +280,7 @@ mod tests {
     use super::*;
 
     fn frame(body: &str) -> Vec<u8> {
-        format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+        say!("Content-Length: {}\r\n\r\n{}", display: body.len(), body).into_bytes()
     }
 
     fn read_frames(bytes: &[u8]) -> Vec<serde_json::Value> {

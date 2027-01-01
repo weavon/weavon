@@ -311,7 +311,11 @@ fn named(value: &str) -> Option<Rgb> {
     if value == "transparent" {
         return Some(Rgb::TRANSPARENT);
     }
-    parse_hex(super::tables::color(value)?)
+    if value == "charcoal" {
+        return Some(Rgb::from_bytes(0x36, 0x45, 0x4f));
+    }
+    let [r, g, b] = weavon_core::shared::color::lookup(value)?;
+    Some(Rgb::from_bytes(r, g, b))
 }
 
 #[cfg(test)]

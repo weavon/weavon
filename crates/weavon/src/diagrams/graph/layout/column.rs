@@ -1,6 +1,6 @@
 //! Small horizontal placement search that reduces edge crossings.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use super::super::geometry::{self, Cost};
 use super::Endpoint;
@@ -40,7 +40,7 @@ impl Router<'_> {
         for i in 1..sizes.len() {
             columns.push(left + step * i as f64);
         }
-        columns.sort_cold_by(f64::total_cmp);
+        columns.sort_cold_fn(f64::total_cmp);
         columns.dedup_by(|a, b| (*a - *b).abs() < 0.5);
         for pass in 0..SEARCH_PASSES {
             let mut improved = false;

@@ -28,7 +28,11 @@ pub(super) struct RenderShared<'a> {
 
 /// Sensitive metadata/variable keys that are never auto-populated from untrusted
 /// dataset rows when `--sandbox` is active.
-const SANDBOX_BLOCKED_ROW_KEYS: &str = "bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-image-mib pdf-max-pages reference-doc sansfont";
+fn sandbox_blocked_row_keys() -> &'static str {
+    cold!(
+        "bibliography cjkmainfont csl css header-includes include-after-body include-before-body include-in-header mainfont monofont pdf-css pdf-max-image-mib pdf-max-pages reference-doc sansfont"
+    )
+}
 
 /// Compiles the custom layout template once for all workers. The template
 /// can use only the partials of the data files.
@@ -289,7 +293,7 @@ fn apply_field_metadata_and_variable(
         return;
     }
     if sandbox
-        && SANDBOX_BLOCKED_ROW_KEYS
+        && sandbox_blocked_row_keys()
             .split_ascii_whitespace()
             .any(|blocked| key.eq_ignore_ascii_case(blocked))
     {
@@ -490,9 +494,9 @@ fn load_cached_default_template(
         Some(FormatId::Html | FormatId::Html5 | FormatId::Html4)
     ) {
         source = source.replacen(
-            "<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />",
+            cold!("<meta name=\"generator\" content=\"pandoc $pandoc-version$\" />"),
             &weavon_data::concat3(
-                "<meta name=\"generator\" content=\"weavon ",
+                cold!("<meta name=\"generator\" content=\"weavon "),
                 weavon::WEAVON_VERSION,
                 "\" />",
             ),

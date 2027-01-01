@@ -3,7 +3,7 @@
 //! Both formats are registered exclusively in [`weavon_core::CompatMode::Native`]
 //! and are completely absent in `--compat=pandoc`.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::is_non_local_url as is_external_or_special_url;
@@ -69,7 +69,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
         || name.contains('\0')
     {
         return Err(Error::Parse(
-            weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
+            say!("unsafe archive entry path '{}'", name).into_text(),
         ));
     }
     let trimmed = name.trim_end_matches('/');
@@ -84,7 +84,7 @@ pub(crate) fn validate_archive_entry_path(name: &str) -> Result<()> {
             || segment.bytes().any(|b| b < 0x20 || b == 0x7f)
         {
             return Err(Error::Parse(
-                weavon_ast::join_text!("unsafe archive entry path '", name, "'").into_text(),
+                say!("unsafe archive entry path '{}'", name).into_text(),
             ));
         }
     }
@@ -132,16 +132,15 @@ pub(crate) fn unpack_zip_entries(
 ) -> Result<()> {
     if depth > MAX_ZIP_DEPTH {
         return Err(Error::Parse(
-            "nested archive exceeds maximum nesting depth".into(),
+            cold!("nested archive exceeds maximum nesting depth").into(),
         ));
     }
     let mut archive_limits = ArchiveLimits::from_limits(limits);
     archive_limits.max_total = archive_limits.max_total.min(budget.remaining_bytes);
     archive_limits.max_entries = archive_limits.max_entries.min(budget.remaining_entries);
 
-    let mut archive = Archive::open(bytes, archive_limits).map_err(|err| {
-        Error::Parse(weavon_ast::join_text!("invalid archive: ", err).into_text())
-    })?;
+    let mut archive = Archive::open(bytes, archive_limits)
+        .map_err(|err| Error::Parse(say!("invalid archive: {}", err).into_text()))?;
 
     let names: Vec<String> = archive
         .entry_names()
@@ -149,9 +148,9 @@ pub(crate) fn unpack_zip_entries(
         .map(str::to_owned)
         .collect();
     if names.len() > budget.remaining_entries {
-        return Err(Error::Parse(weavon_core::shared::text_from(
-            "archive entry count exceeds configured limit",
-        )));
+        return Err(Error::Parse(weavon_core::shared::text_from(cold!(
+            "archive entry count exceeds configured limit"
+        ))));
     }
     budget.remaining_entries = budget.remaining_entries.saturating_sub(names.len());
 
@@ -166,17 +165,13 @@ pub(crate) fn unpack_zip_entries(
         }
         let data = archive
             .read(&name)
-            .map_err(|err| {
-                Error::Parse(
-                    weavon_ast::join_text!("archive entry '", name, "': ", err).into_text(),
-                )
-            })?
+            .map_err(|err| Error::Parse(say!("archive entry '{}': {}", name, err).into_text()))?
             .unwrap_or_default();
         let data_len = data.len() as u64;
         if data_len > budget.remaining_bytes {
-            return Err(Error::Parse(weavon_core::shared::text_from(
-                "decompressed archive size exceeds configured limit",
-            )));
+            return Err(Error::Parse(weavon_core::shared::text_from(cold!(
+                "decompressed archive size exceeds configured limit"
+            ))));
         }
         budget.remaining_bytes = budget.remaining_bytes.saturating_sub(data_len);
 
@@ -188,9 +183,9 @@ pub(crate) fn unpack_zip_entries(
 
         if name.to_ascii_lowercase().ends_with(".zip") && is_zip_bytes(&data) {
             if depth >= MAX_ZIP_DEPTH {
-                return Err(Error::Parse(weavon_core::shared::text_from(
-                    "nested archive exceeds maximum nesting depth",
-                )));
+                return Err(Error::Parse(weavon_core::shared::text_from(cold!(
+                    "nested archive exceeds maximum nesting depth"
+                ))));
             }
             let inner_prefix = match full_path.rsplit_once('/') {
                 Some((dir, _)) => dir.to_owned(),
@@ -264,11 +259,7 @@ pub(crate) fn resolve_virtual_path(base_dir: &str, rel: &str) -> Option<String> 
 pub(crate) fn warn_escaping_archive_image(context: &mut Context, raw_url: &str) {
     context.emit_diagnostic(Diagnostic::warning(
         "unsafe-archive-image-path",
-        weavon_ast::join_text!(
-            "archive image URL '",
-            raw_url,
-            "' escapes archive root and was cleared to prevent host filesystem reads"
-        ),
+        say!("archive image URL '{}' escapes archive root and was cleared to prevent host filesystem reads", raw_url),
     ));
 }
 
@@ -291,7 +282,7 @@ pub(crate) fn store_media_entries(
     clean_stem: fn(&str) -> &str,
     add_names: fn(lookup: &mut HashMap<String, String>, path: &str, filename: &str, key: &str),
 ) -> HashMap<String, String> {
-    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    entries.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     let (mut hash_to_key, mut used_keys) = init_media_dedup(context);
     let mut lookup: HashMap<String, String> = HashMap::new();
     for (path, data) in entries {

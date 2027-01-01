@@ -172,7 +172,7 @@ pub fn expand_includes(
             |lent| {
                 let mut policy = CapabilityPolicy::deny_all().allow_read_root(&root);
                 policy.sandboxed = lent.is_sandboxed();
-                Box::new(PolicyHost::new(lent, policy))
+                PolicyHost::new(lent.boxed(), policy).boxed()
             },
             expand,
         ),
@@ -203,29 +203,15 @@ enum Key {
     Pointer,
 }
 
-const KEYS: [&str; 14] = [
-    "lines",
-    "start",
-    "end",
-    "code",
-    "shift-headings",
-    "dedent",
-    "format",
-    "header",
-    "limit",
-    "columns",
-    "caption",
-    "sheet",
-    "range",
-    "pointer",
-];
+const KEY_COUNT: usize = 14;
+const KEYS: &str = "lines start end code shift-headings dedent format header limit columns caption sheet range pointer";
 
 /// One include directive.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Directive {
     id: String,
     file: String,
-    values: [Option<String>; KEYS.len()],
+    values: [Option<String>; KEY_COUNT],
 }
 
 impl Directive {
@@ -236,7 +222,7 @@ impl Directive {
             ..Directive::default()
         };
         for &(key, value) in pairs {
-            if let Some(index) = KEYS.iter().position(|known| *known == key) {
+            if let Some(index) = KEYS.split(' ').position(|known| known == key) {
                 directive.values[index] = Some(value.to_owned());
             }
         }
@@ -528,9 +514,7 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<(String
         let at = lines
             .iter()
             .position(|line| line.contains(start))
-            .ok_or_else(|| {
-                weavon_ast::join_text!("the start marker `", start, "` is not in the file")
-            })?;
+            .ok_or_else(|| say!("the start marker `{}` is not in the file", start))?;
         skipped += at + 1;
         lines.drain(..=at);
     }
@@ -538,9 +522,7 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<(String
         let at = lines
             .iter()
             .position(|line| line.contains(end))
-            .ok_or_else(|| {
-                weavon_ast::join_text!("the end marker `", end, "` is not in the file")
-            })?;
+            .ok_or_else(|| say!("the end marker `{}` is not in the file", end))?;
         lines.truncate(at);
     }
     let lines = if directive.get(Key::Dedent).is_some() {
@@ -558,7 +540,7 @@ fn select_text(text: &str, directive: &Directive) -> std::result::Result<(String
 /// Reads `10-20`, `10-`, `-20` or `10` as a range of line indexes. The end
 /// is exclusive and at most `count`.
 fn parse_line_range(range: &str, count: usize) -> std::result::Result<(usize, usize), String> {
-    let bad = || weavon_ast::join_text!("`lines` is not a range such as `10-20`: ", range);
+    let bad = || say!("`lines` is not a range such as `10-20`: {}", range);
     let number = |text: &str| -> std::result::Result<Option<usize>, String> {
         let text = text.trim();
         if text.is_empty() {

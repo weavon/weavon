@@ -173,7 +173,7 @@ fn tokenize(source: &str) -> crate::StrResult<Vec<Token>> {
             at += 1;
             continue;
         }
-        return Err(weavon_ast::join_text!("unexpected character '", c, "'").into());
+        return Err(say!("unexpected character '{}'", c).into());
     }
     Ok(tokens)
 }
@@ -221,7 +221,7 @@ pub(crate) fn parse_dot(source: &str, limits: Limits, budget: &Budget) -> crate:
     if parser.peek_word("digraph") {
         parser.directed = true;
     } else if !parser.peek_word("graph") {
-        return Err("a DOT graph starts with 'graph' or 'digraph'"
+        return Err(cold!("a DOT graph starts with 'graph' or 'digraph'")
             .to_owned()
             .into());
     }
@@ -503,7 +503,9 @@ impl Parser<'_> {
         let subgraph = self.peek_word("subgraph");
         if subgraph || self.peek() == Some(&Token::Punct('{')) {
             if depth >= MAX_DEPTH {
-                return Err("the subgraphs are nested too deeply".to_owned().into());
+                return Err(cold!("the subgraphs are nested too deeply")
+                    .to_owned()
+                    .into());
             }
             let mut name = None;
             if subgraph {

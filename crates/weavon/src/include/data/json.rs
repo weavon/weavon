@@ -34,8 +34,8 @@ pub(in crate::include) fn parse_json(
         } else {
             "E_INCLUDE_DIRECTIVE"
         };
-        let problem = weavon_ast::join_text!("invalid JSON: ", err);
-        let help = "check that the JSON file is well-formed and within size limits";
+        let problem = say!("invalid JSON: {}", err);
+        let help = cold!("check that the JSON file is well-formed and within size limits");
         refuse(context, path, (code, problem, help))
     })?;
     let root = tape.root();
@@ -53,11 +53,11 @@ pub(in crate::include) fn parse_json(
         return Err(bad_directive(
             context,
             path,
-            &weavon_ast::join_text!(
-                "expected a JSON array for table data, found ",
+            &say!(
+                "expected a JSON array for table data, found {}",
                 target.type_name()
             ),
-            "point `pointer` to a JSON array of objects or array of arrays",
+            cold!("point `pointer` to a JSON array of objects or array of arrays"),
         ));
     };
     let has_header = has_header(spec, path, context)?;
@@ -69,11 +69,11 @@ pub(in crate::include) fn parse_json(
         return Err(bad_directive(
             context,
             path,
-            &weavon_ast::join_text!(
-                "JSON array elements must be objects or arrays, found ",
+            &say!(
+                "JSON array elements must be objects or arrays, found {}",
                 first.type_name()
             ),
-            "use an array of objects or an array of arrays",
+            cold!("use an array of objects or an array of arrays"),
         ));
     }
     let header_rows = usize::from(has_header && first.is_array());
@@ -108,16 +108,15 @@ fn json_table(
             let (kind, help) = if objects {
                 (
                     "Object and ",
-                    "ensure all elements in the JSON array are objects",
+                    cold!("ensure all elements in the JSON array are objects"),
                 )
             } else {
                 (
                     "Array and ",
-                    "ensure all elements in the JSON array are arrays",
+                    cold!("ensure all elements in the JSON array are arrays"),
                 )
             };
-            let problem =
-                weavon_ast::join_text!("JSON table array mixes ", kind, "", item.type_name());
+            let problem = say!("JSON table array mixes {}{}", kind, item.type_name());
             return Err(("E_INCLUDE_DIRECTIVE", problem, help));
         }
         width = width.max(item.len());
@@ -186,59 +185,53 @@ fn resolve_json_pointer<'t>(
     }
     let Some(rest) = pointer.strip_prefix('/') else {
         return Err((
-            weavon_ast::join_text!(
-                "invalid JSON Pointer `",
-                pointer,
-                "`: must be empty or start with `/`"
+            say!(
+                "invalid JSON Pointer `{}`: must be empty or start with `/`",
+                pointer
             ),
-            "use RFC 6901 syntax such as `/rows` or `/data/0`",
+            cold!("use RFC 6901 syntax such as `/rows` or `/data/0`"),
         ));
     };
     let mut current = root;
     for raw_token in rest.split('/') {
         let Some(token) = unescape_pointer_token(raw_token) else {
             return Err((
-                weavon_ast::join_text!("invalid escape in JSON Pointer `", pointer, "`"),
-                "use `~1` for `/` and `~0` for `~`",
+                say!("invalid escape in JSON Pointer `{}`", pointer),
+                cold!("use `~1` for `/` and `~0` for `~`"),
             ));
         };
         let next = match current.kind() {
             JsonKind::Object => current.lookup(&token).ok_or_else(|| {
                 (
-                    weavon_ast::join_text!("key `", token, "` not found"),
-                    "check the object keys in the JSON file",
+                    say!("key `{}` not found", token),
+                    cold!("check the object keys in the JSON file"),
                 )
             }),
             JsonKind::Array => match parse_rfc6901_index(&token) {
                 Some(index) => current.items().nth(index).ok_or_else(|| {
                     (
-                        weavon_ast::join_text!("index ", index, " out of bounds"),
-                        "check the array length in the JSON file",
+                        say!("index {} out of bounds", index),
+                        cold!("check the array length in the JSON file"),
                     )
                 }),
                 None => Err((
-                    weavon_ast::join_text!("invalid array index `", token, "`"),
-                    "use a non-negative integer without leading zeros",
+                    say!("invalid array index `{}`", token),
+                    cold!("use a non-negative integer without leading zeros"),
                 )),
             },
             _ => {
                 return Err((
-                    weavon_ast::join_text!(
-                        "JSON Pointer `",
+                    say!(
+                        "JSON Pointer `{}` cannot traverse into {}",
                         pointer,
-                        "` cannot traverse into ",
                         current.type_name()
                     ),
                     "check the JSON Pointer path",
                 ));
             }
         };
-        current = next.map_err(|(problem, help)| {
-            (
-                weavon_ast::join_text!("JSON Pointer `", pointer, "`: ", problem),
-                help,
-            )
-        })?;
+        current = next
+            .map_err(|(problem, help)| (say!("JSON Pointer `{}`: {}", pointer, problem), help))?;
     }
     Ok(current)
 }

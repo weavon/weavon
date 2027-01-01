@@ -3,7 +3,7 @@
 //! (clauses 9.6.2 and 9.7.4.3).
 
 use std::collections::HashMap;
-use weavon_ast::SortCold as _;
+use weavon_ast::SortColdFn as _;
 
 use crate::shield::{Sink, Site};
 
@@ -277,7 +277,7 @@ fn widths(
             .and_then(|descriptor| document.number(descriptor, "MissingWidth"))
             .filter(|_| !font.widths.is_empty());
     }
-    font.widths.sort_cold_by_key(|&(low, _, _)| low);
+    font.widths.sort_cold_fn(|a, b| a.0.cmp(&b.0));
     complete
 }
 
@@ -346,7 +346,7 @@ fn component_text(name: &str) -> Option<String> {
     if let (Some(single), None) = (chars.next(), chars.next()) {
         return Some(single.to_string());
     }
-    let text = weavon_ast::match_name! { name,
+    let text = weavon_ast::map_name! { name,
         "space" => " ",
         "zero" => "0",
         "one" => "1",
@@ -378,8 +378,7 @@ fn component_text(name: &str) -> Option<String> {
         "bullet" => "\u{2022}",
         "fi" => "fi",
         "fl" => "fl",
-        _ => return None,
-    };
+    }?;
     Some(text.to_owned())
 }
 

@@ -41,9 +41,9 @@ use super::document::{
 use super::docx_parts::{decode_xml_bytes, is_wml_element};
 pub use docx::deep_scrub_docx;
 use docx::{
-    DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature, is_app_metadata,
-    is_core_metadata, is_ns_element, open_package, part_names, read_part,
+    DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, harvest_input_sensitive_artifacts,
+    has_jpeg_png_or_gif_signature, is_app_metadata, is_core_metadata, is_ns_element, open_package,
+    part_names, read_part, wml_forbidden_revisions,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -277,7 +277,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if let Some(folder) = input_folder(input) {
         reads = reads.allow_read_root(folder.to_string_lossy());
     }
-    let inner = Box::new(ScopedNativeHost::new());
+    let inner = ScopedNativeHost::new().boxed();
     context.replace_host(crate::cached_host(inner, BatchCache::new(), Some(reads)));
     let noted = context.diagnostics().len();
     let bytes = if is_pdf_edit {

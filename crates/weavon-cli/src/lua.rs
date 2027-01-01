@@ -99,7 +99,7 @@ fn environment(
     environment.json_filter = Some(|context, doc, path, args, environment| {
         let data_dir = context.state.user_data_dir.clone().unwrap_or_default();
         let saved = (environment.sandbox && environment.mode == weavon_lua::Mode::Full)
-            .then(|| context.replace_host(Box::new(weavon::ScopedNativeHost::new())));
+            .then(|| context.replace_host(weavon::ScopedNativeHost::new().boxed()));
         let result = crate::filter::run(
             path,
             doc,

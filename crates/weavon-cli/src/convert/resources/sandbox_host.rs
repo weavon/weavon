@@ -79,10 +79,13 @@ pub(crate) fn caller_font_files(settings: &Settings) -> BTreeSet<String> {
             }
         }
     }
-    values
-        .iter()
-        .filter_map(|value| weavon_pdf::embedded_font_path(value))
-        .collect()
+    let mut out = BTreeSet::new();
+    for value in &values {
+        if let Some(path) = weavon_pdf::embedded_font_path(value) {
+            out.insert(path);
+        }
+    }
+    out
 }
 
 /// Reads the font pack `path` when it is a regular file in its folder (the
@@ -301,7 +304,7 @@ impl weavon::Host for SandboxHost {
         if self.extract_media.as_deref() == Some(root_dir) {
             let base = sandbox_media_write_root(root_dir, self.current_folder_only)?;
             let policy = weavon::CapabilityPolicy::deny_all().allow_write_root(base);
-            let mut host = weavon::PolicyHost::new(weavon::NativeHost, policy);
+            let mut host = weavon::PolicyHost::new(weavon::NativeHost.boxed(), policy);
             weavon::Host::write_media_file(&mut host, root_dir, rel_path, contents)
         } else {
             Err(std::io::Error::new(

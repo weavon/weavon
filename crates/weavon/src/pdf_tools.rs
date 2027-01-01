@@ -26,7 +26,9 @@ pub fn preflight<'a>(
     }
     let scale = if sheet {
         sheet_scale(count, pages.largest_size()?).ok_or_else(|| {
-            crate::Error::Option("The page or the preflight output exceeds the size limit.".into())
+            crate::Error::Option(
+                cold!("The page or the preflight output exceeds the size limit.").into(),
+            )
         })?
     } else {
         1
@@ -145,7 +147,7 @@ pub mod forms {
                 let field = fields
                     .iter()
                     .find(|field| field.name == *name)
-                    .ok_or_else(|| failed(format!("The form has no field {}.", name)))?;
+                    .ok_or_else(|| failed(say!("The form has no field {}.", name)))?;
                 let value = match (field.kind, &setting.value) {
                     (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
                     (FieldKind::Checkbox | FieldKind::Radio, UntypedValue::Bool(on)) => {
@@ -165,7 +167,7 @@ pub mod forms {
                         | FieldKind::Choice,
                         _,
                     ) => {
-                        return Err(failed(format!(
+                        return Err(failed(say!(
                             "Field {} is a {} field and cannot take this value.",
                             name,
                             kind_name(field.kind)
@@ -173,7 +175,7 @@ pub mod forms {
                     }
                     (_, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
                     (_, _) => {
-                        return Err(failed(format!(
+                        return Err(failed(say!(
                             "Field {} is a {} field and takes no value.",
                             name,
                             kind_name(field.kind)
@@ -201,7 +203,7 @@ pub mod forms {
                 Some(field) => !flatten && holds(field, value),
             };
             if !kept {
-                return Err(failed("a form field does not have the new value"));
+                return Err(failed(cold!("a form field does not have the new value")));
             }
         }
         Ok(())

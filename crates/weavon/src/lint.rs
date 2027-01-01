@@ -22,7 +22,6 @@ mod markup;
 mod rules;
 
 use std::collections::BTreeSet;
-use std::convert::Infallible;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -93,7 +92,10 @@ pub const KNOWN_RULES: &[(&str, &str, &str)] = &[
 
 /// Returns `true` when `code` is a known built-in lint rule (`W001`..=`W010`).
 pub fn is_known_rule(code: &str) -> bool {
-    KNOWN_RULES.iter().any(|(id, _, _)| *id == code)
+    weavon_ast::is_name!(
+        code,
+        "W001" | "W002" | "W003" | "W004" | "W005" | "W006" | "W007" | "W008" | "W009" | "W010"
+    )
 }
 
 /// The level of a lint rule in the `lint.rules` map of `weavon.yaml`.
@@ -109,17 +111,74 @@ pub enum RuleLevel {
 
 /// Returns `(short_description, help)` for a lint or parse diagnostic code.
 pub fn rule_metadata(code: &str) -> Option<(&'static str, &'static str)> {
-    if let Some((_, short, help)) = KNOWN_RULES.iter().find(|(id, _, _)| *id == code) {
-        return Some((*short, *help));
-    }
     match code {
+        "W001" => Some((
+            cold!("Heading level skipped"),
+            cold!(
+                "Heading levels should increment by one without skipping levels (for example H1 followed by H3)."
+            ),
+        )),
+        "W002" => Some((
+            cold!("Image missing alternative text"),
+            cold!(
+                "Provide descriptive alternative text for images so screen readers and fallback renderers convey their meaning."
+            ),
+        )),
+        "W003" => Some((
+            cold!("Empty or non-descriptive link text"),
+            cold!(
+                "Use concise, descriptive link text instead of empty text or generic phrases like 'click here' or 'read more'."
+            ),
+        )),
+        "W004" => Some((
+            cold!("Duplicate element identifier"),
+            cold!(
+                "Assign a unique identifier to each heading or element so internal links and anchors resolve unambiguously."
+            ),
+        )),
+        "W005" => Some((
+            cold!("Broken internal fragment link"),
+            cold!(
+                "Ensure every '#fragment' link targets an existing heading or element identifier in the document."
+            ),
+        )),
+        "W006" => Some((
+            cold!("Missing local link or image target"),
+            cold!(
+                "Verify that relative local file paths exist relative to the document directory."
+            ),
+        )),
+        "W007" => Some((
+            cold!("Table missing header row"),
+            cold!(
+                "Include a header row in tables so readers and assistive technology can identify columns."
+            ),
+        )),
+        "W008" => Some((
+            cold!("Unresolved cross-reference"),
+            cold!(
+                "Ensure every cross-reference (for example '@fig:label') matches an element with the corresponding '{#label}' identifier."
+            ),
+        )),
+        "W009" => Some((
+            cold!("Citation key not in bibliography"),
+            cold!("Add the missing citation key to the bibliography or correct the key spelling."),
+        )),
+        "W010" => Some((
+            cold!("Unquoted YAML decimal with trailing zero"),
+            cold!(
+                "Quote YAML scalars such as '3.10' so YAML parsers keep the trailing zero instead of parsing a float."
+            ),
+        )),
         "E_PARSE" => Some((
-            "Document parse error",
-            "Fix the syntax error in the document source or YAML front matter.",
+            cold!("Document parse error"),
+            cold!("Fix the syntax error in the document source or YAML front matter."),
         )),
         "E_BIBLIOGRAPHY" => Some((
-            "Bibliography cannot be read",
-            "Fix the path or the syntax of the bibliography file. W009 does not run until every bibliography of the document can be read.",
+            cold!("Bibliography cannot be read"),
+            cold!(
+                "Fix the path or the syntax of the bibliography file. W009 does not run until every bibliography of the document can be read."
+            ),
         )),
         _ => None,
     }
@@ -418,10 +477,7 @@ pub fn lint_document(
     options: &LintOptions,
     context: &mut Context,
 ) -> Vec<Diagnostic> {
-    let Ok(findings) = lint(doc, raw_source, options, context, |_| {
-        Ok::<_, Infallible>(())
-    });
-    findings
+    lint(doc, raw_source, options, context, false).unwrap_or_default()
 }
 
 /// Checks a document like [`lint_document`], but stops when the cancel
@@ -437,17 +493,20 @@ pub fn try_lint_document(
     options: &LintOptions,
     context: &mut Context,
 ) -> weavon_core::Result<Vec<Diagnostic>> {
-    lint(doc, raw_source, options, context, Context::check_deadline)
+    lint(doc, raw_source, options, context, true)
 }
 
-fn lint<E>(
+#[inline(never)]
+fn lint(
     doc: &Pandoc,
     raw_source: Option<&str>,
     options: &LintOptions,
     context: &mut Context,
-    check: impl Fn(&Context) -> Result<(), E>,
-) -> Result<Vec<Diagnostic>, E> {
-    check(context)?;
+    check_deadline: bool,
+) -> weavon_core::Result<Vec<Diagnostic>> {
+    if check_deadline {
+        context.check_deadline()?;
+    }
     context.report_progress(&ProgressEvent::new(Stage::Lint));
     if context.source_map().is_empty()
         && let Some(source) = raw_source
@@ -468,7 +527,9 @@ fn lint<E>(
         context.source_map(),
         file,
         &mut || {
-            stop = check(context);
+            if check_deadline {
+                stop = context.check_deadline();
+            }
             stop.is_ok()
         },
     );

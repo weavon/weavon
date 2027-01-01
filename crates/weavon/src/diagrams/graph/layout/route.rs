@@ -6,7 +6,7 @@ use crate::StrResult;
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::Endpoint;
 use crate::diagrams::metrics::Metrics;
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 /// The bend points of each edge, in edge direction. An edge goes straight
 /// through a rank that it only passes, so it does not touch the nodes there.
@@ -263,7 +263,7 @@ impl OrthogonalInput<'_> {
         for &lane in used {
             blocked.push((lane - GAP, lane + GAP));
         }
-        blocked.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        blocked.sort_cold_fn(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let target = f64::midpoint(low, high);
         let mut ranges = blocked.into_iter();
         let Some((mut left, mut right)) = ranges.next() else {
@@ -362,7 +362,7 @@ impl Router<'_> {
                 }
             }
         }
-        runs.sort_cold_by_key(|run| run.boundary);
+        runs.sort_cold_fn(|a, b| a.boundary.cmp(&b.boundary));
         for list in runs.chunk_by_mut(|a, b| a.boundary == b.boundary) {
             let bounds = free_channel(input, list[0].boundary);
             place_runs(list, bounds, &mut middle, self.budget)?;
@@ -584,7 +584,7 @@ fn free_channel(input: &OrthogonalInput<'_>, boundary: usize) -> (f64, f64) {
             blocked.push((lo, hi));
         }
     }
-    blocked.sort_cold_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    blocked.sort_cold_fn(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut best = None;
     let mut cursor = low;
     for (lo, hi) in blocked.into_iter().chain(std::iter::once((high, high))) {

@@ -307,7 +307,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     if let Some(messages) = broken_claims {
         if matches!(job.dest, Destination::Private(_)) {
             for standard in ["PDF/UA-1", "PDF/A-2"] {
-                let warning = format!("The new PDF does not claim {standard}.");
+                let warning = say!("The new PDF does not claim {}.", display: standard);
                 if messages.contains(&warning) {
                     note(&warning);
                 }

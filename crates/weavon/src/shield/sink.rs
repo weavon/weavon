@@ -108,7 +108,7 @@ impl<'a> Sink<'a> {
     pub(super) fn failed(&mut self, site: &Site, what: &str, error: &dyn std::fmt::Display) {
         self.incomplete(
             site,
-            weavon_ast::join_text!("The scan could not ", what, ", because ", error, "."),
+            say!("The scan could not {}, because {}.", what, error),
         );
     }
 
@@ -138,12 +138,10 @@ impl<'a> Sink<'a> {
             self.findings.push(rules::incomplete(
                 &Site::default(),
                 String::new(),
-                weavon_ast::join_text!(
-                    "The scan found more than ",
+                say!(
+                    "The scan found more than {} findings and kept only the first {}.",
                     self.options.max_findings,
-                    " findings and kept only the first ",
-                    self.options.max_findings,
-                    "."
+                    self.options.max_findings
                 ),
             ));
             return None;

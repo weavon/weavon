@@ -23,7 +23,7 @@ pub(super) fn fetch_url(scheme: &str, id: &str) -> String {
             url
         },
         "arxiv" => {
-            let mut url = String::from("https://export.arxiv.org/api/query?id_list=");
+            let mut url = String::from(cold!("https://export.arxiv.org/api/query?id_list="));
             percent_encode(id, b"-._~", &mut url);
             url
         },
@@ -62,16 +62,18 @@ fn fetch_body(url: &str, accept: &str, context: &mut Context) -> Result<Vec<u8>>
     if !response.is_success() {
         return Err(Error::Http {
             url: tf(url),
-            message: weavon_core::shared::text_owned(weavon_ast::join_text!(
-                "the server gives the HTTP status ",
+            message: weavon_core::shared::text_owned(say!(
+                "the server gives the HTTP status {}",
                 response.status
             )),
         });
     }
     if response.body.len() > limit {
-        return Err(Error::Parse(weavon_core::shared::text_owned(
-            weavon_ast::join_text!(url, ": the reply has more than ", limit, " bytes"),
-        )));
+        return Err(Error::Parse(weavon_core::shared::text_owned(say!(
+            "{}: the reply has more than {} bytes",
+            url,
+            limit
+        ))));
     }
     Ok(response.body)
 }
@@ -108,7 +110,7 @@ pub(super) fn fetch_entry(
             entry
         },
         "arxiv" => {
-            parse_arxiv(key, &text).ok_or_else(|| invalid("the reply has no arXiv entry"))?
+            parse_arxiv(key, &text).ok_or_else(|| invalid(cold!("the reply has no arXiv entry")))?
         },
         "pmid" => {
             let tape = parse_value(&text, MAX_JSON_DEPTH).map_err(|e| invalid(&e.to_string()))?;
@@ -305,10 +307,9 @@ pub(super) fn parse_open_library(
                 && !author_keys.contains(&key)
             {
                 if author_keys.len() == MAX_AUTHOR_LOOKUPS {
-                    return Err(weavon_ast::join_text!(
-                        "the record has more than ",
+                    return Err(say!(
+                        "the record has more than {} authors, and the resolver fetches at most {}",
                         MAX_AUTHOR_LOOKUPS,
-                        " authors, and the resolver fetches at most ",
                         MAX_AUTHOR_LOOKUPS
                     ));
                 }

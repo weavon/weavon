@@ -252,7 +252,7 @@ pub(crate) fn convert_progress(
 /// is not one: `1 file`, `2 files`.
 pub(crate) fn count_of(count: usize, noun: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {noun}{plural}")
+    say!("{} {}{}", display: count, noun, plural)
 }
 
 /// Returns the last part of `path`, safe to show on one terminal line.

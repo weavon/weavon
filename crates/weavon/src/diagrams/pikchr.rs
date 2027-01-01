@@ -33,49 +33,58 @@ const EQUAL: f64 = 1e-5;
 /// The radius of the corners of a spline without a radius.
 const SPLINE_RADIUS: f64 = 1000.0;
 
-/// The variables that have a value at the start.
-const VARIABLES: [(&str, f64); 41] = [
-    ("arcrad", 0.25),
-    ("arrowht", 0.08),
-    ("arrowwid", 0.06),
-    ("bottommargin", 0.0),
-    ("boxht", 0.5),
-    ("boxrad", 0.0),
-    ("boxwid", 0.75),
-    ("charht", CHAR_HEIGHT),
-    ("charwid", CHAR_WIDTH),
-    ("circlerad", 0.25),
-    ("color", DEFAULT_INK),
-    ("cylht", 0.5),
-    ("cylrad", 0.075),
-    ("cylwid", 0.75),
-    ("dashwid", 0.05),
-    ("diamondht", 0.75),
-    ("diamondwid", 1.0),
-    ("dotrad", 0.015),
-    ("ellipseht", 0.5),
-    ("ellipsewid", 0.75),
-    ("fileht", 0.75),
-    ("filerad", 0.15),
-    ("filewid", 0.5),
-    ("fill", -1.0),
-    ("fontscale", 1.0),
-    ("leftmargin", 0.0),
-    ("lineht", 0.5),
-    ("linerad", 0.0),
-    ("linewid", 0.5),
-    ("margin", 0.0),
-    ("moveht", 0.5),
-    ("movewid", 0.5),
-    ("ovalht", 0.5),
-    ("ovalwid", 1.0),
-    ("rightmargin", 0.0),
-    ("scale", 1.0),
-    ("textht", 0.5),
-    ("textwid", 0.75),
-    ("thickness", 0.015),
-    ("topmargin", 0.0),
-    ("arrowhead", 2.0),
+fn variable_names() -> &'static str {
+    cold!(
+        "arcrad arrowht arrowwid bottommargin boxht boxrad boxwid charht charwid \
+        circlerad color cylht cylrad cylwid dashwid diamondht diamondwid dotrad \
+        ellipseht ellipsewid fileht filerad filewid fill fontscale leftmargin \
+        lineht linerad linewid margin moveht movewid ovalht ovalwid rightmargin \
+        scale textht textwid thickness topmargin arrowhead"
+    )
+}
+
+const VARIABLE_VALUES: [f64; 41] = [
+    0.25,
+    0.08,
+    0.06,
+    0.0,
+    0.5,
+    0.0,
+    0.75,
+    CHAR_HEIGHT,
+    CHAR_WIDTH,
+    0.25,
+    DEFAULT_INK,
+    0.5,
+    0.075,
+    0.75,
+    0.05,
+    0.75,
+    1.0,
+    0.015,
+    0.5,
+    0.75,
+    0.75,
+    0.15,
+    0.5,
+    -1.0,
+    1.0,
+    0.0,
+    0.5,
+    0.0,
+    0.5,
+    0.0,
+    0.5,
+    0.5,
+    0.5,
+    1.0,
+    0.0,
+    1.0,
+    0.5,
+    0.75,
+    0.015,
+    0.0,
+    2.0,
 ];
 /// The default of the variable `charht`.
 const CHAR_HEIGHT: f64 = 0.14;
@@ -92,9 +101,10 @@ pub(super) fn render_pikchr(
     let mut parser = Parser {
         tokens: lex::tokens(source, budget)?,
         at: 0,
-        variables: VARIABLES
-            .iter()
-            .map(|&(name, value)| (name.to_owned(), value))
+        variables: variable_names()
+            .split(' ')
+            .zip(VARIABLE_VALUES)
+            .map(|(name, value)| (name.to_owned(), value))
             .collect(),
         objects: Vec::new(),
         scopes: vec![Vec::new()],
@@ -182,7 +192,7 @@ impl Parser<'_> {
         if self.take_word(word) {
             Ok(())
         } else {
-            self.fail(&weavon_ast::join_text!("the word '", word, "' is expected"))
+            self.fail(&say!("the word '{}' is expected", word))
         }
     }
 
@@ -220,15 +230,15 @@ impl Parser<'_> {
                 if self.scopes.len() > 1 {
                     return Ok(());
                 }
-                return self.fail("a ']' has no '['");
+                return self.fail(cold!("a ']' has no '['"));
             }
             self.statement()?;
             if !matches!(self.peek(), Tok::End | Tok::Symbol("]")) {
-                return self.fail("this attribute is not known or not possible here");
+                return self.fail(cold!("this attribute is not known or not possible here"));
             }
         }
         if self.scopes.len() > 1 {
-            return self.fail("a '[' has no ']'");
+            return self.fail(cold!("a '[' has no ']'"));
         }
         Ok(())
     }
@@ -236,7 +246,7 @@ impl Parser<'_> {
     fn statement(&mut self) -> Parsed<()> {
         if let Tok::Label(name) = self.peek().clone() {
             self.next();
-            self.expect_symbol(":", "a label must have a colon after it")?;
+            self.expect_symbol(":", cold!("a label must have a colon after it"))?;
             return self.labelled(name);
         }
         if let Tok::Word(word) = self.peek().clone() {
@@ -297,18 +307,14 @@ impl Parser<'_> {
         let value = self.number()?;
         let old = self.variables.get(&name).copied();
         let Some(old) = old.or((operator == "=").then_some(0.0)) else {
-            return self.fail(&weavon_ast::join_text!(
-                "the name '",
-                name,
-                "' has no value"
-            ));
+            return self.fail(&say!("the name '{}' has no value", name));
         };
         let value = match operator {
             "=" => value,
             "+=" => old + value,
             "-=" => old - value,
             "*=" => old * value,
-            _ if value == 0.0 => return self.fail("a division by zero is not possible"),
+            _ if value == 0.0 => return self.fail(cold!("a division by zero is not possible")),
             _ => old / value,
         };
         let value = self.finite(value)?;
@@ -333,9 +339,9 @@ impl Parser<'_> {
 
     fn assertion(&mut self) -> Parsed<()> {
         self.next();
-        self.expect_symbol("(", "'assert' must have its values in parentheses")?;
+        self.expect_symbol("(", cold!("'assert' must have its values in parentheses"))?;
         let first = self.value()?;
-        self.expect_symbol("==", "'assert' must have a '=='")?;
+        self.expect_symbol("==", cold!("'assert' must have a '=='"))?;
         let second = self.value()?;
         let near = |a: f64, b: f64| (a - b).abs() <= EQUAL;
         let equal = match (first, second) {
@@ -344,9 +350,9 @@ impl Parser<'_> {
             _ => false,
         };
         if !equal {
-            return self.fail("the two values of the 'assert' are not equal");
+            return self.fail(cold!("the two values of the 'assert' are not equal"));
         }
-        self.expect_symbol(")", "a closing parenthesis is missing")
+        self.expect_symbol(")", cold!("a closing parenthesis is missing"))
     }
 
     fn count(&mut self, class: Class) -> Parsed<()> {
@@ -366,12 +372,7 @@ impl Parser<'_> {
             )
         };
         if count > limit {
-            return self.fail(&weavon_ast::join_text!(
-                "the drawing has more than ",
-                limit,
-                " ",
-                name
-            ));
+            return self.fail(&say!("the drawing has more than {} {}", limit, name));
         }
         Ok(())
     }
@@ -379,10 +380,9 @@ impl Parser<'_> {
     fn count_points(&mut self, count: usize) -> Parsed<()> {
         self.points += count;
         if self.points > MAX_POINTS {
-            return self.fail(&weavon_ast::join_text!(
-                "the lines have more than ",
-                MAX_POINTS,
-                " points (the point limit)"
+            return self.fail(&say!(
+                "the lines have more than {} points (the point limit)",
+                MAX_POINTS
             ));
         }
         Ok(())
@@ -405,16 +405,12 @@ impl Parser<'_> {
             }
             Tok::Word(word) => {
                 let Some(class) = Class::parse(&word) else {
-                    return self.fail(&weavon_ast::join_text!(
-                        "the object '",
-                        word,
-                        "' is not known"
-                    ));
+                    return self.fail(&say!("the object '{}' is not known", word));
                 };
                 self.next();
                 self.new_object(class)
             }
-            _ => return self.fail("an object is expected"),
+            _ => return self.fail(cold!("an object is expected")),
         };
         self.count(object.class)?;
         object.name = name;
@@ -427,7 +423,7 @@ impl Parser<'_> {
         while !matches!(self.peek(), Tok::End | Tok::Symbol("]")) {
             self.budget.step()?;
             if !self.attribute(index, &mut path, &mut place)? {
-                return self.fail("this attribute is not known or not possible here");
+                return self.fail(cold!("this attribute is not known or not possible here"));
             }
         }
         self.current = None;
@@ -443,16 +439,15 @@ impl Parser<'_> {
     /// Reads the statements of a block and gives the box around them.
     fn block(&mut self) -> Parsed<Object> {
         if self.scopes.len() > MAX_BLOCK_DEPTH {
-            return self.fail(&weavon_ast::join_text!(
-                "more than ",
-                MAX_BLOCK_DEPTH,
-                " blocks are inside each other (the nesting limit)"
+            return self.fail(&say!(
+                "more than {} blocks are inside each other (the nesting limit)",
+                MAX_BLOCK_DEPTH
             ));
         }
         let enter = self.direction;
         self.scopes.push(Vec::new());
         self.statements()?;
-        self.expect_symbol("]", "a '[' has no ']'")?;
+        self.expect_symbol("]", cold!("a '[' has no ']'"))?;
         let children = self.scopes.pop().unwrap_or_default();
         let mut block = Object::new(Class::Block, enter);
         block.exit = self.direction;

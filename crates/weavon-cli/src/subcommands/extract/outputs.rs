@@ -168,8 +168,10 @@ impl<'a> Overlay<'a> {
         rollback: &mut Rollback,
     ) -> Result<()> {
         let boxes = found.overlay_boxes(input)?;
-        let svg = render_overlay_svg(page, &boxes, &OverlayOptions::default())
-            .map_err(|error| crate::parse_err(&format!("page {}: {error}", page.number.get())))?;
+        let svg =
+            render_overlay_svg(page, &boxes, &OverlayOptions::default()).map_err(|error| {
+                crate::parse_err(&say!("page {}: {}", display: page.number.get(), error))
+            })?;
         let file = self.file(page.number);
         rollback.parent_folder(&file)?;
         rollback

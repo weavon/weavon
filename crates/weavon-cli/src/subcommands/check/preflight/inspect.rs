@@ -1,6 +1,6 @@
 use crate::Result;
 use weavon::Diagnostic;
-use weavon::ast::SortCold as _;
+use weavon::ast::SortColdFn as _;
 use weavon_pages::{Color, Page, PageItem, Rect};
 
 use super::{Conversion, Finding, UNSUPPORTED, limit};
@@ -177,7 +177,7 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
             out,
         )?;
     }
-    regions.sort_cold_by(|a, b| a.0.y0().total_cmp(&b.0.y0()));
+    regions.sort_cold_fn(|a, b| a.0.y0().total_cmp(&b.0.y0()));
     let mut masks = super::raster::Ink::new();
     let mut comparisons = 0;
     for (i, &(rect, index, paint)) in regions.iter().enumerate() {

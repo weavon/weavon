@@ -128,7 +128,7 @@ impl Linter<'_> {
             return diagnostic.with_suggestion(replacement);
         }
         let help = diagnostic.help.clone().unwrap_or_default();
-        diagnostic.with_help(format!("{help} (did you mean {replacement}?)"))
+        diagnostic.with_help(say!("{} (did you mean {}?)", help, replacement))
     }
 
     fn emit(&mut self, diagnostic: Diagnostic, span: Option<ByteSpan>) {
@@ -149,9 +149,14 @@ impl Linter<'_> {
             {
                 let diagnostic = Diagnostic::warning(
                     "W001",
-                    format!("heading level skips from H{before} to H{level}: \"{text}\""),
+                    say!(
+                        "heading level skips from H{} to H{}: \"{}\"",
+                        before,
+                        level,
+                        text
+                    ),
                 )
-                .with_help(format!(
+                .with_help(say!(
                     "use H{} here, or add the missing heading levels",
                     before + 1
                 ));
@@ -170,12 +175,12 @@ impl Linter<'_> {
             if alt.trim().is_empty() {
                 let span = exact.or_else(|| self.find(url));
                 let help = if self.is_html_context(span) {
-                    "add an alt attribute: <img src=\"chart.png\" alt=\"A chart of sales\">"
+                    cold!("add an alt attribute: <img src=\"chart.png\" alt=\"A chart of sales\">")
                 } else {
-                    "describe the image in the brackets: ![A chart of sales](chart.png)"
+                    cold!("describe the image in the brackets: ![A chart of sales](chart.png)")
                 };
                 let diagnostic =
-                    Diagnostic::warning("W002", format!("the image {url} has no alternative text"))
+                    Diagnostic::warning("W002", say!("the image {} has no alternative text", url))
                         .with_help(help);
                 self.emit(diagnostic, span);
             }
@@ -191,12 +196,14 @@ impl Linter<'_> {
             if trimmed.is_empty() && !has_image {
                 let span = exact.or_else(|| self.find(&format!("]({url}")));
                 let help = if self.is_html_context(span) {
-                    "write link text inside the anchor: <a href=\"guide.md\">Read the guide</a>"
+                    cold!(
+                        "write link text inside the anchor: <a href=\"guide.md\">Read the guide</a>"
+                    )
                 } else {
-                    "write the link text in the brackets: [Read the guide](guide.md)"
+                    cold!("write the link text in the brackets: [Read the guide](guide.md)")
                 };
                 let diagnostic =
-                    Diagnostic::warning("W003", format!("the link to {url} has no text"))
+                    Diagnostic::warning("W003", say!("the link to {} has no text", url))
                         .with_help(help);
                 self.emit(diagnostic, span);
             } else if !has_image && is_generic_link_text(trimmed) {
@@ -205,9 +212,15 @@ impl Linter<'_> {
                     .or_else(|| self.find(trimmed));
                 let diagnostic = Diagnostic::warning(
                     "W003",
-                    format!("the link to {url} uses generic non-descriptive text \"{trimmed}\""),
+                    say!(
+                        "the link to {} uses generic non-descriptive text \"{}\"",
+                        url,
+                        trimmed
+                    ),
                 )
-                .with_help("replace generic link text with a description of the link destination");
+                .with_help(cold!(
+                    "replace generic link text with a description of the link destination"
+                ));
                 self.emit(diagnostic, span);
             }
         }
@@ -226,9 +239,14 @@ impl Linter<'_> {
                 Some(&first) => {
                     let diagnostic = Diagnostic::warning(
                         "W004",
-                        format!("the identifier \"{id}\" of a {kind} is already used by a {first}"),
+                        say!(
+                            "the identifier \"{}\" of a {} is already used by a {}",
+                            id,
+                            kind,
+                            first
+                        ),
                     )
-                    .with_help("give each element a unique identifier");
+                    .with_help(cold!("give each element a unique identifier"));
                     let span = exact.or_else(|| self.find(&format!("#{id}")));
                     self.emit(diagnostic, span);
                 }
@@ -259,9 +277,12 @@ impl Linter<'_> {
             }
             let mut diagnostic = Diagnostic::warning(
                 "W005",
-                format!("the link target #{fragment} is not an identifier of the document"),
+                say!(
+                    "the link target #{} is not an identifier of the document",
+                    fragment
+                ),
             )
-            .with_help("link to an existing heading or element identifier");
+            .with_help(cold!("link to an existing heading or element identifier"));
             // The finding has the span of the destination, so that the
             // suggestion replaces only the destination of the link. In
             // `[text](dest "title")` and `<a href="dest">`, the destination
@@ -328,9 +349,11 @@ impl Linter<'_> {
             if let Ok(PathKind::Missing) = context.host().path_kind(&full, true) {
                 let diagnostic = Diagnostic::warning(
                     "W006",
-                    format!("the {kind} target {path} is not a file ({full})"),
+                    say!("the {} target {} is not a file ({})", kind, path, full),
                 )
-                .with_help("fix the path; a relative path starts at the folder of the document");
+                .with_help(cold!(
+                    "fix the path; a relative path starts at the folder of the document"
+                ));
                 let span = exact.or_else(|| self.find(path));
                 self.emit(diagnostic, span);
             }
@@ -343,8 +366,9 @@ impl Linter<'_> {
         }
         for (number, exact) in &facts.headless_tables {
             self.emit(
-                Diagnostic::warning("W007", format!("table {number} has no header row"))
-                    .with_help("add a header row, so that screen readers can name the columns"),
+                Diagnostic::warning("W007", say!("table {} has no header row", number)).with_help(
+                    cold!("add a header row, so that screen readers can name the columns"),
+                ),
                 *exact,
             );
         }
@@ -376,7 +400,7 @@ impl Linter<'_> {
                 None => None,
             };
             let diagnostic =
-                Diagnostic::warning("W008", format!("the cross-reference @{id} has no target"))
+                Diagnostic::warning("W008", say!("the cross-reference @{} has no target", id))
                     .with_help(crate::util::cat3(
                         "add the label {#",
                         &target,
@@ -436,9 +460,9 @@ impl Linter<'_> {
             }
             let mut diagnostic = Diagnostic::warning(
                 "W009",
-                format!("the citation @{id} is not in the bibliography"),
+                say!("the citation @{} is not in the bibliography", id),
             )
-            .with_help("add the entry to the bibliography, or fix the key");
+            .with_help(cold!("add the entry to the bibliography, or fix the key"));
             // A citation can be one of several in brackets, so the finding
             // has the span of its key.
             let key = format!("@{id}");
@@ -461,14 +485,15 @@ impl Linter<'_> {
         for (start, end, value) in float_hazards(source) {
             let diagnostic = Diagnostic::warning(
                 "W010",
-                format!(
+                say!(
                     "YAML reads the value {} as a float, so its text can change to {}",
                     value,
                     trim_float(&value)
                 ),
             )
-            .with_help(format!(
-                "put the value in quotes to keep the text: \"{value}\""
+            .with_help(say!(
+                "put the value in quotes to keep the text: \"{}\"",
+                value
             ))
             .with_suggestion(format!("\"{value}\""));
             let span = self.span(start, end);

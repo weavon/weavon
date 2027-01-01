@@ -28,8 +28,8 @@ pub(crate) fn parse_flowchart(
     let mut words = head.split_whitespace();
     words.next();
     if let Some(word) = words.next() {
-        graph.direction = Direction::parse(word)
-            .ok_or_else(|| weavon_ast::join_text!("unknown flowchart direction '", word, "'"))?;
+        graph.direction =
+            Direction::parse(word).ok_or_else(|| say!("unknown flowchart direction '{}'", word))?;
     }
     // The groups are made before the statements run, so an edge can name a
     // group that is declared later. Mermaid resolves it the same way, and a
@@ -248,7 +248,7 @@ fn parse_endpoint(
     }
     if end == 0 {
         let shown = super::prefix(rest, 12);
-        return Err(weavon_ast::join_text!("expected a node at '", shown, "'").into());
+        return Err(say!("expected a node at '{}'", shown).into());
     }
     let id = rest.get(..end).unwrap_or("");
     cursor.at += end;
@@ -311,7 +311,7 @@ fn read_label(cursor: &mut Cursor, close: &str) -> crate::StrResult<String> {
             cursor.at += before.len() + close.len();
             Ok(unescape_entities(&label))
         }
-        None => Err(weavon_ast::join_text!("a node label has no closing '", close, "'").into()),
+        None => Err(say!("a node label has no closing '{}'", close).into()),
     }
 }
 
@@ -442,7 +442,7 @@ fn parse_link(cursor: &mut Cursor) -> crate::StrResult<Option<Link>> {
         let rest = cursor.rest();
         let (before, _) = rest
             .split_once('|')
-            .ok_or_else(|| "an edge label has no closing '|'".to_owned())?;
+            .ok_or_else(|| cold!("an edge label has no closing '|'").to_owned())?;
         let text = before.trim();
         let text = text
             .strip_prefix('"')
@@ -479,7 +479,7 @@ fn parse_chain(
         }
         let Some(link) = parse_link(&mut cursor)? else {
             let shown = super::prefix(cursor.rest(), 16);
-            return Err(weavon_ast::join_text!("unexpected text '", shown, "'").into());
+            return Err(say!("unexpected text '{}'", shown).into());
         };
         let next = parse_list(graph, &mut cursor, groups, budget)?;
         for &from in &previous {

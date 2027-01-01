@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use weavon::Text;
-use weavon::ast::SortCold as _;
+use weavon::ast::SortColdFn as _;
 use weavon::byte_source::ByteSource;
 use weavon::pack::{PackError, PackKind, PackManifest, PackName, VerifiedPack};
 use weavon::revision::Sha256Digest;
@@ -79,11 +79,9 @@ pub(crate) fn check_pack(pack: &VerifiedPack) -> Result<(), PackError> {
         let first = file.path.split('/').next().unwrap_or_default();
         first.eq_ignore_ascii_case(MANIFEST)
     }) {
-        return Err(PackError::InvalidManifest(say!(
-            "The pack has the file {}, and Weavon writes {} in the unpacked folder.",
-            file.path,
-            MANIFEST
-        )));
+        return Err(PackError::InvalidManifest(
+            say!("The pack has the file {}, and Weavon writes {} in the unpacked folder.", display: file.path, MANIFEST),
+        ));
     }
     match [CONFIG, PROGRAM]
         .into_iter()
@@ -171,7 +169,7 @@ pub(crate) fn check_unpacked(
     let mut parents = vec![String::new()];
     while let Some(parent) = parents.pop() {
         let mut entries = fs::read_dir(folder.join(&parent))?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_cold_by_key(|entry| entry.file_name());
+        entries.sort_cold_fn(|a, b| a.file_name().cmp(&b.file_name()));
         for entry in entries {
             let path = weavon_data::concat2(&parent, &entry.file_name().to_string_lossy());
             let kind = entry.file_type()?;

@@ -484,7 +484,7 @@ impl<'t> Fields<'t> {
         }
         for pair in sets {
             let Some((key, value)) = pair.split_once('=').filter(|(key, _)| !key.is_empty()) else {
-                return Err("Use --set NAME=VALUE.".into());
+                return Err(cold!("Use --set NAME=VALUE.").into());
             };
             map.insert(key.to_owned(), TemplateValue::Text(value.to_owned()));
         }

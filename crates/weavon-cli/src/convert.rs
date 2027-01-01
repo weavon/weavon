@@ -28,7 +28,7 @@ mod tests;
 mod tracks;
 mod warm;
 
-pub use crate::template::{TemplateCandidate, clean_template, template_candidates};
+pub use crate::template::{TemplateCandidate, clean_template};
 pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]

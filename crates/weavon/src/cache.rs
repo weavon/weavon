@@ -85,7 +85,7 @@ impl FileKey {
         if !metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(path.display(), ": not a regular file"),
+                say!("{}: not a regular file", path.display()),
             ));
         }
         Ok(FileKey {
@@ -772,9 +772,9 @@ fn compile_template(
             Error::Template(weavon_ast::join_text!("'", text, "'").into_text())
         }
         CompileError::Partial(error) => error,
-        CompileError::TooDeep => Error::Template(
-            weavon_ast::join_text!("'", name, "': the template is nested too deeply").into_text(),
-        ),
+        CompileError::TooDeep => {
+            Error::Template(say!("'{}': the template is nested too deeply", name).into_text())
+        }
     })
 }
 

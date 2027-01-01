@@ -194,9 +194,13 @@ pub(super) fn run_conversion_batch_inner(
         if let Some(summary) = optimizer.as_deref().and_then(|o| o.stats().summary_line()) {
             note(&summary);
         }
-        note_summary(converted, failed, jobs.len(), "files", |counts| {
-            weavon::ast::join_text!("Converted ", counts, " in ", elapsed_ms, " ms")
-        });
+        note_summary(
+            converted,
+            failed,
+            jobs.len(),
+            "files",
+            |counts| say!("Converted {} in {} ms", display: counts, elapsed_ms),
+        );
     }
     report_cache_and_summary(
         settings.verbosity == Verbosity::Info && !json.enabled(),
@@ -464,8 +468,7 @@ fn convert_one(
     let log = weavon::DependencyLog::default();
     let mut files = receipt.map(|_| receipts::Files::default());
     let host = |policy| {
-        let inner =
-            crate::cached_host(Box::new(ScopedNativeHost::new()), Arc::clone(cache), policy);
+        let inner = crate::cached_host(ScopedNativeHost::new().boxed(), Arc::clone(cache), policy);
         if buffer_messages {
             log.batch_host(inner)
         } else {
@@ -910,7 +913,8 @@ fn is_generated_weavon_html(path: &Path) -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&head);
-    text.contains("<meta name=\"generator\" content=\"weavon ") || text.contains("id=\"book-toc\"")
+    text.contains(cold!("<meta name=\"generator\" content=\"weavon "))
+        || text.contains("id=\"book-toc\"")
 }
 
 fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {

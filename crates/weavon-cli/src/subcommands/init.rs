@@ -14,7 +14,7 @@ use super::args::{Arg, Args};
 const FILE_NAME: &str = "weavon.yaml";
 
 /// Names of the built-in project templates.
-const TEMPLATE_NAMES: &[&str] = &["paper", "resume", "book", "slides", "invoice", "report"];
+const TEMPLATE_NAMES: &str = "paper, resume, book, slides, invoice, report";
 
 /// One file emitted by a project template.
 struct TemplateFile {
@@ -43,8 +43,8 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
         "invoice" => ("invoice", ct::LOCAL_INIT_INVOICE),
         "report" => ("report", ct::LOCAL_INIT_REPORT),
         _ => {
-            let mut msg = say!("weavon init: unknown template '{}'. Available templates: {}.", name, TEMPLATE_NAMES.join(", "));
-            if let Some(near) = did_you_mean(&lower, TEMPLATE_NAMES.iter().copied()) {
+            let mut msg = say!("weavon init: unknown template '{}'. Available templates: {}.", name, TEMPLATE_NAMES);
+            if let Some(near) = did_you_mean(&lower, TEMPLATE_NAMES.split(", ")) {
                 weavon_data::push3(&mut msg, "\nDid you mean '", near, "'?");
             }
             return Err(crate::opt_err(&msg));
@@ -450,9 +450,9 @@ mod tests {
     #[test]
     fn all_six_templates_are_compact_and_parse_cleanly() {
         let mut host = weavon::NativeHost;
-        for name in TEMPLATE_NAMES {
+        for name in TEMPLATE_NAMES.split(", ") {
             let (canonical, files) = template_files(name).unwrap();
-            assert_eq!(canonical, *name);
+            assert_eq!(canonical, name);
             let total_bytes: usize = files.iter().map(|f| f.contents().len()).sum();
             assert!(
                 total_bytes < 2048,

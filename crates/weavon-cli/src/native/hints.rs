@@ -201,7 +201,9 @@ pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
         return Some(PDF_ENGINE_HINT.to_owned());
     }
     match error {
-        Error::Parse(text) if text.contains("the file is encrypted and needs a password") => {
+        Error::Parse(text)
+            if text.contains(cold!("the file is encrypted and needs a password")) =>
+        {
             let command = args.first().map(|word| crate::subcommands::topic(word));
             command
                 .is_none_or(|usage| usage.is_empty() || usage.contains("--password-env"))

@@ -800,22 +800,6 @@ pub struct TemplateCandidate {
     pub in_data_dir: bool,
 }
 
-/// The files that Pandoc tries for `--template=NAME`, in order. First NAME:
-/// in each folder of the resource path, then as `templates/FILE` in the user
-/// data directory, where FILE is NAME without its folder part. Then, when
-/// NAME has no extension, the same places for NAME.FORMAT.
-pub fn template_candidates(
-    name: &str,
-    format: &str,
-    data_dir: &str,
-    resource_path: &VecDeque<String>,
-) -> Vec<TemplateCandidate> {
-    template_names(name, format)
-        .iter()
-        .flat_map(|name| candidates_of_name(name, name, data_dir, &[], resource_path))
-        .collect()
-}
-
 fn template_names(name: &str, format: &str) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if !has_extension(name) {

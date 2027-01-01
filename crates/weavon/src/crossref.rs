@@ -328,7 +328,7 @@ pub fn resolve_crossrefs_with_cache(
         context.emit_diagnostic(
             Diagnostic::warning(
                 "W_CROSSREF_UNRESOLVED",
-                weavon_ast::join_text!("the cross-reference @", id, " has no target"),
+                say!("the cross-reference @{} has no target", id),
             )
             .with_help(format!(
                 "add the label {{#{id}}} to a figure, table, equation, listing or heading"

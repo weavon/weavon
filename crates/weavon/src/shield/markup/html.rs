@@ -577,12 +577,10 @@ impl Walker<'_, '_, '_> {
                     ShieldSeverity::High,
                     &site,
                     attribute.value,
-                    weavon_ast::join_text!(
-                        "The ",
+                    say!(
+                        "The {} attribute of the <{}> element runs a script.",
                         name,
-                        " attribute of the <",
-                        tag.name.as_str(),
-                        "> element runs a script."
+                        tag.name.as_str()
                     ),
                 );
             }

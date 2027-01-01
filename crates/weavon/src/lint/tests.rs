@@ -710,3 +710,12 @@ fn a_cancel_while_the_lint_runs_stops_try_lint_document() {
     let diagnostics = lint_document(&doc, Some(&text), &LintOptions::default(), &mut context);
     assert_eq!(diagnostics.len(), 300);
 }
+
+#[test]
+fn the_rule_lookups_agree_with_the_public_rule_list() {
+    for (code, summary, help) in KNOWN_RULES {
+        assert!(is_known_rule(code), "{code}");
+        assert_eq!(rule_metadata(code), Some((*summary, *help)), "{code}");
+    }
+    assert!(!is_known_rule("W011"));
+}

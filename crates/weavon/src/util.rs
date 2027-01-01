@@ -399,7 +399,7 @@ pub(crate) fn replace_file(
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                cat2(path, ": the path is not a regular file"),
+                cat2(path, cold!(": the path is not a regular file")),
             ));
         }
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
@@ -514,7 +514,7 @@ fn confined_write_target(
                         } else {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidInput,
-                                cat2(prefix, ": symbolic link in confined path"),
+                                cat2(prefix, cold!(": symbolic link in confined path")),
                             ));
                         }
                     }

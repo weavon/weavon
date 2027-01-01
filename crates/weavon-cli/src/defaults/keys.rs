@@ -358,7 +358,7 @@ fn set_request_headers(s: &mut Settings, v: &Node) -> std::result::Result<(), Ke
                 index,
                 (
                     weavon_data::wrap_u64(
-                        "cannot unpack array of length ",
+                        cold!("cannot unpack array of length "),
                         pair.len() as u64,
                         " into a tuple of length 2",
                     ),

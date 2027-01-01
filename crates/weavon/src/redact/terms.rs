@@ -36,7 +36,7 @@ impl Terms {
         for term in &options.terms {
             if plain_text(term).trim().is_empty() {
                 return Err(Error::Option(
-                    "A redaction term needs a visible character.".into_text(),
+                    cold!("A redaction term needs a visible character.").into_text(),
                 ));
             }
             let original = trie.insert(term);

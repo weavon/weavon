@@ -13,7 +13,9 @@
 
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
-#[macro_use]
+#[macro_use(cold, say, text_id)]
+extern crate weavon_data;
+
 mod cold_text;
 #[macro_use]
 mod errors;
@@ -119,17 +121,9 @@ fn fast_version_program(arg0: &str) -> Option<&'static str> {
 }
 
 fn resolve_fast_version_mode(program: &str) -> Option<CompatMode> {
-    match std::env::var_os(native::COMPAT_VARIABLE) {
-        None => Some(if program == "pandoc" {
-            CompatMode::Pandoc
-        } else {
-            CompatMode::Native
-        }),
-        Some(value) if value.is_empty() => Some(if program == "pandoc" {
-            CompatMode::Pandoc
-        } else {
-            CompatMode::Native
-        }),
+    match std::env::var_os(native::COMPAT_VARIABLE).filter(|value| !value.is_empty()) {
+        None if program == "pandoc" => Some(CompatMode::Pandoc),
+        None => Some(CompatMode::Native),
         Some(value) => value.to_str().and_then(CompatMode::parse),
     }
 }

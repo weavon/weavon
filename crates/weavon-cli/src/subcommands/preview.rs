@@ -588,7 +588,7 @@ fn inject_content_css(html: &str) -> String {
         return html.to_owned();
     }
     weavon_data::concat5(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>",
+        cold!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"),
         css,
         "</style></head><body>",
         html,
@@ -756,23 +756,22 @@ fn hex_nibble(b: u8) -> Option<u8> {
 #[cfg(feature = "server")]
 fn asset_mime(path: &std::path::Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    weavon::ast::match_name! { ext.as_str(),
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "svg" => Some("image/svg+xml"),
-        "webp" => Some("image/webp"),
-        "avif" => Some("image/avif"),
-        "bmp" => Some("image/bmp"),
-        "ico" => Some("image/x-icon"),
-        "tif" | "tiff" => Some("image/tiff"),
-        "css" => Some("text/css; charset=utf-8"),
-        "woff" => Some("font/woff"),
-        "woff2" => Some("font/woff2"),
-        "ttf" => Some("font/ttf"),
-        "otf" => Some("font/otf"),
-        "pdf" => Some("application/pdf"),
-        _ => None,
+    weavon::ast::map_name! { ext.as_str(),
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "tif" | "tiff" => "image/tiff",
+        "css" => "text/css; charset=utf-8",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "pdf" => "application/pdf",
     }
 }
 
@@ -923,7 +922,7 @@ fn serve_local_asset(client: &mut std::net::TcpStream, raw_path: &str, state: &P
     if mime == "image/svg+xml" {
         headers.push((
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'",
+            cold!("default-src 'none'; style-src 'unsafe-inline'"),
         ));
     }
     let _ = write_http_response(client, 200, &headers, &bytes);
@@ -1109,7 +1108,7 @@ mod tests {
             }
             (client, pending)
         };
-        let long = format!("GET / HTTP/1.1\r\nX-Pad: {}\r\n", "A".repeat(5000));
+        let long = say!("GET / HTTP/1.1\r\nX-Pad: {}\r\n", display: "A".repeat(5000));
         for start in ["", "GET / HTTP/1.1\r\nHost: x\r\n", &long] {
             let (mut client, mut pending) = accept(start);
             assert!(pending.poll_head().is_pending());
@@ -1146,9 +1145,7 @@ mod tests {
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = proxy.local_addr().unwrap();
         let mut browser = TcpStream::connect(addr).unwrap();
-        let request = format!(
-            "GET /cursor HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nAccept: */*\r\n\r\n"
-        );
+        let request = say!("GET /cursor HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nAccept: */*\r\n\r\n", display: addr, addr);
         let head = parse_head(request.as_bytes(), request.len() - 4).unwrap();
         let state = ProxyState {
             port: addr.port(),
@@ -1183,10 +1180,7 @@ mod tests {
         assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
         assert_eq!(
             server.join().unwrap(),
-            format!(
-                "GET /cursor HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\n\r\n",
-                state.backend_addr
-            )
+            say!("GET /cursor HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\n\r\n", display: state.backend_addr)
         );
     }
 

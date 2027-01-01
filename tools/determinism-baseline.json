@@ -36,6 +36,10 @@
       1,
       "The list of previously seen items is a vector."
     ],
+    "crates/weavon-cli/src/companion.rs": [
+      1,
+      "The command sorts the distinct responses by key before it decodes them."
+    ],
     "crates/weavon-cli/src/convert/ast_cache.rs": [
       1,
       "The cache sorts the vector of file paths."
@@ -216,13 +220,21 @@
       1,
       "Chart keys come from a slice."
     ],
+    "crates/weavon-office/src/pptx/reference.rs": [
+      2,
+      "The parts of the archive are a vector in archive order."
+    ],
     "crates/weavon-office/src/pptx/reference/import.rs": [
       1,
       "The import filters each entry independently."
     ],
     "crates/weavon-office/src/pptx/writer/package.rs": [
-      3,
-      "The largest ID is independent of order. The manifest sorts extensions and part paths before applying stable ranks."
+      4,
+      "The largest ID is independent of order. The writer sorts the parts of the archive. The manifest sorts extensions and part paths before applying stable ranks."
+    ],
+    "crates/weavon-office/src/xlsx/book.rs": [
+      2,
+      "The relations of the workbook are a vector in source order."
     ],
     "crates/weavon-pages/src/page_diff/matching.rs": [
       1,
@@ -404,6 +416,10 @@
     ]
   },
   "dir-read": {
+    "crates/weavon-buildutil/src/messages.rs": [
+      1,
+      "The build script collects the texts in an ordered set."
+    ],
     "crates/weavon-cli/src/convert/metadata.rs": [
       1,
       "The metadata loader sorts names before use."
@@ -455,6 +471,10 @@
     "crates/weavon-core/src/context/files.rs": [
       1,
       "The native host sorts names before it returns them."
+    ],
+    "crates/weavon-core/src/context/host.rs": [
+      1,
+      "The boxed host passes the call to the host in the box."
     ],
     "crates/weavon-core/src/context/lent.rs": [
       1,
@@ -578,6 +598,10 @@
       1,
       "Watch mode compares the clock to file changes."
     ],
+    "crates/weavon-core/src/context/host.rs": [
+      1,
+      "The boxed host passes the call to the host in the box."
+    ],
     "crates/weavon-core/src/context/lent.rs": [
       1,
       "The borrowed host forwards the underlying clock."
@@ -699,6 +723,10 @@
     "crates/weavon-core/src/context/files.rs": [
       3,
       "The host creates distinct temporary files and directories."
+    ],
+    "crates/weavon-core/src/context/host.rs": [
+      1,
+      "The boxed host passes the call to the host in the box."
     ],
     "crates/weavon-core/src/context/lent.rs": [
       1,

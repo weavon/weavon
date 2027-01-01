@@ -2,8 +2,9 @@
 //! joins the documents into one.
 
 use crate::Result;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use weavon::ast::SortCold as _;
 
 use weavon::ast::walk::{Visitor, VisitorMut, query, walk_inlines_mut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
@@ -24,14 +25,14 @@ pub struct JoinInputs {
     pub default_from: Option<String>,
 }
 
-const IMAGE_EXTENSIONS: [&str; 5] = ["svg", "png", "jpg", "jpeg", "gif"];
+const IMAGE_EXTENSIONS: &str = "svg png jpg jpeg gif";
 
 /// The document of an image file, which is one paragraph with the image.
 /// The text of the image is the file name without its extension.
 pub(crate) fn image_document(path: &str, url: &str) -> Option<Pandoc> {
     let (stem, extension) = Path::new(path).file_name()?.to_str()?.rsplit_once('.')?;
     IMAGE_EXTENSIONS
-        .iter()
+        .split(' ')
         .any(|known| extension.eq_ignore_ascii_case(known))
         .then(|| Pandoc {
             blocks: vec![Block::Para(vec![Inline::image(
@@ -395,7 +396,9 @@ fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut Med
         }
         let mut ids = Ids::default();
         query(&doc, &mut ids);
-        for id in &ids.0 {
+        let mut ordered_ids: Vec<Text> = ids.0.iter().cloned().collect();
+        ordered_ids.sort_cold();
+        for id in &ordered_ids {
             if all_ids.contains(id) {
                 let new = unique_name(id, "", |new| all_ids.contains(new) || ids.0.contains(new));
                 all_ids.insert(new.clone());
@@ -446,7 +449,7 @@ fn unique_name(stem: &str, end: &str, is_used: impl Fn(&str) -> bool) -> Text {
 }
 
 #[derive(Default)]
-struct Ids(BTreeSet<Text>);
+struct Ids(HashSet<Text>);
 
 impl Ids {
     fn add(&mut self, attr: &Attr) {

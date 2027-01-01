@@ -172,7 +172,7 @@ pub(super) fn extract_markup_text_and_attrs(src: &str) -> String {
                 .split(|ch: char| !ch.is_ascii_alphanumeric())
                 .next()
                 .unwrap_or_default();
-            if "img br hr input code math svg video audio"
+            if cold!("img br hr input code math svg video audio")
                 .split(' ')
                 .any(|tag| name.eq_ignore_ascii_case(tag))
             {

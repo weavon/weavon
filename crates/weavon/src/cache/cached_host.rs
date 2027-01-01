@@ -298,9 +298,10 @@ impl<H: Host> Host for CachedHost<H> {
 pub(super) fn file_too_large(path: &Path, max_bytes: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        format!(
-            "{}: the file is larger than {max_bytes} bytes",
-            path.display()
+        say!(
+            "{}: the file is larger than {} bytes",
+            path.display(),
+            max_bytes
         ),
     )
 }
@@ -333,13 +334,13 @@ pub(super) fn read_file_bounded(path: &Path, max_bytes: Option<usize>) -> io::Re
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            weavon_ast::join_text!(path.display(), ": is a directory"),
+            say!("{}: is a directory", path.display()),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(path.display(), ": not a regular file"),
+            say!("{}: not a regular file", path.display()),
         ));
     }
     read_bounded(file, path, max_bytes)

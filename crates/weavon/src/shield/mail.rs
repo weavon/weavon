@@ -63,7 +63,7 @@ pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8], offset: Option<usize>) {
             path: if number == 0 {
                 "part 1".to_owned()
             } else {
-                join_text!("message ", number, " part 1")
+                say!("message {} part 1", number)
             },
             offset: offset.map(|base| base + start),
             hidden: false,

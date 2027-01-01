@@ -71,10 +71,7 @@ pub(super) fn parse_notion_csv(text: &str, title: &str, context: &Context) -> Re
 }
 
 fn notion_cell_limit(limit: usize) -> Error {
-    Error::Parse(
-        weavon_ast::join_text!("Notion CSV table exceeds maximum cell limit (", limit, ")")
-            .into_text(),
-    )
+    Error::Parse(say!("Notion CSV table exceeds maximum cell limit ({})", limit).into_text())
 }
 
 fn csv_cell_blocks(value: &str) -> Vec<Block> {

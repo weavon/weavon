@@ -564,9 +564,8 @@ fn parse_project_text(
     bytes: &[u8],
     profile: Option<&str>,
 ) -> weavon_core::Result<ExtendedConfig> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        Error::Option(weavon_ast::join_text!(path, ": the file is not valid UTF-8").into_text())
-    })?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Option(say!("{}: the file is not valid UTF-8", path).into_text()))?;
     let root = weavon_yaml::parse_single(text, weavon_yaml::Limits::default())
         .map_err(|error| Error::Option(error.in_file(path).into_text()))?;
     if let Some((line, control)) = control_character(&root, false) {
@@ -587,8 +586,7 @@ fn parse_project_text(
         Kind::Scalar { text, .. } if text.trim().is_empty() => &[],
         _ => {
             return Err(Error::Option(
-                weavon_ast::join_text!(path, ": the project file must be a YAML mapping")
-                    .into_text(),
+                say!("{}: the project file must be a YAML mapping", path).into_text(),
             ));
         }
     };
@@ -618,12 +616,12 @@ fn parse_project_text(
             .ok()
             .map(|idx| &profiles[idx])
         else {
-            let mut message = weavon_ast::join_text!(path, ": unknown profile '", name, "'");
+            let mut message = say!("{}: unknown profile '{}'", path, name);
             if let Some(near) = did_you_mean(name, profiles.iter().map(|(k, _)| k.as_str())) {
-                message.push_str(&weavon_ast::join_text!(". Did you mean '", near, "'?"));
+                message.push_str(&say!(". Did you mean '{}'?", near));
             } else if !profiles.is_empty() {
-                message.push_str(&weavon_ast::join_text!(
-                    ". The profiles are: ",
+                message.push_str(&say!(
+                    ". The profiles are: {}",
                     config.base.available_profiles.join(", ")
                 ));
             }
@@ -761,15 +759,11 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
     let cfg = &extended.base;
     let mut out = String::new();
     match &cfg.config_path {
-        Some(path) => out.push_str(&weavon_ast::join_text!("# project file: ", path, "\n")),
+        Some(path) => out.push_str(&say!("# project file: {}\n", path)),
         None => out.push_str("# project file: none\n"),
     }
     if !cfg.available_profiles.is_empty() {
-        out.push_str(&weavon_ast::join_text!(
-            "# profiles: ",
-            cfg.available_profiles.join(", "),
-            "\n"
-        ));
+        out.push_str(&say!("# profiles: {}\n", cfg.available_profiles.join(", ")));
     }
     let origin = |key: &str| {
         cfg.origins
@@ -837,7 +831,7 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
             Shown::Number(value) => value.map(|value| value.to_string()),
         };
         if let Some(value) = value {
-            out.push_str(&format!("{key}: {value}  # {}\n", origin(key)));
+            out.push_str(&say!("{}: {}  # {}\n", key, value, origin(key)));
         }
     }
     for (key, items) in [
@@ -859,11 +853,7 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
         }
     }
     if !cfg.targets.is_empty() {
-        out.push_str(&weavon_ast::join_text!(
-            "targets:  # ",
-            origin("targets"),
-            "\n"
-        ));
+        out.push_str(&say!("targets:  # {}\n", origin("targets")));
         for target in &cfg.targets {
             out.push_str(&weavon_ast::join_text!(
                 "  - ",
@@ -876,7 +866,7 @@ pub fn format_extended_config(extended: &ExtendedConfig) -> String {
         if !map.is_empty() {
             out.push_str(&weavon_ast::join_text!(key, ":\n"));
             for (name, value) in map {
-                out.push_str(&format!(
+                out.push_str(&say!(
                     "  {}: {}  # {}\n",
                     yaml_text(name),
                     yaml_text(value),

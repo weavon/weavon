@@ -156,16 +156,13 @@ pub fn format_markdown(
         }
         if expected != actual {
             let detail = describe_ast_mismatch(&expected, &actual, &text, &reader_options, context);
-            let message = weavon_ast::join_text!(
-                "the formatted Markdown has another document tree than the source (",
-                detail,
-                "), so weavon fmt refuses to write it"
+            let message = say!(
+                "the formatted Markdown has another document tree than the source ({}), so weavon fmt refuses to write it",
+                detail
             );
-            context.emit_diagnostic(
-                Diagnostic::error("E_FMT_AST_MISMATCH", &message).with_help(
-                    "report the input; use `--wrap=preserve` or leave the file as it is",
-                ),
-            );
+            context.emit_diagnostic(Diagnostic::error("E_FMT_AST_MISMATCH", &message).with_help(
+                cold!("report the input; use `--wrap=preserve` or leave the file as it is"),
+            ));
             return Err(Error::App(weavon_core::shared::text_from(&message)));
         }
     }
@@ -488,20 +485,20 @@ fn describe_ast_mismatch(
         .and_then(|span| span_ctx.source_map().lookup_range(span))
         .map(|range| range.start.line);
     let loc = match line {
-        Some(line) => weavon_ast::join_text!("block ", block_index + 1, " (line ", line, ")"),
+        Some(line) => say!("block {} (line {})", block_index + 1, line),
         None => weavon_ast::join_text!("block ", block_index + 1),
     };
     match (
         expected.blocks.get(block_index),
         actual.blocks.get(block_index),
     ) {
-        (Some(before), Some(after)) => format!(
+        (Some(before), Some(after)) => say!(
             "at {}: {} vs {}",
             loc,
             block_kind_name(before),
             block_kind_name(after)
         ),
-        _ => format!(
+        _ => say!(
             "at {}: block count changed from {} to {}",
             loc,
             expected.blocks.len(),

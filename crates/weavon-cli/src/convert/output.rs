@@ -107,7 +107,7 @@ fn flush_iov(
             Ok(0) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WriteZero,
-                    "failed to write whole buffer",
+                    cold!("failed to write whole buffer"),
                 ));
             }
             Ok(n) => std::io::IoSlice::advance_slices(&mut slices, n),
@@ -269,9 +269,9 @@ fn stdout_result(mode: weavon::CompatMode, written: std::io::Result<()>, len: us
                 && !mode.is_native()
                 && len >= PANDOC_BUFFER_BYTES =>
         {
-            Err(crate::io_err(
-                "<stdout>: hPutBuf: resource vanished (Broken pipe)",
-            ))
+            Err(crate::io_err(cold!(
+                "<stdout>: hPutBuf: resource vanished (Broken pipe)"
+            )))
         }
         written => crate::stdout_result(written),
     }

@@ -75,7 +75,7 @@ pub(super) fn check_path_conflicts(
     case_insensitive: bool,
 ) -> Result<()> {
     let suffix = if case_insensitive {
-        " on case-insensitive filesystem"
+        cold!(" on case-insensitive filesystem")
     } else {
         ""
     };

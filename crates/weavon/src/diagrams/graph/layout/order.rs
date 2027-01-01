@@ -2,7 +2,7 @@
 
 use super::Item;
 use crate::diagrams::budget::Budget;
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 /// The neighbour slots of each slot, for each layer.
 type Neighbours = Vec<Vec<Vec<usize>>>;
@@ -153,7 +153,7 @@ fn arrange_parts(parts: &[Part], keys: &mut [f64], rank: Option<&[f64]>, next: &
         .collect();
     let by_key = |a: &(f64, &Part), b: &(f64, &Part)| a.0.total_cmp(&b.0);
     if !order.is_sorted_by(|a, b| by_key(a, b).is_le()) {
-        order.sort_cold_by(by_key);
+        order.sort_cold_fn(by_key);
     }
     if let Some(rank) = rank {
         let mut groups = Vec::new();
@@ -162,7 +162,7 @@ fn arrange_parts(parts: &[Part], keys: &mut [f64], rank: Option<&[f64]>, next: &
                 groups.push((rank[*group], part));
             }
         }
-        groups.sort_cold_by(by_key);
+        groups.sort_cold_fn(by_key);
         let slots = order
             .iter_mut()
             .filter(|(_, part)| matches!(part, Part::Group { .. }));
@@ -323,7 +323,7 @@ fn wanted(links: &[Vec<usize>], adjacent: &[f64], own: &mut [f64], median: bool)
             at.push(adjacent[slot]);
         }
         *value = if median && at.len() > 2 {
-            at.sort_cold_by(f64::total_cmp);
+            at.sort_cold_fn(f64::total_cmp);
             (at[(at.len() - 1) / 2] + at[at.len() / 2]) / 2.0
         } else {
             at.iter().sum::<f64>() / at.len() as f64

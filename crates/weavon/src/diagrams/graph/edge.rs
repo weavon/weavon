@@ -1,6 +1,6 @@
 //! Edge lines and edge labels of the graph diagrams.
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, SortColdFn as _};
 
 use super::{Direction, Endpoint, Layout, Shape};
 use crate::diagrams::budget::Budget;
@@ -686,7 +686,7 @@ fn select_on_row(
             candidates.push((index, anchor, low, high));
         }
     }
-    candidates.sort_cold_by(|a, b| {
+    candidates.sort_cold_fn(|a, b| {
         a.3.total_cmp(&b.3)
             .then(a.2.total_cmp(&b.2))
             .then(a.0.cmp(&b.0))
@@ -748,7 +748,7 @@ fn aligned_anchors(
                 }
             }
         }
-        events.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
+        events.sort_cold_fn(|a, b| a.0.total_cmp(&b.0));
         let mut counts = vec![0_u32; labels.len()];
         let mut active = 0_usize;
         let mut best = Vec::new();

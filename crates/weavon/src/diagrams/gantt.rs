@@ -10,7 +10,6 @@ use super::graph::{Limits, MAX_GROUPS, check_label};
 use super::source::strip_comment;
 use super::svg::{Anchor, FONT_SIZE, Svg, text_width};
 use super::theme::Theme;
-use weavon_ast::slicing::SliceExt as _;
 
 mod excludes;
 mod ticks;
@@ -118,9 +117,7 @@ pub(crate) fn render_gantt(
             "section" => {
                 if sections.len() >= MAX_GROUPS {
                     return Err(fail(
-                        format!(
-                            "the Gantt chart has more than {MAX_GROUPS} sections (the group limit)"
-                        )
+                        say!("the Gantt chart has more than {} sections (the group limit)", MAX_GROUPS)
                         .into(),
                     ));
                 }
@@ -135,7 +132,7 @@ pub(crate) fn render_gantt(
             },
             "weekday" => {
                 week_start = weekday_number(rest)
-                    .ok_or_else(|| fail(weavon_ast::join_text!("unknown weekday '", rest, "'").into()))?;
+                    .ok_or_else(|| fail(say!("unknown weekday '{}'", rest).into()))?;
                 continue;
             },
             "excludes" => {
@@ -153,15 +150,12 @@ pub(crate) fn render_gantt(
         // Task line: `Task Name : meta...`
         let Some((name, meta)) = line.split_once(':') else {
             let shown = super::prefix(line, 28);
-            return Err(fail(
-                weavon_ast::join_text!("cannot read Gantt statement '", shown, "'").into(),
-            ));
+            return Err(fail(say!("cannot read Gantt statement '{}'", shown).into()));
         };
         if tasks.len() >= limits.max_nodes {
-            return Err(weavon_ast::join_text!(
-                "the Gantt chart has more than ",
-                limits.max_nodes,
-                " tasks (the node limit)"
+            return Err(say!(
+                "the Gantt chart has more than {} tasks (the node limit)",
+                limits.max_nodes
             )
             .into());
         }
@@ -194,7 +188,7 @@ pub(crate) fn render_gantt(
     }
 
     if tasks.is_empty() {
-        return Err("the Gantt chart has no tasks".into());
+        return Err(cold!("the Gantt chart has no tasks").into());
     }
 
     draw_gantt(
@@ -215,11 +209,7 @@ pub(crate) fn render_gantt(
 
 fn parse_date_format(fmt: &str) -> crate::StrResult<DateOrder> {
     let unsupported = || {
-        weavon_ast::join_text!(
-            "the dateFormat '",
-            fmt,
-            "' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss"
-        )
+        say!("the dateFormat '{}' is not YYYY, MM and DD in any order with an optional HH:mm or HH:mm:ss", fmt)
         .into()
     };
     let fmt = fmt.trim();
@@ -297,7 +287,7 @@ fn parse_task(
                     .binary_search_by(|(k, _)| k.as_str().cmp(dep))
                     .ok()
                     .map(|i| task_ends[i].1)
-                    .ok_or_else(|| weavon_ast::join_text!("unknown task dependency '", dep, "'"))?;
+                    .ok_or_else(|| say!("unknown task dependency '{}'", dep))?;
                 max_end = Some(max_end.map_or(dep_end, |cur| cur.max(dep_end)));
             }
             if let Some(val) = max_end {
@@ -312,7 +302,7 @@ fn parse_task(
             }
         } else if let Some(dur) = parse_duration(tok)? {
             if duration.replace(dur).is_some() {
-                return Err("a Gantt task has more than one duration".into());
+                return Err(cold!("a Gantt task has more than one duration").into());
             }
         } else if id.is_none() {
             id = Some(tok.to_owned());
@@ -324,12 +314,7 @@ fn parse_task(
         start_day
     } else if let Some(e) = end {
         if e < start_day {
-            return Err(weavon_ast::join_text!(
-                "the Gantt task '",
-                label,
-                "' ends before it starts"
-            )
-            .into());
+            return Err(say!("the Gantt task '{}' ends before it starts", label).into());
         }
         e.max(start_day + 0.5)
     } else if let Some(d) = duration {
@@ -344,7 +329,7 @@ fn parse_task(
         || !(end_day - start_day).is_finite()
         || (end_day - start_day) > MAX_TIMELINE_SPAN_DAYS
     {
-        return Err("Gantt task dates exceed the supported timeline range".into());
+        return Err(cold!("Gantt task dates exceed the supported timeline range").into());
     }
 
     Ok((
@@ -392,18 +377,11 @@ fn parse_duration(tok: &str) -> crate::StrResult<Option<f64>> {
         return Ok(None);
     };
     if !val.is_finite() || val < 0.0 {
-        return Err(
-            weavon_ast::join_text!("Gantt task duration '", tok, "' is out of range").into(),
-        );
+        return Err(say!("Gantt task duration '{}' is out of range", tok).into());
     }
     let days = val * multiplier;
     if !days.is_finite() || days > MAX_DURATION_DAYS {
-        return Err(weavon_ast::join_text!(
-            "Gantt task duration '",
-            tok,
-            "' exceeds the supported limit"
-        )
-        .into());
+        return Err(say!("Gantt task duration '{}' exceeds the supported limit", tok).into());
     }
     Ok(Some(days))
 }
@@ -447,16 +425,16 @@ fn parse_date(tok: &str, order: DateOrder) -> crate::StrResult<Option<f64>> {
     let mut days = days_from_civil(year, month, day) as f64;
     if let Some(t) = time_part {
         let Some((hh, mm)) = t.split_once(':') else {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not HH:mm").into());
+            return Err(say!("the time '{}' is not HH:mm", t).into());
         };
         let (Ok(h), Ok(m)) = (
             hh.parse::<f64>(),
             mm.split(':').next().unwrap_or("0").parse::<f64>(),
         ) else {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not a number").into());
+            return Err(say!("the time '{}' is not a number", t).into());
         };
         if !(0.0..=24.0).contains(&h) || !(0.0..=59.0).contains(&m) {
-            return Err(weavon_ast::join_text!("the time '", t, "' is not a valid time").into());
+            return Err(say!("the time '{}' is not a valid time", t).into());
         }
         days += (h + m / 60.0) / 24.0;
     }
@@ -491,7 +469,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, m as u32, d as u32)
 }
 
-const MONTH_NAMES: [&str; 12] = [
+const MONTH_NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
     "January",
     "February",
     "March",
@@ -504,9 +482,9 @@ const MONTH_NAMES: [&str; 12] = [
     "October",
     "November",
     "December",
-];
+]);
 
-const WEEKDAY_NAMES: [&str; 7] = [
+const WEEKDAY_NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
     "Sunday",
     "Monday",
     "Tuesday",
@@ -514,14 +492,12 @@ const WEEKDAY_NAMES: [&str; 7] = [
     "Thursday",
     "Friday",
     "Saturday",
-];
+]);
 
 const EPOCH_WEEKDAY: i64 = 4;
 
 fn weekday_number(name: &str) -> Option<usize> {
-    WEEKDAY_NAMES
-        .iter()
-        .position(|day| day.eq_ignore_ascii_case(name))
+    (0..7).find(|&i| WEEKDAY_NAMES.get(i).eq_ignore_ascii_case(name))
 }
 
 fn weekday_of(days: i64) -> usize {
@@ -543,7 +519,7 @@ fn iso_week(days: i64) -> (i64, i64) {
 const MIDNIGHT: &str = "12:00:00 AM";
 
 fn month_name(month: u32) -> &'static str {
-    MONTH_NAMES[(month as usize).clamp(1, 12) - 1]
+    MONTH_NAMES.get((month as usize).clamp(1, 12) - 1)
 }
 
 fn abbreviation(name: &str) -> &str {
@@ -612,8 +588,8 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
             }
             'b' => out.push_str(abbreviation(month_name(month))),
             'B' => out.push_str(month_name(month)),
-            'a' => out.push_str(abbreviation(WEEKDAY_NAMES.copy_at(weekday))),
-            'A' => out.push_str(WEEKDAY_NAMES.copy_at(weekday)),
+            'a' => out.push_str(abbreviation(WEEKDAY_NAMES.get(weekday))),
+            'A' => out.push_str(WEEKDAY_NAMES.get(weekday)),
             'j' => {
                 let _ = write!(out, "{day_of_year:03}");
             }
@@ -691,11 +667,11 @@ fn draw_gantt(
         max_day = max_day.max(t.end_day);
     }
     if !min_day.is_finite() || !max_day.is_finite() {
-        return Err("the Gantt chart has non-finite task dates".into());
+        return Err(cold!("the Gantt chart has non-finite task dates").into());
     }
     let raw_span = max_day - min_day;
     if !raw_span.is_finite() || raw_span > MAX_TIMELINE_SPAN_DAYS {
-        return Err("the Gantt chart timeline span exceeds the supported range".into());
+        return Err(cold!("the Gantt chart timeline span exceeds the supported range").into());
     }
     let raw_max_day = max_day;
     let mut span = raw_span.max(1.0);
@@ -704,7 +680,7 @@ fn draw_gantt(
     max_day += pad_days;
     span = max_day - min_day;
     if !max_day.is_finite() || !span.is_finite() || span <= 0.0 {
-        return Err("the Gantt chart timeline span exceeds the supported range".into());
+        return Err(cold!("the Gantt chart timeline span exceeds the supported range").into());
     }
 
     // Build visual rows (section headers interleaved with tasks).

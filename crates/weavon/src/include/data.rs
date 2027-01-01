@@ -66,7 +66,7 @@ pub(super) fn check_delimited(text: &str, path: &str, context: &mut Context) -> 
         return Err(bad_directive(
             context,
             path,
-            "the CSV/TSV text contains a NUL character",
+            cold!("the CSV/TSV text contains a NUL character"),
             "save the file as UTF-8 text",
         ));
     }
@@ -158,7 +158,7 @@ pub(super) fn parse_delimited(
             } else {
                 "E_INCLUDE_DIRECTIVE"
             };
-            let help = "check the CSV/TSV syntax or reduce the table size";
+            let help = cold!("check the CSV/TSV syntax or reduce the table size");
             return Err(refuse(context, path, (code, err.to_string(), help)));
         }
 
@@ -204,8 +204,8 @@ pub(super) fn parse_xlsx(
                 bad_directive(
                     context,
                     path,
-                    &weavon_ast::join_text!("invalid Excel range `", range_str, "`"),
-                    "use A1 notation such as `A1:D20` or `B2`",
+                    &say!("invalid Excel range `{}`", range_str),
+                    cold!("use A1 notation such as `A1:D20` or `B2`"),
                 )
             })?),
             None => None,
@@ -241,9 +241,9 @@ pub(super) fn parse_xlsx(
                 "E_INCLUDE_DIRECTIVE"
             };
             let help = if msg.contains("sheet `") {
-                "specify a valid sheet name or 1-based sheet index"
+                cold!("specify a valid sheet name or 1-based sheet index")
             } else {
-                "check that the file is a valid .xlsx workbook within table limits"
+                cold!("check that the file is a valid .xlsx workbook within table limits")
             };
             refuse(context, path, (code, msg, help))
         })?;
@@ -331,8 +331,8 @@ fn select_columns(
         if token.is_empty() {
             return Err((
                 "E_INCLUDE_DIRECTIVE",
-                weavon_ast::join_text!("empty entry in `columns` attribute `", raw, "`"),
-                "list comma-separated column names or 1-based column numbers",
+                say!("empty entry in `columns` attribute `{}`", raw),
+                cold!("list comma-separated column names or 1-based column numbers"),
             ));
         }
         let name = headers.iter().position(|header| header == token);
@@ -343,8 +343,8 @@ fn select_columns(
         let Some(index) = found else {
             return Err((
                 "E_INCLUDE_DIRECTIVE",
-                weavon_ast::join_text!("unknown column `", token, "` in `columns`"),
-                "use a column header name or a 1-based column index",
+                say!("unknown column `{}` in `columns`", token),
+                cold!("use a column header name or a 1-based column index"),
             ));
         };
         selected.push(index);
@@ -362,8 +362,13 @@ fn check_cell_limit(
     }
     Err((
         "E_INCLUDE_BUDGET",
-        format!("table ({rows}x{cols}) exceeds max_table_cells limit of {max_cells}"),
-        "use `limit`, `columns`, or `range` to include a smaller slice",
+        say!(
+            "table ({}x{}) exceeds max_table_cells limit of {}",
+            rows,
+            cols,
+            max_cells
+        ),
+        cold!("use `limit`, `columns`, or `range` to include a smaller slice"),
     ))
 }
 
@@ -413,7 +418,7 @@ fn has_header(spec: &Directive, path: &str, context: &mut Context) -> Result<boo
         Err(bad_directive(
             context,
             path,
-            &weavon_ast::join_text!("`header` must be `true` or `false`, not `", raw, "`"),
+            &say!("`header` must be `true` or `false`, not `{}`", raw),
             "use `true` or `false`",
         ))
     }
@@ -427,8 +432,8 @@ fn row_limit(spec: &Directive, path: &str, context: &mut Context) -> Result<Opti
         bad_directive(
             context,
             path,
-            &weavon_ast::join_text!("`limit` must be a non-negative integer, not `", raw, "`"),
-            "use a whole number such as `limit=20`",
+            &say!("`limit` must be a non-negative integer, not `{}`", raw),
+            cold!("use a whole number such as `limit=20`"),
         )
     })
 }
