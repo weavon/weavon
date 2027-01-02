@@ -468,122 +468,34 @@ struct MarginBoxSpec {
     vy: u8,
     align: Align,
     valign: MarginVAlign,
-    footer: bool,
+}
+
+const fn margin_box(hx: u8, vy: u8, align: Align, valign: MarginVAlign) -> MarginBoxSpec {
+    MarginBoxSpec {
+        hx,
+        vy,
+        align,
+        valign,
+    }
 }
 
 const MARGIN_BOX_SPEC: [MarginBoxSpec; 16] = [
-    MarginBoxSpec {
-        hx: 0,
-        vy: 2,
-        align: Align::Left,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 1,
-        vy: 2,
-        align: Align::Center,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 2,
-        align: Align::Right,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 0,
-        align: Align::Left,
-        valign: MarginVAlign::Middle,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 1,
-        vy: 0,
-        align: Align::Center,
-        valign: MarginVAlign::Middle,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 0,
-        align: Align::Right,
-        valign: MarginVAlign::Middle,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 2,
-        align: Align::Right,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 2,
-        align: Align::Left,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 0,
-        align: Align::Right,
-        valign: MarginVAlign::Middle,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 0,
-        align: Align::Left,
-        valign: MarginVAlign::Middle,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 2,
-        align: Align::Center,
-        valign: MarginVAlign::Top,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 1,
-        align: Align::Center,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 0,
-        vy: 0,
-        align: Align::Center,
-        valign: MarginVAlign::Bottom,
-        footer: true,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 2,
-        align: Align::Center,
-        valign: MarginVAlign::Top,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 1,
-        align: Align::Center,
-        valign: MarginVAlign::Middle,
-        footer: false,
-    },
-    MarginBoxSpec {
-        hx: 2,
-        vy: 0,
-        align: Align::Center,
-        valign: MarginVAlign::Bottom,
-        footer: true,
-    },
+    margin_box(0, 2, Align::Left, MarginVAlign::Middle),
+    margin_box(1, 2, Align::Center, MarginVAlign::Middle),
+    margin_box(2, 2, Align::Right, MarginVAlign::Middle),
+    margin_box(0, 0, Align::Left, MarginVAlign::Middle),
+    margin_box(1, 0, Align::Center, MarginVAlign::Middle),
+    margin_box(2, 0, Align::Right, MarginVAlign::Middle),
+    margin_box(0, 2, Align::Right, MarginVAlign::Middle),
+    margin_box(2, 2, Align::Left, MarginVAlign::Middle),
+    margin_box(0, 0, Align::Right, MarginVAlign::Middle),
+    margin_box(2, 0, Align::Left, MarginVAlign::Middle),
+    margin_box(0, 2, Align::Center, MarginVAlign::Top),
+    margin_box(0, 1, Align::Center, MarginVAlign::Middle),
+    margin_box(0, 0, Align::Center, MarginVAlign::Bottom),
+    margin_box(2, 2, Align::Center, MarginVAlign::Top),
+    margin_box(2, 1, Align::Center, MarginVAlign::Middle),
+    margin_box(2, 0, Align::Center, MarginVAlign::Bottom),
 ];
 
 fn margin_box_defaults(pos: MarginBoxPos) -> (Align, MarginVAlign) {
@@ -593,7 +505,7 @@ fn margin_box_defaults(pos: MarginBoxPos) -> (Align, MarginVAlign) {
 
 /// The artifact kind of a margin box.
 fn margin_box_artifact(pos: MarginBoxPos) -> Artifact {
-    if MARGIN_BOX_SPEC[pos.index()].footer {
+    if MARGIN_BOX_SPEC[pos.index()].vy == 0 {
         Artifact::Footer
     } else {
         Artifact::Header

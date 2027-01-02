@@ -5,7 +5,7 @@ licence. The rest of the crate has the licence `MIT OR Apache-2.0`.
 
 - The type names and JSON form of the document model (`src/types.rs`, `src/json/`), reimplemented from `pandoc-types` 1.23.1.2 (BSD-3-Clause).
 - The digit generation of `show` for `Double` (`floatToDigits`) and the `show` forms of `Double`, `Char`, and `String` (`src/json/haskell.rs`), ported from GHC 9.12.2 library `base` and `ghc-internal` (BSD-3-Clause).
-- The Unicode general category tables (`src/ucd.rs`, `src/ucd/table.rs`) and full Unicode case-folding table (`src/case_fold.rs`), generated from Unicode Character Database 15.1.0 and 16.0.0 (Unicode License v3).
+- The Unicode general category tables (`src/ucd.rs`, `src/ucd/ascii.bin`, `src/ucd/runs.bin`) and full Unicode case-folding table (`src/case_fold.rs`), generated from Unicode Character Database 15.1.0 and 16.0.0 (Unicode License v3).
 - Small-string storage for `Text` (dependency, not copied) from `compact_str` 0.10.0 (MIT).
 
 ## `pandoc-types` 1.23.1.2

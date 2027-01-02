@@ -413,27 +413,10 @@ pub(super) fn min_heading_level(blocks: &[Block]) -> Option<i64> {
         if let Some(inline) = inline_stack.pop() {
             match inline {
                 Inline::Note(blocks) => stack.extend(blocks.iter()),
-                Inline::Emph(c)
-                | Inline::Underline(c)
-                | Inline::Strong(c)
-                | Inline::Strikeout(c)
-                | Inline::Superscript(c)
-                | Inline::Subscript(c)
-                | Inline::SmallCaps(c)
-                | Inline::Quoted(_, c) => push_containers(&mut inline_stack, c.iter()),
-                Inline::Cite(b) => {
-                    let (_, c) = &**b;
-                    push_containers(&mut inline_stack, c.iter())
-                }
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, c, _) = &**b;
-                    push_containers(&mut inline_stack, c.iter())
-                }
-                Inline::Span(b) => {
-                    let (_, c) = &**b;
-                    push_containers(&mut inline_stack, c.iter())
-                }
-                _ => {}
+                _ => push_containers(
+                    &mut inline_stack,
+                    inline.children().unwrap_or_default().iter(),
+                ),
             }
             continue;
         }

@@ -36,24 +36,6 @@ fn in_pipe_list(list: &[u8], needle: &[u8]) -> bool {
 
 #[cold]
 #[inline(never)]
-fn push_u32(out: &mut String, mut value: u32) {
-    let mut buf = [0u8; 10];
-    let mut idx = buf.len();
-    loop {
-        idx -= 1;
-        buf[idx] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    if let Ok(digits) = std::str::from_utf8(&buf[idx..]) {
-        out.push_str(digits);
-    }
-}
-
-#[cold]
-#[inline(never)]
 pub(super) fn warn_substantive_skipped_latex(raw: &str, pos: &SourcePos, context: &mut Context) {
     if let Some(command) = substantive_skipped_latex(raw) {
         emit_substantive_skipped_latex(command, pos, context);
@@ -76,9 +58,9 @@ pub(super) fn emit_substantive_skipped_latex(
         msg.push_str(", ");
     }
     msg.push_str("line ");
-    push_u32(&mut msg, pos.line);
+    weavon_data::push_u64(&mut msg, u64::from(pos.line));
     msg.push_str(", column ");
-    push_u32(&mut msg, pos.column);
+    weavon_data::push_u64(&mut msg, u64::from(pos.column));
     msg.push('.');
     context.emit_diagnostic(weavon_core::Diagnostic::warning(
         weavon_latex_reader_core::parse::CONTENT_SKIPPED_DIAGNOSTIC_CODE,

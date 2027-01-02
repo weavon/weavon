@@ -4,11 +4,12 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Format as RawFormat, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
+use weavon_core::shared::escape_uri;
 use weavon_core::shared::is_haskell_alphanum;
 use weavon_core::shared::stringify;
 use weavon_layout::sink::TapeEvent;
 use weavon_layout::{Sink, chomp, doc_to_tape, tape_to_doc};
-use weavon_markdown_writer::{autolink_label, escape_uri};
+use weavon_markdown_writer::autolink_label;
 
 use super::vimdoc::{dimension_pixels, vim_help, vim_url};
 use super::{Note, State};

@@ -167,23 +167,19 @@ fn ends_text(header: &str, line: &str) -> bool {
     }
 }
 
+/// The text without the double or single quotes around it.
+pub(super) fn unquote(text: &str) -> String {
+    let text = text.trim();
+    let inner = |quote| text.strip_prefix(quote)?.strip_suffix(quote);
+    inner('"')
+        .or_else(|| inner('\''))
+        .unwrap_or(text)
+        .to_owned()
+}
+
 /// The part of `line` before its first `%%`.
 pub(crate) fn strip_comment(line: &str) -> &str {
     line.split_once("%%").map_or(line, |(before, _)| before)
-}
-
-pub(super) fn unquote(text: &str) -> String {
-    let trimmed = text.trim();
-    trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|s| s.strip_suffix('\''))
-        })
-        .unwrap_or(trimmed)
-        .to_owned()
 }
 
 #[cfg(test)]

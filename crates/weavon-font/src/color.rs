@@ -239,116 +239,58 @@ impl Fill {
     }
 }
 
-/// How a layer mixes with the layer below it. The modes are the modes of the
-/// W3C standard Compositing and Blending Level 1.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[expect(missing_docs, reason = "the names are the names of the W3C standard")]
-pub enum CompositeMode {
-    Clear,
-    Source,
-    Destination,
-    SourceOver,
-    DestinationOver,
-    SourceIn,
-    DestinationIn,
-    SourceOut,
-    DestinationOut,
-    SourceAtop,
-    DestinationAtop,
-    Xor,
-    Plus,
-    Screen,
-    Overlay,
-    Darken,
-    Lighten,
-    ColorDodge,
-    ColorBurn,
-    HardLight,
-    SoftLight,
-    Difference,
-    Exclusion,
-    Multiply,
-    Hue,
-    Saturation,
-    Color,
-    Luminosity,
+weavon_ast::listed_enum! {
+    names
+    /// How a layer mixes with the layer below it. The modes are the modes of the
+    /// W3C standard Compositing and Blending Level 1, in the order of their
+    /// numbers in the font.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    #[expect(missing_docs, reason = "the names are the names of the W3C standard")]
+    pub enum CompositeMode {
+        Clear,
+        Source,
+        Destination,
+        SourceOver,
+        DestinationOver,
+        SourceIn,
+        DestinationIn,
+        SourceOut,
+        DestinationOut,
+        SourceAtop,
+        DestinationAtop,
+        Xor,
+        Plus,
+        Screen,
+        Overlay,
+        Darken,
+        Lighten,
+        ColorDodge,
+        ColorBurn,
+        HardLight,
+        SoftLight,
+        Difference,
+        Exclusion,
+        Multiply,
+        Hue,
+        Saturation,
+        Color,
+        Luminosity,
+    }
+}
+
+impl std::fmt::Debug for CompositeMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 impl CompositeMode {
-    /// The modes in the order of their numbers in the font.
-    const ALL: [Self; 28] = [
-        Self::Clear,
-        Self::Source,
-        Self::Destination,
-        Self::SourceOver,
-        Self::DestinationOver,
-        Self::SourceIn,
-        Self::DestinationIn,
-        Self::SourceOut,
-        Self::DestinationOut,
-        Self::SourceAtop,
-        Self::DestinationAtop,
-        Self::Xor,
-        Self::Plus,
-        Self::Screen,
-        Self::Overlay,
-        Self::Darken,
-        Self::Lighten,
-        Self::ColorDodge,
-        Self::ColorBurn,
-        Self::HardLight,
-        Self::SoftLight,
-        Self::Difference,
-        Self::Exclusion,
-        Self::Multiply,
-        Self::Hue,
-        Self::Saturation,
-        Self::Color,
-        Self::Luminosity,
-    ];
-
     /// `COLR` sets [`CompositeMode::Clear`] for an unknown number.
     fn from_number(number: u8) -> Self {
         Self::ALL
             .get(usize::from(number))
             .copied()
             .unwrap_or(Self::Clear)
-    }
-}
-
-impl std::fmt::Debug for CompositeMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const NAMES: weavon_ast::keyword::Column = weavon_ast::word_column!([
-            "Clear",
-            "Source",
-            "Destination",
-            "SourceOver",
-            "DestinationOver",
-            "SourceIn",
-            "DestinationIn",
-            "SourceOut",
-            "DestinationOut",
-            "SourceAtop",
-            "DestinationAtop",
-            "Xor",
-            "Plus",
-            "Screen",
-            "Overlay",
-            "Darken",
-            "Lighten",
-            "ColorDodge",
-            "ColorBurn",
-            "HardLight",
-            "SoftLight",
-            "Difference",
-            "Exclusion",
-            "Multiply",
-            "Hue",
-            "Saturation",
-            "Color",
-            "Luminosity",
-        ]);
-        f.write_str(NAMES.get(*self as usize))
     }
 }
 

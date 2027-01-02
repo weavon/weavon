@@ -841,6 +841,7 @@ name = "weavon-citeproc"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
  "weavon-data",
@@ -888,7 +889,9 @@ name = "weavon-cos"
 version = "0.3.3"
 dependencies = [
  "flate2",
+ "weavon-buildutil",
  "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
@@ -916,6 +919,7 @@ version = "0.3.3"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
+ "weavon-buildutil",
  "weavon-citeproc",
  "weavon-core",
  "weavon-data",
@@ -1062,6 +1066,7 @@ name = "weavon-latex-core"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
  "weavon-highlight",
  "weavon-layout-core",
 ]

@@ -664,20 +664,7 @@ fn file_uri(name: &str) -> String {
         return "stdin".to_owned();
     }
     let mut uri = String::with_capacity(name.len());
-    for byte in name.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                uri.push(byte as char);
-            }
-            b'\\' => uri.push('/'),
-            byte => {
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                uri.push('%');
-                uri.push(char::from(HEX[usize::from(byte >> 4)]));
-                uri.push(char::from(HEX[usize::from(byte & 0x0f)]));
-            }
-        }
-    }
+    crate::shared::percent_encode(&name.replace('\\', "/"), b"-._~/", &mut uri);
     uri
 }
 

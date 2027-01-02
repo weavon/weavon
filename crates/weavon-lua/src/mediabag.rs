@@ -1,7 +1,6 @@
 //! Access to the conversion's media bag.
 
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::path::Path;
 use weavon_core::shared::IntoText;
 
@@ -235,13 +234,7 @@ fn data_uri(mime: &str, data: &[u8]) -> String {
         ";charset=utf-8"
     };
     let mut result = weavon_ast::join_text!("data:", mime, "", charset, ",");
-    for &byte in data {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            result.push(char::from(byte));
-        } else {
-            let _ = write!(result, "%{byte:02X}");
-        }
-    }
+    weavon_core::shared::percent_encode_bytes(data, b"-._~", &mut result);
     result
 }
 

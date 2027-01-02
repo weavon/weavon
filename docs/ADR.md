@@ -568,7 +568,8 @@ No record has the number 15. The next record after ADR 14 is ADR 16.
 
 [ADR 27](#adr-27-original-csl-data) updates the data requirements in this record.
 In v0.2.0, `weavon_core::shared::xml_scan` and `crates/weavon-citeproc/src/xml.rs`
-replaced `quick-xml` (matching ADR 10).
+replaced `quick-xml` (matching ADR 10). The second parser is now
+`crates/weavon-base/src/xml/document.rs`, which the syntax definitions also use.
 
 - **Context.** `--citeproc` must give the bytes of Pandoc 3.13, which uses <!-- history -->
   the Haskell library `citeproc` 0.14.1.1. The CSL test suite has no

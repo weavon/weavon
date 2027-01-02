@@ -29,7 +29,6 @@ mod diagnostics;
 mod encoding;
 pub mod error;
 mod extensions;
-#[rustfmt::skip]
 mod extensions_data;
 mod format;
 mod format_id;
@@ -109,10 +108,10 @@ pub use diagnostics::{
 pub use encoding::{DecodeTextError, DecodedText, TextEncoding, decode_text};
 pub use error::{DEADLINE_MESSAGE, Error, Result, Uncaught};
 pub use extensions::{
-    Extension, Extensions, FormatSpec, NATIVE_EXTENSIONS, default_extensions, format_extensions,
-    supported_extensions, supported_extensions_for_mode,
+    ALL_EXTENSIONS, Extension, Extensions, FORMAT_EXTENSIONS, FormatExtensions, FormatSpec,
+    NATIVE_EXTENSIONS, default_extensions, format_extensions, supported_extensions,
+    supported_extensions_for_mode,
 };
-pub use extensions_data::{ALL_EXTENSIONS, FORMAT_EXTENSIONS, FormatExtensions};
 pub use format::{
     BinaryReader, BinaryReaderFn, BinaryWriter, BinaryWriterFn, Output, Reader, Source, Sources,
     TemplateWriter, TextReader, TextReaderFn, TextWriter, TextWriterFn, Writer,
@@ -137,9 +136,9 @@ pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, RecorderMark,
     SourceMap, SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
-#[doc(hidden)]
-pub use weavon_ast::SortColdFn;
 pub use weavon_ast::{SortCold, Text};
+#[doc(hidden)]
+pub use weavon_ast::{SortColdFn, variant_text};
 #[doc(hidden)]
 pub use weavon_data::{
     MessageId, MessageTable, format_template, inflate_text, lzma_decompress_prefix, message_id,

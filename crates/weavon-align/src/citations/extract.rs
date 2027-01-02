@@ -98,18 +98,11 @@ impl Line {
                     at: self.text.len(),
                     citations: b.0.clone(),
                 }),
-                Inline::Emph(x)
-                | Inline::Underline(x)
-                | Inline::Strong(x)
-                | Inline::Strikeout(x)
-                | Inline::Superscript(x)
-                | Inline::Subscript(x)
-                | Inline::SmallCaps(x)
-                | Inline::Quoted(_, x) => self.inlines(x),
-                Inline::Link(b) => self.inlines(&b.1),
-                Inline::Span(b) => self.inlines(&b.1),
                 Inline::Note(_) => {}
-                other => self.text.push_str(&stringify(std::slice::from_ref(other))),
+                other => match other.children() {
+                    Some(content) if !matches!(other, Inline::Image(_)) => self.inlines(content),
+                    _ => self.text.push_str(&stringify(std::slice::from_ref(other))),
+                },
             }
         }
     }

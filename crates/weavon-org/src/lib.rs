@@ -28,15 +28,7 @@ pub fn writer(format: &str) -> Option<Writer> {
     })
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err_fmt};
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_from(msg))
-}
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err_fmt, parse_err};
 
 #[cfg(test)]
 mod oracle_cases;

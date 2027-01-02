@@ -1,6 +1,6 @@
 # Third-party notices for `weavon-index`
 
-This crate contains data from the project below, in `src/fold_table.rs`. The
+This crate contains data from the project below, in `src/fold.bin`. The
 project keeps its own licence. The rest of the crate has the licence
 `MIT OR Apache-2.0`.
 

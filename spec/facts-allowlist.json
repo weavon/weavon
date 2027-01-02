@@ -811,18 +811,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-citeproc/src/types.rs",
-      "text": "/// Combines two name formats: a field of `self` wins over the field of `other`.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing single item or test/algorithm property (two name formats)"
-    },
-    {
-      "path": "crates/weavon-citeproc/src/xml.rs",
-      "text": "/// An XML error: the text after `CiteprocXMLError: `. Boxed to 8 bytes.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-citeproc/tests/depth.rs",
       "text": "// The oracle did not end in 60 seconds for this style (tests/replay notes).",
       "class": "not-a-fact",
@@ -1643,12 +1631,6 @@
       "text": "// A language that needs more than 60 seconds is a finding;",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (60 seconds)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/xml.rs",
-      "text": "/// Runs `f` on a thread with a 2 MB stack, as a library user has it.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-highlight/tests/replay.rs",
@@ -2989,12 +2971,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon/src/citations_lock/fetch.rs",
-      "text": "// An entity is at most 10 bytes, so the scan for `;` stops there",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon/src/citations_lock.rs",
       "text": "/// Returns `true` for a lowercase arXiv identifier of at most 64 bytes: the",
       "class": "not-a-fact",
@@ -3027,12 +3003,6 @@
     {
       "path": "crates/weavon/src/diagrams.rs",
       "text": "/// 256 KiB is over the size limits.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon/src/diagrams/mermaid.rs",
-      "text": "// A code is at most 10 bytes, so the scan for `;` stops there and",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },

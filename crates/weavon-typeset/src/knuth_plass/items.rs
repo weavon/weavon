@@ -53,6 +53,33 @@ pub(super) struct BuiltItems {
     pub(super) has_cjk_items: bool,
 }
 
+impl BuiltItems {
+    /// Ends the paragraph with the finishing glue and the forced break of
+    /// Knuth and Plass, after the last box. `None` when it has too many items.
+    pub(super) fn finished(mut self) -> Option<Self> {
+        let is_space = |item: &KpItem| matches!(item, KpItem::Glue { .. } | KpItem::Penalty { .. });
+        while self.items.pop_if(|item| is_space(item)).is_some() {}
+        if self.items.is_empty() {
+            return Some(self);
+        }
+        self.items.push(KpItem::Glue {
+            width: 0.0,
+            stretch: INF_STRETCH,
+            shrink: 0.0,
+            kind: GlueKind::Finishing,
+        });
+        self.items.push(KpItem::Penalty {
+            width: 0.0,
+            penalty: NEG_INF_PENALTY,
+            flagged: false,
+            auto_hyphen: false,
+            insert_hyphen: None,
+            hyphen_right_prot: 0.0,
+        });
+        (self.items.len() <= MAX_KP_ITEMS).then_some(self)
+    }
+}
+
 /// Converts a `Piece::Break`-free slice into a Knuth–Plass item stream plus
 /// anchor attachment points and an RTL flag, returning `None` immediately when
 /// the item stream exceeds [`MAX_KP_ITEMS`].
@@ -144,53 +171,13 @@ pub(super) fn build_items(
         }
     }
 
-    let ItemStream {
-        mut items,
-        anchors,
-        has_rtl,
-        ..
-    } = stream;
-    // Trim any trailing non-box items before adding the finishing glue/penalty.
-    while matches!(
-        items.last(),
-        Some(KpItem::Glue { .. } | KpItem::Penalty { .. })
-    ) {
-        items.pop();
-    }
-    if items.is_empty() {
-        return Some(BuiltItems {
-            items,
-            anchors,
-            has_rtl,
-            has_cjk_items: false,
-        });
-    }
-
-    // Classic Knuth–Plass paragraph finishing glue (0 + inf - 0) and forced break.
-    items.push(KpItem::Glue {
-        width: 0.0,
-        stretch: INF_STRETCH,
-        shrink: 0.0,
-        kind: GlueKind::Finishing,
-    });
-    items.push(KpItem::Penalty {
-        width: 0.0,
-        penalty: NEG_INF_PENALTY,
-        flagged: false,
-        auto_hyphen: false,
-        insert_hyphen: None,
-        hyphen_right_prot: 0.0,
-    });
-    if items.len() > MAX_KP_ITEMS {
-        return None;
-    }
-
-    Some(BuiltItems {
-        items,
-        anchors,
-        has_rtl,
+    BuiltItems {
+        items: stream.items,
+        anchors: stream.anchors,
+        has_rtl: stream.has_rtl,
         has_cjk_items: false,
-    })
+    }
+    .finished()
 }
 
 struct ItemStream<'t> {

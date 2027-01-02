@@ -337,12 +337,12 @@ pub fn local_resource(source: &str, mode: CompatMode) -> LocalResource {
         return LocalResource::Path(crate::shared::percent_decode(source));
     };
     if !scheme.eq_ignore_ascii_case("file") {
-        if has_valid_uri_escapes(rest) {
+        if crate::shared::has_valid_escapes(rest) {
             return LocalResource::InvalidScheme;
         }
         return LocalResource::Path(crate::shared::percent_decode(source));
     }
-    if !has_valid_uri_escapes(rest) {
+    if !crate::shared::has_valid_escapes(rest) {
         return LocalResource::InvalidFileUri;
     }
     let path_part = rest.split(['?', '#']).next().unwrap_or(rest);
@@ -364,24 +364,6 @@ pub fn local_resource(source: &str, mode: CompatMode) -> LocalResource {
     let absolute =
         has_authority || path.starts_with('/') || std::path::Path::new(&path).is_absolute();
     LocalResource::FileUri { path, absolute }
-}
-
-fn has_valid_uri_escapes(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if !bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-                || !bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit)
-            {
-                return false;
-            }
-            i += 3;
-        } else {
-            i += 1;
-        }
-    }
-    true
 }
 
 /// On Windows the path `/C:/a` of `file:///C:/a` names `C:/a`.

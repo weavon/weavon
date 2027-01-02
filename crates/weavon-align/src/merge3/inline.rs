@@ -58,28 +58,11 @@ impl Atoms {
     }
 }
 
-fn children(inline: &Inline) -> Option<&[Inline]> {
-    Some(match inline {
-        Inline::Emph(x)
-        | Inline::Underline(x)
-        | Inline::Strong(x)
-        | Inline::Strikeout(x)
-        | Inline::Superscript(x)
-        | Inline::Subscript(x)
-        | Inline::SmallCaps(x)
-        | Inline::Quoted(_, x) => x,
-        Inline::Cite(b) => &b.1,
-        Inline::Link(b) | Inline::Image(b) => &b.1,
-        Inline::Span(b) => &b.1,
-        _ => return None,
-    })
-}
-
 /// The text of an inline that can merge with an edited copy of itself.
 fn content(inline: &Inline) -> Option<String> {
     match inline {
         Inline::Note(blocks) => Some(text_of(blocks)),
-        _ => children(inline).map(text),
+        _ => inline.children().map(text),
     }
 }
 
@@ -306,23 +289,12 @@ impl Merger<'_, '_> {
             _ => return None,
         };
         let inner = self.inlines(Three {
-            base: children(parts.base)?,
-            ours: children(parts.ours)?,
-            theirs: children(parts.theirs)?,
+            base: parts.base.children()?,
+            ours: parts.ours.children()?,
+            theirs: parts.theirs.children()?,
         });
-        match &mut merged {
-            Inline::Emph(x)
-            | Inline::Underline(x)
-            | Inline::Strong(x)
-            | Inline::Strikeout(x)
-            | Inline::Superscript(x)
-            | Inline::Subscript(x)
-            | Inline::SmallCaps(x)
-            | Inline::Quoted(_, x) => *x = inner,
-            Inline::Cite(b) => b.1 = inner,
-            Inline::Link(b) | Inline::Image(b) => b.1 = inner,
-            Inline::Span(b) => b.1 = inner,
-            _ => {}
+        if let Some(content) = merged.children_mut() {
+            *content = inner;
         }
         Some(merged)
     }

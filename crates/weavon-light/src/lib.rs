@@ -501,9 +501,7 @@ fn source_starts(sources: &Sources) -> Vec<(usize, &str)> {
     starts
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err};
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err};
 
 #[cfg(test)]
 mod tests;

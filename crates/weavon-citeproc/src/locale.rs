@@ -10,7 +10,7 @@ use crate::xml::parse_document;
 
 /// Parses a CSL locale file.
 pub fn parse_locale(text: &str, max_depth: usize) -> Result<Locale, CiteprocError> {
-    let root = parse_document(text, max_depth).map_err(|e| CiteprocError::Xml(*e.0))?;
+    let root = parse_document(text, max_depth).map_err(CiteprocError::Xml)?;
     locale(&root).map_err(CiteprocError::from)
 }
 

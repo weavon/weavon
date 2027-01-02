@@ -166,12 +166,6 @@
         "reason": "a file name extension, not a format name"
       },
       {
-        "path": "crates/weavon-citeproc/src/xml.rs",
-        "fn": "resolve",
-        "name": "xml",
-        "reason": "the reserved XML namespace prefix xml, not a format name"
-      },
-      {
         "path": "crates/weavon-cli/src/cli.rs",
         "fn": "eol",
         "name": "native",

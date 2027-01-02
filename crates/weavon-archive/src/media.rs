@@ -3,7 +3,7 @@
 
 use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_ast::{Text, join_text};
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, next_escaped_byte, text_from};
 
 /// Computes the lowercase hexadecimal SHA-1 digest of `bytes` (FIPS 180-4).
 pub fn sha1_hex(bytes: &[u8]) -> String {
@@ -413,26 +413,13 @@ fn decode_marked_data_uri(
 pub fn decode_percent_bytes(text: &str, limit: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len().min(limit));
     let mut raw = text.as_bytes();
-    while let Some(byte) = next_percent_byte(&mut raw) {
+    while let Some(byte) = next_escaped_byte(&mut raw, b'%') {
         if out.len() == limit {
             return None;
         }
         out.push(byte);
     }
     Some(out)
-}
-
-fn next_percent_byte(raw: &mut &[u8]) -> Option<u8> {
-    let (&first, rest) = raw.split_first()?;
-    if first == b'%'
-        && let [hi, lo, after @ ..] = rest
-        && let (Some(hi), Some(lo)) = (char::from(*hi).to_digit(16), char::from(*lo).to_digit(16))
-    {
-        *raw = after;
-        return Some((hi * 16 + lo) as u8);
-    }
-    *raw = rest;
-    Some(first)
 }
 
 fn base64_value(byte: u8) -> Option<u8> {

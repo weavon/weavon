@@ -725,37 +725,6 @@ fn proxy_passthrough(
 }
 
 #[cfg(feature = "server")]
-#[inline(never)]
-fn percent_decode_path(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hi = *bytes.get(i + 1)?;
-            let lo = *bytes.get(i + 2)?;
-            let val = (hex_nibble(hi)? << 4) | hex_nibble(lo)?;
-            out.push(val);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-#[cfg(feature = "server")]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "server")]
 fn asset_mime(path: &std::path::Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     weavon::ast::map_name! { ext.as_str(),
@@ -789,7 +758,7 @@ fn open_doc_dir_fd(canonical_doc_dir: &std::path::Path) -> std::io::Result<std::
 #[cfg(feature = "server")]
 #[inline(never)]
 fn parse_confined_segments(raw_path: &str) -> std::result::Result<(String, Vec<String>), u16> {
-    let decoded = percent_decode_path(raw_path).ok_or(400u16)?;
+    let decoded = weavon::shared::percent_decode_strict(raw_path).ok_or(400u16)?;
     let rel = decoded.strip_prefix('/').unwrap_or(&decoded);
     if rel.is_empty() || rel.contains('\0') || rel.contains('\\') {
         return Err(403);

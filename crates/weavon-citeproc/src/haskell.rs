@@ -1,21 +1,7 @@
 //! Haskell text functions whose Rust counterparts differ: `isSpace`,
 //! `Data.Text.strip` and `read` for an `Int`.
 
-/// Haskell `isSpace`: tab to carriage return and the category Zs. Rust
-/// `char::is_whitespace` also takes U+0085, U+2028 and U+2029.
-pub(crate) fn is_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t'..='\r'
-            | ' '
-            | '\u{A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-    )
-}
+pub(crate) use weavon_ast::ucd::is_haskell_space as is_space;
 
 /// `Data.Text.strip`.
 pub(crate) fn strip(text: &str) -> &str {

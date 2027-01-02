@@ -192,18 +192,8 @@ pub(super) fn first_inline_char(inline: &Inline) -> Option<char> {
         Inline::Str(s) => s.chars().next(),
         Inline::Code(b) => b.1.chars().next(),
         Inline::Space | Inline::SoftBreak | Inline::LineBreak => Some(' '),
-        Inline::Emph(xs)
-        | Inline::Strong(xs)
-        | Inline::Underline(xs)
-        | Inline::Strikeout(xs)
-        | Inline::Superscript(xs)
-        | Inline::Subscript(xs)
-        | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => xs.iter().find_map(first_inline_char),
-        Inline::Span(b) => b.1.iter().find_map(first_inline_char),
-        Inline::Link(b) => b.1.iter().find_map(first_inline_char),
-        Inline::Cite(b) => b.1.iter().find_map(first_inline_char),
-        _ => None,
+        Inline::Image(_) => None,
+        _ => inline.children()?.iter().find_map(first_inline_char),
     }
 }
 

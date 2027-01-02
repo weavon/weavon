@@ -10,7 +10,7 @@ use weavon_ast::{
     Alignment, Attr, Caption, Cell, ColSpec, ColWidth, Format, Row, Table, TableBody, TableFoot,
     TableHead, Target,
 };
-use weavon_core::{Host, MediaItem, PathKind, PathTimes, Text};
+use weavon_core::{Host, MediaItem};
 
 use super::*;
 
@@ -42,8 +42,17 @@ impl CountingHost {
 }
 
 impl Host for CountingHost {
-    fn is_sandboxed(&self) -> bool {
-        self.inner.is_sandboxed()
+    weavon_core::forward_host! { self => self.inner;
+        is_sandboxed
+        file_exists
+        write_file
+        environment_variable
+        list_directory
+        create_directory
+        remove_file
+        rename
+        path_kind
+        path_times
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
@@ -64,42 +73,6 @@ impl Host for CountingHost {
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         self.count(path);
         self.inner.read_regular_file(path, max_bytes)
-    }
-
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.inner.file_exists(path)
-    }
-
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.inner.write_file(path, contents)
-    }
-
-    fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.inner.environment_variable(name)
-    }
-
-    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        self.inner.list_directory(path)
-    }
-
-    fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
-        self.inner.create_directory(path, parents)
-    }
-
-    fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        self.inner.remove_file(path)
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.inner.rename(from, to)
-    }
-
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.inner.path_kind(path, follow_links)
-    }
-
-    fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
-        self.inner.path_times(path)
     }
 }
 

@@ -10,10 +10,10 @@ use weavon_ast::slicing::SliceExt as _;
 
 const SINGLE_BYTE_COUNT: usize = 31;
 const SINGLE_BYTE_LEN: usize = 128;
-const JIS_LEN: usize = 94 * 94;
-const GBK_LEN: usize = 126 * 190;
-const BIG5_LEN: usize = 126 * 157;
-const CP949_LEN: usize = 126 * 178;
+const JIS_LEN: usize = 94 * JIS.width();
+const GBK_LEN: usize = 126 * GBK.width();
+const BIG5_LEN: usize = 126 * BIG5.width();
+const CP949_LEN: usize = 126 * CP949.width();
 const TOTAL_U16: usize =
     SINGLE_BYTE_COUNT * SINGLE_BYTE_LEN + JIS_LEN + GBK_LEN + BIG5_LEN + CP949_LEN;
 
@@ -42,40 +42,107 @@ pub(crate) enum ErrorMode {
     Translit,
 }
 
-struct Reverse(Vec<(u8, u8)>);
+/// The bytes of the two-byte codes of a standard.
+struct Layout {
+    first_lead: u8,
+    trails: &'static [(u8, u8)],
+}
 
-impl Reverse {
+const JIS: Layout = Layout {
+    first_lead: 0xA1,
+    trails: &[(0xA1, 0xFE)],
+};
+const GBK: Layout = Layout {
+    first_lead: 0x81,
+    trails: &[(0x40, 0x7E), (0x80, 0xFE)],
+};
+const BIG5: Layout = Layout {
+    first_lead: 0x81,
+    trails: &[(0x40, 0x7E), (0xA1, 0xFE)],
+};
+const CP949: Layout = Layout {
+    first_lead: 0x81,
+    trails: &[(0x41, 0x5A), (0x61, 0x7A), (0x81, 0xFE)],
+};
+
+impl Layout {
+    const fn width(&self) -> usize {
+        let (mut width, mut i) = (0, 0);
+        while i < self.trails.len() {
+            let (first, last) = self.trails[i];
+            width += (last - first) as usize + 1;
+            i += 1;
+        }
+        width
+    }
+
+    fn column(&self, trail: u8) -> Option<usize> {
+        let mut before = 0;
+        for &(first, last) in self.trails {
+            if (first..=last).contains(&trail) {
+                return Some(before + usize::from(trail - first));
+            }
+            before += usize::from(last - first) + 1;
+        }
+        None
+    }
+}
+
+/// The characters of a standard with two-byte codes.
+struct Charset {
+    layout: Layout,
+    cells: Vec<u16>,
+    codes: OnceLock<Vec<(u8, u8)>>,
+}
+
+impl Charset {
     const UNMAPPED: (u8, u8) = (0xff, 0xff);
 
-    fn new(table: &[u16], width: usize, first: u8, trail: fn(usize) -> u8) -> Self {
-        let mut pairs = vec![Self::UNMAPPED; 1 << 16];
-        for (row, cells) in table.chunks_exact(width).enumerate() {
-            for (col, &cp) in cells.iter().enumerate() {
-                let slot = pairs.at_mut(usize::from(cp));
-                if cp != 0 && *slot == Self::UNMAPPED {
-                    *slot = (first + row as u8, trail(col));
-                }
-            }
+    const fn new(layout: Layout, cells: Vec<u16>) -> Self {
+        Self {
+            layout,
+            cells,
+            codes: OnceLock::new(),
         }
-        Self(pairs)
     }
 
-    fn get(&self, cp: u16) -> Option<(u8, u8)> {
-        let pair = self.0.copy_at(usize::from(cp));
-        (pair != Self::UNMAPPED).then_some(pair)
+    fn decode(&self, lead: u8, trail: u8) -> Option<char> {
+        let row = usize::from(lead.checked_sub(self.layout.first_lead)?);
+        let cell = row * self.layout.width() + self.layout.column(trail)?;
+        character(*self.cells.get(cell)?)
     }
+
+    fn encode(&self, code: u32) -> Option<(u8, u8)> {
+        let codes = self.codes.get_or_init(|| {
+            let mut codes = vec![Self::UNMAPPED; 1 << 16];
+            let rows = self.cells.chunks_exact(self.layout.width());
+            for (row, lead) in rows.zip(self.layout.first_lead..) {
+                let trails = self.layout.trails.iter().flat_map(|&(a, b)| a..=b);
+                for (trail, &cell) in trails.zip(row) {
+                    let code = codes.at_mut(usize::from(cell));
+                    if cell != 0 && *code == Self::UNMAPPED {
+                        *code = (lead, trail);
+                    }
+                }
+            }
+            codes
+        });
+        let code = *codes.get(code as usize)?;
+        (code != Self::UNMAPPED).then_some(code)
+    }
+}
+
+/// The character of a table cell. An empty cell holds 0.
+fn character(cell: u16) -> Option<char> {
+    char::from_u32(u32::from(cell)).filter(|c| *c != '\0')
 }
 
 struct Tables {
     single_byte: Vec<[u16; SINGLE_BYTE_LEN]>,
-    jis0208: Vec<u16>,
-    gbk: Vec<u16>,
-    big5: Vec<u16>,
-    cp949: Vec<u16>,
-    jis_rev: OnceLock<Reverse>,
-    gbk_rev: OnceLock<Reverse>,
-    big5_rev: OnceLock<Reverse>,
-    cp949_rev: OnceLock<Reverse>,
+    jis: Charset,
+    gbk: Charset,
+    big5: Charset,
+    cp949: Charset,
     gb18030_bmp: OnceLock<Vec<u16>>,
 }
 
@@ -83,18 +150,18 @@ struct Tables {
 const ROW_OF_LEAD_A1: usize = 0xA1 - 0x81;
 
 struct ExtendedTable {
-    width: usize,
+    layout: Layout,
     standard_column: usize,
     completed_block: RangeInclusive<u16>,
 }
 
-const GBK: ExtendedTable = ExtendedTable {
-    width: 190,
+const EXTENDED_GBK: ExtendedTable = ExtendedTable {
+    layout: GBK,
     standard_column: 96,
     completed_block: 0x4E00..=0x9FA5,
 };
-const CP949: ExtendedTable = ExtendedTable {
-    width: 178,
+const EXTENDED_CP949: ExtendedTable = ExtendedTable {
+    layout: CP949,
     standard_column: 84,
     completed_block: 0xAC00..=0xD7A3,
 };
@@ -119,9 +186,9 @@ impl Deltas<'_> {
     }
 
     fn extended(&mut self, len: usize, format: &ExtendedTable) -> Vec<u16> {
-        let is_standard = |cell: &usize| {
-            cell / format.width >= ROW_OF_LEAD_A1 && cell % format.width >= format.standard_column
-        };
+        let width = format.layout.width();
+        let is_standard =
+            |cell: &usize| cell / width >= ROW_OF_LEAD_A1 && cell % width >= format.standard_column;
         let mut table = vec![0; len];
         let mut in_standard = vec![false; 1 << 16];
         let mut previous = 0;
@@ -159,105 +226,23 @@ fn tables() -> &'static Tables {
                 .as_chunks()
                 .0
                 .to_vec(),
-            jis0208: deltas.sequence(JIS_LEN),
-            gbk: deltas.extended(GBK_LEN, &GBK),
-            big5: deltas.sequence(BIG5_LEN),
-            cp949: deltas.extended(CP949_LEN, &CP949),
-            jis_rev: OnceLock::new(),
-            gbk_rev: OnceLock::new(),
-            big5_rev: OnceLock::new(),
-            cp949_rev: OnceLock::new(),
+            jis: Charset::new(JIS, deltas.sequence(JIS_LEN)),
+            gbk: Charset::new(GBK, deltas.extended(GBK_LEN, &EXTENDED_GBK)),
+            big5: Charset::new(BIG5, deltas.sequence(BIG5_LEN)),
+            cp949: Charset::new(CP949, deltas.extended(CP949_LEN, &EXTENDED_CP949)),
             gb18030_bmp: OnceLock::new(),
         }
     })
 }
 
 impl Tables {
-    fn jis_rev(&self) -> &Reverse {
-        self.jis_rev
-            .get_or_init(|| Reverse::new(&self.jis0208, 94, 0, |col| col as u8))
-    }
-
-    fn gbk_rev(&self) -> &Reverse {
-        self.gbk_rev
-            .get_or_init(|| Reverse::new(&self.gbk, 190, 0x81, gbk_trail_byte))
-    }
-
-    fn big5_rev(&self) -> &Reverse {
-        self.big5_rev
-            .get_or_init(|| Reverse::new(&self.big5, 157, 0x81, big5_trail_byte))
-    }
-
-    fn cp949_rev(&self) -> &Reverse {
-        self.cp949_rev
-            .get_or_init(|| Reverse::new(&self.cp949, 178, 0x81, cp949_trail_byte))
-    }
-
     fn gb18030_bmp(&self) -> &[u16] {
         self.gb18030_bmp.get_or_init(|| {
-            let rev = self.gbk_rev();
-            let mut unmapped = Vec::with_capacity(40_000);
-            for cp in 0x0080u16..=0xFFFF {
-                if (0xD800..=0xDFFF).contains(&cp) {
-                    continue;
-                }
-                if rev.get(cp).is_none() {
-                    unmapped.push(cp);
-                }
-            }
-            unmapped
+            (0x0080..=0xFFFF)
+                .filter(|cp| !(0xD800..=0xDFFF).contains(cp))
+                .filter(|cp| self.gbk.encode(u32::from(*cp)).is_none())
+                .collect()
         })
-    }
-}
-
-fn gbk_trail_index(b2: u8) -> Option<usize> {
-    match b2 {
-        0x40..=0x7E => Some(usize::from(b2 - 0x40)),
-        0x80..=0xFE => Some(usize::from(b2 - 0x80) + 63),
-        _ => None,
-    }
-}
-
-fn gbk_trail_byte(idx: usize) -> u8 {
-    if idx < 63 {
-        0x40 + idx as u8
-    } else {
-        0x80 + (idx - 63) as u8
-    }
-}
-
-fn big5_trail_index(b2: u8) -> Option<usize> {
-    match b2 {
-        0x40..=0x7E => Some(usize::from(b2 - 0x40)),
-        0xA1..=0xFE => Some(usize::from(b2 - 0xA1) + 63),
-        _ => None,
-    }
-}
-
-fn big5_trail_byte(idx: usize) -> u8 {
-    if idx < 63 {
-        0x40 + idx as u8
-    } else {
-        0xA1 + (idx - 63) as u8
-    }
-}
-
-fn cp949_trail_index(b2: u8) -> Option<usize> {
-    match b2 {
-        0x41..=0x5A => Some(usize::from(b2 - 0x41)),
-        0x61..=0x7A => Some(usize::from(b2 - 0x61) + 26),
-        0x81..=0xFE => Some(usize::from(b2 - 0x81) + 52),
-        _ => None,
-    }
-}
-
-fn cp949_trail_byte(idx: usize) -> u8 {
-    if idx < 26 {
-        0x41 + idx as u8
-    } else if idx < 52 {
-        0x61 + (idx - 26) as u8
-    } else {
-        0x81 + (idx - 52) as u8
     }
 }
 
@@ -339,296 +324,181 @@ pub(crate) fn parse_legacy(key: &str) -> Option<LegacyKind> {
 
 /// Decodes `bytes` using `kind`. Returns `Err(first_bad_byte)` on the first
 /// invalid sequence when `mode != ErrorMode::Ignore`.
-pub(crate) fn decode_legacy(kind: LegacyKind, mode: ErrorMode, bytes: &[u8]) -> Result<String, u8> {
+pub(crate) fn decode_legacy(
+    kind: LegacyKind,
+    mode: ErrorMode,
+    mut bytes: &[u8],
+) -> Result<String, u8> {
     let tbl = tables();
     let mut out = String::with_capacity(bytes.len());
-    match kind {
-        LegacyKind::SingleByte(slot) => decode_single_byte(tbl, slot, mode, bytes, &mut out)?,
-        LegacyKind::ShiftJis => decode_shift_jis(tbl, mode, bytes, &mut out)?,
-        LegacyKind::EucJp => decode_euc_jp(tbl, mode, bytes, &mut out)?,
-        LegacyKind::Iso2022Jp => decode_iso_2022_jp(tbl, mode, bytes, &mut out)?,
-        LegacyKind::Gb2312 | LegacyKind::Gbk | LegacyKind::Gb18030 => {
-            decode_gb(tbl, kind, mode, bytes, &mut out)?
+    let mut kanji = false;
+    while let Some(&first) = bytes.first() {
+        if kind == LegacyKind::Iso2022Jp
+            && let Some((escape, rest)) = bytes.split_first_chunk()
+            && let Some(starts_kanji) = match escape {
+                b"\x1B$B" | b"\x1B$@" => Some(true),
+                b"\x1B(B" | b"\x1B(J" => Some(false),
+                _ => None,
+            }
+        {
+            kanji = starts_kanji;
+            bytes = rest;
+            continue;
         }
-        LegacyKind::Big5 => decode_big5(tbl, mode, bytes, &mut out)?,
-        LegacyKind::EucKr | LegacyKind::Cp949 => decode_euc_kr(tbl, kind, mode, bytes, &mut out)?,
+        let decoded = if first < 0x80 && !kanji {
+            Some((char::from(first), 1))
+        } else {
+            tbl.decode_first(kind, first, bytes)
+        };
+        let len = match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                len
+            }
+            None if mode == ErrorMode::Ignore => 1,
+            None => return Err(first),
+        };
+        bytes = bytes.get(len..).unwrap_or_default();
     }
     Ok(out)
 }
 
-fn fail(mode: ErrorMode, b: u8) -> Result<(), u8> {
-    if mode == ErrorMode::Ignore {
-        Ok(())
-    } else {
-        Err(b)
-    }
-}
-
-fn decode_single_byte(
-    tbl: &Tables,
-    slot: usize,
-    mode: ErrorMode,
-    bytes: &[u8],
-    out: &mut String,
-) -> Result<(), u8> {
-    let map = tbl.single_byte.at(slot);
-    for &b in bytes {
-        if b < 0x80 {
-            out.push(char::from(b));
-        } else {
-            let cp = map[usize::from(b - 0x80)];
-            match char::from_u32(u32::from(cp)).filter(|_| cp != 0) {
-                Some(c) => out.push(c),
-                None => fail(mode, b)?,
-            }
-        }
-    }
-    Ok(())
-}
-
-fn decode_shift_jis(
-    tbl: &Tables,
-    mode: ErrorMode,
-    bytes: &[u8],
-    out: &mut String,
-) -> Result<(), u8> {
-    let mut i = 0;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-        } else if (0xA1..=0xDF).contains(&b1) {
-            if let Some(c) = char::from_u32(0xFF61 + u32::from(b1 - 0xA1)) {
-                out.push(c);
-            }
-            i += 1;
-        } else if let Some(&b2) = bytes.get(i + 1)
-            && let Some((row, col)) = sjis_to_jis(b1, b2)
-            && let Some(c) = char::from_u32(u32::from(
-                tbl.jis0208
-                    .copy_at(usize::from(row) * 94 + usize::from(col)),
-            ))
-            .filter(|c| *c != '\0')
-        {
-            out.push(c);
-            i += 2;
-        } else {
-            fail(mode, b1)?;
-            i += 1;
-        }
-    }
-    Ok(())
-}
-
-fn decode_euc_jp(tbl: &Tables, mode: ErrorMode, bytes: &[u8], out: &mut String) -> Result<(), u8> {
-    let mut i = 0;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-        } else if b1 == 0x8E
-            && let Some(&b2) = bytes.get(i + 1)
-            && (0xA1..=0xDF).contains(&b2)
-        {
-            if let Some(c) = char::from_u32(0xFF61 + u32::from(b2 - 0xA1)) {
-                out.push(c);
-            }
-            i += 2;
-        } else if (0xA1..=0xFE).contains(&b1)
-            && let Some(&b2) = bytes.get(i + 1)
-            && (0xA1..=0xFE).contains(&b2)
-            && let Some(c) = char::from_u32(u32::from(
-                tbl.jis0208
-                    .copy_at(usize::from(b1 - 0xA1) * 94 + usize::from(b2 - 0xA1)),
-            ))
-            .filter(|c| *c != '\0')
-        {
-            out.push(c);
-            i += 2;
-        } else {
-            fail(mode, b1)?;
-            i += 1;
-        }
-    }
-    Ok(())
-}
-
-fn decode_iso_2022_jp(
-    tbl: &Tables,
-    mode: ErrorMode,
-    bytes: &[u8],
-    out: &mut String,
-) -> Result<(), u8> {
-    let mut i = 0;
-    let mut kanji = false;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 == 0x1B
-            && let Some(seq) = bytes.get(i..i + 3)
-        {
-            match seq {
-                [0x1B, b'$', b'B' | b'@'] => {
-                    kanji = true;
-                    i += 3;
-                    continue;
-                }
-                [0x1B, b'(', b'B' | b'J'] => {
-                    kanji = false;
-                    i += 3;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        if kanji {
-            if (0x21..=0x7E).contains(&b1)
-                && let Some(&b2) = bytes.get(i + 1)
-                && (0x21..=0x7E).contains(&b2)
-                && let Some(c) = char::from_u32(u32::from(
-                    tbl.jis0208
-                        .copy_at(usize::from(b1 - 0x21) * 94 + usize::from(b2 - 0x21)),
-                ))
-                .filter(|c| *c != '\0')
-            {
-                out.push(c);
-                i += 2;
-            } else {
-                fail(mode, b1)?;
-                i += 1;
-            }
-        } else if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-        } else {
-            fail(mode, b1)?;
-            i += 1;
-        }
-    }
-    Ok(())
-}
-
-fn decode_gb(
-    tbl: &Tables,
-    kind: LegacyKind,
-    mode: ErrorMode,
-    bytes: &[u8],
-    out: &mut String,
-) -> Result<(), u8> {
-    let mut i = 0;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-            continue;
-        }
-        if kind == LegacyKind::Gb18030
-            && (0x81..=0xFE).contains(&b1)
-            && let Some([_, b2, b3, b4]) = bytes
-                .get(i..i + 4)
-                .and_then(|s| <[u8; 4]>::try_from(s).ok())
-            && (0x30..=0x39).contains(&b2)
-            && (0x81..=0xFE).contains(&b3)
-            && (0x30..=0x39).contains(&b4)
-        {
-            let linear = (u32::from(b1 - 0x81) * 10 + u32::from(b2 - 0x30)) * 1260
-                + u32::from(b3 - 0x81) * 10
-                + u32::from(b4 - 0x30);
-            let decoded = if linear >= 189_000 {
-                char::from_u32(0x10000 + (linear - 189_000))
-            } else {
-                tbl.gb18030_bmp()
-                    .get(linear as usize)
-                    .and_then(|&cp| char::from_u32(u32::from(cp)))
-            };
-            if let Some(c) = decoded {
-                out.push(c);
-                i += 4;
-                continue;
-            }
-        }
-        let in_lead = if kind == LegacyKind::Gb2312 {
-            (0xA1..=0xFE).contains(&b1)
-        } else {
-            (0x81..=0xFE).contains(&b1)
+impl Tables {
+    /// Decodes the first character that is not ASCII and returns the length of
+    /// its bytes.
+    fn decode_first(&self, kind: LegacyKind, first: u8, bytes: &[u8]) -> Option<(char, usize)> {
+        use LegacyKind::*;
+        let half_width = |b: u8, len| match b {
+            0xA1..=0xDF => char::from_u32(0xFF61 + u32::from(b - 0xA1)).map(|c| (c, len)),
+            _ => None,
         };
-        if in_lead
-            && let Some(&b2) = bytes.get(i + 1)
-            && (kind != LegacyKind::Gb2312 || (0xA1..=0xFE).contains(&b2))
-            && let Some(tidx) = gbk_trail_index(b2)
-            && let Some(c) = char::from_u32(u32::from(
-                tbl.gbk.copy_at(usize::from(b1 - 0x81) * 190 + tidx),
-            ))
-            .filter(|c| *c != '\0')
-        {
-            out.push(c);
-            i += 2;
-        } else {
-            fail(mode, b1)?;
-            i += 1;
+        if let SingleByte(slot) = kind {
+            let cells = self.single_byte.at(slot);
+            return character(cells[usize::from(first - 0x80)]).map(|c| (c, 1));
         }
-    }
-    Ok(())
-}
-
-fn decode_big5(tbl: &Tables, mode: ErrorMode, bytes: &[u8], out: &mut String) -> Result<(), u8> {
-    let mut i = 0;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-        } else if (0x81..=0xFE).contains(&b1)
-            && let Some(&b2) = bytes.get(i + 1)
-            && let Some(tidx) = big5_trail_index(b2)
-            && let Some(c) = char::from_u32(u32::from(
-                tbl.big5.copy_at(usize::from(b1 - 0x81) * 157 + tidx),
-            ))
-            .filter(|c| *c != '\0')
+        if kind == ShiftJis
+            && let Some(decoded) = half_width(first, 1)
         {
-            out.push(c);
-            i += 2;
-        } else {
-            fail(mode, b1)?;
-            i += 1;
+            return Some(decoded);
         }
-    }
-    Ok(())
-}
-
-fn decode_euc_kr(
-    tbl: &Tables,
-    kind: LegacyKind,
-    mode: ErrorMode,
-    bytes: &[u8],
-    out: &mut String,
-) -> Result<(), u8> {
-    let mut i = 0;
-    while let Some(&b1) = bytes.get(i) {
-        if b1 < 0x80 {
-            out.push(char::from(b1));
-            i += 1;
-        } else {
-            let in_lead = if kind == LegacyKind::EucKr {
-                (0xA1..=0xFE).contains(&b1)
-            } else {
-                (0x81..=0xFE).contains(&b1)
-            };
-            if in_lead
-                && let Some(&b2) = bytes.get(i + 1)
-                && (kind != LegacyKind::EucKr || (0xA1..=0xFE).contains(&b2))
-                && let Some(tidx) = cp949_trail_index(b2)
-                && let Some(c) = char::from_u32(u32::from(
-                    tbl.cp949.copy_at(usize::from(b1 - 0x81) * 178 + tidx),
-                ))
-                .filter(|c| *c != '\0')
-            {
-                out.push(c);
-                i += 2;
-            } else {
-                fail(mode, b1)?;
-                i += 1;
+        let &second = bytes.get(1)?;
+        let c = match kind {
+            SingleByte(_) => None,
+            ShiftJis => {
+                let (row, col) = sjis_to_jis(first, second)?;
+                self.jis.decode(0xA1 + row, 0xA1 + col)
             }
-        }
+            EucJp if first == 0x8E => return half_width(second, 2),
+            EucJp => self.jis.decode(first, second),
+            Iso2022Jp => self
+                .jis
+                .decode(first.checked_add(0x80)?, second.checked_add(0x80)?),
+            Gb2312 | EucKr if first < 0xA1 || second < 0xA1 => None,
+            Gb18030 if second.is_ascii_digit() => {
+                return self.decode_four(bytes).map(|c| (c, 4));
+            }
+            Gb2312 | Gbk | Gb18030 => self.gbk.decode(first, second),
+            Big5 => self.big5.decode(first, second),
+            EucKr | Cp949 => self.cp949.decode(first, second),
+        };
+        c.map(|c| (c, 2))
     }
-    Ok(())
+
+    /// Decodes a four-byte code of GB 18030.
+    fn decode_four(&self, bytes: &[u8]) -> Option<char> {
+        let &[
+            b1 @ 0x81..=0xFE,
+            b2 @ b'0'..=b'9',
+            b3 @ 0x81..=0xFE,
+            b4 @ b'0'..=b'9',
+            ..,
+        ] = bytes
+        else {
+            return None;
+        };
+        let linear = (u32::from(b1 - 0x81) * 10 + u32::from(b2 - 0x30)) * 1260
+            + u32::from(b3 - 0x81) * 10
+            + u32::from(b4 - 0x30);
+        if linear >= 189_000 {
+            return char::from_u32(0x10000 + (linear - 189_000));
+        }
+        let cp = *self.gb18030_bmp().get(linear as usize)?;
+        char::from_u32(u32::from(cp))
+    }
+
+    /// Adds the bytes of a character that is not ASCII. Returns `None` and adds
+    /// nothing when `kind` does not have the character.
+    fn encode_one(
+        &self,
+        kind: LegacyKind,
+        code: u32,
+        kanji: &mut bool,
+        out: &mut Vec<u8>,
+    ) -> Option<()> {
+        use LegacyKind::*;
+        let half_width = match code {
+            0xFF61..=0xFF9F => Some((0xA1 + (code - 0xFF61)) as u8),
+            _ => None,
+        };
+        let (b1, b2) = match (kind, half_width) {
+            (SingleByte(slot), _) => {
+                let cells = self.single_byte.at(slot);
+                let column = cells.iter().position(|&cell| u32::from(cell) == code)?;
+                out.push(0x80 + column as u8);
+                return Some(());
+            }
+            (ShiftJis, Some(byte)) => {
+                out.push(byte);
+                return Some(());
+            }
+            (ShiftJis, None) => {
+                let (b1, b2) = self.jis.encode(code)?;
+                jis_to_sjis(b1 - 0xA1, b2 - 0xA1)
+            }
+            (EucJp, Some(byte)) => (0x8E, byte),
+            (EucJp, None) => self.jis.encode(code)?,
+            (Iso2022Jp, _) => {
+                let (b1, b2) = self.jis.encode(code)?;
+                if !std::mem::replace(kanji, true) {
+                    out.extend_from_slice(b"\x1B$B");
+                }
+                (b1 - 0x80, b2 - 0x80)
+            }
+            (Gb2312, _) => self.gbk.encode(code).filter(is_standard)?,
+            (Gbk, _) => self.gbk.encode(code)?,
+            (Gb18030, _) => match self.gbk.encode(code) {
+                Some(bytes) => bytes,
+                None => {
+                    out.extend_from_slice(&self.encode_four(code)?);
+                    return Some(());
+                }
+            },
+            (Big5, _) => self.big5.encode(code)?,
+            (EucKr, _) => self.cp949.encode(code).filter(is_standard)?,
+            (Cp949, _) => self.cp949.encode(code)?,
+        };
+        out.extend_from_slice(&[b1, b2]);
+        Some(())
+    }
+
+    /// The four-byte code of a character in GB 18030.
+    fn encode_four(&self, code: u32) -> Option<[u8; 4]> {
+        let linear = match u16::try_from(code) {
+            Ok(cp) => self.gb18030_bmp().binary_search(&cp).ok()? as u32,
+            Err(_) => 189_000 + (code - 0x10000),
+        };
+        Some([
+            (linear / 12_600) as u8 + 0x81,
+            (linear / 1260 % 10) as u8 + 0x30,
+            (linear / 10 % 126) as u8 + 0x81,
+            (linear % 10) as u8 + 0x30,
+        ])
+    }
+}
+
+/// Tells whether a code is in the older standard that GBK or CP949 extends.
+fn is_standard(&(lead, trail): &(u8, u8)) -> bool {
+    lead >= 0xA1 && trail >= 0xA1
 }
 
 /// Encodes `text` using `kind`. Returns `Err(c)` on the first unencodable
@@ -640,148 +510,28 @@ pub(crate) fn encode_legacy(
 ) -> Result<Vec<u8>, char> {
     let tbl = tables();
     let mut out = Vec::with_capacity(text.len());
-    let unencodable = |c: char, out: &mut Vec<u8>| -> Result<(), char> {
-        match mode {
-            ErrorMode::Strict => Err(c),
-            ErrorMode::Ignore => Ok(()),
-            ErrorMode::Translit => {
-                out.push(b'?');
-                Ok(())
-            }
-        }
-    };
-    let mut iso_kanji = false;
+    let mut kanji = false;
     for c in text.chars() {
-        let code = u32::from(c);
-        match kind {
-            LegacyKind::SingleByte(slot) => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some(pos) = tbl.single_byte.at(slot).iter().position(|&v| v == cp16)
-                {
-                    out.push(0x80 + pos as u8);
-                } else {
-                    unencodable(c, &mut out)?;
-                }
+        let ascii = if c.is_ascii() {
+            c as u8
+        } else if tbl
+            .encode_one(kind, u32::from(c), &mut kanji, &mut out)
+            .is_some()
+        {
+            continue;
+        } else {
+            match mode {
+                ErrorMode::Strict => return Err(c),
+                ErrorMode::Ignore => continue,
+                ErrorMode::Translit => b'?',
             }
-            LegacyKind::ShiftJis => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if (0xFF61..=0xFF9F).contains(&code) {
-                    out.push((0xA1 + (code - 0xFF61)) as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((row, col)) = tbl.jis_rev().get(cp16)
-                {
-                    let (b1, b2) = jis_to_sjis(row, col);
-                    out.push(b1);
-                    out.push(b2);
-                } else {
-                    unencodable(c, &mut out)?;
-                }
-            }
-            LegacyKind::EucJp => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if (0xFF61..=0xFF9F).contains(&code) {
-                    out.push(0x8E);
-                    out.push((0xA1 + (code - 0xFF61)) as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((row, col)) = tbl.jis_rev().get(cp16)
-                {
-                    out.push(0xA1 + row);
-                    out.push(0xA1 + col);
-                } else {
-                    unencodable(c, &mut out)?;
-                }
-            }
-            LegacyKind::Iso2022Jp => {
-                if code < 0x80 {
-                    if iso_kanji {
-                        out.extend_from_slice(b"\x1B(B");
-                        iso_kanji = false;
-                    }
-                    out.push(code as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((row, col)) = tbl.jis_rev().get(cp16)
-                {
-                    if !iso_kanji {
-                        out.extend_from_slice(b"\x1B$B");
-                        iso_kanji = true;
-                    }
-                    out.push(0x21 + row);
-                    out.push(0x21 + col);
-                } else {
-                    if iso_kanji && mode == ErrorMode::Translit {
-                        out.extend_from_slice(b"\x1B(B");
-                        iso_kanji = false;
-                    }
-                    unencodable(c, &mut out)?;
-                }
-            }
-            LegacyKind::Gb2312 | LegacyKind::Gbk | LegacyKind::Gb18030 => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((b1, b2)) = tbl.gbk_rev().get(cp16)
-                    && (kind != LegacyKind::Gb2312 || (b1 >= 0xA1 && b2 >= 0xA1))
-                {
-                    out.push(b1);
-                    out.push(b2);
-                } else if kind == LegacyKind::Gb18030 {
-                    let linear = if code >= 0x10000 {
-                        Some(189_000 + (code - 0x10000))
-                    } else if let Ok(cp16) = u16::try_from(code) {
-                        tbl.gb18030_bmp()
-                            .binary_search(&cp16)
-                            .ok()
-                            .map(|idx| idx as u32)
-                    } else {
-                        None
-                    };
-                    if let Some(linear) = linear {
-                        let b4 = (linear % 10) as u8 + 0x30;
-                        let r = linear / 10;
-                        let b3 = (r % 126) as u8 + 0x81;
-                        let r = r / 126;
-                        let b2 = (r % 10) as u8 + 0x30;
-                        let b1 = (r / 10) as u8 + 0x81;
-                        out.extend_from_slice(&[b1, b2, b3, b4]);
-                    } else {
-                        unencodable(c, &mut out)?;
-                    }
-                } else {
-                    unencodable(c, &mut out)?;
-                }
-            }
-            LegacyKind::Big5 => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((b1, b2)) = tbl.big5_rev().get(cp16)
-                {
-                    out.push(b1);
-                    out.push(b2);
-                } else {
-                    unencodable(c, &mut out)?;
-                }
-            }
-            LegacyKind::EucKr | LegacyKind::Cp949 => {
-                if code < 0x80 {
-                    out.push(code as u8);
-                } else if let Ok(cp16) = u16::try_from(code)
-                    && let Some((b1, b2)) = tbl.cp949_rev().get(cp16)
-                    && (kind != LegacyKind::EucKr || (b1 >= 0xA1 && b2 >= 0xA1))
-                {
-                    out.push(b1);
-                    out.push(b2);
-                } else {
-                    unencodable(c, &mut out)?;
-                }
-            }
+        };
+        if std::mem::take(&mut kanji) {
+            out.extend_from_slice(b"\x1B(B");
         }
+        out.push(ascii);
     }
-    if iso_kanji {
+    if kanji {
         out.extend_from_slice(b"\x1B(B");
     }
     Ok(out)

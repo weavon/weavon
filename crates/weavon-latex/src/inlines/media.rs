@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{IntoText as _, percent_encode_chars};
 
 const SVG_RASTER_SCALE: f64 = 2.0;
 
@@ -14,16 +14,9 @@ fn companion_png_path(path: &str) -> String {
 
 /// Percent-encodes the characters of an image path that Pandoc encodes.
 fn encode_image_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        if matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}') {
-            out.push('%');
-            weavon_data::push_hex(&mut out, u64::from(c as u32), 2, true);
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    percent_encode_chars(path, &|c| {
+        matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}')
+    })
 }
 
 impl LatexWriter<'_> {
@@ -143,23 +136,11 @@ impl LatexWriter<'_> {
         let (png_bytes, _width, _height, unsupported) =
             weavon_vector::svg_to_png(&item.contents, SVG_RASTER_SCALE, &SvgLimits::default())
                 .ok()?;
-        if !unsupported.is_empty() {
-            let mut features = Vec::new();
-            for feat in &unsupported {
-                if !features.contains(&feat.feature.as_str()) {
-                    features.push(feat.feature.as_str());
-                }
-            }
-            self.diagnostics.push(Diagnostic::warning(
-                "W_SVG_FEATURE_UNSUPPORTED",
-                weavon_data::concat4(
-                    "SVG '",
-                    lookup_key,
-                    "' uses unsupported feature(s) skipped during rasterization: ",
-                    &features.join(", "),
-                ),
+        self.diagnostics
+            .extend(weavon_vector::skipped_features_warning(
+                lookup_key,
+                &unsupported,
             ));
-        }
         media.insert(
             png_path.clone(),
             MediaItem {

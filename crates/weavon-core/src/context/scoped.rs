@@ -12,8 +12,7 @@ use crate::byte_source::ByteSource;
 use crate::logging::LogMessage;
 
 use super::native::{
-    PipeCollector, PipeRecv, check_environment_change, exit_code, os_text, path_text,
-    spawn_pipe_reader,
+    PipeCollector, PipeRecv, change_environment, exit_code, os_text, path_text, spawn_pipe_reader,
 };
 use super::{
     Accounts, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost, Host, NativeHost,
@@ -324,15 +323,7 @@ impl Host for ScopedNativeHost {
     }
 
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        check_environment_change(name, value)?;
-        let val = value.map(crate::shared::text_from);
-        if let Some((_, slot)) = self.env_overrides.iter_mut().find(|(k, _)| k == name) {
-            *slot = val;
-        } else {
-            self.env_overrides
-                .push((crate::shared::text_from(name), val));
-        }
-        Ok(())
+        change_environment(&mut self.env_overrides, name, value)
     }
 
     fn run_process(

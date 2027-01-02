@@ -177,48 +177,11 @@ pub(super) fn sanitize_epub2_attributes(doc: &mut Pandoc) {
     struct Sanitize;
     impl VisitorMut for Sanitize {
         fn block(&mut self, block: &mut Block) {
-            match block {
-                Block::CodeBlock(b) => clean(&mut b.0),
-                Block::Header(b) => clean(&mut b.1),
-                Block::Div(b) => clean(&mut b.0),
-                Block::Figure(b) => clean(&mut b.0),
-                Block::Table(table) => {
-                    clean(&mut table.attr);
-                    clean(&mut table.head.attr);
-                    for row in &mut table.head.rows {
-                        clean(&mut row.attr);
-                        for cell in &mut row.cells {
-                            clean(&mut cell.attr);
-                        }
-                    }
-                    for body in &mut table.bodies {
-                        clean(&mut body.attr);
-                        for row in body.head.iter_mut().chain(body.body.iter_mut()) {
-                            clean(&mut row.attr);
-                            for cell in &mut row.cells {
-                                clean(&mut cell.attr);
-                            }
-                        }
-                    }
-                    clean(&mut table.foot.attr);
-                    for row in &mut table.foot.rows {
-                        clean(&mut row.attr);
-                        for cell in &mut row.cells {
-                            clean(&mut cell.attr);
-                        }
-                    }
-                }
-                _ => {}
-            }
+            block.each_attr_mut(&mut clean);
         }
 
         fn inline(&mut self, inline: &mut Inline) {
-            match inline {
-                Inline::Code(b) => clean(&mut b.0),
-                Inline::Link(b) | Inline::Image(b) => clean(&mut b.0),
-                Inline::Span(b) => clean(&mut b.0),
-                _ => {}
-            }
+            inline.attr_mut().into_iter().for_each(clean);
         }
     }
 

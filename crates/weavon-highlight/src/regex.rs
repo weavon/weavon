@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 #[cfg(test)]
 mod bound_tests;
+mod chars;
 mod compile;
 mod fast_compile;
 #[cfg(test)]

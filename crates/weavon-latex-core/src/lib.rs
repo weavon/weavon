@@ -16,31 +16,7 @@ use weavon_layout_core::{FastLine, Sink};
 
 /// Lookup table of ASCII bytes that [`escape::StringContext::Text`] keeps
 /// unchanged in every position.
-const PLAIN_LATEX: [bool; 256] = {
-    let mut table = [false; 256];
-    let mut b = b'0';
-    while b <= b'9' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let mut b = b'A';
-    while b <= b'Z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let mut b = b'a';
-    while b <= b'z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let extra = *b" .,;:()*+=/@";
-    let mut i = 0;
-    while i < extra.len() {
-        table[extra[i] as usize] = true;
-        i += 1;
-    }
-    table
-};
+const PLAIN_LATEX: [bool; 256] = escape::letters_digits_and(b" .,;:()*+=/@");
 
 /// Lookup table of ASCII bytes that [`is_plain_url`] accepts directly without
 /// URL escaping or percent encoding.

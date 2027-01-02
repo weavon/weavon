@@ -129,10 +129,12 @@ pub fn make_sections_with_budget(
     max_depth: usize,
     max_number_bytes: Option<usize>,
 ) -> Result<Vec<Block>> {
-    let mut lowest = None;
-    blocks
-        .iter()
-        .for_each(|block| lowest_level(block, &mut lowest));
+    let mut lowest: Option<i64> = None;
+    weavon_ast::walk::query_blocks(&blocks, |block| {
+        if let Block::Header(b) = block {
+            lowest = Some(lowest.map_or(b.0, |level| level.min(b.0)));
+        }
+    });
     let top_level = lowest.unwrap_or(1);
     let mut state = Sections {
         number,
@@ -143,107 +145,6 @@ pub fn make_sections_with_budget(
         max_number_bytes,
     };
     state.sections(blocks, 1)
-}
-
-/// Finds the lowest level of each heading in a block, also inside notes.
-fn lowest_level(block: &Block, lowest: &mut Option<i64>) {
-    let note = |inlines: &[Inline], lowest: &mut Option<i64>| {
-        inlines
-            .iter()
-            .for_each(|inline| lowest_in_inline(inline, lowest));
-    };
-    match block {
-        Block::Header(b) => {
-            let (level, _, inlines) = &**b;
-            *lowest = Some(lowest.map_or(*level, |current| current.min(*level)));
-            note(inlines, lowest);
-        }
-        Block::Plain(inlines) | Block::Para(inlines) => note(inlines, lowest),
-        Block::LineBlock(lines) => lines.iter().for_each(|line| note(line, lowest)),
-        Block::BlockQuote(blocks) => {
-            blocks.iter().for_each(|b| lowest_level(b, lowest));
-        }
-        Block::Div(bx) => {
-            let (_, blocks) = &**bx;
-            blocks.iter().for_each(|b| lowest_level(b, lowest));
-        }
-        Block::Figure(bx) => {
-            let (_, caption, blocks) = &**bx;
-            if let Some(short) = &caption.short {
-                note(short, lowest);
-            }
-            caption
-                .long
-                .iter()
-                .chain(blocks)
-                .for_each(|b| lowest_level(b, lowest));
-        }
-        Block::BulletList(items) => {
-            items.iter().flatten().for_each(|b| lowest_level(b, lowest));
-        }
-        Block::OrderedList(bx) => {
-            let (_, items) = &**bx;
-            items.iter().flatten().for_each(|b| lowest_level(b, lowest));
-        }
-        Block::DefinitionList(items) => {
-            for (term, definitions) in items {
-                note(term, lowest);
-                definitions
-                    .iter()
-                    .flatten()
-                    .for_each(|b| lowest_level(b, lowest));
-            }
-        }
-        Block::Table(table) => {
-            if let Some(short) = &table.caption.short {
-                note(short, lowest);
-            }
-            table
-                .caption
-                .long
-                .iter()
-                .for_each(|b| lowest_level(b, lowest));
-            let rows = table.rows();
-            rows.flat_map(|row| &row.cells)
-                .flat_map(|cell| &cell.content)
-                .for_each(|b| lowest_level(b, lowest));
-        }
-        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-    }
-}
-
-fn lowest_in_inline(inline: &Inline, lowest: &mut Option<i64>) {
-    use Inline::*;
-    match inline {
-        Note(blocks) => blocks.iter().for_each(|b| lowest_level(b, lowest)),
-        Emph(items)
-        | Underline(items)
-        | Strong(items)
-        | Strikeout(items)
-        | Superscript(items)
-        | Subscript(items)
-        | SmallCaps(items)
-        | Quoted(_, items) => {
-            items.iter().for_each(|i| lowest_in_inline(i, lowest));
-        }
-        Link(b) | Image(b) => {
-            b.1.iter().for_each(|i| lowest_in_inline(i, lowest));
-        }
-        Span(b) => {
-            b.1.iter().for_each(|i| lowest_in_inline(i, lowest));
-        }
-        Cite(b) => {
-            for citation in &b.0 {
-                citation
-                    .prefix
-                    .iter()
-                    .chain(&citation.suffix)
-                    .for_each(|i| lowest_in_inline(i, lowest));
-            }
-            b.1.iter().for_each(|i| lowest_in_inline(i, lowest));
-        }
-        Str(_) | Space | SoftBreak | LineBreak | Code(..) | Math(..) | RawInline(..) => {}
-    }
 }
 
 /// The level of the section that a block starts, or `None` for a block

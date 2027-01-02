@@ -83,16 +83,17 @@ pub fn version_text_with_data_dirs(
             weavon_data::push2(&mut text, " +", name);
         }
     }
-    text.push_str("\nUser data directory: ");
-    text.push_str(user_data_dir);
     text.push('\n');
+    push_data_dirs(&mut text, user_data_dir, pandoc_data_dirs);
+    text
+}
+
+fn push_data_dirs(text: &mut String, user_data_dir: &str, pandoc_data_dirs: Option<&str>) {
+    weavon_data::push3(text, "User data directory: ", user_data_dir, "\n");
     if let Some(dirs) = pandoc_data_dirs {
-        text.push_str("PANDOC_DATA_DIRS: ");
-        text.push_str(dirs);
-        text.push('\n');
+        weavon_data::push3(text, "PANDOC_DATA_DIRS: ", dirs, "\n");
     }
     text.push_str(COPYRIGHT);
-    text
 }
 
 pub(crate) static COMMAND_FEATURES: &[&str] = &[
@@ -132,15 +133,7 @@ pub fn short_version_text_with_data_dirs(
         240 + user_data_dir.len() + pandoc_data_dirs.map_or(0, |v| v.len() + 20),
     );
     push_version_head(&mut text, program);
-    text.push_str("User data directory: ");
-    text.push_str(user_data_dir);
-    text.push('\n');
-    if let Some(dirs) = pandoc_data_dirs {
-        text.push_str("PANDOC_DATA_DIRS: ");
-        text.push_str(dirs);
-        text.push('\n');
-    }
-    text.push_str(COPYRIGHT);
+    push_data_dirs(&mut text, user_data_dir, pandoc_data_dirs);
     text
 }
 

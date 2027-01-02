@@ -468,11 +468,11 @@ fn ported_doclayout_offsets_and_lengths() {
     for (text, want) in lengths {
         assert_eq!(real_length(text), *want, "{text:?}");
     }
-    for &(cp, _, _) in weavon_layout_core::tables::EMOJI_ROWS {
-        let Some(c) = std::char::from_u32(cp) else {
-            continue;
-        };
+    let emoji = include_str!("../../weavon-layout-core/data/emoji.tsv");
+    for row in emoji.lines().filter(|row| !row.starts_with('#')) {
+        let code_point = row.split('\t').next().unwrap();
+        let c = char::from_u32(u32::from_str_radix(code_point, 16).unwrap()).unwrap();
         let base = real_length(&c.to_string());
-        assert!(base == 1 || base == 2, "U+{cp:04X}");
+        assert!(base == 1 || base == 2, "U+{code_point}");
     }
 }

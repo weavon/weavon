@@ -1,6 +1,6 @@
 use weavon::Text;
 use weavon::ast::walk::query_inlines;
-use weavon::ast::{Attr, Caption, Row};
+use weavon::ast::{Attr, Caption, PartMut, Row};
 use weavon::shared::IntoText;
 
 use super::*;
@@ -291,35 +291,13 @@ impl Selection<'_> {
             _ => {}
         }
         let tracks = &tracks;
-        let kept = match inline {
-            Inline::Emph(inlines)
-            | Inline::Underline(inlines)
-            | Inline::Strong(inlines)
-            | Inline::Strikeout(inlines)
-            | Inline::Superscript(inlines)
-            | Inline::Subscript(inlines)
-            | Inline::SmallCaps(inlines)
-            | Inline::Quoted(_, inlines) => self.inlines(inlines, tracks),
-            Inline::Link(target) | Inline::Image(target) => self.inlines(&mut target.1, tracks),
-            Inline::Span(span) => self.inlines(&mut span.1, tracks),
-            Inline::Cite(cite) => {
-                let mut kept = Kept::Empty;
-                for citation in &mut cite.0 {
-                    kept = kept
-                        .max(self.inlines(&mut citation.prefix, tracks))
-                        .max(self.inlines(&mut citation.suffix, tracks));
-                }
-                kept.max(self.inlines(&mut cite.1, tracks))
-            }
-            Inline::Note(blocks) => self.blocks(blocks, tracks),
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => Kept::Empty,
-        };
+        let mut kept = Kept::Empty;
+        inline.each_part_mut(&mut |part| {
+            kept = kept.max(match part {
+                PartMut::Inlines(list) | PartMut::ShortCaption(list) => self.inlines(list, tracks),
+                PartMut::Blocks(list) | PartMut::Caption(list) => self.blocks(list, tracks),
+            });
+        });
         if kept == Kept::Empty {
             self.leaf(tracks)
         } else {

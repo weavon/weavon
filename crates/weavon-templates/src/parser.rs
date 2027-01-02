@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::ucd::is_haskell_space as is_space;
 
 use weavon_layout::{literal, space};
 
@@ -63,21 +64,6 @@ impl Reply {
             err: PErr::unknown(pos),
         }
     }
-}
-
-/// Haskell `isSpace`.
-fn is_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t'..='\r'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-    )
 }
 
 fn is_spacy(c: char) -> bool {

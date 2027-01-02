@@ -7,8 +7,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
 use weavon_ast::{Format, Inline, MathType, QuoteType, Text};
-use weavon_core::shared::is_haskell_alphanum;
-pub use weavon_core::shared::is_haskell_space;
+use weavon_core::shared::{is_haskell_alphanum, is_haskell_space};
 use weavon_core::{Extension, Extensions};
 use weavon_tagsoup::is_haskell_alpha;
 
@@ -57,7 +56,9 @@ impl Inlines {
     }
 }
 
-fn push_inline(vec: &mut Vec<Inline>, inline: Inline) {
+/// Appends one inline and joins it with the last one where the `Inlines`
+/// monoid of Pandoc does.
+pub fn push_inline(vec: &mut Vec<Inline>, inline: Inline) {
     let Some(last) = vec.last_mut() else {
         vec.push(inline);
         return;
@@ -707,38 +708,6 @@ fn collect(chars: &[char], from: usize, to: usize) -> Text {
         .collect()
 }
 
-/// Escapes the characters that Pandoc escapes in a URL.
-pub fn escape_uri_cold(url: &str) -> Text {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let needs_escape = |b: u8| {
-        b <= 0x20
-            || b >= 0x80
-            || matches!(
-                b,
-                b'<' | b'>' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
-            )
-    };
-    if !url.bytes().any(needs_escape) {
-        return text_from(url);
-    }
-    let mut out = Text::with_capacity(url.len());
-    for c in url.chars() {
-        if is_haskell_space(c)
-            || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-        {
-            let mut buffer = [0u8; 4];
-            for byte in c.encode_utf8(&mut buffer).bytes() {
-                out.push('%');
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// Returns the value of one property of a `style` attribute.
 pub fn style_property(style: &str, property: &str) -> Option<Text> {
     style.split(';').find_map(|declaration| {
@@ -1109,7 +1078,10 @@ mod tests {
 
     #[test]
     fn escapes_urls_and_reads_styles() {
-        assert_eq!(escape_uri_cold(" sp ace "), "%20sp%20ace%20");
+        assert_eq!(
+            weavon_core::shared::escape_uri(" sp ace "),
+            "%20sp%20ace%20"
+        );
         assert_eq!(
             style_property("color:red; Width: 25% ;", "width").as_deref(),
             Some("25%")

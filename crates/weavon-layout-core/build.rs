@@ -1,104 +1,93 @@
-//! Packs `src/tables.rs` width ranges and emoji flags into compact delta-varint blobs.
+//! Packs the width ranges and the emoji flags of `data` into varints.
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::{env, fs, io};
 
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum Class {
-    Narrow = 0,
-    Wide = 1,
-    Combining = 2,
-    Control = 3,
-    Zwj = 4,
-    EmojiPresentationMod = 5,
-    EmojiSkinToneMod = 6,
+/// The width classes in the order of `width::Class`.
+const CLASSES: [&str; 7] = [
+    "Narrow",
+    "Wide",
+    "Combining",
+    "Control",
+    "Zwj",
+    "EmojiPresentationMod",
+    "EmojiSkinToneMod",
+];
+
+fn bad(path: &str, line: &str) -> io::Error {
+    io::Error::other(format!("{path}: {line:?}"))
 }
 
-macro_rules! ranges {
-    ($(($start:literal, $class:ident)),* $(,)?) => {
-        const RANGE_ROWS: &[(u32, Class)] = &[$(($start, Class::$class)),*];
-    };
+/// Reads rows that start with a code point and increase. `value` reads the
+/// columns after it.
+fn rows(path: &str, value: impl Fn(&str) -> Option<u32>) -> io::Result<Vec<(u32, u32)>> {
+    println!("cargo:rerun-if-changed={path}");
+    let text = fs::read_to_string(path)?;
+    let mut rows: Vec<(u32, u32)> = Vec::new();
+    for line in text.lines().filter(|line| !line.starts_with('#')) {
+        let row = line.split_once('\t').and_then(|(code_point, rest)| {
+            Some((u32::from_str_radix(code_point, 16).ok()?, value(rest)?))
+        });
+        let row = row.ok_or_else(|| bad(path, line))?;
+        if rows.last().is_some_and(|last| last.0 >= row.0) {
+            return Err(bad(path, line));
+        }
+        rows.push(row);
+    }
+    Ok(rows)
 }
-
-macro_rules! emojis {
-    ($(($start:literal, $variation:literal, $skin:literal)),* $(,)?) => {
-        const EMOJI_ROWS: &[(u32, bool, bool)] = &[$(($start, $variation, $skin)),*];
-    };
-}
-
-include!("src/tables.rs");
 
 fn push_varint(out: &mut Vec<u8>, mut value: u32) {
     while value >= 0x80 {
-        out.push(((value as u8) & 0x7F) | 0x80);
+        out.push(value as u8 | 0x80);
         value >>= 7;
     }
     out.push(value as u8);
 }
 
-fn pack_ranges() -> io::Result<Vec<u8>> {
+/// Packs each row as its distance from the row before it and its class.
+fn pack_ranges(rows: &[(u32, u32)]) -> Vec<u8> {
     let mut out = Vec::new();
-    push_varint(
-        &mut out,
-        u32::try_from(RANGE_ROWS.len()).map_err(io::Error::other)?,
-    );
-    let mut prev = 0u32;
-    for &(start, class) in RANGE_ROWS {
-        let delta = start
-            .checked_sub(prev)
-            .ok_or_else(|| io::Error::other("RANGE_ROWS out of order"))?;
-        prev = start;
-        push_varint(&mut out, (delta << 3) | u32::from(class as u8));
+    push_varint(&mut out, rows.len() as u32);
+    let mut previous = 0;
+    for &(start, class) in rows {
+        push_varint(&mut out, ((start - previous) << 3) | class);
+        previous = start;
     }
-    Ok(out)
+    out
 }
 
-fn pack_emoji() -> io::Result<Vec<u8>> {
+/// Packs each run of code points with the same flags. Bit 2 announces the
+/// number of code points after the first one.
+fn pack_emoji(rows: &[(u32, u32)]) -> Vec<u8> {
     let mut out = Vec::new();
-    push_varint(
-        &mut out,
-        u32::try_from(EMOJI_ROWS.len()).map_err(io::Error::other)?,
-    );
-    let mut i = 0;
-    let mut prev_end = 0u32;
-    while i < EMOJI_ROWS.len() {
-        let (start, var, skin) = EMOJI_ROWS[i];
-        let flags = (u32::from(var) << 1) | u32::from(skin);
-        let mut extra = 0u32;
-        while i + 1 < EMOJI_ROWS.len() {
-            let (next_cp, next_var, next_skin) = EMOJI_ROWS[i + 1];
-            if next_cp == start + extra + 1 && next_var == var && next_skin == skin {
-                extra += 1;
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        let gap = start
-            .checked_sub(prev_end)
-            .ok_or_else(|| io::Error::other("EMOJI_ROWS out of order"))?;
+    push_varint(&mut out, rows.len() as u32);
+    let mut previous = 0;
+    for run in rows.chunk_by(|a, b| a.0 + 1 == b.0 && a.1 == b.1) {
+        let ((start, flags), extra) = (run[0], run.len() as u32 - 1);
+        let head = ((start - previous) << 3) | flags;
         if extra == 0 {
-            push_varint(&mut out, (gap << 3) | flags);
+            push_varint(&mut out, head);
         } else {
-            push_varint(&mut out, (gap << 3) | 4 | flags);
+            push_varint(&mut out, head | 4);
             push_varint(&mut out, extra);
         }
-        prev_end = start + extra;
-        i += 1;
+        previous = start + extra;
     }
-    Ok(out)
+    out
 }
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/tables.rs");
-    let out = PathBuf::from(
-        env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
-    );
-    fs::write(out.join("ranges.bin"), pack_ranges()?)?;
-    fs::write(out.join("emoji.bin"), pack_emoji()?)?;
-    Ok(())
+    let class = |name: &str| CLASSES.iter().position(|class| *class == name);
+    let ranges = rows("data/ranges.tsv", |name| class(name)?.try_into().ok())?;
+    let emoji = rows("data/emoji.tsv", |flags| {
+        let (variation, skin) = flags.split_once('\t')?;
+        Some(variation.parse::<u32>().ok()? << 1 | skin.parse::<u32>().ok()?)
+    })?;
+    let out = env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?;
+    fs::write(Path::new(&out).join("ranges.bin"), pack_ranges(&ranges))?;
+    fs::write(Path::new(&out).join("emoji.bin"), pack_emoji(&emoji))
 }

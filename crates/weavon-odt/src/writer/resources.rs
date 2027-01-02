@@ -17,6 +17,7 @@ use weavon_ast::{Attr, Inline, MathType, Target};
 use weavon_core::shared::{
     Dimension, Unit, png_dpi_from_ppm, show_fixed, stringify, text_from, text_owned,
 };
+use weavon_core::shared::{is_ip_literal, is_uri_authority, is_uri_component};
 use weavon_core::{Context, LogMessage};
 use weavon_layout::{Doc, text};
 
@@ -480,65 +481,16 @@ fn valid_uri_reference(url: &str) -> bool {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let path = if let Some(rest) = path.strip_prefix("//") {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-        if !valid_uri_authority(authority) {
+        if !is_uri_authority(authority, is_ip_literal) {
             return false;
         }
         path
     } else {
         path
     };
-    valid_uri_component(path, b":@/")
-        && valid_uri_component(query, b":@/?")
-        && valid_uri_component(fragment, b":@/?")
-}
-
-fn valid_uri_authority(authority: &str) -> bool {
-    let (user, host) = authority.split_once('@').unwrap_or(("", authority));
-    if !valid_uri_component(user, b":") {
-        return false;
-    }
-    if let Some(literal) = host.strip_prefix('[') {
-        let Some((ip, port)) = literal.split_once(']') else {
-            return false;
-        };
-        let future = ip
-            .strip_prefix(['v', 'V'])
-            .and_then(|rest| rest.split_once('.'));
-        let valid_ip = ip.parse::<std::net::Ipv6Addr>().is_ok()
-            || future.is_some_and(|(version, address)| {
-                !version.is_empty()
-                    && version.bytes().all(|b| b.is_ascii_hexdigit())
-                    && !address.is_empty()
-                    && !address.contains('%')
-                    && valid_uri_component(address, b":")
-            });
-        return valid_ip && (port.is_empty() || port.strip_prefix(':').is_some_and(ascii_digits));
-    }
-    let (host, port) = host.split_once(':').unwrap_or((host, ""));
-    valid_uri_component(host, b"") && ascii_digits(port)
-}
-
-fn ascii_digits(text: &str) -> bool {
-    text.bytes().all(|b| b.is_ascii_digit())
-}
-
-pub(super) fn valid_uri_component(value: &str, extra: &[u8]) -> bool {
-    let mut bytes = value.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            if !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-                || !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-            {
-                return false;
-            }
-        } else if !byte.is_ascii_alphanumeric()
-            && !b"-._~!$&'()*+,;=".contains(&byte)
-            && !extra.contains(&byte)
-        {
-            return false;
-        }
-    }
-    true
+    is_uri_component(path, b":@/")
+        && is_uri_component(query, b":@/?")
+        && is_uri_component(fragment, b":@/?")
 }
 
 #[inline(never)]

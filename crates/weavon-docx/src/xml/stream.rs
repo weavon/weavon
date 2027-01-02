@@ -6,8 +6,14 @@ pub(crate) enum StreamError<E> {
     App(E),
 }
 
-impl<E> StreamError<E> {
-    fn xml(error: impl Into<XmlParseError>) -> Self {
+impl<E> From<XmlParseError> for StreamError<E> {
+    fn from(error: XmlParseError) -> Self {
+        StreamError::Xml(error)
+    }
+}
+
+impl<E> From<XmlError> for StreamError<E> {
+    fn from(error: XmlError) -> Self {
         StreamError::Xml(error.into())
     }
 }
@@ -34,23 +40,23 @@ pub(crate) fn stream_docx_body<S: BodySink>(
     notes_or_comments_have_tables: bool,
     sink: &mut S,
 ) -> Result<bool, StreamError<S::Error>> {
-    let (source, start_offset) = decode_owned_utf8(bytes).map_err(StreamError::xml)?;
+    let (source, start_offset) = decode_owned_utf8(bytes)?;
     if source.len() > MAX_INDEX {
-        return Err(StreamError::xml(XmlError::DomBudget));
+        return Err(XmlError::DomBudget.into());
     }
     let content = source.at(start_offset..);
     if let Some((idx, ch)) = first_invalid_xml_char(content) {
-        return Err(StreamError::xml(syntax_at(
+        return Err(syntax_at(
             content,
             idx,
             idx + ch.len_utf8(),
             "invalid XML 1.0 character",
-        )));
+        )
+        .into());
     }
 
     if prolog_has_doctype(content) {
-        let doc =
-            CompactDoc::parse_owned(source, start_offset, limits).map_err(StreamError::xml)?;
+        let doc = CompactDoc::parse_owned(source, start_offset, limits)?;
         let root = doc.root();
         let w_uri = sink.root(root, doc.arena()).map_err(StreamError::App)?;
         let body = root
@@ -73,9 +79,7 @@ pub(crate) fn stream_docx_body<S: BodySink>(
 
     let mut arena = Arena::with_capacity(256, 256, 128);
     let mut state = ParserState::new(start_offset, limits.clone());
-    state
-        .charge_dom(0, source.len())
-        .map_err(StreamError::xml)?;
+    state.charge_dom(0, source.len())?;
     let mut stream = StreamState::new(notes_or_comments_have_tables);
     let streamed = state.stream_body(&source, &mut arena, &mut stream, sink)?;
     limits.commit(state.dom.used());
@@ -134,36 +138,28 @@ impl ParserState {
         while self.pos < len {
             if bytes[self.pos] != b'<' {
                 let materialize = st.in_body && self.stack.len() >= 3;
-                self.parse_text(source, arena, materialize)
-                    .map_err(StreamError::xml)?;
+                self.parse_text(source, arena, materialize)?;
                 continue;
             }
             let tag_start = self.pos;
             self.pos += 1;
             if self.pos >= len {
-                return Err(StreamError::xml(self.syntax(
-                    source,
-                    tag_start,
-                    len,
-                    "unexpected EOF after '<'",
-                )));
+                return Err(self
+                    .syntax(source, tag_start, len, "unexpected EOF after '<'")
+                    .into());
             }
             match bytes[self.pos] {
                 b'/' => self.stream_end_tag(source, arena, tag_start, st, sink)?,
-                b'?' => self.parse_pi(source, tag_start).map_err(StreamError::xml)?,
+                b'?' => self.parse_pi(source, tag_start)?,
                 b'!' => {
                     let materialize = st.in_body && self.stack.len() >= 3;
                     if self
-                        .parse_bang(source, arena, tag_start, materialize)
-                        .map_err(StreamError::xml)?
+                        .parse_bang(source, arena, tag_start, materialize)?
                         .is_some()
                     {
-                        return Err(StreamError::xml(self.syntax(
-                            source,
-                            tag_start,
-                            self.pos,
-                            "unexpected DOCTYPE",
-                        )));
+                        return Err(self
+                            .syntax(source, tag_start, self.pos, "unexpected DOCTYPE")
+                            .into());
                     }
                 }
                 _ => {
@@ -181,16 +177,14 @@ impl ParserState {
                             continue;
                         }
                         // Inside `<w:body>` (depth >= 2): materialize this child subtree.
-                        let (elem_id, empty) = self
-                            .parse_start_tag(source, arena, tag_start, true)
-                            .map_err(StreamError::xml)?;
+                        let (elem_id, empty) =
+                            self.parse_start_tag(source, arena, tag_start, true)?;
                         if empty && depth_before == 2 && elem_id != NONE && st.root_seen {
                             self.emit_body_child(source, arena, elem_id, st, sink)?;
                         }
                     } else {
                         // Outside `<w:body>`: validate XML well-formedness & limits without storing nodes.
-                        self.parse_start_tag(source, arena, tag_start, false)
-                            .map_err(StreamError::xml)?;
+                        self.parse_start_tag(source, arena, tag_start, false)?;
                     }
                 }
             }
@@ -198,20 +192,17 @@ impl ParserState {
 
         if let Some(open) = self.stack.last() {
             let raw = source.at(open.raw_start..open.raw_end);
-            return Err(StreamError::xml(self.syntax(
-                source,
-                len,
-                len,
-                weavon_ast::join_text!("unclosed element <", raw, ">"),
-            )));
+            return Err(self
+                .syntax(
+                    source,
+                    len,
+                    len,
+                    weavon_ast::join_text!("unclosed element <", raw, ">"),
+                )
+                .into());
         }
         if !self.seen_root {
-            return Err(StreamError::xml(self.syntax(
-                source,
-                len,
-                len,
-                "missing root element",
-            )));
+            return Err(self.syntax(source, len, len, "missing root element").into());
         }
         Ok(st.found_body)
     }
@@ -225,9 +216,7 @@ impl ParserState {
         sink: &mut S,
     ) -> Result<(), StreamError<S::Error>> {
         let closed_depth = self.stack.len();
-        let closed_elem = self
-            .parse_end_tag(source, arena, tag_start)
-            .map_err(StreamError::xml)?;
+        let closed_elem = self.parse_end_tag(source, arena, tag_start)?;
         if st.in_body && closed_depth == 3 {
             if closed_elem != NONE && st.root_seen {
                 self.emit_body_child(source, arena, closed_elem, st, sink)?;
@@ -270,9 +259,7 @@ impl ParserState {
         st: &mut StreamState,
         sink: &mut S,
     ) -> Result<(), StreamError<S::Error>> {
-        let (elem_id, empty) = self
-            .parse_start_tag(source, arena, tag_start, true)
-            .map_err(StreamError::xml)?;
+        let (elem_id, empty) = self.parse_start_tag(source, arena, tag_start, true)?;
         if !st.root_seen {
             let root_ref = ElemRef {
                 source,
@@ -298,9 +285,7 @@ impl ParserState {
         st: &mut StreamState,
         sink: &mut S,
     ) -> Result<(), StreamError<S::Error>> {
-        let (elem_id, empty) = self
-            .parse_start_tag(source, arena, tag_start, !st.found_body)
-            .map_err(StreamError::xml)?;
+        let (elem_id, empty) = self.parse_start_tag(source, arena, tag_start, !st.found_body)?;
         if st.found_body || elem_id == NONE {
             return Ok(());
         }
@@ -359,8 +344,7 @@ impl ParserState {
             return Ok(false);
         }
         let scan = st.fast_scan(source, self.budget.limits.max_attr_bytes);
-        let Some(para) = scan_fast_para(scan, tag_start, self.fast_budget(), &mut st.buffers)
-            .map_err(StreamError::xml)?
+        let Some(para) = scan_fast_para(scan, tag_start, self.fast_budget(), &mut st.buffers)?
         else {
             return Ok(false);
         };
@@ -394,8 +378,7 @@ impl ParserState {
             return Ok(false);
         }
         let scan = st.fast_scan(source, self.budget.limits.max_attr_bytes);
-        let Some(table) = scan_fast_table(scan, tag_start, self.fast_budget(), &mut st.buffers)
-            .map_err(StreamError::xml)?
+        let Some(table) = scan_fast_table(scan, tag_start, self.fast_budget(), &mut st.buffers)?
         else {
             return Ok(false);
         };
@@ -492,73 +475,14 @@ impl ParserState {
         }
 
         // Parse just this `<...sectPr>...</...sectPr>` element using a tiny scratch arena.
-        let mut scratch = Arena {
-            decoded: String::new(),
-            pool: arena.pool.clone(),
-            elems: Vec::with_capacity(16),
-            attrs: Vec::with_capacity(16),
-            texts: Vec::new(),
-            root_ns_decls: Vec::new(),
-        };
-        let mut look = ParserState::new(self.content_start, self.budget.clone());
-        look.pos = tag_start + 1;
-        look.ns_bindings = self.ns_bindings.clone();
-        look.w_binding = self.w_binding;
-        look.seen_root = true;
-        for frame in self.stack.at(..2) {
-            look.stack.push(OpenFrame {
-                elem_id: NONE,
-                raw_start: frame.raw_start,
-                raw_end: frame.raw_end,
-                last_child: NONE,
-                last_is_text: false,
-                ns_decl_count: 0,
-            });
-        }
+        let (mut look, mut scratch) = self.look_ahead(arena, tag_start + 1);
         let Ok((elem_id, empty)) = look.parse_start_tag(source, &mut scratch, tag_start, true)
         else {
             return false;
         };
         if !empty {
-            let len = bytes.len();
-            while look.pos < len && look.stack.len() > 2 {
-                if bytes[look.pos] == b'<' {
-                    let ts = look.pos;
-                    look.pos += 1;
-                    if look.pos >= len {
-                        return false;
-                    }
-                    match bytes[look.pos] {
-                        b'/' => {
-                            if look.parse_end_tag(source, &mut scratch, ts).is_err() {
-                                return false;
-                            }
-                        }
-                        b'?' => {
-                            if look.parse_pi(source, ts).is_err() {
-                                return false;
-                            }
-                        }
-                        b'!' => {
-                            if look
-                                .parse_bang(source, &mut scratch, ts, true)
-                                .ok()
-                                .flatten()
-                                .is_some()
-                            {
-                                return false;
-                            }
-                        }
-                        _ => {
-                            if look
-                                .parse_start_tag(source, &mut scratch, ts, true)
-                                .is_err()
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                } else if look.parse_text(source, &mut scratch, true).is_err() {
+            while look.pos < bytes.len() && look.stack.len() > 2 {
+                if look.step(source, &mut scratch, true).is_none() {
                     return false;
                 }
             }
@@ -600,15 +524,12 @@ impl ParserState {
             return false;
         }
 
-        if elem_id != NONE {
-            let el = ElemRef {
+        if elem_id != NONE && is_sect_pr(source, &scratch, elem_id, w_uri) {
+            sink.sect_pr(ElemRef {
                 source,
                 arena: &scratch,
                 id: elem_id,
-            };
-            if el.ns_id() == w_uri && el.known_tag() == KnownTag::SectPr {
-                sink.sect_pr(el);
-            }
+            });
         }
         true
     }
@@ -622,7 +543,71 @@ impl ParserState {
         w_uri: SymId,
         sink: &mut S,
     ) {
-        let mut scratch = Arena {
+        let (mut look, mut scratch) = self.look_ahead(arena, self.pos);
+        let bytes = source.as_bytes();
+        while let Some(&first) = bytes.get(look.pos) {
+            let tag_start = look.pos;
+            let depth = look.stack.len();
+            let in_sect_pr = depth > 2 && look.stack.at(2).elem_id != NONE;
+            let found = match (first, bytes.get(tag_start + 1)) {
+                (b'<', Some(b'/')) => {
+                    look.pos += 1;
+                    let Ok(closed) = look.parse_end_tag(source, &mut scratch, tag_start) else {
+                        return;
+                    };
+                    if depth == 2 {
+                        return;
+                    }
+                    (depth == 3).then_some(closed)
+                }
+                (b'<', Some(next)) if !matches!(next, b'?' | b'!') => {
+                    look.pos += 1;
+                    let materialize = if depth == 2 {
+                        tag_name_ends_with_sect_pr(bytes, look.pos)
+                    } else {
+                        in_sect_pr
+                    };
+                    let Ok((id, empty)) =
+                        look.parse_start_tag(source, &mut scratch, tag_start, materialize)
+                    else {
+                        return;
+                    };
+                    let direct = depth == 2 && id != NONE;
+                    if direct && !empty && !is_sect_pr(source, &scratch, id, w_uri) {
+                        scratch.clear_nodes();
+                        if let Some(top) = look.stack.last_mut() {
+                            top.elem_id = NONE;
+                            top.last_child = NONE;
+                        }
+                    }
+                    (direct && empty).then_some(id)
+                }
+                _ => {
+                    if look.step(source, &mut scratch, in_sect_pr).is_none() {
+                        return;
+                    }
+                    None
+                }
+            };
+            let Some(id) = found.filter(|&id| id != NONE) else {
+                continue;
+            };
+            if is_sect_pr(source, &scratch, id, w_uri) {
+                sink.sect_pr(ElemRef {
+                    source,
+                    arena: &scratch,
+                    id,
+                });
+                return;
+            }
+            scratch.clear_nodes();
+        }
+    }
+
+    /// Returns a parser that reads on at `pos` in `<w:body>`, with its own
+    /// empty arena.
+    fn look_ahead(&self, arena: &Arena, pos: usize) -> (ParserState, Arena) {
+        let scratch = Arena {
             decoded: String::new(),
             pool: arena.pool.clone(),
             elems: Vec::with_capacity(16),
@@ -631,112 +616,52 @@ impl ParserState {
             root_ns_decls: Vec::new(),
         };
         let mut look = ParserState::new(self.content_start, self.budget.clone());
-        look.pos = self.pos;
+        look.pos = pos;
         look.ns_bindings = self.ns_bindings.clone();
         look.w_binding = self.w_binding;
         look.seen_root = true;
-        for frame in self.stack.at(..2) {
-            look.stack.push(OpenFrame {
+        look.stack
+            .extend(self.stack.at(..2).iter().map(|frame| OpenFrame {
                 elem_id: NONE,
                 raw_start: frame.raw_start,
                 raw_end: frame.raw_end,
                 last_child: NONE,
                 last_is_text: false,
                 ns_decl_count: 0,
-            });
-        }
+            }));
+        (look, scratch)
+    }
+
+    /// Reads one tag or one text. Gives `None` at an error, which the parser
+    /// of the whole body finds again and reports.
+    fn step(&mut self, source: &str, arena: &mut Arena, materialize: bool) -> Option<()> {
         let bytes = source.as_bytes();
-        let len = bytes.len();
-        while look.pos < len {
-            if bytes[look.pos] == b'<' {
-                let tag_start = look.pos;
-                look.pos += 1;
-                if look.pos >= len {
-                    return;
-                }
-                match bytes[look.pos] {
-                    b'/' => {
-                        let closed_depth = look.stack.len();
-                        let Ok(closed_elem) = look.parse_end_tag(source, &mut scratch, tag_start)
-                        else {
-                            return;
-                        };
-                        if closed_depth == 2 {
-                            return;
-                        }
-                        if closed_depth == 3 && closed_elem != NONE {
-                            let el = ElemRef {
-                                source,
-                                arena: &scratch,
-                                id: closed_elem,
-                            };
-                            if el.ns_id() == w_uri && el.known_tag() == KnownTag::SectPr {
-                                sink.sect_pr(el);
-                                return;
-                            }
-                            scratch.clear_nodes();
-                        }
-                    }
-                    b'?' => {
-                        if look.parse_pi(source, tag_start).is_err() {
-                            return;
-                        }
-                    }
-                    b'!' => {
-                        let mat = look.stack.len() >= 3 && look.stack.at(2).elem_id != NONE;
-                        if look
-                            .parse_bang(source, &mut scratch, tag_start, mat)
-                            .ok()
-                            .flatten()
-                            .is_some()
-                        {
-                            return;
-                        }
-                    }
-                    _ => {
-                        let depth_before = look.stack.len();
-                        let materialize = if depth_before == 2 {
-                            tag_name_ends_with_sect_pr(bytes, look.pos)
-                        } else {
-                            depth_before > 2 && look.stack.at(2).elem_id != NONE
-                        };
-                        let Ok((elem_id, empty)) =
-                            look.parse_start_tag(source, &mut scratch, tag_start, materialize)
-                        else {
-                            return;
-                        };
-                        if depth_before == 2 && materialize && elem_id != NONE {
-                            let el = ElemRef {
-                                source,
-                                arena: &scratch,
-                                id: elem_id,
-                            };
-                            let is_match =
-                                el.ns_id() == w_uri && el.known_tag() == KnownTag::SectPr;
-                            if empty {
-                                if is_match {
-                                    sink.sect_pr(el);
-                                    return;
-                                }
-                                scratch.clear_nodes();
-                            } else if !is_match {
-                                scratch.clear_nodes();
-                                if let Some(top) = look.stack.last_mut() {
-                                    top.elem_id = NONE;
-                                    top.last_child = NONE;
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                let mat = look.stack.len() >= 3 && look.stack.at(2).elem_id != NONE;
-                if look.parse_text(source, &mut scratch, mat).is_err() {
-                    return;
-                }
+        let tag_start = self.pos;
+        if bytes.get(tag_start) != Some(&b'<') {
+            return self.parse_text(source, arena, materialize).ok();
+        }
+        self.pos += 1;
+        match bytes.get(self.pos)? {
+            b'/' => self
+                .parse_end_tag(source, arena, tag_start)
+                .ok()
+                .map(|_| ()),
+            b'?' => self.parse_pi(source, tag_start).ok(),
+            b'!' => {
+                let doctype = self.parse_bang(source, arena, tag_start, materialize);
+                doctype.ok()?.is_none().then_some(())
+            }
+            _ => {
+                let opened = self.parse_start_tag(source, arena, tag_start, materialize);
+                opened.ok().map(|_| ())
             }
         }
     }
+}
+
+fn is_sect_pr(source: &str, arena: &Arena, id: ElemId, w_uri: SymId) -> bool {
+    let el = ElemRef { source, arena, id };
+    el.ns_id() == w_uri && el.known_tag() == KnownTag::SectPr
 }
 
 #[cold]

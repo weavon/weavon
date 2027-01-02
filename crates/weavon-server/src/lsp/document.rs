@@ -11,7 +11,7 @@ use weavon::ast::json::JsonValue;
 use weavon::ast::source::{ColumnUnit, LineIndex, LspPosition, NodeKind, NodeRef, for_each_node};
 use weavon::pipeline::{ReadDocument, read_bytes};
 use weavon::{Context, Diagnostic, FormatId, Result};
-use weavon_core::shared::{stringify, stringify_meta};
+use weavon_core::shared::{percent_encode, stringify, stringify_meta};
 
 use super::folder::Stamp;
 use super::references::{Heading, MAX_LEVEL, outline};
@@ -169,18 +169,12 @@ pub(super) fn path_uri(path: &Path) -> String {
     if !normalized.starts_with('/') {
         out.push('/');
     }
-    for (idx, byte) in normalized.bytes().enumerate() {
-        let is_drive_colon =
-            idx == 1 && byte == b':' && normalized.as_bytes().at(0).is_ascii_alphabetic();
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) || is_drive_colon {
-            out.push(char::from(byte));
-        } else {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        }
-    }
+    let drive = match normalized.as_bytes() {
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => 2,
+        _ => 0,
+    };
+    out.push_str(normalized.at(..drive));
+    percent_encode(normalized.at(drive..), b"/-_.~", &mut out);
     out
 }
 

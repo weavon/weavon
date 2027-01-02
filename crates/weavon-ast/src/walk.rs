@@ -16,7 +16,7 @@ pub use fallible::{
     try_walk_inlines, try_walk_pandoc,
 };
 
-use crate::{Block, Caption, Citation, Inline, MetaValue, Pandoc, Row, Table};
+use crate::{Block, Caption, Citation, Inline, MetaValue, Pandoc, Part, PartMut, Row, Table};
 
 /// A transformation of the document tree.
 ///
@@ -202,39 +202,29 @@ impl Walkable for MetaValue {
     }
 }
 
-impl Walkable for Vec<Block> {
-    #[inline(never)]
-    fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
-        for block in self.iter_mut() {
-            block.walk_mut(visitor);
-        }
-        visitor.blocks(self);
-    }
+macro_rules! walkable_list {
+    ($node:ident, $list:ident) => {
+        impl Walkable for Vec<$node> {
+            #[inline(never)]
+            fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
+                for node in self.iter_mut() {
+                    node.walk_mut(visitor);
+                }
+                visitor.$list(self);
+            }
 
-    #[inline(never)]
-    fn query(&self, visitor: &mut dyn Visitor) {
-        for block in self {
-            block.query(visitor);
+            #[inline(never)]
+            fn query(&self, visitor: &mut dyn Visitor) {
+                for node in self {
+                    node.query(visitor);
+                }
+            }
         }
-    }
+    };
 }
 
-impl Walkable for Vec<Inline> {
-    #[inline(never)]
-    fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
-        for inline in self.iter_mut() {
-            inline.walk_mut(visitor);
-        }
-        visitor.inlines(self);
-    }
-
-    #[inline(never)]
-    fn query(&self, visitor: &mut dyn Visitor) {
-        for inline in self {
-            inline.query(visitor);
-        }
-    }
-}
+walkable_list!(Block, blocks);
+walkable_list!(Inline, inlines);
 
 impl Walkable for Caption {
     fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
@@ -292,61 +282,35 @@ impl Walkable for Table {
     }
 }
 
+fn walk_part_mut(part: PartMut<'_>, visitor: &mut dyn VisitorMut) {
+    match part {
+        PartMut::Inlines(list) | PartMut::ShortCaption(list) => list.walk_mut(visitor),
+        PartMut::Blocks(list) | PartMut::Caption(list) => list.walk_mut(visitor),
+    }
+}
+
+fn query_part(part: Part<'_>, visitor: &mut dyn Visitor) {
+    match part {
+        Part::Inlines(list) | Part::ShortCaption(list) => {
+            list.iter().for_each(|inline| inline.query(visitor));
+        }
+        Part::Blocks(list) | Part::Caption(list) => {
+            list.iter().for_each(|block| block.query(visitor));
+        }
+    }
+}
+
 impl Walkable for Block {
     #[inline(never)]
     fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
-        match self {
-            Block::Plain(inlines) | Block::Para(inlines) => inlines.walk_mut(visitor),
-            Block::Header(b) => b.2.walk_mut(visitor),
-            Block::LineBlock(lines) => lines.iter_mut().for_each(|line| line.walk_mut(visitor)),
-            Block::BlockQuote(blocks) => blocks.walk_mut(visitor),
-            Block::Div(b) => b.1.walk_mut(visitor),
-            Block::OrderedList(b) => b.1.iter_mut().for_each(|item| item.walk_mut(visitor)),
-            Block::BulletList(items) => {
-                items.iter_mut().for_each(|item| item.walk_mut(visitor));
-            }
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    term.walk_mut(visitor);
-                    definitions.iter_mut().for_each(|d| d.walk_mut(visitor));
-                }
-            }
-            Block::Table(table) => table.walk_mut(visitor),
-            Block::Figure(b) => {
-                b.1.walk_mut(visitor);
-                b.2.walk_mut(visitor);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        }
+        self.each_part_mut(&mut |part| walk_part_mut(part, visitor));
         visitor.block(self);
     }
 
     #[inline(never)]
     fn query(&self, visitor: &mut dyn Visitor) {
         visitor.block(self);
-        match self {
-            Block::Plain(inlines) | Block::Para(inlines) => inlines.query(visitor),
-            Block::Header(b) => b.2.query(visitor),
-            Block::LineBlock(lines) => lines.iter().for_each(|line| line.query(visitor)),
-            Block::BlockQuote(blocks) => blocks.query(visitor),
-            Block::Div(b) => b.1.query(visitor),
-            Block::OrderedList(b) => b.1.iter().for_each(|item| item.query(visitor)),
-            Block::BulletList(items) => {
-                items.iter().for_each(|item| item.query(visitor));
-            }
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    term.query(visitor);
-                    definitions.iter().for_each(|d| d.query(visitor));
-                }
-            }
-            Block::Table(table) => table.query(visitor),
-            Block::Figure(b) => {
-                b.1.query(visitor);
-                b.2.query(visitor);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        }
+        self.each_part(&mut |part| query_part(part, visitor));
     }
 }
 

@@ -67,7 +67,7 @@ class ManifestTests(unittest.TestCase):
     def test_tool_lists_match_server_and_site(self):
         source = (ROOT / "crates/weavon-server/src/mcp/tools.rs").read_text()
         listed = source.split("const TOOLS:", 1)[1].split("const UNLISTED:", 1)[0]
-        self.assertEqual(re.findall(r'spec: text_id!\(\s*"(\w+)\\0', listed), TOOLS)
+        self.assertEqual(re.findall(r'(?:tool:\s*\w+\(|spec:)\s*text_id!\(\s*"(\w+)\\0', listed), TOOLS)
         self.assertEqual(META["tools"], TOOLS)
         self.assertEqual([name for name, _ in EXAMPLES], TOOLS)
         site = (ROOT / "site/weavon-mcp.html").read_text().split('<section id="tools"', 1)[1].split("</section>", 1)[0]

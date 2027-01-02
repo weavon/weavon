@@ -5,8 +5,8 @@ use std::io;
 
 use weavon_ast::{MetaValue, Pandoc, Text};
 use weavon_core::{
-    CapabilityPolicy, Context, Error, Host, LogMessage, PathKind, PolicyHost, PureHost,
-    StandardStream, Timestamp,
+    CapabilityPolicy, Context, Error, Host, LogMessage, PolicyHost, PureHost, StandardStream,
+    Timestamp,
 };
 
 use super::environment;
@@ -16,36 +16,19 @@ use crate::{LuaFilter, Mode, RuntimeLimits, apply_filter};
 struct MemoryHost(PureHost);
 
 impl Host for MemoryHost {
-    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.0.read_file(path)
+    weavon_core::forward_host! { self => self.0;
+        read_file
+        read_file_limited
+        file_exists
+        write_file
+        remove_file
+        rename
+        path_kind
+        environment_variable
+        current_time
+        random_bytes
     }
-    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.0.read_file_limited(path, max_bytes)
-    }
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.0.file_exists(path)
-    }
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.0.write_file(path, contents)
-    }
-    fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        self.0.remove_file(path)
-    }
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.0.rename(from, to)
-    }
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.0.path_kind(path, follow_links)
-    }
-    fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.0.environment_variable(name)
-    }
-    fn current_time(&mut self) -> Timestamp {
-        self.0.current_time()
-    }
-    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.0.random_bytes(count)
-    }
+
     fn show_log_message(&mut self, _message: &LogMessage) {}
     // The fetch gives no redirect.
     fn supports_single_hop_fetch(&self) -> bool {

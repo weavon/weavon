@@ -6,10 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use weavon::shared::IntoText;
 
 use weavon::ast::{Meta, Text};
-use weavon::{
-    Accounts, CancelToken, EntryAccess, FetchRequest, FetchResponse, Host, LentHost, PathKind,
-    PathTimes, ProcessOutput, ProcessRequest, StandardStream, Timestamp,
-};
+use weavon::{Host, LentHost};
 
 use super::*;
 
@@ -368,35 +365,7 @@ macro_rules! recorded {
     };
 }
 
-macro_rules! forwarded {
-    ($(fn $name:ident(&mut self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
-        $(fn $name(&mut self $(, $arg: $ty)*) -> $ret {
-            self.inner.$name($($arg),*)
-        })*
-    };
-}
-
 impl Host for RecordingHost {
-    fn is_sandboxed(&self) -> bool {
-        self.inner.is_sandboxed()
-    }
-
-    fn supports_single_hop_fetch(&self) -> bool {
-        self.inner.supports_single_hop_fetch()
-    }
-
-    fn show_log_message(&mut self, message: &weavon::LogMessage) {
-        self.inner.show_log_message(message);
-    }
-
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.inner.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.inner.write_standard_stream(stream, bytes);
-    }
-
     fn open_regular_file(
         &mut self,
         path: &str,
@@ -427,39 +396,14 @@ impl Host for RecordingHost {
         fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>>;
     }
 
-    forwarded! {
-        fn file_exists(&mut self, path: &str) -> bool;
-        fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
-        fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;
-        fn fetch_url(&mut self, url: &str, headers: &[(Text, Text)]) -> weavon::Result<(Vec<u8>, Option<Text>)>;
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse>;
-        fn fetch_with_idle(&mut self, request: &FetchRequest<'_>, idle_timeout: Option<std::time::Duration>) -> weavon::Result<FetchResponse>;
-        fn current_time(&mut self) -> Timestamp;
-        fn random_bytes(&mut self, count: usize) -> Vec<u8>;
-        fn environment_variable(&mut self, name: &str) -> Option<Text>;
-        fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>>;
-        fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()>;
-        fn remove_file(&mut self, path: &str) -> io::Result<()>;
-        fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()>;
-        fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
-        fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()>;
-        fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind>;
-        fn is_regular_file(&mut self, path: &str) -> io::Result<bool>;
-        fn path_times(&mut self, path: &str) -> io::Result<PathTimes>;
-        fn canonical_path(&mut self, path: &str) -> io::Result<Text>;
-        fn read_link(&mut self, path: &str) -> io::Result<Text>;
-        fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>>;
-        fn accounts(&mut self) -> io::Result<Accounts>;
-        fn user_id(&mut self) -> io::Result<u32>;
-        fn working_directory(&mut self) -> io::Result<Text>;
-        fn set_working_directory(&mut self, path: &str) -> io::Result<()>;
-        fn environment(&mut self) -> io::Result<Vec<(Text, Text)>>;
-        fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()>;
-        fn run_process(&mut self, program: &str, arguments: &[Text], input: &[u8]) -> io::Result<ProcessOutput>;
-        fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput>;
-        fn run_process_until(&mut self, request: &ProcessRequest<'_>, deadline: Option<std::time::Instant>, cancel: Option<&CancelToken>) -> io::Result<ProcessOutput>;
-        fn run_process_with_idle(&mut self, request: &ProcessRequest<'_>, idle_timeout: Option<std::time::Duration>) -> io::Result<ProcessOutput>;
-        fn processor_time(&mut self) -> io::Result<std::time::Duration>;
+    weavon::forward_host! { self => self.inner;
+        is_sandboxed supports_single_hop_fetch show_log_message show_process_stderr
+        write_standard_stream file_exists write_file write_media_file fetch_url fetch
+        fetch_with_idle current_time random_bytes environment_variable list_directory
+        create_directory remove_file remove_directory rename copy_file path_kind is_regular_file
+        path_times canonical_path read_link entry_access accounts user_id working_directory
+        set_working_directory environment set_environment_variable run_process run_process_with
+        run_process_until run_process_with_idle processor_time
     }
 }
 

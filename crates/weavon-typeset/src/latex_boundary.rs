@@ -9,7 +9,7 @@
 //! `--pdf-fallback=fragment` compiles with an external engine as a
 //! standalone fragment that the PDF imports as a form XObject.
 
-use weavon_ast::{Block, Inline, MetaValue, Pandoc};
+use weavon_ast::{Block, Inline, MetaValue, Pandoc, Part};
 use weavon_core::FormatId;
 use weavon_core::shared::{str_from, str_range, str_to};
 
@@ -624,28 +624,11 @@ fn scan_blocks(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
     for block in blocks {
         match block {
             Block::RawBlock(b) if is_latex(&b.0.0) => out.push(b.1.to_string()),
-            Block::Plain(inlines) | Block::Para(inlines) => scan_inlines(inlines, next, out),
-            Block::LineBlock(lines) => lines.iter().for_each(|line| scan_inlines(line, next, out)),
-            Block::BlockQuote(children) => scan_blocks(children, next, out),
-            Block::OrderedList(b) => b.1.iter().for_each(|item| scan_blocks(item, next, out)),
-            Block::BulletList(items) => items.iter().for_each(|item| scan_blocks(item, next, out)),
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    scan_inlines(term, next, out);
-                    definitions.iter().for_each(|d| scan_blocks(d, next, out));
-                }
-            }
-            Block::Header(b) => scan_inlines(&b.2, next, out),
-            Block::Figure(b) => scan_blocks(&b.2, next, out),
-            Block::Div(b) => scan_blocks(&b.1, next, out),
-            Block::Table(table) => {
-                for row in table.rows() {
-                    row.cells
-                        .iter()
-                        .for_each(|cell| scan_blocks(&cell.content, next, out));
-                }
-            }
-            _ => {}
+            _ => block.each_part(&mut |part| match part {
+                Part::Inlines(text) => scan_inlines(text, next, out),
+                Part::Blocks(children) => scan_blocks(children, next, out),
+                Part::ShortCaption(_) | Part::Caption(_) => {}
+            }),
         }
     }
 }
@@ -658,20 +641,8 @@ fn scan_inlines(inlines: &[Inline], depth: usize, out: &mut Vec<String>) {
     for inline in inlines {
         match inline {
             Inline::RawInline(b) if is_latex(&b.0.0) => out.push(b.1.to_string()),
-            Inline::Emph(children)
-            | Inline::Underline(children)
-            | Inline::Strong(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children)
-            | Inline::SmallCaps(children)
-            | Inline::Quoted(_, children) => scan_inlines(children, next, out),
-            Inline::Cite(b) => scan_inlines(&b.1, next, out),
-            Inline::Link(b) => scan_inlines(&b.1, next, out),
-            Inline::Image(b) => scan_inlines(&b.1, next, out),
-            Inline::Span(b) => scan_inlines(&b.1, next, out),
             Inline::Note(blocks) => scan_blocks(blocks, next, out),
-            _ => {}
+            _ => scan_inlines(inline.children().unwrap_or_default(), next, out),
         }
     }
 }

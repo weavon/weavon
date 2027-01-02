@@ -288,7 +288,7 @@ const fn short_key(name: &[u8]) -> u64 {
     let mut key = KEY_OF_EMPTY_NAME;
     let mut index = 0;
     while index < name.len() {
-        key = key << 8 | name[index] as u64;
+        key = key << 8 | name[index].to_ascii_lowercase() as u64;
         index += 1;
     }
     key
@@ -298,23 +298,36 @@ const fn short_slot(key: u64) -> usize {
     (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize
 }
 
+impl ShortNames {
+    const fn with(mut self, name: &str, tag: Tag) -> Self {
+        let key = short_key(name.as_bytes());
+        let mut slot = short_slot(key);
+        while self.keys[slot] != 0 {
+            slot = (slot + 1) % SHORT_SLOTS;
+        }
+        self.keys[slot] = key;
+        self.tags[slot] = tag;
+        self
+    }
+}
+
 static SHORT_NAMES: ShortNames = {
     let mut table = ShortNames {
         keys: [0; SHORT_SLOTS],
         tags: [Tag::Other; SHORT_SLOTS],
     };
+    let mut index = 0;
+    while index < ONE_NAME_TAGS.len() {
+        let (tag, name) = ONE_NAME_TAGS[index];
+        table = table.with(name, tag);
+        index += 1;
+    }
     let mut group = 0;
     while group < SHORT_TAGS.len() {
         let (tag, names) = SHORT_TAGS[group];
         let mut index = 0;
         while index < names.len() {
-            let key = short_key(names[index].as_bytes());
-            let mut slot = short_slot(key);
-            while table.keys[slot] != 0 {
-                slot = (slot + 1) % SHORT_SLOTS;
-            }
-            table.keys[slot] = key;
-            table.tags[slot] = tag;
+            table = table.with(names[index], tag);
             index += 1;
         }
         group += 1;
@@ -323,46 +336,7 @@ static SHORT_NAMES: ShortNames = {
 };
 
 const SHORT_TAGS: &[(Tag, &[&str])] = &[
-    (Tag::Article, &["article"]),
-    (Tag::Aside, &["aside"]),
-    (Tag::Div, &["div"]),
-    (Tag::Dl, &["dl"]),
-    (Tag::Form, &["form"]),
-    (Tag::H1, &["h1"]),
-    (Tag::H2, &["h2"]),
-    (Tag::H3, &["h3"]),
-    (Tag::H4, &["h4"]),
-    (Tag::H5, &["h5"]),
-    (Tag::H6, &["h6"]),
-    (Tag::Header, &["header"]),
-    (Tag::Hr, &["hr"]),
-    (Tag::Main, &["main"]),
-    (Tag::Nav, &["nav"]),
-    (Tag::Ol, &["ol"]),
-    (Tag::P, &["p"]),
-    (Tag::Pre, &["pre"]),
-    (Tag::Section, &["section"]),
-    (Tag::Table, &["table"]),
-    (Tag::Ul, &["ul"]),
     (Tag::EndsParagraph, &["address", "dir", "footer", "menu"]),
-    (Tag::Body, &["body"]),
-    (Tag::Caption, &["caption"]),
-    (Tag::Col, &["col"]),
-    (Tag::Dd, &["dd"]),
-    (Tag::Dt, &["dt"]),
-    (Tag::Figure, &["figure"]),
-    (Tag::Head, &["head"]),
-    (Tag::Html, &["html"]),
-    (Tag::Li, &["li"]),
-    (Tag::Meta, &["meta"]),
-    (Tag::Script, &["script"]),
-    (Tag::Style, &["style"]),
-    (Tag::Tbody, &["tbody"]),
-    (Tag::Td, &["td"]),
-    (Tag::Tfoot, &["tfoot"]),
-    (Tag::Th, &["th"]),
-    (Tag::Thead, &["thead"]),
-    (Tag::Tr, &["tr"]),
     (
         Tag::OtherBlock,
         &[
@@ -370,7 +344,6 @@ const SHORT_TAGS: &[(Tag, &[&str])] = &[
         ],
     ),
     (Tag::XmlDeclaration, &["?xml"]),
-    (Tag::Title, &["title"]),
     (
         Tag::DocBook,
         &[
@@ -378,51 +351,28 @@ const SHORT_TAGS: &[(Tag, &[&str])] = &[
             "simpara", "switch", "task", "tip", "warning",
         ],
     ),
-    (Tag::Del, &["del"]),
-    (Tag::Iframe, &["iframe"]),
-    (Tag::Ins, &["ins"]),
-    (Tag::Map, &["map"]),
-    (Tag::Object, &["object"]),
-    (Tag::Svg, &["svg"]),
     (
         Tag::OtherEither,
         &[
             "applet", "area", "audio", "button", "embed", "source", "track", "video",
         ],
     ),
-    (Tag::A, &["a"]),
-    (Tag::Abbr, &["abbr"]),
-    (Tag::B, &["b"]),
-    (Tag::Base, &["base"]),
-    (Tag::Bdo, &["bdo"]),
-    (Tag::Br, &["br"]),
-    (Tag::Code, &["code"]),
-    (Tag::Dfn, &["dfn"]),
-    (Tag::Em, &["em"]),
-    (Tag::I, &["i"]),
-    (Tag::Img, &["img"]),
-    (Tag::Input, &["input"]),
-    (Tag::Kbd, &["kbd"]),
-    (Tag::Label, &["label"]),
-    (Tag::Mark, &["mark"]),
-    (Tag::Math, &["math"]),
-    (Tag::Option, &["option"]),
-    (Tag::Q, &["q"]),
-    (Tag::Rb, &["rb"]),
-    (Tag::Rt, &["rt"]),
-    (Tag::S, &["s"]),
-    (Tag::Samp, &["samp"]),
-    (Tag::Select, &["select"]),
-    (Tag::Small, &["small"]),
-    (Tag::Span, &["span"]),
-    (Tag::Strike, &["strike"]),
-    (Tag::Strong, &["strong"]),
-    (Tag::Sub, &["sub"]),
-    (Tag::Sup, &["sup"]),
-    (Tag::Tt, &["tt"]),
-    (Tag::U, &["u"]),
-    (Tag::Var, &["var"]),
 ];
+
+macro_rules! one_name_tags {
+    ($($tag:ident)+) => {
+        &[$((Tag::$tag, stringify!($tag))),+]
+    };
+}
+
+/// The tags whose name is the name of the variant in lowercase.
+const ONE_NAME_TAGS: &[(Tag, &str)] = one_name_tags! {
+    Article Aside Div Dl Form H1 H2 H3 H4 H5 H6 Header Hr Main Nav Ol P Pre Section
+    Table Ul Body Caption Col Dd Dt Figure Head Html Li Meta Script Style Tbody Td Tfoot
+    Th Thead Tr Title Del Iframe Ins Map Object Svg A Abbr B Base Bdo Br Code Dfn Em I
+    Img Input Kbd Label Mark Math Option Q Rb Rt S Samp Select Small Span Strike Strong
+    Sub Sup Tt U Var
+};
 
 #[cfg(test)]
 mod tests {
@@ -430,12 +380,16 @@ mod tests {
 
     #[test]
     fn a_name_gives_the_tag_of_its_whole_text() {
-        for &(tag, names) in SHORT_TAGS {
-            for name in names {
-                assert_eq!(Tag::of(name), tag, "{name}");
-                let longer = Tag::of(&format!("{name}\0"));
-                assert!(matches!(longer, Tag::Other | Tag::Declaration), "{name}");
-            }
+        let groups = SHORT_TAGS
+            .iter()
+            .flat_map(|&(tag, names)| names.iter().map(move |name| (tag, (*name).to_owned())));
+        let single = ONE_NAME_TAGS
+            .iter()
+            .map(|(tag, name)| (*tag, name.to_ascii_lowercase()));
+        for (tag, name) in groups.chain(single) {
+            assert_eq!(Tag::of(&name), tag, "{name}");
+            let longer = Tag::of(&format!("{name}\0"));
+            assert!(matches!(longer, Tag::Other | Tag::Declaration), "{name}");
         }
         for name in ["", "\0p", "P", "h7", "blockquotes", "custom-element"] {
             assert_eq!(Tag::of(name), Tag::Other, "{name}");

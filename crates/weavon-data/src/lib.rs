@@ -134,14 +134,8 @@ pub fn concat5(a: &str, b: &str, c: &str, d: &str, e: &str) -> String {
 /// Concatenates a slice of string slices without invoking `core::fmt`.
 #[inline(never)]
 pub fn concat_slices(parts: &[&str]) -> String {
-    let mut cap = 0usize;
-    for part in parts {
-        cap += part.len();
-    }
-    let mut out = String::with_capacity(cap);
-    for part in parts {
-        out.push_str(part);
-    }
+    let mut out = String::with_capacity(parts.iter().map(|part| part.len()).sum());
+    push_slices(&mut out, parts);
     out
 }
 
@@ -211,40 +205,30 @@ pub fn usize_str(n: usize) -> String {
 /// Appends `n` in decimal, zero-padded on the left to at least `width` digits.
 #[inline(never)]
 pub fn push_u64_padded(out: &mut String, n: u64, width: usize) {
-    let mut buf = [b'0'; 20];
-    let mut i = buf.len();
-    let mut v = n;
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-        if v == 0 {
-            break;
-        }
-    }
-    let digits = buf.len() - i;
-    for _ in digits..width {
-        out.push('0');
-    }
-    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
-        out.push_str(s);
-    }
+    push_digits(out, n, b"0123456789", width);
 }
 
 /// Appends `n` in hexadecimal, zero-padded on the left to at least `width` digits.
 #[inline(never)]
-pub fn push_hex(out: &mut String, mut n: u64, width: usize, upper: bool) {
-    let digits_lut = if upper {
+pub fn push_hex(out: &mut String, n: u64, width: usize, upper: bool) {
+    let digits = if upper {
         b"0123456789ABCDEF"
     } else {
         b"0123456789abcdef"
     };
-    let mut buf = [b'0'; 16];
+    push_digits(out, n, digits, width);
+}
+
+/// Appends `n` with the digits of `alphabet`, whose length is the base.
+#[inline(never)]
+fn push_digits(out: &mut String, mut n: u64, alphabet: &[u8], width: usize) {
+    let base = alphabet.len() as u64;
+    let mut buf = [b'0'; 20];
     let mut i = buf.len();
     loop {
         i -= 1;
-        buf[i] = digits_lut[(n & 0xF) as usize];
-        n >>= 4;
+        buf[i] = alphabet[(n % base) as usize];
+        n /= base;
         if n == 0 {
             break;
         }
@@ -261,46 +245,35 @@ pub fn push_hex(out: &mut String, mut n: u64, width: usize, upper: bool) {
 /// Concatenates `prefix` and the decimal representation of `n` without `core::fmt`.
 #[inline(never)]
 pub fn prefix_u64(prefix: &str, n: u64) -> String {
-    let mut out = String::with_capacity(prefix.len() + 4);
-    out.push_str(prefix);
-    push_u64(&mut out, n);
-    out
+    wrap_u64(prefix, n, "")
 }
 
 /// Concatenates `prefix`, the decimal representation of `n`, and `suffix` without `core::fmt`.
 #[inline(never)]
 pub fn wrap_u64(prefix: &str, n: u64, suffix: &str) -> String {
     let mut out = String::with_capacity(prefix.len() + suffix.len() + 4);
-    out.push_str(prefix);
-    push_u64(&mut out, n);
-    out.push_str(suffix);
+    push_wrap_u64(&mut out, prefix, n, suffix);
     out
 }
 
 /// Concatenates `prefix` and the decimal representation of `n` without `core::fmt`.
 #[inline(never)]
 pub fn prefix_i64(prefix: &str, n: i64) -> String {
-    let mut out = String::with_capacity(prefix.len() + 4);
-    out.push_str(prefix);
-    push_i64(&mut out, n);
-    out
+    wrap_i64(prefix, n, "")
 }
 
 /// Concatenates `prefix`, the decimal representation of `n`, and `suffix` without `core::fmt`.
 #[inline(never)]
 pub fn wrap_i64(prefix: &str, n: i64, suffix: &str) -> String {
     let mut out = String::with_capacity(prefix.len() + suffix.len() + 4);
-    out.push_str(prefix);
-    push_i64(&mut out, n);
-    out.push_str(suffix);
+    push_wrap_i64(&mut out, prefix, n, suffix);
     out
 }
 
 /// Appends `prefix` and the decimal representation of `n` to `out`.
 #[inline(never)]
 pub fn push_prefix_u64(out: &mut String, prefix: &str, n: u64) {
-    out.push_str(prefix);
-    push_u64(out, n);
+    push_wrap_u64(out, prefix, n, "");
 }
 
 /// Appends `prefix`, the decimal representation of `n`, and `suffix` to `out`.
@@ -314,8 +287,7 @@ pub fn push_wrap_u64(out: &mut String, prefix: &str, n: u64, suffix: &str) {
 /// Appends `prefix` and the decimal representation of `n` to `out`.
 #[inline(never)]
 pub fn push_prefix_i64(out: &mut String, prefix: &str, n: i64) {
-    out.push_str(prefix);
-    push_i64(out, n);
+    push_wrap_i64(out, prefix, n, "");
 }
 
 /// Appends `prefix` and the decimal representation of `n`, and `suffix` to `out`.

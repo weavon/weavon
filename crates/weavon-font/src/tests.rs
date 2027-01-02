@@ -473,7 +473,6 @@ fn subset_closes_composites_and_strips_instructions() {
     // The instruction bytes 0xB0 0x00 are gone.
     assert!(!subset.bytes.windows(4).any(|w| w == [0, 2, 0xB0, 0]));
     assert_eq!(subset.widths, [(0, 500), (1, 510), (2, 520), (3, 530)]);
-    assert_eq!(subset.w_array(), "[0 [500 510 520 530]]");
 }
 
 #[test]

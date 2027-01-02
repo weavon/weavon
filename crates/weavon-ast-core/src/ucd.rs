@@ -16,10 +16,14 @@
 //! assert_eq!(ucd::general_category_15_1('\u{1C89}'), GeneralCategory::NotAssigned);
 //! ```
 
-mod table;
-
 use std::sync::OnceLock;
-use table::{ASCII_CATS, PACKED_RUNS, RUN_COUNT};
+
+/// The number of runs of equal categories in `PACKED_RUNS`.
+const RUN_COUNT: usize = 4115;
+
+/// The category of each ASCII character. `weavon-ast/tools/ucd_table.py` writes both files.
+static ASCII_CATS: [u8; 128] = *include_bytes!("ucd/ascii.bin");
+static PACKED_RUNS: &[u8] = include_bytes!("ucd/runs.bin");
 
 /// Reads `PACKED_RUNS` in the format of `weavon-ast/tools/ucd_table.py`.
 fn decode_runs() -> Box<[u32]> {
@@ -70,110 +74,75 @@ fn runs() -> &'static [u32] {
     RUNS.get_or_init(decode_runs)
 }
 
-/// A Unicode general category, in the order of the Haskell type
-/// `GeneralCategory` of `Data.Char`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum GeneralCategory {
-    /// Lu: an uppercase letter.
-    UppercaseLetter,
-    /// Ll: a lowercase letter.
-    LowercaseLetter,
-    /// Lt: a titlecase letter, for example U+01C5.
-    TitlecaseLetter,
-    /// Lm: a modifier letter.
-    ModifierLetter,
-    /// Lo: another letter, for example a CJK ideograph.
-    OtherLetter,
-    /// Mn: a nonspacing mark.
-    NonSpacingMark,
-    /// Mc: a spacing combining mark.
-    SpacingCombiningMark,
-    /// Me: an enclosing mark.
-    EnclosingMark,
-    /// Nd: a decimal digit.
-    DecimalNumber,
-    /// Nl: a letter number, for example a Roman numeral.
-    LetterNumber,
-    /// No: another number, for example a superscript digit.
-    OtherNumber,
-    /// Pc: connector punctuation, for example `_`.
-    ConnectorPunctuation,
-    /// Pd: dash punctuation.
-    DashPunctuation,
-    /// Ps: opening punctuation.
-    OpenPunctuation,
-    /// Pe: closing punctuation.
-    ClosePunctuation,
-    /// Pi: an initial quotation mark.
-    InitialQuote,
-    /// Pf: a final quotation mark.
-    FinalQuote,
-    /// Po: other punctuation.
-    OtherPunctuation,
-    /// Sm: a mathematical symbol.
-    MathSymbol,
-    /// Sc: a currency symbol.
-    CurrencySymbol,
-    /// Sk: a modifier symbol.
-    ModifierSymbol,
-    /// So: another symbol.
-    OtherSymbol,
-    /// Zs: a space separator.
-    Space,
-    /// Zl: the line separator U+2028.
-    LineSeparator,
-    /// Zp: the paragraph separator U+2029.
-    ParagraphSeparator,
-    /// Cc: a control character.
-    Control,
-    /// Cf: a format character.
-    Format,
-    /// Cs: a surrogate code point.
-    Surrogate,
-    /// Co: a private-use character.
-    PrivateUse,
-    /// Cn: a code point without a character.
-    NotAssigned,
+crate::listed_enum! {
+    /// A Unicode general category, in the order of the Haskell type
+    /// `GeneralCategory` of `Data.Char`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum GeneralCategory {
+        /// Lu: an uppercase letter.
+        UppercaseLetter,
+        /// Ll: a lowercase letter.
+        LowercaseLetter,
+        /// Lt: a titlecase letter, for example U+01C5.
+        TitlecaseLetter,
+        /// Lm: a modifier letter.
+        ModifierLetter,
+        /// Lo: another letter, for example a CJK ideograph.
+        OtherLetter,
+        /// Mn: a nonspacing mark.
+        NonSpacingMark,
+        /// Mc: a spacing combining mark.
+        SpacingCombiningMark,
+        /// Me: an enclosing mark.
+        EnclosingMark,
+        /// Nd: a decimal digit.
+        DecimalNumber,
+        /// Nl: a letter number, for example a Roman numeral.
+        LetterNumber,
+        /// No: another number, for example a superscript digit.
+        OtherNumber,
+        /// Pc: connector punctuation, for example `_`.
+        ConnectorPunctuation,
+        /// Pd: dash punctuation.
+        DashPunctuation,
+        /// Ps: opening punctuation.
+        OpenPunctuation,
+        /// Pe: closing punctuation.
+        ClosePunctuation,
+        /// Pi: an initial quotation mark.
+        InitialQuote,
+        /// Pf: a final quotation mark.
+        FinalQuote,
+        /// Po: other punctuation.
+        OtherPunctuation,
+        /// Sm: a mathematical symbol.
+        MathSymbol,
+        /// Sc: a currency symbol.
+        CurrencySymbol,
+        /// Sk: a modifier symbol.
+        ModifierSymbol,
+        /// So: another symbol.
+        OtherSymbol,
+        /// Zs: a space separator.
+        Space,
+        /// Zl: the line separator U+2028.
+        LineSeparator,
+        /// Zp: the paragraph separator U+2029.
+        ParagraphSeparator,
+        /// Cc: a control character.
+        Control,
+        /// Cf: a format character.
+        Format,
+        /// Cs: a surrogate code point.
+        Surrogate,
+        /// Co: a private-use character.
+        PrivateUse,
+        /// Cn: a code point without a character.
+        NotAssigned,
+    }
 }
 
-/// The categories in the order of their numbers in the table.
-const ALL: [GeneralCategory; 30] = {
-    use GeneralCategory::*;
-    [
-        UppercaseLetter,
-        LowercaseLetter,
-        TitlecaseLetter,
-        ModifierLetter,
-        OtherLetter,
-        NonSpacingMark,
-        SpacingCombiningMark,
-        EnclosingMark,
-        DecimalNumber,
-        LetterNumber,
-        OtherNumber,
-        ConnectorPunctuation,
-        DashPunctuation,
-        OpenPunctuation,
-        ClosePunctuation,
-        InitialQuote,
-        FinalQuote,
-        OtherPunctuation,
-        MathSymbol,
-        CurrencySymbol,
-        ModifierSymbol,
-        OtherSymbol,
-        Space,
-        LineSeparator,
-        ParagraphSeparator,
-        Control,
-        Format,
-        Surrogate,
-        PrivateUse,
-        NotAssigned,
-    ]
-};
-
-/// The two-letter abbreviations, in the order of [`ALL`].
+/// The two-letter abbreviations, in the order of [`GeneralCategory::ALL`].
 const ABBREVIATIONS: &str = "LuLlLtLmLoMnMcMeNdNlNoPcPdPsPePiPfPoSmScSkSoZsZlZpCcCfCsCoCn";
 
 impl GeneralCategory {
@@ -196,7 +165,7 @@ impl GeneralCategory {
             .0
             .iter()
             .position(|entry| entry.as_slice() == pair)?;
-        ALL.get(index).copied()
+        Self::ALL.get(index).copied()
     }
 
     /// Returns `true` for a letter: Lu, Ll, Lt, Lm or Lo. This is Haskell
@@ -286,9 +255,22 @@ fn run(c: char) -> u32 {
 }
 
 fn category(number: u32) -> GeneralCategory {
-    ALL.get(number as usize)
+    GeneralCategory::ALL
+        .get(number as usize)
         .copied()
         .unwrap_or(GeneralCategory::NotAssigned)
+}
+
+/// The `isSpace` function of GHC: the controls from tab to carriage return,
+/// and the category Zs. `char::is_whitespace` also takes U+0085, U+2028 and
+/// U+2029.
+#[inline]
+pub fn is_haskell_space(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t'..='\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}'
+            | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// Returns the general category of `c` in Unicode 16.0.0.
@@ -373,6 +355,15 @@ pub fn is_separator(c: char) -> bool {
 mod tests {
     use super::GeneralCategory::*;
     use super::*;
+
+    #[test]
+    fn haskell_space_is_the_category_zs_and_five_controls() {
+        for c in '\0'..=char::MAX {
+            let expected =
+                general_category(c) == GeneralCategory::Space || matches!(c, '\t'..='\r');
+            assert_eq!(is_haskell_space(c), expected, "{c:?}");
+        }
+    }
 
     #[test]
     fn the_table_is_sorted_and_starts_at_zero() {

@@ -22,7 +22,7 @@ use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
 use weavon_ast::ucd::{is_letter, is_mark, is_number};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
-    Pandoc, is_name, join_text,
+    Pandoc, Part, is_name, join_text,
 };
 use weavon_citeproc::{Lang, parse_lang};
 use weavon_core::shared::meta_context::meta_to_context;
@@ -377,26 +377,10 @@ impl Renderer<'_> {
                 Block::Table(table) => {
                     self.set_reference(&table.attr.id, "sequence");
                 }
-                Block::BlockQuote(children) => self.collect_references(children, depth + 1)?,
-                Block::Div(b) => self.collect_references(&b.1, depth + 1)?,
-                Block::BulletList(items) => {
-                    for item in items {
-                        self.collect_references(item, depth + 1)?;
-                    }
-                }
-                Block::OrderedList(b) => {
-                    for item in &b.1 {
-                        self.collect_references(item, depth + 1)?;
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (_, definitions) in items {
-                        for definition in definitions {
-                            self.collect_references(definition, depth + 1)?;
-                        }
-                    }
-                }
-                _ => {}
+                _ => block.try_each_part(&mut |part| match part {
+                    Part::Blocks(blocks) => self.collect_references(blocks, depth + 1),
+                    _ => Ok(()),
+                })?,
             }
         }
         Ok(())

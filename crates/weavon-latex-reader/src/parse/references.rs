@@ -511,24 +511,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(None);
         }
         let mut look = self.ahead_from(1);
-        let mut depth = 0usize;
-        let mut closed = false;
-        for (i, tok) in look.by_ref().enumerate() {
-            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
-                return Err(Stop::Late);
-            }
-            match tok.literal_kind() {
-                Kind::Open => depth += 1,
-                Kind::Close => depth = depth.saturating_sub(1),
-                Kind::Other('>') if depth == 0 => {
-                    closed = true;
-                    break;
-                }
-                Kind::Par => break,
-                _ => {}
-            }
-        }
-        if !closed {
+        if !self.as_ref().skip_angle_argument(&mut look)? {
             return Ok(None);
         }
         self.bump();

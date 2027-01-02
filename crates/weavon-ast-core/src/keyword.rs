@@ -343,7 +343,7 @@ macro_rules! map_name {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! word_column {
-    ([$($word:literal),+ $(,)?]) => {{
+    ([$($word:expr),+ $(,)?]) => {{
         const LIST: &[&str] = &[$($word),+];
         const OFFSETS: [u16; LIST.len() + 1] = $crate::keyword::boundaries(LIST);
         const BYTES: [u8; OFFSETS[LIST.len()] as usize] = $crate::keyword::concatenate(LIST);
@@ -363,6 +363,52 @@ macro_rules! word_column {
         const OFFSETS: [u16; N + 1] = $crate::keyword::boundaries(&WORDS);
         const BYTES: [u8; OFFSETS[N] as usize] = $crate::keyword::concatenate(&WORDS);
         $crate::keyword::Column::new(&OFFSETS, &BYTES)
+    }};
+}
+
+/// Declares an enum without fields and the list `ALL` of its variants. With
+/// `names`, it also gives the method `name` with the identifier of a variant.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! listed_enum {
+    (names $($item:tt)+) => {
+        $crate::listed_enum! { @names $($item)+ }
+        $crate::listed_enum! { $($item)+ }
+    };
+    (@names $(#[$meta:meta])* $vis:vis enum $name:ident { $($(#[$doc:meta])* $variant:ident),+ $(,)? }) => {
+        impl $name {
+            /// The identifier of the variant.
+            #[inline(never)]
+            $vis fn name(self) -> &'static str {
+                const NAMES: $crate::keyword::Column =
+                    $crate::word_column!([$(stringify!($variant)),+]);
+                NAMES.get(self as usize)
+            }
+        }
+    };
+    ($(#[$meta:meta])* $vis:vis enum $name:ident { $($(#[$doc:meta])* $variant:ident),+ $(,)? }) => {
+        $(#[$meta])*
+        $vis enum $name { $($(#[$doc])* $variant),+ }
+
+        impl $name {
+            /// Each variant, in the order of declaration.
+            $vis const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
+        }
+    };
+}
+
+/// Gives the text of the variant of a value, or the identifier of the variant
+/// when the call lists no texts.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! variant_text {
+    ($value:expr, $name:ident: $($variant:ident),+ $(,)?) => {
+        $crate::variant_text!($value, $name: $($variant => stringify!($variant)),+)
+    };
+    ($value:expr, $name:ident: $($variant:ident => $text:expr),+ $(,)?) => {{
+        enum Index { $($variant),+ }
+        const TEXTS: $crate::keyword::Column = $crate::word_column!([$($text),+]);
+        TEXTS.get(match $value { $($name::$variant { .. } => Index::$variant),+ } as usize)
     }};
 }
 

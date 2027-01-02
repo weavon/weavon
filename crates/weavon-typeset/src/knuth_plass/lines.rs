@@ -1,15 +1,22 @@
 use super::*;
 
-/// Converts the chosen Knuth–Plass break indices into rendered [`Line`]s with
-/// exact interword justification, optical margin alignment, and bounded `Tz`.
-pub(super) fn build_lines(
-    items: &[KpItem],
+/// The place of one line in the items of its paragraph.
+pub(super) struct LineFrame {
+    pub(super) insert_hyphen: Option<StyleId>,
+    pub(super) is_justified: bool,
+    /// The width of the text, with its protrusion into both margins.
+    pub(super) width: f64,
+}
+
+/// Finds the items, the indent and the protrusion of each line between the
+/// chosen Knuth–Plass breaks. `fill` sets the segments of a line that has items.
+pub(super) fn place_lines(
+    items: &mut [KpItem],
     prefix: &Prefix,
     breaks: &[usize],
     anchors: &[(usize, String)],
     config: BreakConfig,
-    has_rtl: bool,
-    ts: &mut Typeset,
+    fill: &mut dyn FnMut(&mut Line, &mut [KpItem], &LineFrame),
 ) -> Vec<Line> {
     let mut lines = Vec::with_capacity(breaks.len());
     let mut line_start_search = 0usize;
@@ -54,32 +61,34 @@ pub(super) fn build_lines(
             }) => Some(*style),
             _ => None,
         };
-        line.join_without_space =
-            !is_final && matches!(items.get(brk), Some(KpItem::Penalty { .. }));
+        line.join_without_space = !is_final
+            && matches!(
+                items.get(brk),
+                Some(
+                    KpItem::Penalty { .. }
+                        | KpItem::Glue {
+                            kind: GlueKind::Cjk(_),
+                            ..
+                        }
+                )
+            );
 
-        let indent = if line_idx == 0 {
-            config.text_indent
-        } else {
-            0.0
-        };
-        let left_prot = if indent > 0.0 {
-            0.0
-        } else {
-            line_left_protrusion(items, start, config)
-        };
-        let right_prot = line_right_protrusion(items, prefix, start, brk, is_final, config);
-        let justify = config.align == Align::Justify && !is_final;
-        let line_items = items.get(start..end).unwrap_or_default();
-
-        if !justify {
-            push_ragged_line(&mut line, line_items, insert_hyphen, left_prot, indent, ts);
-            lines.push(line);
-            continue;
+        if line_idx == 0 {
+            line.indent = config.text_indent;
         }
-
-        let (segs, spaces) = collect_justified_segs(line_items, insert_hyphen, has_rtl, ts);
-        justify_line(
-            &mut line, segs, &spaces, indent, left_prot, right_prot, config,
+        if line.indent <= 0.0 {
+            line.left_protrusion = line_left_protrusion(items, start, config);
+        }
+        let right_prot = line_right_protrusion(items, prefix, start, brk, is_final, config);
+        let frame = LineFrame {
+            insert_hyphen,
+            is_justified: config.align == Align::Justify && !is_final,
+            width: (config.width - line.indent).max(1.0) + line.left_protrusion + right_prot,
+        };
+        fill(
+            &mut line,
+            items.get_mut(start..end).unwrap_or_default(),
+            &frame,
         );
         lines.push(line);
     }
@@ -87,12 +96,32 @@ pub(super) fn build_lines(
     lines
 }
 
+/// Converts the chosen Knuth–Plass break indices into rendered [`Line`]s with
+/// exact interword justification, optical margin alignment, and bounded `Tz`.
+pub(super) fn build_lines(
+    items: &mut [KpItem],
+    prefix: &Prefix,
+    breaks: &[usize],
+    anchors: &[(usize, String)],
+    config: BreakConfig,
+    has_rtl: bool,
+    ts: &mut Typeset,
+) -> Vec<Line> {
+    let mut fill = |line: &mut Line, items: &mut [KpItem], frame: &LineFrame| {
+        if frame.is_justified {
+            let (segs, spaces) = collect_justified_segs(items, frame.insert_hyphen, has_rtl, ts);
+            justify_line(line, segs, &spaces, frame.width, config.expansion);
+        } else {
+            push_ragged_line(line, items, frame.insert_hyphen, ts);
+        }
+    };
+    place_lines(items, prefix, breaks, anchors, config, &mut fill)
+}
+
 fn push_ragged_line(
     line: &mut Line,
     line_items: &[KpItem],
     insert_hyphen: Option<StyleId>,
-    left_prot: f64,
-    indent: f64,
     ts: &mut Typeset,
 ) {
     // Non-justified line (or flush-left final line): merge consecutive
@@ -116,8 +145,6 @@ fn push_ragged_line(
     }
     // Re-measure merged text segments for exact width accounting.
     recompute_line_width(line, ts);
-    line.left_protrusion = left_prot;
-    line.indent = indent;
     line.tz = 100.0;
     line.justified = false;
 }
@@ -211,10 +238,8 @@ fn justify_line(
     line: &mut Line,
     mut segs: Vec<Seg>,
     spaces: &[Option<f64>],
-    indent: f64,
-    left_prot: f64,
-    right_prot: f64,
-    config: BreakConfig,
+    target_w: f64,
+    can_expand: bool,
 ) {
     let space_weight_total: f64 = spaces.iter().flatten().sum();
     let (mut w_exp, mut w_fixed) = (0.0, 0.0);
@@ -226,11 +251,10 @@ fn justify_line(
         }
     }
     let natural_w = w_exp + w_fixed;
-    let target_w = (config.width - indent).max(1.0) + left_prot + right_prot;
     let delta = target_w - natural_w;
 
     // Compute bounded horizontal glyph expansion `Tz` (strictly 98.0..=102.0).
-    let tz = if config.expansion && w_exp > 1.0 && delta.abs() > 0.25 {
+    let tz = if can_expand && w_exp > 1.0 && delta.abs() > 0.25 {
         let desired_tz_delta = if space_weight_total > 0.0 {
             let share = delta * 0.30;
             let excess = if delta > 0.0 {
@@ -278,8 +302,6 @@ fn justify_line(
         line.width = scaled_natural_w;
     }
 
-    line.left_protrusion = left_prot;
-    line.indent = indent;
     line.tz = tz;
     line.segs = segs;
 }

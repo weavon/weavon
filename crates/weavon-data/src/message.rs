@@ -69,6 +69,23 @@ pub fn nth_message(table: &'static MessageTable, blob: &[u8], id: MessageId) -> 
     table.get(usize::from(id.0)).copied().unwrap_or_default()
 }
 
+/// Adds `get`, which returns a text that `weavon_buildutil::messages::pack_named`
+/// packed, and the constants with the indexes of the texts.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! named_texts {
+    () => {
+        include!(concat!(env!("OUT_DIR"), "/named_texts.rs"));
+
+        #[inline(never)]
+        pub(crate) fn get(id: usize) -> &'static str {
+            static TABLE: $crate::MessageTable = $crate::MessageTable::new();
+            let blob = include_bytes!(concat!(env!("OUT_DIR"), "/named_texts.zlib"));
+            $crate::nth_message(&TABLE, blob, $crate::MessageId(id as u16))
+        }
+    };
+}
+
 /// Returns `template` with one value in place of each `{}`.
 #[cold]
 #[inline(never)]

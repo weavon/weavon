@@ -10,6 +10,7 @@ use crate::error::FontError;
 use crate::face::{
     Face, GlyphData, GlyphId, OutlineFormat, comp, parse_composite, parse_simple, tag,
 };
+use weavon_data::{push_hex, push_u64};
 
 /// The glyphs that a document uses, with the Unicode text of each glyph.
 ///
@@ -205,71 +206,6 @@ pub struct SubsetFont {
     pub to_unicode_cmap: Vec<u8>,
     /// The number of font units in one em.
     pub units_per_em: u16,
-}
-
-impl SubsetFont {
-    /// Returns the PDF CIDFont `/W` array, with widths in 1/1000 em.
-    ///
-    /// Example: `[0 [750] 1 [278 556 556]]`.
-    pub fn w_array(&self) -> String {
-        let upem = i64::from(self.units_per_em.max(1));
-        let mut out = String::from("[");
-        let mut prev: Option<u16> = None;
-        for &(gid, adv) in &self.widths {
-            let w = (i64::from(adv) * 1000 + upem / 2) / upem;
-            if prev.is_some_and(|p| p.checked_add(1) == Some(gid)) {
-                out.push(' ');
-                push_i64(&mut out, w);
-            } else {
-                if prev.is_some() {
-                    out.push_str("] ");
-                }
-                push_u64(&mut out, u64::from(gid));
-                out.push_str(" [");
-                push_i64(&mut out, w);
-            }
-            prev = Some(gid);
-        }
-        if prev.is_some() {
-            out.push(']');
-        }
-        out.push(']');
-        out
-    }
-}
-
-#[inline(never)]
-pub(crate) fn push_u64(out: &mut String, mut value: u64) {
-    let mut digits = [0u8; 20];
-    let mut len = 0;
-    loop {
-        digits[len] = b'0' + (value % 10) as u8;
-        len += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    for &byte in digits[..len].iter().rev() {
-        out.push(char::from(byte));
-    }
-}
-
-#[inline(never)]
-fn push_i64(out: &mut String, value: i64) {
-    if value < 0 {
-        out.push('-');
-    }
-    push_u64(out, value.unsigned_abs());
-}
-
-#[inline(never)]
-pub(crate) fn push_hex_upper(out: &mut String, value: u32, digits: usize) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for shift in (0..digits).rev() {
-        let nibble = ((value >> (shift * 4)) & 0xF) as usize;
-        out.push(HEX[nibble] as char);
-    }
 }
 
 #[inline(never)]
@@ -645,7 +581,7 @@ fn cmap_with_codes(entries: &[(u16, String)], digits: usize) -> Vec<u8> {
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
          /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<",
     );
-    push_hex_upper(&mut out, 0, digits);
+    push_hex(&mut out, 0, digits, true);
     out.push_str("> <");
     for _ in 0..digits {
         out.push('F');
@@ -657,10 +593,10 @@ fn cmap_with_codes(entries: &[(u16, String)], digits: usize) -> Vec<u8> {
         out.push_str(" beginbfchar\n");
         for &(gid, ref text) in block.iter().copied() {
             out.push('<');
-            push_hex_upper(&mut out, u32::from(gid), digits);
+            push_hex(&mut out, u64::from(gid), digits, true);
             out.push_str("> <");
             for unit in text.encode_utf16() {
-                push_hex_upper(&mut out, u32::from(unit), 4);
+                push_hex(&mut out, u64::from(unit), 4, true);
             }
             out.push_str(">\n");
         }

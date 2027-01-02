@@ -5,10 +5,7 @@
 
 pub mod sink;
 mod stop;
-#[macro_use]
 pub mod width;
-#[doc(hidden)]
-pub mod tables;
 
 pub use sink::{DeferredCr, FastLine, FastLineCheckpoint, Mark, Sink, Tape, TapeEvent};
 pub use stop::Stop;

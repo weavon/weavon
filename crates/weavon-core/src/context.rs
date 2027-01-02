@@ -1,3 +1,6 @@
+#[macro_use]
+mod forward;
+
 mod access;
 mod capture;
 #[cfg(test)]

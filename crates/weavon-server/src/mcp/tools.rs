@@ -20,8 +20,10 @@ pub(super) struct Tool {
     spec: crate::cold_text::MessageId,
     effect: Effect,
     open_world: bool,
-    run: fn(&McpServer, Args<'_>, &mut Context) -> Result<Out, ToolError>,
+    run: Run,
 }
+
+type Run = fn(&McpServer, Args<'_>, &mut Context) -> Result<Out, ToolError>;
 
 impl Tool {
     fn spec_part(&self, index: usize) -> &'static str {
@@ -172,34 +174,38 @@ fn parse_param(spec: &'static str) -> Option<Param> {
     })
 }
 
+/// A tool that changes nothing and reads only the workspace.
+const fn read_only(spec: crate::cold_text::MessageId, run: Run) -> Tool {
+    Tool {
+        spec,
+        effect: Effect::ReadOnly,
+        open_world: false,
+        run,
+    }
+}
+
 const TOOLS: &[Listed] = &[
     Listed {
-        tool: Tool {
-            spec: text_id!("find\0!query:s !path:s limit:i case_sensitive:b\0weavon.mcp.find"),
-            effect: Effect::ReadOnly,
-            open_world: false,
-            run: McpServer::find,
-        },
+        tool: read_only(
+            text_id!("find\0!query:s !path:s limit:i case_sensitive:b\0weavon.mcp.find"),
+            McpServer::find,
+        ),
         meta: text_id!("Find text\0matches:a truncated:b skipped:a revision:o untrusted:b"),
     },
     Listed {
-        tool: Tool {
-            spec: text_id!("inspect\0input:d path:s from:s address:s\0weavon.mcp.inspect"),
-            effect: Effect::ReadOnly,
-            open_world: false,
-            run: McpServer::inspect,
-        },
+        tool: read_only(
+            text_id!("inspect\0input:d path:s from:s address:s\0weavon.mcp.inspect"),
+            McpServer::inspect,
+        ),
         meta: text_id!(
             "Inspect a document\0format:s blocks:i metadata:a outline:a parts:a revision:o untrusted:b"
         ),
     },
     Listed {
-        tool: Tool {
-            spec: text_id!("read\0input:d path:s address:s tokens:i from:s\0weavon.mcp.read"),
-            effect: Effect::ReadOnly,
-            open_world: false,
-            run: McpServer::read_part,
-        },
+        tool: read_only(
+            text_id!("read\0input:d path:s address:s tokens:i from:s\0weavon.mcp.read"),
+            McpServer::read_part,
+        ),
         meta: text_id!(
             "Read a document\0text:s tokens:i truncated:b address:s warnings:a revision:o untrusted:b"
         ),
@@ -218,60 +224,44 @@ const TOOLS: &[Listed] = &[
         ),
     },
     Listed {
-        tool: Tool {
-            spec: text_id!("check\0input:d path:s from:s checks:s\0weavon.mcp.check"),
-            effect: Effect::ReadOnly,
-            open_world: false,
-            run: McpServer::check,
-        },
+        tool: read_only(
+            text_id!("check\0input:d path:s from:s checks:s\0weavon.mcp.check"),
+            McpServer::check,
+        ),
         meta: text_id!("Check a document\0findings:a revision:o untrusted:b"),
     },
     Listed {
-        tool: Tool {
-            spec: text_id!(
+        tool: read_only(
+            text_id!(
                 "convert\0input:d path:s from:s to:s standalone:b clean:b math:s\0weavon.mcp.convert"
             ),
-            effect: Effect::ReadOnly,
-            open_world: false,
-            run: McpServer::convert,
-        },
+            McpServer::convert,
+        ),
         meta: text_id!("Convert a document\0text:s mime_type:s base64:s untrusted:b"),
     },
 ];
 
 const UNLISTED: &[Tool] = &[
-    Tool {
-        spec: text_id!("extract\0input:d path:s from:s format:s\0weavon.mcp.extract"),
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::extract,
-    },
-    Tool {
-        spec: text_id!(
-            "chunk\0input:d path:s from:s max_tokens:i overlap:i clean:b\0weavon.mcp.chunk"
-        ),
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::chunk,
-    },
-    Tool {
-        spec: text_id!("diff\0!old:d !new:d from:s to:s\0weavon.mcp.diff"),
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: |_, a, cx| handlers::diff(a, cx),
-    },
-    Tool {
-        spec: text_id!("lint\0input:d path:s from:s\0weavon.diagnostics"),
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: McpServer::lint,
-    },
-    Tool {
-        spec: text_id!("fmt\0!input:d width:i\0weavon.mcp.fmt"),
-        effect: Effect::ReadOnly,
-        open_world: false,
-        run: |_, a, cx| handlers::fmt(a, cx),
-    },
+    read_only(
+        text_id!("extract\0input:d path:s from:s format:s\0weavon.mcp.extract"),
+        McpServer::extract,
+    ),
+    read_only(
+        text_id!("chunk\0input:d path:s from:s max_tokens:i overlap:i clean:b\0weavon.mcp.chunk"),
+        McpServer::chunk,
+    ),
+    read_only(
+        text_id!("diff\0!old:d !new:d from:s to:s\0weavon.mcp.diff"),
+        |_, a, cx| handlers::diff(a, cx),
+    ),
+    read_only(
+        text_id!("lint\0input:d path:s from:s\0weavon.diagnostics"),
+        McpServer::lint,
+    ),
+    read_only(
+        text_id!("fmt\0!input:d width:i\0weavon.mcp.fmt"),
+        |_, a, cx| handlers::fmt(a, cx),
+    ),
     Tool {
         spec: text_id!(
             "resolve_citations\0input:d path:s from:s bibliography:B mode:s\0weavon.mcp.resolve_citations"

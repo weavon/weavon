@@ -1,7 +1,7 @@
 //! Cleans a document for a language model and resolves its relative link and image targets.
 
 use weavon_ast::callout::Callout;
-use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Target};
+use weavon_ast::{Attr, Block, Inline, Pandoc, PartMut, Target};
 use weavon_core::shared::IntoText;
 
 use crate::util::{child_block_lists_mut, has_scheme, normalize_url_path, stringify};
@@ -128,99 +128,34 @@ pub(super) fn dedup_figure_caption(block: &mut Block) {
 }
 
 fn clean_block(block: &mut Block, base_url: Option<&str>) {
-    match block {
-        Block::Plain(inlines) | Block::Para(inlines) => clean_inlines(inlines, base_url),
-        Block::Header(b) => {
-            let (_, attr, inlines) = &mut **b;
-            *attr = Attr::default();
-            clean_inlines(inlines, base_url);
-        }
-        Block::LineBlock(lines) => {
-            for line in lines {
-                clean_inlines(line, base_url);
-            }
-        }
-        Block::CodeBlock(b) => {
-            let (attr, _) = &mut **b;
-            let language = attr
-                .classes
-                .iter()
-                .find(|class| class.as_str() != "sourceCode" && !class.is_empty())
-                .cloned();
-            *attr = Attr::new("", language.into_iter().collect(), vec![]);
-        }
-        Block::DefinitionList(items) => {
-            for (term, _) in items {
-                clean_inlines(term, base_url);
-            }
-        }
-        Block::Figure(b) => {
-            let (attr, caption, _) = &mut **b;
-            *attr = Attr::default();
-            if let Some(short) = &mut caption.short {
-                clean_inlines(short, base_url);
-            }
-        }
-        Block::Table(table) => clean_table(table, base_url),
-        Block::BlockQuote(_)
-        | Block::OrderedList(_)
-        | Block::BulletList(_)
-        | Block::RawBlock(_)
-        | Block::HorizontalRule
-        | Block::Div(_) => {}
+    if let Block::CodeBlock(b) = block {
+        let (attr, _) = &mut **b;
+        let language = attr
+            .classes
+            .iter()
+            .find(|class| class.as_str() != "sourceCode" && !class.is_empty())
+            .cloned();
+        *attr = Attr::new("", language.into_iter().collect(), vec![]);
+        return;
     }
-}
-
-fn clean_table(table: &mut Table, base_url: Option<&str>) {
-    table.attr = Attr::default();
-    table.head.attr = Attr::default();
-    table.foot.attr = Attr::default();
-    if let Some(short) = &mut table.caption.short {
-        clean_inlines(short, base_url);
-    }
-    let rows = table
-        .head
-        .rows
-        .iter_mut()
-        .chain(table.bodies.iter_mut().flat_map(|body| {
-            body.attr = Attr::default();
-            body.head.iter_mut().chain(body.body.iter_mut())
-        }))
-        .chain(table.foot.rows.iter_mut());
-    for row in rows {
-        row.attr = Attr::default();
-        for cell in &mut row.cells {
-            cell.attr = Attr::default();
+    block.each_attr_mut(&mut |attr| *attr = Attr::default());
+    block.each_part_mut(&mut |part| {
+        if let PartMut::Inlines(text) | PartMut::ShortCaption(text) = part {
+            clean_inlines(text, base_url);
         }
-    }
+    });
 }
 
 fn clean_inlines(inlines: &mut Vec<Inline>, base_url: Option<&str>) {
     let mut out = Vec::with_capacity(inlines.len());
     for mut inline in std::mem::take(inlines) {
         match &mut inline {
-            Inline::Emph(children)
-            | Inline::Underline(children)
-            | Inline::Strong(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children)
-            | Inline::SmallCaps(children)
-            | Inline::Quoted(_, children) => clean_inlines(children, base_url),
-            Inline::Cite(b) => {
-                let (_, children) = &mut **b;
-                clean_inlines(children, base_url)
-            }
-            Inline::Span(b) => {
-                let (_, children) = &mut **b;
-                clean_inlines(children, base_url);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, children, _) = &mut **b;
-                clean_inlines(children, base_url);
-            }
             Inline::Note(blocks) => clean_blocks(blocks, base_url),
-            _ => {}
+            _ => {
+                if let Some(children) = inline.children_mut() {
+                    clean_inlines(children, base_url);
+                }
+            }
         }
         match inline {
             Inline::RawInline(_) => {}

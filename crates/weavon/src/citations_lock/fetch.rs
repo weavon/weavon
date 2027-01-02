@@ -1,8 +1,7 @@
 //! Fetches the record of a persistent identifier from its resolver.
 
 use weavon_ast::json::{JsonKind, parse_value};
-use weavon_core::shared::IntoText;
-use weavon_core::shared::percent_encode;
+use weavon_core::shared::{IntoText, percent_encode, replace_codes};
 use weavon_core::{Context, Error, FetchRequest, Result};
 
 use super::{
@@ -232,49 +231,20 @@ fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
 /// Decodes the XML entities of text and removes CDATA markers.
 pub(super) fn xml_text(text: &str) -> String {
     let text = text.replace("<![CDATA[", "").replace("]]>", "");
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some((before, after)) = rest.split_once('&') {
-        out.push_str(before);
-        // An entity is at most 10 bytes, so the scan for `;` stops there
-        // and a long run of `&` takes linear time.
-        let window = after
-            .as_bytes()
-            .get(..after.len().min(12))
-            .unwrap_or_default();
-        let decoded = window
-            .iter()
-            .position(|&b| b == b';')
-            .filter(|end| *end <= 10)
-            .and_then(|end| {
-                let name = after.get(..end)?;
-                let c = weavon_ast::match_name! { name,
-                    "amp" => Some('&'),
-                    "lt" => Some('<'),
-                    "gt" => Some('>'),
-                    "quot" => Some('"'),
-                    "apos" => Some('\''),
-                    _ => name
-                        .strip_prefix("#x")
-                        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                        .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                        .and_then(char::from_u32),
-                }?;
-                Some((c, end))
-            });
-        match decoded {
-            Some((c, end)) => {
-                out.push(c);
-                rest = after.get(end + 1..).unwrap_or("");
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
+    replace_codes(&text, '&', 10, |name| {
+        weavon_ast::match_name! { name,
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => name
+                .strip_prefix("#x")
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
+                .and_then(char::from_u32),
         }
-    }
-    out.push_str(rest);
-    out
+    })
 }
 
 /// The largest number of author records that the resolver fetches for one

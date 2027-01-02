@@ -1,350 +1,102 @@
-use crate::folio::{EyeKind, Folio, SpringId};
-use crate::moves::{MoveFrame, MoveId, MoveParams, StepOutcome};
+//! Moves that Folio performs with the thread of Purl.
 
-pub(crate) fn step_thread_move(
-    frame: &mut MoveFrame,
-    f: &mut Folio,
-    id: MoveId,
-    params: MoveParams,
-) -> StepOutcome {
-    match id {
-        MoveId::Pluck => step_pluck(frame, f),
-        MoveId::Purl => step_purl(frame, f),
-        MoveId::Pull => step_pull(frame, f, params.times.unwrap_or(3)),
-        MoveId::Slide => step_slide(frame, f),
-        MoveId::Chase => step_chase(frame, f),
-        MoveId::Ride => step_ride(frame, f),
-        _ => StepOutcome::Done,
-    }
+use super::{MoveFrame, Script, StepOutcome};
+use crate::folio::EyeKind::{Dot, Glad, Open, Star, Tight, Wide};
+use crate::folio::SpringId::{EarL, EarR, H, Tilt, X};
+
+pub(crate) fn pluck(t: &mut Script<'_>) {
+    beat!(t 0.35, look(-1.0, 1.0), paws(Some((-4.0, -1.0)), None));
+    cue!(t paws(Some((-4.0, 0.0)), None), ears_both(0.6));
+    beat!(t 0.75, push_bump(t.beside(-4), -t.px(104.0), None, 1));
+    cue!(t paws(None, None), to(Tilt, 1.0));
+    beat!(t 0.75, push_bump(-4.0, t.px(84.0), Some(t.beside(-4)), 1));
+    beat!(t hop(11.0), to(Tilt, 0.0), eyes_both(Wide), ears_both(1.3));
+    beat!(t 0.8, eyes_both(Glad));
+    beat!(t 0.4, rest());
 }
 
-fn step_pluck(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            f.look(-1.0, 1.0);
-            f.paws(Some((-4.0, -1.0)), None);
-            StepOutcome::Wait(0.35)
-        }
-        1 => {
-            f.paws(Some((-4.0, 0.0)), None);
-            let x = f64::from(2 * f.home - 4);
-            let speed = -f64::from(f.px(104.0));
-            f.push_bump(x, speed, None, 1);
-            f.ears_both(0.6);
-            StepOutcome::Wait(0.75)
-        }
-        2 => {
-            f.paws(None, None);
-            let speed = f64::from(f.px(84.0));
-            let stop = f64::from(2 * f.home - 4);
-            f.push_bump(-4.0, speed, Some(stop), 1);
-            f.to(SpringId::Tilt, 1.0);
-            StepOutcome::Wait(0.75)
-        }
-        3 => {
-            f.to(SpringId::Tilt, 0.0);
-            f.eyes_both(EyeKind::Wide);
-            f.ears_both(1.3);
-            StepOutcome::Push(MoveFrame::hop(11.0))
-        }
-        4 => {
-            f.eyes_both(EyeKind::Glad);
-            StepOutcome::Wait(0.8)
-        }
-        5 => {
-            f.rest();
-            StepOutcome::Wait(0.4)
-        }
-        _ => StepOutcome::Done,
+pub(crate) fn purl(t: &mut Script<'_>) {
+    let center = t.px(25.0);
+    t.open_eyes([center - 5.0, center + 5.0], 3.0);
+    beat!(t 0.6, look(0.0, 0.0));
+    t.items(|eye| eye.set_look(Some(1)));
+    beat!(t 0.4);
+    beat!(t 0.8, eyes_both(Wide), look(-1.0, 0.0), ears_both(1.2), kick(H, 5.0));
+    t.items(|eye| eye.set_goal(1.0));
+    beat!(t 0.14);
+    t.items(|eye| eye.set_goal(5.0));
+    beat!(t 0.4);
+    beat!(t 0.6, to(Tilt, 1.0), eyes_both(Open), blink(None));
+    beat!(t 0.25, to(Tilt, 0.0), to(H, 5.0), eyes_both(Glad), paws(Some((-4.0, -4.0)), None));
+    for y in [-5.0, -4.0, -5.0, -4.0] {
+        beat!(t 0.16, paws(Some((-4.0, y)), None));
     }
+    t.items(|eye| eye.set_look(Some(0)));
+    beat!(t 0.3, paws(None, None));
+    t.items(|eye| eye.close(0.0, 0.9));
+    beat!(t 0.3);
+    beat!(t 0.4, rest(), look(-1.0, 0.0));
+    beat!(t 0.4, look(0.0, 0.0));
 }
 
-fn step_purl(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    const WAVES: [f64; 4] = [-5.0, -4.0, -5.0, -4.0];
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            let center = f64::from(f.px(25.0));
-            let left = f.push_loop(center - 5.0, 5.0, 3.0, 0.5, Some(0));
-            let right = f.push_loop(center + 5.0, 5.0, 3.0, 0.5, Some(0));
-            frame.items = [Some(left), Some(right)];
-            f.look(0.0, 0.0);
-            StepOutcome::Wait(0.6)
+pub(crate) fn pull(t: &mut Script<'_>) {
+    let times = t.params.times.unwrap_or(3);
+    for i in t.rounds(times) {
+        if i == 0 {
+            cue!(t eyes_both(Open), to(H, 5.0));
         }
-        1 => {
-            for id in frame.items.into_iter().flatten() {
-                if let Some(eye) = f.thread_item_mut(id) {
-                    eye.set_look(Some(1));
-                }
-            }
-            StepOutcome::Wait(0.4)
-        }
-        2 => {
-            f.eyes_both(EyeKind::Wide);
-            f.look(-1.0, 0.0);
-            f.ears_both(1.2);
-            f.kick(SpringId::H, 5.0);
-            StepOutcome::Wait(0.8)
-        }
-        3 => {
-            for id in frame.items.into_iter().flatten() {
-                if let Some(eye) = f.thread_item_mut(id) {
-                    eye.set_goal(1.0);
-                }
-            }
-            StepOutcome::Wait(0.14)
-        }
-        4 => {
-            for id in frame.items.into_iter().flatten() {
-                if let Some(eye) = f.thread_item_mut(id) {
-                    eye.set_goal(5.0);
-                }
-            }
-            StepOutcome::Wait(0.4)
-        }
-        5 => {
-            f.to(SpringId::Tilt, 1.0);
-            f.eyes_both(EyeKind::Open);
-            f.blink(None);
-            StepOutcome::Wait(0.6)
-        }
-        6 => {
-            f.to_many(&[(SpringId::Tilt, 0.0), (SpringId::H, 5.0)]);
-            f.eyes_both(EyeKind::Glad);
-            f.paws(Some((-4.0, -4.0)), None);
-            StepOutcome::Wait(0.25)
-        }
-        7..=10 => {
-            f.paws(Some((-4.0, WAVES[(s - 7) as usize])), None);
-            StepOutcome::Wait(0.16)
-        }
-        11 => {
-            for id in frame.items.into_iter().flatten() {
-                if let Some(eye) = f.thread_item_mut(id) {
-                    eye.set_look(Some(0));
-                }
-            }
-            f.paws(None, None);
-            StepOutcome::Wait(0.3)
-        }
-        12 => {
-            for id in frame.items.into_iter().flatten() {
-                if let Some(eye) = f.thread_item_mut(id) {
-                    eye.close(0.0, 0.9);
-                }
-            }
-            StepOutcome::Wait(0.3)
-        }
-        13 => {
-            f.rest();
-            f.look(-1.0, 0.0);
-            StepOutcome::Wait(0.4)
-        }
-        14 => {
-            f.look(0.0, 0.0);
-            StepOutcome::Wait(0.4)
-        }
-        _ => StepOutcome::Done,
+        cue!(t push_bump(-4.0, t.px(62.0), Some(t.beside(-4)), 2));
+        beat!(t 0.5, look(-1.0, 1.0), paws(Some((-3.0, -1.0)), Some((14.0, 0.0))));
+        cue!(t paws(Some((-1.0, 0.0)), Some((14.0, 0.0))));
+        beat!(t 0.42, eyes_both(Tight), to(H, 4.0));
+        cue!(t eyes_both(if i + 1 == times { Glad } else { Open }), to(H, 5.0), look(0.0, 0.0));
+        beat!(t 0.26, kick(EarL, 9.0), kick(EarR, 9.0), kick(H, 4.0));
     }
+    beat!(t 0.35, paws(None, None));
+    beat!(t 0.3, rest());
 }
 
-fn step_pull(frame: &mut MoveFrame, f: &mut Folio, times: u32) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    let total_loop = times * 3;
-    if s < total_loop {
-        if s == 0 {
-            f.eyes_both(EyeKind::Open);
-            f.to(SpringId::H, 5.0);
-        }
-        let iter = s / 3;
-        match s % 3 {
-            0 => {
-                let speed = f64::from(f.px(62.0));
-                let stop = f64::from(2 * f.home - 4);
-                f.push_bump(-4.0, speed, Some(stop), 2);
-                f.look(-1.0, 1.0);
-                f.paws(Some((-3.0, -1.0)), Some((14.0, 0.0)));
-                StepOutcome::Wait(0.5)
-            }
-            1 => {
-                f.paws(Some((-1.0, 0.0)), Some((14.0, 0.0)));
-                f.eyes_both(EyeKind::Tight);
-                f.to(SpringId::H, 4.0);
-                StepOutcome::Wait(0.42)
-            }
-            _ => {
-                f.eyes_both(if iter + 1 == times {
-                    EyeKind::Glad
-                } else {
-                    EyeKind::Open
-                });
-                f.to(SpringId::H, 5.0);
-                f.look(0.0, 0.0);
-                f.kick_many(&[
-                    (SpringId::EarL, 9.0),
-                    (SpringId::EarR, 9.0),
-                    (SpringId::H, 4.0),
-                ]);
-                StepOutcome::Wait(0.26)
-            }
-        }
-    } else if s == total_loop {
-        f.paws(None, None);
-        StepOutcome::Wait(0.35)
-    } else if s == total_loop + 1 {
-        f.rest();
-        StepOutcome::Wait(0.3)
-    } else {
-        StepOutcome::Done
-    }
+pub(crate) fn slide(t: &mut Script<'_>) {
+    beat!(t 0.25, look(-1.0, 0.0), eyes_both(Glad), ears(0.8, 0.4));
+    beat!(t 0.95, to(X, 3.0), to(Tilt, -1.0));
+    beat!(t 0.5, to(Tilt, 0.0), look(1.0, 0.0), eyes_both(Star), kick(H, 6.0), ears(0.4, 0.8));
+    beat!(t 0.95, eyes_both(Glad), to(X, f64::from(t.f.home)), to(Tilt, 1.0));
+    beat!(t 0.5, rest(), kick(H, 6.0));
 }
 
-fn step_slide(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            f.look(-1.0, 0.0);
-            f.eyes_both(EyeKind::Glad);
-            f.ears(0.8, 0.4);
-            StepOutcome::Wait(0.25)
-        }
-        1 => {
-            f.to_many(&[(SpringId::X, 3.0), (SpringId::Tilt, -1.0)]);
-            StepOutcome::Wait(0.95)
-        }
-        2 => {
-            f.to(SpringId::Tilt, 0.0);
-            f.look(1.0, 0.0);
-            f.eyes_both(EyeKind::Star);
-            f.kick(SpringId::H, 6.0);
-            f.ears(0.4, 0.8);
-            StepOutcome::Wait(0.5)
-        }
-        3 => {
-            f.eyes_both(EyeKind::Glad);
-            f.to_many(&[(SpringId::X, f64::from(f.home)), (SpringId::Tilt, 1.0)]);
-            StepOutcome::Wait(0.95)
-        }
-        4 => {
-            f.rest();
-            f.kick(SpringId::H, 6.0);
-            StepOutcome::Wait(0.5)
-        }
-        _ => StepOutcome::Done,
+pub(crate) fn chase(t: &mut Script<'_>) {
+    cue!(t look(-1.0, 1.0), ears_both(0.9));
+    if t.due() {
+        let ball = t.f.push_bump(t.beside(-10), -t.px(46.0), None, 2);
+        t.items[0] = Some(ball);
     }
+    beat!(t 0.3);
+    cue!(t eyes_both(Star));
+    for i in 0..44 {
+        let ball = t.items[0].and_then(|id| t.f.thread_item(id));
+        let x = ball.map_or(2.0, |ball| (ball.x() / 2.0 + 5.0).max(2.0));
+        cue!(t to(X, x));
+        if i % 9 == 0 {
+            cue!(t kick(H, 8.0), kick(EarL, -3.0), kick(EarR, -3.0));
+        }
+        beat!(t(1.0 / 30.0));
+    }
+    beat!(t 0.7, eyes_both(Dot), look(0.0, 0.0), ears_both(0.0));
+    beat!(t 0.14, to(Tilt, 1.0), push_bump(-6.0, t.px(62.0), None, 2));
+    beat!(t 0.35, eyes_both(Wide), to(H, 6.0), to(Tilt, 0.0), ears_both(1.3));
+    cue!(t eyes_both(Glad), look(1.0, 0.0), to(H, 5.0), to(X, f64::from(t.f.home)));
+    for _ in 0..3 {
+        beat!(t 0.3, kick(H, 7.0), kick(EarL, -3.0), kick(EarR, -3.0));
+    }
+    beat!(t 0.4, rest());
 }
 
-fn step_chase(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            f.look(-1.0, 1.0);
-            f.ears_both(0.9);
-            let x = f64::from(2 * f.home - 10);
-            let speed = -f64::from(f.px(46.0));
-            let ball = f.push_bump(x, speed, None, 2);
-            frame.items[0] = Some(ball);
-            StepOutcome::Wait(0.3)
-        }
-        1..=44 => {
-            let i = s - 1;
-            if i == 0 {
-                f.eyes_both(EyeKind::Star);
-            }
-            let target_x = frame.items[0]
-                .and_then(|id| f.thread_item(id))
-                .map_or(2.0, |ball| (ball.x() / 2.0 + 5.0).max(2.0));
-            f.to(SpringId::X, target_x);
-            if i.is_multiple_of(9) {
-                f.kick_many(&[
-                    (SpringId::H, 8.0),
-                    (SpringId::EarL, -3.0),
-                    (SpringId::EarR, -3.0),
-                ]);
-            }
-            StepOutcome::Wait(1.0 / 30.0)
-        }
-        45 => {
-            f.eyes_both(EyeKind::Dot);
-            f.look(0.0, 0.0);
-            f.ears_both(0.0);
-            StepOutcome::Wait(0.7)
-        }
-        46 => {
-            f.to(SpringId::Tilt, 1.0);
-            let speed = f64::from(f.px(62.0));
-            f.push_bump(-6.0, speed, None, 2);
-            StepOutcome::Wait(0.14)
-        }
-        47 => {
-            f.eyes_both(EyeKind::Wide);
-            f.to_many(&[(SpringId::H, 6.0), (SpringId::Tilt, 0.0)]);
-            f.ears_both(1.3);
-            StepOutcome::Wait(0.35)
-        }
-        48..=50 => {
-            if s == 48 {
-                f.eyes_both(EyeKind::Glad);
-                f.look(1.0, 0.0);
-                f.to_many(&[(SpringId::H, 5.0), (SpringId::X, f64::from(f.home))]);
-            }
-            f.kick_many(&[
-                (SpringId::H, 7.0),
-                (SpringId::EarL, -3.0),
-                (SpringId::EarR, -3.0),
-            ]);
-            StepOutcome::Wait(0.3)
-        }
-        51 => {
-            f.rest();
-            StepOutcome::Wait(0.4)
-        }
-        _ => StepOutcome::Done,
-    }
-}
-
-fn step_ride(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            let speed = f64::from(f.px(56.0));
-            f.push_bump(-6.0, speed, None, 2);
-            f.look(-1.0, 1.0);
-            StepOutcome::Wait(0.8)
-        }
-        1 => {
-            f.eyes_both(EyeKind::Wide);
-            f.ears_both(1.0);
-            StepOutcome::Wait(0.32)
-        }
-        2 => {
-            f.to(SpringId::H, 6.0);
-            f.eyes_both(EyeKind::Glad);
-            f.kick_many(&[(SpringId::EarL, -6.0), (SpringId::EarR, -6.0)]);
-            f.to(SpringId::Tilt, -1.0);
-            StepOutcome::Wait(0.22)
-        }
-        3 => {
-            f.to(SpringId::Tilt, 1.0);
-            StepOutcome::Wait(0.2)
-        }
-        4 => {
-            f.to_many(&[(SpringId::H, 4.0), (SpringId::Tilt, 0.0)]);
-            f.eyes_both(EyeKind::Star);
-            f.look(1.0, 1.0);
-            StepOutcome::Wait(0.8)
-        }
-        5 => {
-            f.rest();
-            StepOutcome::Wait(0.4)
-        }
-        _ => StepOutcome::Done,
-    }
+pub(crate) fn ride(t: &mut Script<'_>) {
+    beat!(t 0.8, push_bump(-6.0, t.px(56.0), None, 2), look(-1.0, 1.0));
+    beat!(t 0.32, eyes_both(Wide), ears_both(1.0));
+    cue!(t to(H, 6.0), eyes_both(Glad));
+    beat!(t 0.22, kick(EarL, -6.0), kick(EarR, -6.0), to(Tilt, -1.0));
+    beat!(t 0.2, to(Tilt, 1.0));
+    beat!(t 0.8, to(H, 4.0), to(Tilt, 0.0), eyes_both(Star), look(1.0, 1.0));
+    beat!(t 0.4, rest());
 }

@@ -1,5 +1,5 @@
 use crate::shared::IntoText;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Table};
+use weavon_ast::{Attr, Block, Inline, MetaValue, Part, Table};
 
 use crate::{Error, Result};
 
@@ -37,83 +37,27 @@ fn inspect_tree_dyn<'a>(
             ));
         }
         let child = depth + 1;
-        let mut add_inlines = |items: &'a [Inline]| {
-            pending.extend(items.iter().map(|i| (child, I(i))));
+        let mut push = |part: Part<'a>| match part {
+            Part::Inlines(items) | Part::ShortCaption(items) => {
+                pending.extend(items.iter().map(|inline| (child, I(inline))));
+            }
+            Part::Blocks(items) | Part::Caption(items) => {
+                pending.extend(items.iter().map(|block| (child, B(block))));
+            }
         };
         match node {
-            B(Block::Para(items) | Block::Plain(items)) => {
-                add_inlines(items);
-            }
-            B(Block::Header(b)) => {
-                add_inlines(&b.2);
-            }
-            B(Block::LineBlock(lines)) => lines.iter().for_each(|line| add_inlines(line)),
-            B(Block::DefinitionList(items)) => {
-                for (term, defs) in items {
-                    pending.extend(term.iter().map(|i| (child, I(i))));
-                    pending.extend(defs.iter().flatten().map(|b| (child, B(b))));
+            B(block) => {
+                if let Block::Table(table) = block {
+                    visit_table(table);
                 }
+                block.each_part(&mut push);
             }
-            B(Block::BlockQuote(items))
-            | I(Inline::Note(items))
-            | M(MetaValue::MetaBlocks(items)) => {
-                pending.extend(items.iter().map(|b| (child, B(b))));
-            }
-            B(Block::Div(b)) => {
-                pending.extend(b.1.iter().map(|b| (child, B(b))));
-            }
-            B(Block::BulletList(items)) => {
-                pending.extend(items.iter().flatten().map(|b| (child, B(b))));
-            }
-            B(Block::OrderedList(b)) => {
-                pending.extend(b.1.iter().flatten().map(|b| (child, B(b))));
-            }
-            B(Block::Figure(bx)) => {
-                let (_, caption, items) = &**bx;
-                if let Some(short) = &caption.short {
-                    add_inlines(short);
-                }
-                pending.extend(caption.long.iter().chain(items).map(|b| (child, B(b))));
-            }
-            B(Block::Table(table)) => {
-                if let Some(short) = &table.caption.short {
-                    add_inlines(short);
-                }
-                pending.extend(table.caption.long.iter().map(|b| (child, B(b))));
-                visit_table(table);
-                for row in table.rows() {
-                    pending.extend(
-                        row.cells
-                            .iter()
-                            .flat_map(|cell| &cell.content)
-                            .map(|b| (child, B(b))),
-                    );
-                }
-            }
-            I(
-                Inline::Emph(items)
-                | Inline::Underline(items)
-                | Inline::Strong(items)
-                | Inline::Strikeout(items)
-                | Inline::Superscript(items)
-                | Inline::Subscript(items)
-                | Inline::SmallCaps(items)
-                | Inline::Quoted(_, items),
-            )
-            | M(MetaValue::MetaInlines(items)) => add_inlines(items),
-            I(Inline::Link(b) | Inline::Image(b)) => add_inlines(&b.1),
-            I(Inline::Span(b)) => add_inlines(&b.1),
-            I(Inline::Cite(b)) => {
-                let (citations, items) = &**b;
-                add_inlines(items);
-                for citation in citations {
-                    add_inlines(&citation.prefix);
-                    add_inlines(&citation.suffix);
-                }
-            }
+            I(inline) => inline.each_part(&mut push),
+            M(MetaValue::MetaInlines(items)) => push(Part::Inlines(items)),
+            M(MetaValue::MetaBlocks(items)) => push(Part::Blocks(items)),
             M(MetaValue::MetaList(items)) => pending.extend(items.iter().map(|m| (child, M(m)))),
             M(MetaValue::MetaMap(items)) => pending.extend(items.values().map(|m| (child, M(m)))),
-            _ => {}
+            M(MetaValue::MetaBool(_) | MetaValue::MetaString(_)) => {}
         }
     }
     Ok(())
@@ -121,40 +65,10 @@ fn inspect_tree_dyn<'a>(
 
 /// Visits the attributes of a block and of its table parts, if it is a table.
 pub fn block_attrs(block: &mut Block, mut visit: impl FnMut(&mut Attr)) {
-    block_attrs_dyn(block, &mut visit);
-}
-
-#[inline(never)]
-fn block_attrs_dyn(block: &mut Block, visit: &mut dyn FnMut(&mut Attr)) {
-    match block {
-        Block::Header(b) => visit(&mut b.1),
-        Block::Div(b) => visit(&mut b.0),
-        Block::CodeBlock(b) => visit(&mut b.0),
-        Block::Figure(b) => visit(&mut b.0),
-        Block::Table(table) => {
-            visit(&mut table.attr);
-            visit(&mut table.head.attr);
-            visit(&mut table.foot.attr);
-            for body in &mut table.bodies {
-                visit(&mut body.attr);
-            }
-            for row in table.rows_mut() {
-                visit(&mut row.attr);
-                for cell in &mut row.cells {
-                    visit(&mut cell.attr);
-                }
-            }
-        }
-        _ => {}
-    }
+    block.each_attr_mut(&mut visit);
 }
 
 /// Returns the attributes of an inline element, if it has attributes.
 pub fn inline_attr(inline: &mut Inline) -> Option<&mut Attr> {
-    match inline {
-        Inline::Code(b) => Some(&mut b.0),
-        Inline::Span(b) => Some(&mut b.0),
-        Inline::Image(b) | Inline::Link(b) => Some(&mut b.0),
-        _ => None,
-    }
+    inline.attr_mut()
 }

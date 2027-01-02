@@ -10,6 +10,7 @@ use super::error::ParseError;
 use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
 use super::svg::{Marker, Stroke};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::replace_codes;
 
 /// Statements that the parser skips.
 const SKIPPED: &str = "click accTitle accDescr direction";
@@ -317,43 +318,15 @@ fn read_label(cursor: &mut Cursor, close: &str) -> crate::StrResult<String> {
 
 /// Decodes `#quot;`, `#amp;`, `#lt;`, `#gt;` and `#35;`-style codes of Mermaid.
 fn unescape_entities(text: &str) -> String {
-    if !text.contains('#') {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('#') {
-        out.push_str(before);
-        // A code is at most 10 bytes, so the scan for `;` stops there and
-        // a long run of `#` takes linear time.
-        let window = after
-            .as_bytes()
-            .get(..after.len().min(12))
-            .unwrap_or_default();
-        let decoded = window.iter().position(|&b| b == b';').and_then(|end| {
-            let name = after.get(..end)?;
-            let c = weavon_ast::match_name! { name,
-                "quot" => Some('"'),
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                _ => name.parse::<u32>().ok().and_then(char::from_u32),
-            }?;
-            Some((c, end))
-        });
-        match decoded {
-            Some((c, end)) => {
-                out.push(c);
-                rest = after.get(end + 1..).unwrap_or("");
-            }
-            None => {
-                out.push('#');
-                rest = after;
-            }
+    replace_codes(text, '#', 11, |name| {
+        weavon_ast::match_name! { name,
+            "quot" => Some('"'),
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            _ => name.parse::<u32>().ok().and_then(char::from_u32),
         }
-    }
-    out.push_str(rest);
-    out
+    })
 }
 
 /// One link between two node lists.

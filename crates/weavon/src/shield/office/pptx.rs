@@ -184,26 +184,22 @@ struct Slide<'s, 'o> {
 }
 
 const HIDDEN_PARTS: [PartKind; 4] = [
-    PartKind {
-        relationship: "notesSlide",
-        prefix: "ppt/notesSlides/",
-        rule: Some(rules::OFFICE_COMMENT),
-    },
-    PartKind {
-        relationship: "comments",
-        prefix: "ppt/comments/",
-        rule: Some(rules::OFFICE_COMMENT),
-    },
-    PartKind {
-        relationship: "slideLayout",
-        prefix: "ppt/slideLayouts/",
-        rule: Some(rules::OFFICE_HIDDEN),
-    },
-    PartKind {
-        relationship: "slideMaster",
-        prefix: "ppt/slideMasters/",
-        rule: Some(rules::OFFICE_HIDDEN),
-    },
+    PartKind::new(
+        "notesSlide",
+        "ppt/notesSlides/",
+        Some(rules::OFFICE_COMMENT),
+    ),
+    PartKind::new("comments", "ppt/comments/", Some(rules::OFFICE_COMMENT)),
+    PartKind::new(
+        "slideLayout",
+        "ppt/slideLayouts/",
+        Some(rules::OFFICE_HIDDEN),
+    ),
+    PartKind::new(
+        "slideMaster",
+        "ppt/slideMasters/",
+        Some(rules::OFFICE_HIDDEN),
+    ),
 ];
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, root: &XmlElement) {

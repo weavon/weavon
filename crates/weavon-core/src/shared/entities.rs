@@ -7,8 +7,7 @@
 use std::sync::OnceLock;
 
 use super::packed::{self, NameFilter};
-
-type Span = (u32, u32);
+use super::words::{Span, Words};
 
 static NAMES: NameFilter = NameFilter::new(
     include_bytes!(concat!(env!("OUT_DIR"), "/entities.filter")),
@@ -19,14 +18,12 @@ static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/entities.lzma"));
 
 #[derive(Default)]
 struct EntityTable {
-    text: String,
+    text: Words,
     rows: Vec<(Span, Span)>,
 }
 
 impl EntityTable {
     fn load() -> Option<Self> {
-        use weavon_ast::SortCold as _;
-
         let bytes = crate::lzma_decompress_prefix(BLOB, usize::MAX)?;
         let mut reader = packed::Reader(&bytes);
         let count = reader.count()?;
@@ -71,20 +68,9 @@ impl EntityTable {
         if lines.next().is_some() {
             return None;
         }
-        rows.sort_cold_by(|&(a, _), &(b, _)| {
-            let sa = text.get(a.0 as usize..a.1 as usize).unwrap_or_default();
-            let sb = text.get(b.0 as usize..b.1 as usize).unwrap_or_default();
-            sa.cmp(sb)
-        });
+        let text = Words(text);
+        text.sort(&mut rows);
         Some(Self { text, rows })
-    }
-
-    fn text(&self, (start, end): Span) -> &str {
-        usize::try_from(start)
-            .ok()
-            .zip(usize::try_from(end).ok())
-            .and_then(|(s, e)| self.text.get(s..e))
-            .unwrap_or_default()
     }
 }
 
@@ -157,11 +143,7 @@ pub fn named_entity(name: &str) -> Option<&'static str> {
         return None;
     }
     let table = table();
-    let index = table
-        .rows
-        .binary_search_by(|&(key, _)| table.text(key).cmp(name))
-        .ok()?;
-    table.rows.get(index).map(|&(_, value)| table.text(value))
+    table.text.find(&table.rows, name)
 }
 
 /// Returns the preferred entity name of one non-ASCII character, without
@@ -190,7 +172,7 @@ pub fn entity_name(c: char) -> Option<&'static str> {
     let table = table();
     names
         .get(index)
-        .map(|&(_, (start, end))| table.text((start, end - 1)))
+        .map(|&(_, (start, end))| table.text.get((start, end - 1)))
 }
 
 /// The preferred name of each non-ASCII character with a name, sorted by
@@ -201,8 +183,8 @@ fn preferred_names() -> Vec<(char, Span)> {
     let table = table();
     let mut rows: Vec<(char, Span)> = Vec::new();
     for &(name, value) in &table.rows {
-        let name_text = table.text(name);
-        let mut chars = table.text(value).chars();
+        let name_text = table.text.get(name);
+        let mut chars = table.text.get(value).chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
             continue;
         };
@@ -212,8 +194,8 @@ fn preferred_names() -> Vec<(char, Span)> {
         rows.push((c, name));
     }
     let cmp_name = |a: Span, b: Span| {
-        let a = table.text(a);
-        let b = table.text(b);
+        let a = table.text.get(a);
+        let b = table.text.get(b);
         a.len()
             .cmp(&b.len())
             .then_with(|| {
@@ -264,6 +246,36 @@ pub fn numeric_entity(digits: &str, hex: bool) -> Option<char> {
     )
 }
 
+/// Replaces each code that starts with `mark` and ends with `;` by its
+/// character. A code that `decode` does not know stays in the text. A code has
+/// at most `longest` bytes, so a long run of `mark` takes linear time.
+///
+/// ```
+/// use weavon_core::shared::replace_codes;
+///
+/// let decode = |name: &str| (name == "lt").then_some('<');
+/// assert_eq!(replace_codes("&lt; &gt; &&lt", '&', 2, decode), "< &gt; &&lt");
+/// ```
+pub fn replace_codes(
+    text: &str,
+    mark: char,
+    longest: usize,
+    decode: fn(&str) -> Option<char>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(mark) {
+        out.push_str(before);
+        let end = after.bytes().take(longest + 1).position(|b| b == b';');
+        let code = end.and_then(|end| Some((decode(after.get(..end)?)?, after.get(end + 1..)?)));
+        let (c, tail) = code.unwrap_or((mark, after));
+        out.push(c);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 thread_local! {
     static TABLE_USES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -278,7 +290,7 @@ mod tests {
         table
             .rows
             .iter()
-            .map(move |&(name, value)| (table.text(name), table.text(value)))
+            .map(move |&(name, value)| (table.text.get(name), table.text.get(value)))
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use weavon_ast::Text;
 
+#[cfg(any(unix, windows))]
 use crate::byte_source::ByteSource;
 use crate::compat::CompatMode;
 use crate::error::Result;
@@ -436,15 +437,7 @@ impl Host for NativeHost {
     }
 
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        check_environment_change(name, value)?;
-        let mut changes = environment_changes();
-        let val = value.map(crate::shared::text_from);
-        if let Some((_, slot)) = changes.iter_mut().find(|(k, _)| k == name) {
-            *slot = val;
-        } else {
-            changes.push((crate::shared::text_from(name), val));
-        }
-        Ok(())
+        change_environment(&mut environment_changes(), name, value)
     }
 
     fn run_process(
@@ -530,14 +523,23 @@ pub(super) fn success_body(url: &str, response: FetchResponse) -> Result<(Vec<u8
     }
 }
 
-/// Refuses an empty variable name, a name with `=` or NUL, and a value
-/// with NUL.
-pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::Result<()> {
+/// Adds a changed variable to `changes`, and refuses an empty name, a name
+/// with `=` or NUL, and a value with NUL.
+pub(super) fn change_environment(
+    changes: &mut Vec<(Text, Option<Text>)>,
+    name: &str,
+    value: Option<&str>,
+) -> io::Result<()> {
     if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|v| v.contains('\0')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             weavon_ast::join_text!(name, ": not a valid environment variable"),
         ));
+    }
+    let value = value.map(crate::shared::text_from);
+    match changes.iter_mut().find(|(k, _)| k == name) {
+        Some((_, slot)) => *slot = value,
+        None => changes.push((crate::shared::text_from(name), value)),
     }
     Ok(())
 }
@@ -849,16 +851,6 @@ impl GuardedNativeHost {
     }
 }
 
-/// Implements each listed method of [`Host`] with the method of
-/// [`NativeHost`].
-macro_rules! native_methods {
-    ($(fn $name:ident(&mut self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
-        $(fn $name(&mut self $(, $arg: $ty)*) -> $ret {
-            NativeHost.$name($($arg),*)
-        })*
-    };
-}
-
 /// Implements [`Host`] for a host whose `fetch_hops` sends each fetch.
 /// Each other access is the access of [`NativeHost`].
 macro_rules! configured_native_host {
@@ -905,53 +897,16 @@ macro_rules! configured_native_host {
                 success_body(url, response)
             }
 
-            fn show_log_message(&mut self, message: &LogMessage) {
-                NativeHost.show_log_message(message);
-            }
-
-            fn show_process_stderr(&mut self, bytes: &[u8]) {
-                NativeHost.show_process_stderr(bytes);
-            }
-
-            fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-                NativeHost.write_standard_stream(stream, bytes);
-            }
-
-            native_methods! {
-                fn random_bytes(&mut self, count: usize) -> Vec<u8>;
-                fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>>;
-                fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>>;
-                fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>>;
-                fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>>;
-                fn file_exists(&mut self, path: &str) -> bool;
-                fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
-                fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;
-                fn current_time(&mut self) -> Timestamp;
-                fn processor_time(&mut self) -> io::Result<std::time::Duration>;
-                fn environment_variable(&mut self, name: &str) -> Option<Text>;
-                fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>>;
-                fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()>;
-                fn remove_file(&mut self, path: &str) -> io::Result<()>;
-                fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()>;
-                fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
-                fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()>;
-                fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind>;
-                fn is_regular_file(&mut self, path: &str) -> io::Result<bool>;
-                fn path_times(&mut self, path: &str) -> io::Result<PathTimes>;
-                fn working_directory(&mut self) -> io::Result<Text>;
-                fn canonical_path(&mut self, path: &str) -> io::Result<Text>;
-                fn read_link(&mut self, path: &str) -> io::Result<Text>;
-                fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>>;
-                fn accounts(&mut self) -> io::Result<Accounts>;
-                fn user_id(&mut self) -> io::Result<u32>;
-                fn set_working_directory(&mut self, path: &str) -> io::Result<()>;
-                fn environment(&mut self) -> io::Result<Vec<(Text, Text)>>;
-                fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()>;
-                fn run_process(&mut self, program: &str, arguments: &[Text], input: &[u8]) -> io::Result<ProcessOutput>;
-                fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput>;
-                fn run_process_until(&mut self, request: &ProcessRequest<'_>, deadline: Option<std::time::Instant>, cancel: Option<&crate::CancelToken>) -> io::Result<ProcessOutput>;
-                fn run_process_with_idle(&mut self, request: &ProcessRequest<'_>, idle_timeout: Option<std::time::Duration>) -> io::Result<ProcessOutput>;
-                fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text>;
+            crate::forward_host! { self => NativeHost;
+                show_log_message show_process_stderr write_standard_stream random_bytes
+                read_file read_file_limited read_regular_file open_regular_file
+                file_exists write_file write_media_file current_time processor_time
+                environment_variable list_directory create_directory remove_file
+                remove_directory rename copy_file path_kind is_regular_file path_times
+                working_directory canonical_path read_link entry_access accounts user_id
+                set_working_directory environment set_environment_variable run_process
+                run_process_with run_process_until run_process_with_idle
+                create_temporary_directory
             }
         }
     };

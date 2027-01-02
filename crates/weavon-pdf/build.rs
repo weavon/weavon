@@ -98,44 +98,32 @@ planckover2pi1 ℏ",
     ),
 ];
 
-mod vp8_src {
-    include!("src/embedded/image_decode/vp8_tables_src.rs");
+const VP8_TABLES: &str = "data/vp8_tables.txt";
 
-    pub(crate) fn serialize() -> Vec<u8> {
-        let mut raw = Vec::with_capacity(256 + 256 + 1056 + 1056 + 900);
-        for v in VP8_DC_QLOOKUP {
-            raw.extend_from_slice(&v.to_le_bytes());
+/// Packs the numbers of the two quantizer tables as `i16` and the others as bytes.
+fn vp8_tables() -> io::Result<Vec<u8>> {
+    println!("cargo:rerun-if-changed={VP8_TABLES}");
+    let text = fs::read_to_string(VP8_TABLES)?;
+    let numbers = text
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .flat_map(str::split_whitespace);
+    let mut raw = Vec::new();
+    for (index, number) in numbers.enumerate() {
+        let number: i16 = number.parse().map_err(io::Error::other)?;
+        if index < 256 {
+            raw.extend_from_slice(&number.to_le_bytes());
+        } else {
+            raw.push(u8::try_from(number).map_err(io::Error::other)?);
         }
-        for v in VP8_AC_QLOOKUP {
-            raw.extend_from_slice(&v.to_le_bytes());
-        }
-        for a in VP8_DEFAULT_COEFF_PROBS {
-            for b in a {
-                for c in b {
-                    raw.extend_from_slice(&c);
-                }
-            }
-        }
-        for a in VP8_COEFF_UPDATE_PROBS {
-            for b in a {
-                for c in b {
-                    raw.extend_from_slice(&c);
-                }
-            }
-        }
-        for a in VP8_KF_BMODE_PROBS {
-            for b in a {
-                raw.extend_from_slice(&b);
-            }
-        }
-        raw
     }
+    Ok(raw)
 }
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     messages::pack(&["note!(", "cold!(", "say!("])?;
-    let vp8 = vp8_src::serialize();
+    let vp8 = vp8_tables()?;
     let mut raw = Vec::new();
     let mut ranges = String::new();
     let tables = [("VP8_TABLES", vp8.as_slice())];

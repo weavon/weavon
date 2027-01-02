@@ -13,8 +13,8 @@ use crate::logging::LogMessage;
 use crate::shared::sha256_hex;
 
 use super::{
-    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
-    ProcessRequest, StandardStream, Timestamp,
+    FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput, ProcessRequest,
+    Timestamp,
 };
 
 /// Observed content digest of a file read through a [`RecordingHost`].
@@ -218,8 +218,27 @@ impl<H: Host> RecordingHost<H> {
 }
 
 impl<H: Host> Host for RecordingHost<H> {
-    fn is_sandboxed(&self) -> bool {
-        self.inner.is_sandboxed()
+    forward_host! { self => self.inner;
+        is_sandboxed
+        write_file
+        write_media_file
+        supports_single_hop_fetch
+        show_process_stderr
+        write_standard_stream
+        create_directory
+        remove_file
+        remove_directory
+        rename
+        read_link
+        entry_access
+        accounts
+        user_id
+        working_directory
+        set_working_directory
+        environment
+        set_environment_variable
+        create_temporary_directory
+        processor_time
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
@@ -256,19 +275,6 @@ impl<H: Host> Host for RecordingHost<H> {
         exists
     }
 
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.inner.write_file(path, contents)
-    }
-
-    fn write_media_file(
-        &mut self,
-        root_dir: &str,
-        rel_path: &str,
-        contents: &[u8],
-    ) -> io::Result<()> {
-        self.inner.write_media_file(root_dir, rel_path, contents)
-    }
-
     fn fetch_url(
         &mut self,
         url: &str,
@@ -276,10 +282,6 @@ impl<H: Host> Host for RecordingHost<H> {
     ) -> Result<(Vec<u8>, Option<Text>)> {
         self.log.mark_untrackable();
         self.inner.fetch_url(url, headers)
-    }
-
-    fn supports_single_hop_fetch(&self) -> bool {
-        self.inner.supports_single_hop_fetch()
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
@@ -322,34 +324,10 @@ impl<H: Host> Host for RecordingHost<H> {
         }
     }
 
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.inner.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.inner.write_standard_stream(stream, bytes);
-    }
-
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
         self.log.record(path);
         self.log.mark_untrackable();
         self.inner.list_directory(path)
-    }
-
-    fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
-        self.inner.create_directory(path, parents)
-    }
-
-    fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        self.inner.remove_file(path)
-    }
-
-    fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
-        self.inner.remove_directory(path, recursive)
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.inner.rename(from, to)
     }
 
     fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
@@ -384,38 +362,6 @@ impl<H: Host> Host for RecordingHost<H> {
         result
     }
 
-    fn read_link(&mut self, path: &str) -> io::Result<Text> {
-        self.inner.read_link(path)
-    }
-
-    fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        self.inner.entry_access(paths)
-    }
-
-    fn accounts(&mut self) -> io::Result<Accounts> {
-        self.inner.accounts()
-    }
-
-    fn user_id(&mut self) -> io::Result<u32> {
-        self.inner.user_id()
-    }
-
-    fn working_directory(&mut self) -> io::Result<Text> {
-        self.inner.working_directory()
-    }
-
-    fn set_working_directory(&mut self, path: &str) -> io::Result<()> {
-        self.inner.set_working_directory(path)
-    }
-
-    fn environment(&mut self) -> io::Result<Vec<(Text, Text)>> {
-        self.inner.environment()
-    }
-
-    fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        self.inner.set_environment_variable(name, value)
-    }
-
     fn run_process(
         &mut self,
         program: &str,
@@ -439,14 +385,6 @@ impl<H: Host> Host for RecordingHost<H> {
     ) -> io::Result<ProcessOutput> {
         self.log.mark_untrackable();
         self.inner.run_process_until(request, deadline, cancel)
-    }
-
-    fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        self.inner.create_temporary_directory(parent, template)
-    }
-
-    fn processor_time(&mut self) -> io::Result<std::time::Duration> {
-        self.inner.processor_time()
     }
 }
 

@@ -14,11 +14,7 @@ mod styles;
 mod tables;
 mod xml;
 
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(msg.into_text())
-}
+pub(crate) use weavon_core::error::parse_err;
 
 #[cfg(test)]
 mod default_styles_tests;

@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::PartMut;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
@@ -204,59 +205,22 @@ impl HeadingIds<'_> {
     }
 
     fn block(&mut self, block: &mut Block, walk_inlines: bool) {
-        match block {
-            Block::Header(b) => {
-                let (_, attr, inlines) = &mut **b;
-                self.header(attr, inlines, walk_inlines);
-            }
-            Block::Para(inls) | Block::Plain(inls) => {
+        if let Block::Header(b) = block {
+            let (_, attr, inlines) = &mut **b;
+            self.header(attr, inlines, walk_inlines);
+        } else {
+            block.each_part_mut(&mut |part| self.part(part, walk_inlines));
+        }
+    }
+
+    fn part(&mut self, part: PartMut<'_>, walk_inlines: bool) {
+        match part {
+            PartMut::Inlines(text) | PartMut::ShortCaption(text) => {
                 if walk_inlines {
-                    self.inlines(inls);
+                    self.inlines(text);
                 }
             }
-            Block::LineBlock(lines) => {
-                if walk_inlines {
-                    for line in lines {
-                        self.inlines(line);
-                    }
-                }
-            }
-            Block::BlockQuote(bs) => self.blocks(bs, walk_inlines),
-            Block::Div(bx) => {
-                let (_, bs) = &mut **bx;
-                self.blocks(bs, walk_inlines);
-            }
-            Block::Figure(bx) => {
-                let (_, cap, bs) = &mut **bx;
-                if walk_inlines && let Some(short) = &mut cap.short {
-                    self.inlines(short);
-                }
-                self.blocks(&mut cap.long, walk_inlines);
-                self.blocks(bs, walk_inlines);
-            }
-            Block::BulletList(items) => {
-                for item in items {
-                    self.blocks(item, walk_inlines);
-                }
-            }
-            Block::OrderedList(bx) => {
-                let (_, items) = &mut **bx;
-                for item in items {
-                    self.blocks(item, walk_inlines);
-                }
-            }
-            Block::DefinitionList(entries) => {
-                for (term, defs) in entries {
-                    if walk_inlines {
-                        self.inlines(term);
-                    }
-                    for def in defs {
-                        self.blocks(def, walk_inlines);
-                    }
-                }
-            }
-            Block::Table(table) => self.table(table, walk_inlines),
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
+            PartMut::Blocks(blocks) | PartMut::Caption(blocks) => self.blocks(blocks, walk_inlines),
         }
     }
 
@@ -296,63 +260,9 @@ impl HeadingIds<'_> {
         }
     }
 
-    fn table_rows(&mut self, rows: &mut [weavon_ast::Row], walk_inlines: bool) {
-        for row in rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, walk_inlines);
-            }
-        }
-    }
-
-    fn table(&mut self, table: &mut Table, walk_inlines: bool) {
-        if walk_inlines && let Some(short) = &mut table.caption.short {
-            self.inlines(short);
-        }
-        self.blocks(&mut table.caption.long, walk_inlines);
-        self.table_rows(&mut table.head.rows, walk_inlines);
-        for body in &mut table.bodies {
-            self.table_rows(&mut body.head, walk_inlines);
-            self.table_rows(&mut body.body, walk_inlines);
-        }
-        self.table_rows(&mut table.foot.rows, walk_inlines);
-    }
-
     fn inlines(&mut self, inlines: &mut [Inline]) {
-        for inl in inlines {
-            match inl {
-                Inline::Note(bs) => self.blocks(bs, true),
-                Inline::Emph(v)
-                | Inline::Strong(v)
-                | Inline::Underline(v)
-                | Inline::Strikeout(v)
-                | Inline::Superscript(v)
-                | Inline::Subscript(v)
-                | Inline::SmallCaps(v)
-                | Inline::Quoted(_, v) => self.inlines(v),
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, v, _) = &mut **b;
-                    self.inlines(v);
-                }
-                Inline::Span(b) => {
-                    let (_, v) = &mut **b;
-                    self.inlines(v);
-                }
-                Inline::Cite(b) => {
-                    let (cites, v) = &mut **b;
-                    for c in cites {
-                        self.inlines(&mut c.prefix);
-                        self.inlines(&mut c.suffix);
-                    }
-                    self.inlines(v);
-                }
-                Inline::Str(_)
-                | Inline::Space
-                | Inline::SoftBreak
-                | Inline::LineBreak
-                | Inline::Code(..)
-                | Inline::Math(..)
-                | Inline::RawInline(..) => {}
-            }
+        for inline in inlines {
+            inline.each_part_mut(&mut |part| self.part(part, true));
         }
     }
 }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use mlua::{Lua, ObjectLike, Table, Value};
 use weavon_ast::{Inline, Meta, MetaValue};
-use weavon_core::shared::chunks::{ChunkOptions, ChunkedDoc, split_into_chunked_doc};
+use weavon_core::shared::chunks::{ChunkOptions, ChunkedDoc, chunk_path, split_into_chunked_doc};
 use weavon_core::shared::sections::{make_sections, prepare_slides};
 use weavon_core::shared::toc::{TocEntry, TocOptions, toc_entries, toc_list};
 use weavon_core::{Extensions, WriterOptions};
@@ -150,23 +150,7 @@ fn split(call: &Call) -> Peek<Value> {
             let id = weavon_core::shared::auto_identifier(&title, Extensions::empty());
             intro.chunk.id = weavon_core::shared::text_owned(weavon_ast::join_text!(id, "-1"));
             let heading = weavon_core::shared::stringify(&title);
-            let mut parts = options.path_template.split('%');
-            let mut path = parts.next().unwrap_or_default().to_owned();
-            for part in parts {
-                match part.as_bytes().first() {
-                    Some(b'n') => path.push_str("001"),
-                    Some(b's') => path.push('0'),
-                    Some(b'i') => path.push_str(&intro.chunk.id),
-                    Some(b'h') => path.push_str(&heading),
-                    _ => {
-                        path.push('%');
-                        path.push_str(part);
-                        continue;
-                    }
-                }
-                path.push_str(part.get(1..).unwrap_or_default());
-            }
-            intro.chunk.path = weavon_core::shared::text_owned(path);
+            intro.chunk.path = chunk_path(options.path_template, 1, "0", &intro.chunk.id, &heading);
             intro.chunk.title = title;
         }
     }

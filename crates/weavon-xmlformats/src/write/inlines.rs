@@ -617,23 +617,11 @@ impl Write<'_> {
 }
 
 fn has_line_break_outside_notes(inlines: &[Inline]) -> bool {
-    inlines.iter().any(|inline| match inline {
-        Inline::LineBreak => true,
-        Inline::Emph(xs)
-        | Inline::Underline(xs)
-        | Inline::Strong(xs)
-        | Inline::Strikeout(xs)
-        | Inline::Superscript(xs)
-        | Inline::Subscript(xs)
-        | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => has_line_break_outside_notes(xs),
-        Inline::Cite(b) => {
-            b.0.iter().any(|c| {
-                has_line_break_outside_notes(&c.prefix) || has_line_break_outside_notes(&c.suffix)
-            }) || has_line_break_outside_notes(&b.1)
-        }
-        Inline::Link(b) | Inline::Image(b) => has_line_break_outside_notes(&b.1),
-        Inline::Span(b) => has_line_break_outside_notes(&b.1),
-        _ => false,
+    inlines.iter().any(|inline| {
+        matches!(inline, Inline::LineBreak)
+            || !inline.all_parts(&mut |part| match part {
+                Part::Inlines(text) => !has_line_break_outside_notes(text),
+                _ => true,
+            })
     })
 }

@@ -55,24 +55,6 @@ impl Mark {
     }
 }
 
-/// The inlines in `x`, for an inline that holds a list of inlines.
-pub(crate) fn children(x: &mut Inline) -> Option<&mut Vec<Inline>> {
-    Some(match x {
-        Inline::Emph(xs)
-        | Inline::Strong(xs)
-        | Inline::Underline(xs)
-        | Inline::Strikeout(xs)
-        | Inline::Superscript(xs)
-        | Inline::Subscript(xs)
-        | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => xs,
-        Inline::Cite(b) => &mut b.1,
-        Inline::Span(b) => &mut b.1,
-        Inline::Link(b) | Inline::Image(b) => &mut b.1,
-        _ => return None,
-    })
-}
-
 const KIND_COUNT: usize = 32;
 
 enum Token<'a> {

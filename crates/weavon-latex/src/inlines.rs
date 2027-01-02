@@ -7,7 +7,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target,
 };
-use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, WrapOption};
+use weavon_core::{CiteMethod, FormatId, LogMessage, MediaItem, WrapOption};
 use weavon_vector::SvgLimits;
 
 use crate::escape::{StringContext, escape_code_cow, escape_url_cow, to_label_cow};
@@ -224,27 +224,9 @@ impl LatexWriter<'_> {
     fn write_inline_inner(&mut self, inline: &Inline) -> Result<()> {
         // Code and raw text for other formats keep the start of a line, as in Pandoc.
         let keeps_line_start = match inline {
-            Inline::LineBreak
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::Code(..)
-            | Inline::Emph(_)
-            | Inline::Strong(_)
-            | Inline::Underline(_)
-            | Inline::Strikeout(_)
-            | Inline::Superscript(_)
-            | Inline::Subscript(_)
-            | Inline::SmallCaps(_)
-            | Inline::Span(..)
-            | Inline::Link(..)
-            | Inline::Image(..)
-            | Inline::Quoted(..)
-            | Inline::Cite(..) => true,
-            Inline::RawInline(b) => {
-                let (format, _) = &**b;
-                !self.is_raw_tex(format)
-            }
-            _ => false,
+            Inline::LineBreak | Inline::Space | Inline::SoftBreak | Inline::Code(..) => true,
+            Inline::RawInline(b) => !self.is_raw_tex(&b.0),
+            _ => inline.children().is_some(),
         };
         if !keeps_line_start {
             self.empty_line = false;

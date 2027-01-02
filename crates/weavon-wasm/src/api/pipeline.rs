@@ -193,7 +193,7 @@ impl Conversion {
         {
             let stop = usize::try_from(options.tab_stop).unwrap_or(4);
             let max_bytes = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-            text = expand_tabs_owned(text, stop, max_bytes).ok_or_else(|| {
+            text = weavon::shared::expand_tabs(text, stop, max_bytes).ok_or_else(|| {
                 invalid(format!(
                     "expanding tabs makes the input larger than the limit of {max_bytes} bytes."
                 ))
@@ -331,39 +331,6 @@ fn keeps_tabs(reader: &str) -> bool {
         FormatId::from_name(reader),
         Some(FormatId::T2t | FormatId::Man | FormatId::Tsv | FormatId::Mdoc)
     )
-}
-
-fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !text.contains('\t') {
-        return Some(text);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0;
-    for ch in text.chars() {
-        match ch {
-            '\t' => {
-                let spaces = tab_stop - column % tab_stop;
-                if out
-                    .len()
-                    .checked_add(spaces)
-                    .is_none_or(|len| len > max_len)
-                {
-                    return None;
-                }
-                out.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
-            }
-            '\n' => {
-                out.push(ch);
-                column = 0;
-            }
-            _ => {
-                out.push(ch);
-                column += 1;
-            }
-        }
-    }
-    Some(out)
 }
 
 /// Shifts heading levels on the document tree, matching Pandoc's

@@ -197,21 +197,13 @@ struct Sheet<'a> {
 }
 
 const PARTS: [PartKind; 3] = [
-    PartKind {
-        relationship: "comments",
-        prefix: "xl/comments",
-        rule: Some(rules::OFFICE_COMMENT),
-    },
-    PartKind {
-        relationship: "threadedComment",
-        prefix: "xl/threadedComments/",
-        rule: Some(rules::OFFICE_COMMENT),
-    },
-    PartKind {
-        relationship: "drawing",
-        prefix: "xl/drawings/drawing",
-        rule: None,
-    },
+    PartKind::new("comments", "xl/comments", Some(rules::OFFICE_COMMENT)),
+    PartKind::new(
+        "threadedComment",
+        "xl/threadedComments/",
+        Some(rules::OFFICE_COMMENT),
+    ),
+    PartKind::new("drawing", "xl/drawings/drawing", None),
 ];
 
 pub(super) fn scan(

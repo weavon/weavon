@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use weavon_ast::walk::walk_inlines_mut;
-use weavon_ast::{Attr, Block, Inline, Pandoc, Row};
+use weavon_ast::{Attr, Block, Inline, Pandoc, PartMut, Row};
 use weavon_core::Context;
 use weavon_core::shared::stringify;
 
@@ -96,37 +96,6 @@ fn dedup_block_ids(
     id_map: &mut HashMap<String, String>,
 ) {
     match block {
-        Block::Plain(inlines) | Block::Para(inlines) => {
-            dedup_inlines_ids(inlines, used_ids, id_map);
-        }
-        Block::LineBlock(lines) => {
-            for line in lines {
-                dedup_inlines_ids(line, used_ids, id_map);
-            }
-        }
-        Block::CodeBlock(b) => {
-            dedup_attr_id(&mut b.0, used_ids, id_map);
-        }
-        Block::RawBlock(_) | Block::HorizontalRule => {}
-        Block::BlockQuote(blocks) => dedup_blocks_ids(blocks, used_ids, id_map),
-        Block::OrderedList(b) => {
-            for item in &mut b.1 {
-                dedup_blocks_ids(item, used_ids, id_map);
-            }
-        }
-        Block::BulletList(items) => {
-            for item in items {
-                dedup_blocks_ids(item, used_ids, id_map);
-            }
-        }
-        Block::DefinitionList(entries) => {
-            for (term, defs) in entries {
-                dedup_inlines_ids(term, used_ids, id_map);
-                for def in defs {
-                    dedup_blocks_ids(def, used_ids, id_map);
-                }
-            }
-        }
         Block::Header(b) => {
             let text_slug = slugify(&stringify(&b.2));
             let final_id = if b.1.id.is_empty() {
@@ -139,7 +108,6 @@ fn dedup_block_ids(
             if !final_id.is_empty() {
                 id_map.entry(text_slug).or_insert(final_id);
             }
-            dedup_inlines_ids(&mut b.2, used_ids, id_map);
         }
         Block::Table(table) => {
             dedup_attr_id(&mut table.attr, used_ids, id_map);
@@ -156,18 +124,28 @@ fn dedup_block_ids(
             }
             dedup_attr_id(&mut table.foot.attr, used_ids, id_map);
             dedup_rows_ids(&mut table.foot.rows, used_ids, id_map);
+            return;
         }
-        Block::Figure(b) => {
-            dedup_attr_id(&mut b.0, used_ids, id_map);
-            if let Some(short) = &mut b.1.short {
-                dedup_inlines_ids(short, used_ids, id_map);
+        _ => {
+            if let Some(attr) = block.attr_mut() {
+                dedup_attr_id(attr, used_ids, id_map);
             }
-            dedup_blocks_ids(&mut b.1.long, used_ids, id_map);
-            dedup_blocks_ids(&mut b.2, used_ids, id_map);
         }
-        Block::Div(b) => {
-            dedup_attr_id(&mut b.0, used_ids, id_map);
-            dedup_blocks_ids(&mut b.1, used_ids, id_map);
+    }
+    block.each_part_mut(&mut |part| dedup_part_ids(part, used_ids, id_map));
+}
+
+fn dedup_part_ids(
+    part: PartMut<'_>,
+    used_ids: &mut SlugPool,
+    id_map: &mut HashMap<String, String>,
+) {
+    match part {
+        PartMut::Inlines(text) | PartMut::ShortCaption(text) => {
+            dedup_inlines_ids(text, used_ids, id_map);
+        }
+        PartMut::Blocks(blocks) | PartMut::Caption(blocks) => {
+            dedup_blocks_ids(blocks, used_ids, id_map);
         }
     }
 }
@@ -188,41 +166,10 @@ fn dedup_inlines_ids(
     id_map: &mut HashMap<String, String>,
 ) {
     for inline in inlines {
-        match inline {
-            Inline::Emph(inner)
-            | Inline::Underline(inner)
-            | Inline::Strong(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-            | Inline::SmallCaps(inner) => dedup_inlines_ids(inner, used_ids, id_map),
-            Inline::Quoted(_, inner) => dedup_inlines_ids(inner, used_ids, id_map),
-            Inline::Cite(b) => {
-                for cite in &mut b.0 {
-                    dedup_inlines_ids(&mut cite.prefix, used_ids, id_map);
-                    dedup_inlines_ids(&mut cite.suffix, used_ids, id_map);
-                }
-                dedup_inlines_ids(&mut b.1, used_ids, id_map);
-            }
-            Inline::Code(b) => {
-                dedup_attr_id(&mut b.0, used_ids, id_map);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                dedup_attr_id(&mut b.0, used_ids, id_map);
-                dedup_inlines_ids(&mut b.1, used_ids, id_map);
-            }
-            Inline::Span(b) => {
-                dedup_attr_id(&mut b.0, used_ids, id_map);
-                dedup_inlines_ids(&mut b.1, used_ids, id_map);
-            }
-            Inline::Note(blocks) => dedup_blocks_ids(blocks, used_ids, id_map),
-            Inline::Str(_)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => {}
+        if let Some(attr) = inline.attr_mut() {
+            dedup_attr_id(attr, used_ids, id_map);
         }
+        inline.each_part_mut(&mut |part| dedup_part_ids(part, used_ids, id_map));
     }
 }
 #[allow(

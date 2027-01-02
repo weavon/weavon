@@ -10,22 +10,8 @@ use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
-const KEYWORDS: [&[u8]; 14] = [
-    b"true",
-    b"false",
-    b"null",
-    b"R",
-    b"obj",
-    b"stream",
-    b"endstream",
-    b"endobj",
-    b"xref",
-    b"trailer",
-    b"startxref",
-    b"n",
-    b"f",
-    b">",
-];
+const KEYWORDS: &[u8] =
+    b"true false null R obj stream endstream endobj xref trailer startxref n f >";
 
 pub(crate) struct Cursor<'a> {
     src: &'a dyn ByteSource,
@@ -202,8 +188,8 @@ impl<'a> Cursor<'a> {
                 Token::DictOpen => Token::DictOpen,
                 Token::DictClose => Token::DictClose,
                 Token::Keyword(word) => {
-                    let known = KEYWORDS.iter().find(|&&known| known == word);
-                    Token::Keyword(known.copied().unwrap_or_default())
+                    let mut known = KEYWORDS.split(|&byte| byte == b' ');
+                    Token::Keyword(known.find(|&known| known == word).unwrap_or_default())
                 }
             }))
         })

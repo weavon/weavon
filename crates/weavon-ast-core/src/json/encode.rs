@@ -263,6 +263,49 @@ impl Encode for ListAttributes {
     }
 }
 
+/// Gives each enumeration that `aeson` writes as `{"t": NAME}`, with its
+/// variants, to the macro `$each`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! json_enums {
+    ($each:ident) => {
+        $each!(ListNumberStyle {
+            DefaultStyle,
+            Example,
+            Decimal,
+            LowerRoman,
+            UpperRoman,
+            LowerAlpha,
+            UpperAlpha
+        });
+        $each!(ListNumberDelim {
+            DefaultDelim,
+            Period,
+            OneParen,
+            TwoParens
+        });
+        $each!(QuoteType {
+            SingleQuote,
+            DoubleQuote
+        });
+        $each!(MathType {
+            DisplayMath,
+            InlineMath
+        });
+        $each!(CitationMode {
+            AuthorInText,
+            SuppressAuthor,
+            NormalCitation
+        });
+        $each!(Alignment {
+            AlignLeft,
+            AlignRight,
+            AlignCenter,
+            AlignDefault
+        });
+    };
+}
+
 /// Implements `Encode` for an enumeration that `aeson` writes as `{"t": NAME}`.
 macro_rules! encode_enum {
     ($type:ident { $($variant:ident),+ $(,)? }) => {
@@ -277,40 +320,7 @@ macro_rules! encode_enum {
     };
 }
 
-encode_enum!(ListNumberStyle {
-    DefaultStyle,
-    Example,
-    Decimal,
-    LowerRoman,
-    UpperRoman,
-    LowerAlpha,
-    UpperAlpha
-});
-encode_enum!(ListNumberDelim {
-    DefaultDelim,
-    Period,
-    OneParen,
-    TwoParens
-});
-encode_enum!(QuoteType {
-    SingleQuote,
-    DoubleQuote
-});
-encode_enum!(MathType {
-    DisplayMath,
-    InlineMath
-});
-encode_enum!(CitationMode {
-    AuthorInText,
-    SuppressAuthor,
-    NormalCitation
-});
-encode_enum!(Alignment {
-    AlignLeft,
-    AlignRight,
-    AlignCenter,
-    AlignDefault
-});
+crate::json_enums!(encode_enum);
 
 impl Encode for ColWidth {
     #[inline]

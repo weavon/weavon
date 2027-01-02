@@ -873,6 +873,15 @@ mod tests {
     use weavon_typeset::font::FontId;
 
     #[test]
+    fn the_width_array_starts_a_group_at_each_gap() {
+        let widths = [(0, 500), (1, 510), (2, 520), (5, 530)];
+        assert_eq!(
+            super::fonts::w_array(&widths, 1000),
+            "[0 [500 510 520] 5 [530]]"
+        );
+    }
+
+    #[test]
     fn cid_system_info_gives_the_character_collection_of_the_face() {
         assert_eq!(
             cid_system_info(None),

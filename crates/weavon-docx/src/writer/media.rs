@@ -13,7 +13,7 @@ use weavon_archive::mime;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Inline, Pandoc, Target, Text};
 use weavon_core::shared::{is_haskell_space, stringify};
-use weavon_core::{Context, Diagnostic, Error, LogMessage, PathKind, ProcessRequest};
+use weavon_core::{Context, Error, LogMessage, PathKind, ProcessRequest};
 use weavon_vector::SvgLimits;
 
 use super::Renderer;
@@ -404,22 +404,10 @@ impl Renderer<'_> {
                     error.to_string().into_text(),
                 )),
                 Ok((png, width, height, unsupported)) => {
-                    if !unsupported.is_empty() {
-                        let mut features = Vec::new();
-                        for feat in &unsupported {
-                            if !features.contains(&feat.feature.as_str()) {
-                                features.push(feat.feature.as_str());
-                            }
-                        }
-                        self.context.emit_diagnostic(Diagnostic::warning(
-                            "W_SVG_FEATURE_UNSUPPORTED",
-                            weavon_data::concat4(
-                                "SVG '",
-                                source,
-                                "' uses unsupported feature(s) skipped during rasterization: ",
-                                &features.join(", "),
-                            ),
-                        ));
+                    if let Some(warning) =
+                        weavon_vector::skipped_features_warning(source, &unsupported)
+                    {
+                        self.context.emit_diagnostic(warning);
                     }
                     pixels = Some((width, height));
                     raster_scale = Some(SVG_RASTER_SCALE);
@@ -914,7 +902,7 @@ pub(super) fn resource_path(name: &str, context: &mut Context) -> Option<String>
             return None;
         }
         let path = uri.split(['?', '#']).next()?;
-        if !valid_uri_path(path) {
+        if !weavon_core::shared::is_uri_component(path, b":@/") {
             return None;
         }
         let bytes = decode_percent_bytes(path, path.len())?;
@@ -950,22 +938,6 @@ fn find_on_resource_path(name: &str, context: &mut Context) -> Option<String> {
 
 pub(super) fn is_file(context: &mut Context, path: &str) -> bool {
     matches!(context.host().path_kind(path, true), Ok(PathKind::File))
-}
-
-fn valid_uri_path(path: &str) -> bool {
-    let mut bytes = path.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            if !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-                || !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-            {
-                return false;
-            }
-        } else if !byte.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/".contains(&byte) {
-            return false;
-        }
-    }
-    true
 }
 
 pub(super) fn is_web_url(source: &str) -> bool {

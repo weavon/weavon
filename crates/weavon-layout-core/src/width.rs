@@ -22,22 +22,6 @@ pub(crate) const EMOJI_FLAG_BITS: u32 = 2;
 pub(crate) const VARIATION_FLAG: u32 = 0b10;
 pub(crate) const SKIN_TONE_FLAG: u32 = 0b01;
 
-macro_rules! ranges {
-    ($(($start:literal, $class:ident)),* $(,)?) => {
-        #[cfg(test)]
-        pub(crate) static RANGE_ROWS: &[(u32, $crate::width::Class)] =
-            &[$(($start, $crate::width::Class::$class)),*];
-    };
-}
-
-macro_rules! emojis {
-    ($(($start:literal, $variation:literal, $skin:literal)),* $(,)?) => {
-        #[cfg(any(test, feature = "test-hooks"))]
-        pub static EMOJI_ROWS: &[(u32, bool, bool)] =
-            &[$(($start, $variation, $skin)),*];
-    };
-}
-
 fn read_varint(bytes: &mut &[u8]) -> Option<u32> {
     let mut value = 0u32;
     let mut shift = 0u32;
@@ -225,20 +209,27 @@ fn emoji_info(c: char) -> Option<(bool, bool)> {
 #[cfg(test)]
 #[test]
 fn packed_tables_match_every_scalar() {
-    use crate::tables::{EMOJI_ROWS, RANGE_ROWS};
+    fn rows(text: &str) -> Vec<(u32, &str)> {
+        text.lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.split_once('\t').unwrap())
+            .map(|(start, value)| (u32::from_str_radix(start, 16).unwrap(), value))
+            .collect()
+    }
+    let ranges = rows(include_str!("../data/ranges.tsv"));
+    let emojis = rows(include_str!("../data/emoji.tsv"));
     for cp in 0..=0x10FFFF {
         let Some(c) = char::from_u32(cp) else {
             continue;
         };
-        let index = RANGE_ROWS.partition_point(|&(start, _)| start <= cp);
-        let class = index
-            .checked_sub(1)
-            .map_or(Class::Control, |i| RANGE_ROWS[i].1);
-        let emoji = EMOJI_ROWS
-            .binary_search_by_key(&cp, |&(start, _, _)| start)
+        let index = ranges.partition_point(|&(start, _)| start <= cp);
+        let class = table_class(c);
+        let name = index.checked_sub(1).map_or("Control", |i| ranges[i].1);
+        assert_eq!(format!("{class:?}"), name, "U+{cp:04X}");
+        let emoji = emojis
+            .binary_search_by_key(&cp, |&(start, _)| start)
             .ok()
-            .map(|i| (EMOJI_ROWS[i].1, EMOJI_ROWS[i].2));
-        assert_eq!(table_class(c), class, "U+{cp:04X}");
+            .map(|i| (emojis[i].1.starts_with('1'), emojis[i].1.ends_with('1')));
         assert_eq!(emoji_info(c), emoji, "U+{cp:04X}");
 
         let expected_width = match shortcut_class(c).unwrap_or(class) {

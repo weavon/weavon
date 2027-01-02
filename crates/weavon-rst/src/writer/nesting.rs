@@ -2,7 +2,7 @@
 //! needs a space or a permitted character on each side.
 
 use weavon_ast::walk::{VisitorMut, walk_mut};
-use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, MetaValue, Row, Text};
+use weavon_ast::{Attr, Block, Format, Inline, MathType, MetaValue, Part, Text};
 use weavon_core::{Context, FormatId};
 
 use super::too_much_repeated;
@@ -56,7 +56,7 @@ fn is_flat_inline(inline: &Inline, depth: usize) -> bool {
         }
         _ => {}
     }
-    let Some(inner) = content(inline) else {
+    let Some(inner) = inline.children() else {
         return true;
     };
     let is_whole = |child: &Inline| {
@@ -111,7 +111,7 @@ impl Flatten<'_> {
         self.extra_bytes = self.extra_bytes.saturating_add(free);
         let mut parts = Vec::with_capacity(list.len());
         for inline in list {
-            if content(&inline).is_some_and(|content| !content.is_empty()) {
+            if inline.children().is_some_and(|content| !content.is_empty()) {
                 self.divide(inline, &mut parts)?;
             } else {
                 parts.push(inline);
@@ -131,7 +131,7 @@ impl Flatten<'_> {
     fn divide(&mut self, mut outer: Inline, out: &mut Vec<Inline>) -> Result<()> {
         let mut parts: Vec<Inline> = Vec::new();
         if holds_text_only(&outer) {
-            let inner = content_mut(&mut outer).map(std::mem::take);
+            let inner = outer.children_mut().map(std::mem::take);
             let mut open = false;
             let mut repeated = false;
             for mut inline in inner.unwrap_or_default() {
@@ -161,12 +161,12 @@ impl Flatten<'_> {
                     }
                     open = true;
                 }
-                let Some(target) = parts.last_mut().and_then(content_mut) else {
+                let Some(target) = parts.last_mut().and_then(Inline::children_mut) else {
                     continue;
                 };
                 let whole = !holds_text_only(&inline)
                     || matches!((&outer, &inline), (Inline::Link(_), Inline::Image(_)));
-                match content_mut(&mut inline).filter(|_| !whole) {
+                match inline.children_mut().filter(|_| !whole) {
                     Some(inner) => target.append(inner),
                     None => target.push(inline),
                 }
@@ -177,7 +177,7 @@ impl Flatten<'_> {
         for mut part in parts {
             let mut edges = (false, false);
             if is_markup(&part)
-                && let Some(inner) = content_mut(&mut part)
+                && let Some(inner) = part.children_mut()
             {
                 let is_space = |inline: Option<&Inline>| matches!(inline, Some(Inline::Space));
                 edges = (is_space(inner.first()), is_space(inner.last()));
@@ -206,7 +206,7 @@ impl Flatten<'_> {
             let dropped = match &inline {
                 Inline::Str(text) => text.is_empty(),
                 Inline::Link(_) | Inline::Image(_) => false,
-                other => content(other).is_some_and(<[Inline]>::is_empty),
+                other => other.children().is_some_and(<[Inline]>::is_empty),
             };
             if dropped {
                 continue;
@@ -243,37 +243,16 @@ pub(super) fn nests_within(blocks: &[Block], depth: usize) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return false;
     };
-    let text = |inlines: &[Inline]| inlines_nest_within(inlines, depth);
-    let items = |items: &[Vec<Block>]| items.iter().all(|blocks| nests_within(blocks, depth));
-    let rows = |rows: &[Row]| {
-        let mut cells = rows.iter().flat_map(|row| &row.cells);
-        let depth = depth.saturating_sub(EXTRA_TABLE_LEVELS);
-        cells.all(|cell| nests_within(&cell.content, depth))
-    };
-    let caption = |caption: &Caption| {
-        caption.short.iter().all(|inlines| text(inlines)) && nests_within(&caption.long, depth)
-    };
-    blocks.iter().all(|block| match block {
-        Block::Plain(inlines) | Block::Para(inlines) => text(inlines),
-        Block::Header(b) => text(&b.2),
-        Block::LineBlock(lines) => lines.iter().all(|line| text(line)),
-        Block::BlockQuote(blocks) => nests_within(blocks, depth),
-        Block::Div(b) => nests_within(&b.1, depth),
-        Block::BulletList(list) => items(list),
-        Block::OrderedList(b) => items(&b.1),
-        Block::DefinitionList(list) => {
-            let mut list = list.iter();
-            list.all(|(term, definitions)| text(term) && items(definitions))
-        }
-        Block::Figure(b) => caption(&b.1) && nests_within(&b.2, depth),
-        Block::Table(table) => {
-            let mut bodies = table.bodies.iter();
-            caption(&table.caption)
-                && rows(&table.head.rows)
-                && bodies.all(|body| rows(&body.head) && rows(&body.body))
-                && rows(&table.foot.rows)
-        }
-        Block::CodeBlock(_) | Block::RawBlock(_) | Block::HorizontalRule => true,
+    blocks.iter().all(|block| {
+        let content = match block {
+            Block::Table(_) => depth.saturating_sub(EXTRA_TABLE_LEVELS),
+            _ => depth,
+        };
+        block.all_parts(&mut |part| match part {
+            Part::Inlines(text) | Part::ShortCaption(text) => inlines_nest_within(text, depth),
+            Part::Caption(blocks) => nests_within(blocks, depth),
+            Part::Blocks(blocks) => nests_within(blocks, content),
+        })
     })
 }
 
@@ -294,64 +273,27 @@ pub(super) fn inlines_nest_within(inlines: &[Inline], depth: usize) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return false;
     };
-    inlines.iter().all(|inline| match inline {
-        Inline::Str(_) | Inline::Space => true,
-        Inline::Note(blocks) => nests_within(blocks, depth),
-        Inline::Cite(b) => {
-            let mut parts = b.0.iter().flat_map(|cite| [&cite.prefix, &cite.suffix]);
-            parts.all(|part| inlines_nest_within(part, depth)) && inlines_nest_within(&b.1, depth)
-        }
-        other => content(other).is_none_or(|inner| inlines_nest_within(inner, depth)),
+    inlines.iter().all(|inline| {
+        inline.all_parts(&mut |part| match part {
+            Part::Inlines(text) | Part::ShortCaption(text) => inlines_nest_within(text, depth),
+            Part::Blocks(blocks) | Part::Caption(blocks) => nests_within(blocks, depth),
+        })
     })
-}
-
-fn content(inline: &Inline) -> Option<&[Inline]> {
-    match inline {
-        Inline::Emph(content)
-        | Inline::Underline(content)
-        | Inline::Strong(content)
-        | Inline::Strikeout(content)
-        | Inline::Superscript(content)
-        | Inline::Subscript(content)
-        | Inline::SmallCaps(content)
-        | Inline::Quoted(_, content) => Some(content),
-        Inline::Cite(b) => Some(&b.1),
-        Inline::Span(b) => Some(&b.1),
-        Inline::Link(b) | Inline::Image(b) => Some(&b.1),
-        _ => None,
-    }
-}
-
-fn content_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
-    match inline {
-        Inline::Emph(content)
-        | Inline::Underline(content)
-        | Inline::Strong(content)
-        | Inline::Strikeout(content)
-        | Inline::Superscript(content)
-        | Inline::Subscript(content)
-        | Inline::SmallCaps(content)
-        | Inline::Quoted(_, content) => Some(content),
-        Inline::Cite(b) => Some(&mut b.1),
-        Inline::Span(b) => Some(&mut b.1),
-        Inline::Link(b) | Inline::Image(b) => Some(&mut b.1),
-        _ => None,
-    }
 }
 
 fn holds_text_only(inline: &Inline) -> bool {
     match inline {
         Inline::Quoted(..) => false,
         Inline::Span(b) => !b.0.attributes.is_empty(),
-        other => content(other).is_some(),
+        other => other.children().is_some(),
     }
 }
 
 fn is_markup(inline: &Inline) -> bool {
     match inline {
-        Inline::Cite(_) | Inline::Span(_) => {
-            content(inline).is_some_and(|content| content.first().is_some_and(is_markup))
-        }
+        Inline::Cite(_) | Inline::Span(_) => inline
+            .children()
+            .is_some_and(|content| content.first().is_some_and(is_markup)),
         Inline::Code(_) | Inline::Math(..) => true,
         other => holds_text_only(other),
     }

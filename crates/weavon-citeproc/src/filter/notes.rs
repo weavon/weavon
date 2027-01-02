@@ -98,17 +98,11 @@ fn remove_final_period(mut inlines: Vec<Inline>) -> Vec<Inline> {
             // parenthesis of a citation in a note).
             return inlines;
         }
-        Inline::Emph(inner)
-        | Inline::Strong(inner)
-        | Inline::Underline(inner)
-        | Inline::SmallCaps(inner)
-        | Inline::Superscript(inner)
-        | Inline::Subscript(inner)
-        | Inline::Strikeout(inner)
-        | Inline::Quoted(_, inner) => inner,
-        Inline::Span(b) => &mut b.1,
-        Inline::Link(b) => &mut b.1,
-        _ => return inlines,
+        Inline::Cite(_) | Inline::Image(_) => return inlines,
+        last => match last.children_mut() {
+            Some(inner) => inner,
+            None => return inlines,
+        },
     };
     *inner = remove_final_period(std::mem::take(inner));
     inlines

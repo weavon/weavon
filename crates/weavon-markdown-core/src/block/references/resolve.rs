@@ -1,5 +1,6 @@
 use super::*;
 use crate::tables::GRID_MARK;
+use weavon_ast::PartMut;
 
 impl Parser {
     pub(in crate::block) fn resolve_document(
@@ -155,23 +156,12 @@ impl Parser {
                     *line = self.resolve_inlines(std::mem::take(line));
                 }
             }
-            Block::BlockQuote(xs) => {
-                self.resolve_blocks_in_place(xs);
-            }
-            Block::Div(b) => {
-                let (_, xs) = &mut **b;
-                self.resolve_blocks_in_place(xs);
-            }
-            Block::BulletList(items) => {
-                for item in items.iter_mut() {
-                    self.resolve_blocks_in_place(item);
-                }
-            }
-            Block::OrderedList(b) => {
-                let (_, items) = &mut **b;
-                for item in items.iter_mut() {
-                    self.resolve_blocks_in_place(item);
-                }
+            Block::BlockQuote(_) | Block::Div(_) | Block::BulletList(_) | Block::OrderedList(_) => {
+                block.each_part_mut(&mut |part| {
+                    if let PartMut::Blocks(blocks) = part {
+                        self.resolve_blocks_in_place(blocks);
+                    }
+                })
             }
             Block::DefinitionList(items) => {
                 for (term, defs) in items.iter_mut() {

@@ -13,34 +13,36 @@ use super::css_syntax::{
 use super::html::{Tag, find_ci};
 use super::{Words, decode_entities};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Property {
-    Display,
-    Visibility,
-    Opacity,
-    FontSize,
-    Font,
-    Filter,
-    Width,
-    Height,
-    MaxWidth,
-    MaxHeight,
-    Overflow,
-    Position,
-    Left,
-    Top,
-    Right,
-    Bottom,
-    MarginLeft,
-    TextIndent,
-    Transform,
-    Scale,
-    ClipPath,
-    Clip,
-    Color,
-    BackgroundColor,
-    BackgroundImage,
-    Background,
+weavon_ast::listed_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Property {
+        Display,
+        Visibility,
+        Opacity,
+        FontSize,
+        Font,
+        Filter,
+        Width,
+        Height,
+        MaxWidth,
+        MaxHeight,
+        Overflow,
+        Position,
+        Left,
+        Top,
+        Right,
+        Bottom,
+        MarginLeft,
+        TextIndent,
+        Transform,
+        Scale,
+        ClipPath,
+        Clip,
+        Color,
+        BackgroundColor,
+        BackgroundImage,
+        Background,
+    }
 }
 
 const PROPERTY_NAMES: Words = Words(
@@ -48,38 +50,6 @@ const PROPERTY_NAMES: Words = Words(
 );
 
 impl Property {
-    const ALL: [Property; PROPERTY_NAMES.count()] = {
-        use Property::*;
-        [
-            Display,
-            Visibility,
-            Opacity,
-            FontSize,
-            Font,
-            Filter,
-            Width,
-            Height,
-            MaxWidth,
-            MaxHeight,
-            Overflow,
-            Position,
-            Left,
-            Top,
-            Right,
-            Bottom,
-            MarginLeft,
-            TextIndent,
-            Transform,
-            Scale,
-            ClipPath,
-            Clip,
-            Color,
-            BackgroundColor,
-            BackgroundImage,
-            Background,
-        ]
-    };
-
     fn named(name: &str) -> Option<Property> {
         let position = PROPERTY_NAMES
             .0

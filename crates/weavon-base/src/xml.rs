@@ -1,11 +1,13 @@
 //! Pull events, structured output and character rules for UTF-8 XML 1.0
-//! without a document type definition.
+//! without a document type definition, and a document tree for input with one.
 
 use crate::{BoundedBuf, BoundedVec, BudgetError, Fuel};
 use alloc::{borrow::Cow, string::String, vec::Vec};
 
+mod document;
 mod reader;
 mod writer;
+pub use document::{XmlElement, XmlNode, parse_document};
 pub use reader::XmlReader;
 pub use writer::XmlWriter;
 

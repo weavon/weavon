@@ -1,11 +1,8 @@
 //! Escapes of text for HTML and for a part of a URL.
 
-use std::borrow::Cow;
-
-use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 
-use super::{PushCold as _, text_from};
+use super::percent_decode;
 
 /// The quotation marks that [`escape_html_into`] replaces with a character reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,86 +44,6 @@ pub fn escape_html(text: &str, quotes: Quotes) -> String {
     out
 }
 
-/// Appends `text` to `out` with each byte percent-encoded in uppercase hex,
-/// except an ASCII letter, an ASCII digit and the bytes of `keep`.
-///
-/// For example, `percent_encode("a b/c", b"-._~", out)` appends `a%20b%2Fc`.
-pub fn percent_encode(text: &str, keep: &[u8], out: &mut String) {
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || keep.contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            weavon_data::push_hex(out, u64::from(byte), 2, true);
-        }
-    }
-}
-
-/// Escapes the characters of a URL that Pandoc escapes, borrowing when unchanged.
-pub fn escape_uri_cow(url: &str) -> Cow<'_, str> {
-    let needs_escape = url.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-    });
-    if !needs_escape {
-        return Cow::Borrowed(url);
-    }
-    Cow::Owned(escape_uri(url).into_string())
-}
-
-/// Escapes the characters of a URL that Pandoc escapes.
-pub fn escape_uri(url: &str) -> Text {
-    let needs_escape = url.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-    });
-    if !needs_escape {
-        return text_from(url);
-    }
-    let mut out = Text::with_capacity(url.len() + 8);
-    for c in url.chars() {
-        if c.is_whitespace()
-            || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-        {
-            let mut buf = [0u8; 4];
-            for b in c.encode_utf8(&mut buf).bytes() {
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                out.push_cold('%');
-                out.push_cold(char::from(HEX[usize::from(b >> 4)]));
-                out.push_cold(char::from(HEX[usize::from(b & 0x0f)]));
-            }
-        } else {
-            out.push_cold(c);
-        }
-    }
-    out
-}
-
-/// Returns `text` with each `%XX` escape of two hex digits decoded, as the
-/// Pandoc `unEscapeString` does. Any other `%` and each `+` stay as they are,
-/// and bytes that are not UTF-8 become U+FFFD.
-///
-/// For example, `percent_decode("a%20b+c%zz")` returns `a b+c%zz`.
-pub fn percent_decode(text: &str) -> String {
-    let hex = |byte: &u8| {
-        char::from(*byte)
-            .to_digit(16)
-            .and_then(|d| u8::try_from(d).ok())
-    };
-    let mut raw = text.as_bytes();
-    let mut out = Vec::with_capacity(raw.len());
-    while let Some((&byte, rest)) = raw.split_first() {
-        if let [b'%', high, low, after @ ..] = raw
-            && let (Some(high), Some(low)) = (hex(high), hex(low))
-        {
-            out.push(high * 16 + low);
-            raw = after;
-        } else {
-            out.push(byte);
-            raw = rest;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// A dot anywhere after the last slash counts, even in a hidden file or a URL query.
 pub fn has_image_extension(path: &str) -> bool {
     path.rsplit('/')
@@ -154,22 +71,6 @@ pub fn image_file_name(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn percent_decode_keeps_what_is_not_an_escape() {
-        for (text, decoded) in [
-            ("Split%20Images_%E5%B7%A5", "Split Images_工"),
-            ("a+b%2Bc", "a+b+c"),
-            ("100%25.png", "100%.png"),
-            ("100%_done%ZZ%4%", "100%_done%ZZ%4%"),
-            ("%2e%2E%2f%5C", "../\\"),
-            ("%FF.png", "\u{fffd}.png"),
-            ("a%00b", "a\0b"),
-            ("%+1", "%+1"),
-        ] {
-            assert_eq!(percent_decode(text), decoded, "{text}");
-        }
-    }
 
     #[test]
     fn image_file_name_keeps_a_url_with_a_known_scheme() {

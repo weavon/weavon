@@ -31,7 +31,6 @@
 
 use std::borrow::Cow;
 use std::time::Instant;
-use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::diff::{DiffOptions, diff_documents_with_check, render_criticmarkup_diff};
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
@@ -41,6 +40,7 @@ use weavon::pipeline::{PipelineOptions, ReadDocument, convert_bytes, read_bytes}
 use weavon::rag::{
     ChunkOptions, chunk_document, chunks_to_jsonl, clean_ast_for_llm, resolve_relative_urls,
 };
+use weavon_core::shared::{has_valid_escapes, percent_bytes, percent_decode};
 use weavon_core::{
     CompatMode, Context, Error, Extension, FormatId, HtmlMathMethod, Output, PureHost, Reader,
     WriterOptions, default_extensions, render_human, render_json, sniff_format,
@@ -51,7 +51,7 @@ use crate::convert::{
     fill_empty_html_title,
 };
 use crate::http::{Request, Response};
-use crate::routes::{Scope, decode_path, percent_decode};
+use crate::routes::{Scope, decode_path};
 
 mod lua;
 
@@ -98,7 +98,7 @@ fn lua_source_too_large() -> &'static str {
 /// Returns `true` when `target` names a `/v1/` route.
 pub(crate) fn handles(target: &str) -> bool {
     let path = target.split('?').next().unwrap_or_default();
-    let path = percent_decode(path, false);
+    let path = percent_decode(path);
     path == "/v1" || path.starts_with("/v1/")
 }
 
@@ -345,23 +345,14 @@ impl Query {
 /// Decodes a form value: `+` is a space and `%XX` is a byte. The bytes must
 /// be UTF-8.
 fn form_decode(text: &str) -> Result<String, Failure> {
-    let invalid = || Failure::bad(cold!("The query has an invalid percent-encoding."));
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        rest = tail;
-        match byte {
-            b'+' => bytes.push(b' '),
-            b'%' => {
-                let digits = tail.get(..2).ok_or_else(invalid)?;
-                let text = std::str::from_utf8(digits).map_err(|_| invalid())?;
-                bytes.push(u8::from_str_radix(text, 16).map_err(|_| invalid())?);
-                rest = tail.at(2..);
-            }
-            _ => bytes.push(byte),
-        }
+    let text = text.replace('+', " ");
+    if !has_valid_escapes(&text) {
+        return Err(Failure::bad(cold!(
+            "The query has an invalid percent-encoding."
+        )));
     }
-    String::from_utf8(bytes).map_err(|_| Failure::bad(cold!("The query is not valid UTF-8.")))
+    String::from_utf8(percent_bytes(&text))
+        .map_err(|_| Failure::bad(cold!("The query is not valid UTF-8.")))
 }
 
 /// Checks that `from` names an input format in `mode`.

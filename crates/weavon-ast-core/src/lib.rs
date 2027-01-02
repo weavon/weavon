@@ -17,6 +17,7 @@ pub mod keyword;
 pub mod ordered_map;
 #[doc(hidden)]
 pub mod pairs;
+mod parts;
 #[doc(hidden)]
 pub mod slicing;
 mod types;
@@ -24,6 +25,7 @@ pub mod ucd;
 
 pub use col_specs::ColSpecs;
 pub use ordered_map::OrderedMap;
+pub use parts::{Part, PartMut};
 pub use types::*;
 
 /// Anchors shared `std` / `hashbrown` / `compact_str` / AST monomorphizations

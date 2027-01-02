@@ -6,106 +6,59 @@ use weavon_ast::{Alignment, CitationMode, ListNumberDelim, ListNumberStyle, Math
 
 use super::Field;
 
-/// The type of a node. The elements have the order in which a filter
-/// looks for its functions (`src/meta_tables.txt`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Kind {
-    Div,
-    Figure,
-    Table,
-    HorizontalRule,
-    Header,
-    DefinitionList,
-    BulletList,
-    OrderedList,
-    BlockQuote,
-    RawBlock,
-    CodeBlock,
-    LineBlock,
-    Para,
-    Plain,
-    Span,
-    Note,
-    Image,
-    Link,
-    RawInline,
-    Math,
-    LineBreak,
-    SoftBreak,
-    Space,
-    Code,
-    Cite,
-    Quoted,
-    SmallCaps,
-    Subscript,
-    Superscript,
-    Strikeout,
-    Strong,
-    Underline,
-    Emph,
-    Str,
-    Cell,
-    Row,
-    TableHead,
-    TableFoot,
-    TableBody,
-    Caption,
-    Citation,
-    ListAttributes,
-    Pandoc,
-    Attr,
-    AttributeList,
-    Version,
+weavon_ast::listed_enum! {
+    /// The type of a node. The elements have the order in which a filter
+    /// looks for its functions (`src/meta_tables.txt`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub(crate) enum Kind {
+        Div,
+        Figure,
+        Table,
+        HorizontalRule,
+        Header,
+        DefinitionList,
+        BulletList,
+        OrderedList,
+        BlockQuote,
+        RawBlock,
+        CodeBlock,
+        LineBlock,
+        Para,
+        Plain,
+        Span,
+        Note,
+        Image,
+        Link,
+        RawInline,
+        Math,
+        LineBreak,
+        SoftBreak,
+        Space,
+        Code,
+        Cite,
+        Quoted,
+        SmallCaps,
+        Subscript,
+        Superscript,
+        Strikeout,
+        Strong,
+        Underline,
+        Emph,
+        Str,
+        Cell,
+        Row,
+        TableHead,
+        TableFoot,
+        TableBody,
+        Caption,
+        Citation,
+        ListAttributes,
+        Pandoc,
+        Attr,
+        AttributeList,
+        Version,
+    }
 }
-
-const KINDS: &[Kind] = &[
-    Kind::Div,
-    Kind::Figure,
-    Kind::Table,
-    Kind::HorizontalRule,
-    Kind::Header,
-    Kind::DefinitionList,
-    Kind::BulletList,
-    Kind::OrderedList,
-    Kind::BlockQuote,
-    Kind::RawBlock,
-    Kind::CodeBlock,
-    Kind::LineBlock,
-    Kind::Para,
-    Kind::Plain,
-    Kind::Span,
-    Kind::Note,
-    Kind::Image,
-    Kind::Link,
-    Kind::RawInline,
-    Kind::Math,
-    Kind::LineBreak,
-    Kind::SoftBreak,
-    Kind::Space,
-    Kind::Code,
-    Kind::Cite,
-    Kind::Quoted,
-    Kind::SmallCaps,
-    Kind::Subscript,
-    Kind::Superscript,
-    Kind::Strikeout,
-    Kind::Strong,
-    Kind::Underline,
-    Kind::Emph,
-    Kind::Str,
-    Kind::Cell,
-    Kind::Row,
-    Kind::TableHead,
-    Kind::TableFoot,
-    Kind::TableBody,
-    Kind::Caption,
-    Kind::Citation,
-    Kind::ListAttributes,
-    Kind::Pandoc,
-    Kind::Attr,
-    Kind::AttributeList,
-    Kind::Version,
-];
 
 fn table() -> &'static str {
     cold!(
@@ -188,7 +141,7 @@ struct Packed {
 
 /// The name and the first field of each type, and all fields.
 struct Layout {
-    kinds: [(Place, u8); KINDS.len() + 1],
+    kinds: [(Place, u8); Kind::ALL.len() + 1],
     fields: Vec<Packed>,
 }
 
@@ -202,7 +155,7 @@ fn layout() -> &'static Layout {
 fn build_layout() -> Layout {
     let text = table().as_bytes();
     let none = Place(0, 0);
-    let mut kinds = [(none, 0); KINDS.len() + 1];
+    let mut kinds = [(none, 0); Kind::ALL.len() + 1];
     let mut fields = Vec::new();
     let (mut at, mut start, mut kind) = (0, 0, 0);
     let mut pending_name = none;
@@ -275,7 +228,7 @@ impl Kind {
             .kinds
             .iter()
             .position(|(place, _)| place.is(name))?;
-        KINDS.get(at).copied()
+        Kind::ALL.get(at).copied()
     }
 
     /// The name of the constructor, which is the `tag` of an element.
@@ -333,7 +286,7 @@ impl Kind {
     /// The field `name` of another element: of a block for a block, and of an
     /// inline for an inline.
     pub(crate) fn field_of_family(self, name: &str) -> Option<Spec> {
-        KINDS
+        Kind::ALL
             .iter()
             .filter(|kind| kind.is_element() && kind.is_block() == self.is_block())
             .find_map(|kind| kind.position(name))

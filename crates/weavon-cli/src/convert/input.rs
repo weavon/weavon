@@ -18,7 +18,7 @@ use super::join::JoinReader;
 use crate::lua::ScriptKind;
 use crate::pack_loader::Plugin;
 use crate::settings::Settings;
-use weavon::shared::{has_byte, percent_decode};
+use weavon::shared::{has_byte, is_uri_component, percent_decode};
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -142,55 +142,6 @@ pub(crate) fn format_spec_with_mode(spec: &str, mode: weavon::CompatMode) -> Res
 /// changes, for example `docusaurus-mdx+x_mdx_safe`.
 pub(crate) fn native_format_spec(spec: &str) -> Option<FormatSpec> {
     formats::native_format_spec(spec)
-}
-
-/// Changes each tab to spaces up to the next tab stop.
-///
-/// Returns `None` when the result would be longer than `max_len` bytes. Pandoc
-/// runs out of memory for such a tab stop.
-pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !has_byte(text, b'\t') {
-        return Some(text.to_owned());
-    }
-    expand_tab_stops(text, tab_stop, max_len)
-}
-
-/// Expands the tabs as [`expand_tabs`] does. Text without a tab needs no copy.
-fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !has_byte(&text, b'\t') {
-        return Some(text);
-    }
-    expand_tab_stops(&text, tab_stop, max_len)
-}
-
-fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0;
-    for c in text.chars() {
-        match c {
-            '\t' => {
-                let spaces = tab_stop - column % tab_stop;
-                if out
-                    .len()
-                    .checked_add(spaces)
-                    .is_none_or(|len| len > max_len)
-                {
-                    return None;
-                }
-                out.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
-            }
-            '\n' => {
-                out.push(c);
-                column = 0;
-            }
-            _ => {
-                out.push(c);
-                column += 1;
-            }
-        }
-    }
-    Some(out)
 }
 
 /// Decodes the bytes of a text input. Compat mode reads UTF-8, else rejects
@@ -405,23 +356,11 @@ pub(super) fn fetch_input_url(
     Ok((response.body, response.content_type.map(Text::into_string)))
 }
 
-/// Returns `true` when `text` holds only the characters and the escapes that
-/// RFC 3986 permits after the scheme.
-fn is_uri_text(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.iter().enumerate().all(|(index, byte)| match byte {
-        b'%' => bytes
-            .get(index + 1..index + 3)
-            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
-        _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#".contains(byte),
-    })
-}
-
 /// Returns the path part of a `file:` URI, with its escapes. It has no
 /// authority, no query and no fragment.
 fn file_uri_path(name: &str) -> Option<&str> {
     let (scheme, rest) = name.split_once(':')?;
-    if !scheme.eq_ignore_ascii_case("file") || !is_uri_text(rest) {
+    if !scheme.eq_ignore_ascii_case("file") || !is_uri_component(rest, b":@/?#") {
         return None;
     }
     let path = rest.split(['?', '#']).next().unwrap_or(rest);
@@ -907,7 +846,7 @@ impl InputReader {
                         }
                         text.push('\n');
                     }
-                    let text = expand_tabs_owned(text, tab_stop, max_len).ok_or_else(|| {
+                    let text = weavon::shared::expand_tabs(text, tab_stop, max_len).ok_or_else(|| {
                         app_err!(
                             "The tab expansion of {} with --tab-stop={} is larger than {} bytes.",
                             display: if name.is_empty() {

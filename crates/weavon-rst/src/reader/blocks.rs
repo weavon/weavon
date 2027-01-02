@@ -5,7 +5,9 @@ use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim as Delim, ListNumberStyle as Style,
 };
 use weavon_core::Extension;
-use weavon_core::shared::{auto_identifier, str_from, stringify, text_from, text_owned};
+use weavon_core::shared::{
+    auto_identifier, roman_digits_value, str_from, stringify, text_from, text_owned,
+};
 
 use super::directives::field_line;
 use super::{Line, Parser, TargetDef, attr, key};
@@ -89,26 +91,6 @@ struct Marker {
     roman: bool,
 }
 
-fn roman(text: &str) -> Option<i64> {
-    let mut total = 0;
-    let mut prev = 0;
-    for c in text.bytes().rev() {
-        let n = match c.to_ascii_lowercase() {
-            b'i' => 1,
-            b'v' => 5,
-            b'x' => 10,
-            b'l' => 50,
-            b'c' => 100,
-            b'd' => 500,
-            b'm' => 1000,
-            _ => return None,
-        };
-        total += if n < prev { -n } else { n };
-        prev = n;
-    }
-    (total > 0).then_some(total)
-}
-
 fn marker(text: &str) -> Option<Marker> {
     let first = text.chars().next()?;
     if "*-+•‣⁃".contains(first) {
@@ -162,7 +144,7 @@ fn marker(text: &str) -> Option<Marker> {
         )
     } else {
         (
-            roman(label)?,
+            roman_digits_value(label)?,
             if upper {
                 Style::UpperRoman
             } else {
@@ -173,7 +155,7 @@ fn marker(text: &str) -> Option<Marker> {
     };
     Some(Marker {
         len: len + tail.as_bytes().iter().take_while(|&&c| c == b' ').count(),
-        roman: roman(label).is_some(),
+        roman: roman_digits_value(label).is_some(),
         attrs: Some(ListAttributes {
             start,
             style,

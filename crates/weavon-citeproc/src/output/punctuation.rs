@@ -148,7 +148,7 @@ impl<'a> Iterator for EdgeChars<'a> {
                     self.pending.push(Piece::Text(first));
                 }
                 other => {
-                    if let Some(parts) = children(other) {
+                    if let Some(parts) = other.children() {
                         self.push_parts(parts);
                     }
                 }

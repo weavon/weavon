@@ -2,7 +2,7 @@ use crate::CrateResult as Result;
 use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, Text, is_name};
-use weavon_core::shared::{blocks_to_inlines, text_from};
+use weavon_core::shared::{blocks_to_inlines, ends_with_plain, text_from};
 use weavon_core::{Error, Extension, FormatId, LogMessage};
 use weavon_data::{concat2, concat3, concat4, i64_str, push2, push3, wrap_i64};
 use weavon_layout::real_length;
@@ -467,21 +467,6 @@ fn starts_with_plain(item: &[Block]) -> bool {
         [] | [Block::Plain(_), ..] => true,
         [Block::BulletList(items)] => items.iter().all(|item| starts_with_plain(item)),
         [Block::OrderedList(b)] => b.1.iter().all(|item| starts_with_plain(item)),
-        _ => false,
-    }
-}
-
-/// Reports whether the last text of a list item is plain text, so that the
-/// next item can follow without a blank line.
-fn ends_with_plain(item: &[Block]) -> bool {
-    match item.last() {
-        Some(Block::Plain(_)) => true,
-        Some(Block::BulletList(items)) => items.last().is_some_and(|item| ends_with_plain(item)),
-        Some(Block::OrderedList(b)) => b.1.last().is_some_and(|item| ends_with_plain(item)),
-        Some(Block::DefinitionList(items)) => items
-            .last()
-            .and_then(|(_, definitions)| definitions.last())
-            .is_some_and(|item| ends_with_plain(item)),
         _ => false,
     }
 }

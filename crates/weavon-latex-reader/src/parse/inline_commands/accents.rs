@@ -9,27 +9,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
     }
     if !matches!(
         b0,
-        b'a' | b'A'
-            | b'b'
-            | b'c'
-            | b'd'
-            | b'e'
-            | b'f'
-            | b'g'
-            | b'h'
-            | b'i'
-            | b'j'
-            | b'l'
-            | b'L'
-            | b'o'
-            | b'O'
-            | b'p'
-            | b'P'
-            | b'q'
-            | b'r'
-            | b's'
-            | b'S'
-            | b't'
+        b'a'..=b'j' | b'l' | b'o'..=b't' | b'A' | b'L' | b'O' | b'P' | b'S'
     ) {
         return None;
     }
@@ -138,25 +118,6 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
                 code.push_cold(close);
                 continue;
             }
-            Inline::Emph(inner) => Inline::Emph(code_inlines(inner)),
-            Inline::Strong(inner) => Inline::Strong(code_inlines(inner)),
-            Inline::SmallCaps(inner) => Inline::SmallCaps(code_inlines(inner)),
-            Inline::Underline(inner) => Inline::Underline(code_inlines(inner)),
-            Inline::Strikeout(inner) => Inline::Strikeout(code_inlines(inner)),
-            Inline::Superscript(inner) => Inline::Superscript(code_inlines(inner)),
-            Inline::Subscript(inner) => Inline::Subscript(code_inlines(inner)),
-            Inline::Span(b) => {
-                let (attr, inner) = *b;
-                Inline::span(attr, code_inlines(inner))
-            }
-            Inline::Link(b) => {
-                let (attr, inner, target) = *b;
-                Inline::link(attr, code_inlines(inner), target)
-            }
-            Inline::Image(b) => {
-                let (attr, inner, target) = *b;
-                Inline::image(attr, code_inlines(inner), target)
-            }
             Inline::Note(blocks) => {
                 let blocks = blocks
                     .into_iter()
@@ -168,7 +129,13 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
                     .collect();
                 Inline::Note(blocks)
             }
-            other => other,
+            Inline::Cite(_) => inline,
+            mut other => {
+                if let Some(inner) = other.children_mut() {
+                    *inner = code_inlines(std::mem::take(inner));
+                }
+                other
+            }
         };
         flush_code(code, out);
         out.push(converted);

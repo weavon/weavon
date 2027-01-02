@@ -187,21 +187,7 @@ fn contains_ignore_case(content: &str, token: &str) -> bool {
 
 fn push_unicode_escape(out: &mut String, c: char) {
     out.push_str("\\u{");
-    let mut buf = [0u8; 8];
-    let mut n = u32::from(c);
-    let mut len = 0;
-    loop {
-        buf[len] = b"0123456789ABCDEF"[(n & 0xf) as usize];
-        len += 1;
-        n >>= 4;
-        if n == 0 {
-            break;
-        }
-    }
-    while len > 0 {
-        len -= 1;
-        out.push(char::from(buf[len]));
-    }
+    weavon_data::push_hex(out, u64::from(c), 0, true);
     out.push('}');
 }
 

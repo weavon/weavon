@@ -40,18 +40,7 @@ pub fn writer(_format: &str) -> Option<Writer> {
     None
 }
 
-pub(crate) use weavon_core::error::BoxError;
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
-    result.map_err(Into::into)
-}
-
-#[inline(never)]
-fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
-    Ok(context.check_deadline()?)
-}
+pub(crate) use weavon_core::error::{BoxError, CrateResult, check_deadline, unboxed};
 
 use CrateResult as Result;
 

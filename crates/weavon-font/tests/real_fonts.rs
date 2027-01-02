@@ -205,7 +205,7 @@ fn subset_round_trips_latin_greek_hebrew_and_math() {
         .expect("shin");
     assert!(cmap.contains(&format!("<{shin:04X}> <05E9>")));
     assert!(cmap.contains("beginbfchar") && cmap.contains("endcmap"));
-    assert!(subset.w_array().starts_with("[0 ["));
+    assert_eq!(subset.widths.first().map(|width| width.0), Some(0));
 }
 
 #[test]

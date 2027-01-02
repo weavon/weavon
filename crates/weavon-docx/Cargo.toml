@@ -22,6 +22,9 @@ weavon-scene = { workspace = true }
 weavon-templates = { workspace = true }
 weavon-vector = { workspace = true }
 
+[build-dependencies]
+weavon-buildutil = { workspace = true }
+
 [dev-dependencies]
 weavon-testkit = { path = "../weavon-testkit" }
 weavon-markdown = { workspace = true }

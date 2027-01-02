@@ -33,10 +33,10 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
+pub use input::decode;
 pub(crate) use input::{
     check_utf8, input_files, native_format_spec, read_stdin_limited, utf8_decoding_error,
 };
-pub use input::{decode, expand_tabs};
 pub use join::JoinInputs;
 pub(crate) use join::image_document;
 pub(crate) use metadata::{citation_keys, yaml_references};

@@ -731,25 +731,6 @@ fn codify_into(attr: &Attr, inlines: &mut Vec<Inline>, after_space: bool, out: &
                 ends_in_space = false;
                 continue;
             }
-            Inline::Emph(content) => Inline::Emph(codify(attr, content)),
-            Inline::Strong(content) => Inline::Strong(codify(attr, content)),
-            Inline::Underline(content) => Inline::Underline(codify(attr, content)),
-            Inline::Strikeout(content) => Inline::Strikeout(codify(attr, content)),
-            Inline::Superscript(content) => Inline::Superscript(codify(attr, content)),
-            Inline::Subscript(content) => Inline::Subscript(codify(attr, content)),
-            Inline::SmallCaps(content) => Inline::SmallCaps(codify(attr, content)),
-            Inline::Span(b) => {
-                let (span, content) = *b;
-                Inline::span(span, codify(attr, content))
-            }
-            Inline::Link(b) => {
-                let (link, content, target) = *b;
-                Inline::link(link, codify(attr, content), target)
-            }
-            Inline::Image(b) => {
-                let (image, alt, target) = *b;
-                Inline::image(image, codify(attr, alt), target)
-            }
             Inline::Cite(b) if b.0.is_empty() => {
                 let (_citations, mut nested) = *b;
                 if let Some(Inline::Span(b)) = nested.pop() {
@@ -770,7 +751,13 @@ fn codify_into(attr: &Attr, inlines: &mut Vec<Inline>, after_space: bool, out: &
                 }
                 Inline::LineBreak
             }
-            other => other,
+            Inline::Cite(_) => inline,
+            mut other => {
+                if let Some(content) = other.children_mut() {
+                    *content = codify(attr, std::mem::take(content));
+                }
+                other
+            }
         };
         flush(&mut run, out);
         out.push(inner);

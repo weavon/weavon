@@ -3,8 +3,8 @@ use std::collections::HashMap;
 
 use weavon_ast::SortColdFn as _;
 
-use super::transfer::hex;
 use super::{charset, encoded_word};
+use weavon_core::shared::percent_bytes;
 
 /// A media type with its parameters (RFC 2045 section 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,7 +310,7 @@ fn join_sections(sections: &[Section<'_>], unknown_charsets: &mut Vec<String>) -
                 value = rest;
             }
         }
-        percent_decode(value, &mut bytes);
+        bytes.extend(percent_bytes(value));
     }
     let label = label
         .filter(|label| !label.is_empty())
@@ -319,25 +319,4 @@ fn join_sections(sections: &[Section<'_>], unknown_charsets: &mut Vec<String>) -
         unknown_charsets.push(label.to_owned());
     }
     charset::decode(label, &bytes)
-}
-
-fn percent_decode(text: &str, out: &mut Vec<u8>) {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|pair| Some(hex(pair[0])? << 4 | hex(pair[1])?));
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                index += 3;
-            }
-            None => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
 }

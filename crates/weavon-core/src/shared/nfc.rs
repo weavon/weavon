@@ -16,8 +16,15 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use super::nfc_tables::{PLANE_1_UNSAFE, UNSAFE};
 use super::packed::{Reader, in_runs};
+
+/// Runs of the characters from U+0300 to U+FFFF that can change in NFC: with a
+/// decomposition, a combining class, or a place as the second character of a
+/// composition. [`in_runs`] reads them. `tools/shared_nfc.py` writes the files.
+static UNSAFE: &[[u8; 3]] = include_bytes!("nfc_plane_0.bin").as_chunks().0;
+
+/// The same runs for plane 1.
+static PLANE_1_UNSAFE: &[[u8; 3]] = include_bytes!("nfc_plane_1.bin").as_chunks().0;
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -160,8 +167,8 @@ fn class_in(tables: &Tables, c: char) -> u8 {
 fn is_unsafe(c: char) -> bool {
     match c {
         ..'\u{300}' => false,
-        ..'\u{10000}' => in_runs(&UNSAFE, c),
-        ..'\u{20000}' => in_runs(&PLANE_1_UNSAFE, c),
+        ..'\u{10000}' => in_runs(UNSAFE, c),
+        ..'\u{20000}' => in_runs(PLANE_1_UNSAFE, c),
         _ => matches!(c, '\u{2F800}'..='\u{2FA1D}'),
     }
 }

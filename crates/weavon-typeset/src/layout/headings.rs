@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::Part;
 use weavon_ast::slicing::EditExt as _;
 
 /// Returns the index of the heading block that holds `inlines` in the table
@@ -18,30 +19,12 @@ pub(super) fn heading_order(blocks: &[Block]) -> Vec<usize> {
         for block in blocks {
             match block {
                 Block::Header(b) => out.push(heading_key(&b.2)),
-                Block::Div(b) => walk(&b.1, out, depth + 1),
-                Block::BlockQuote(children) => walk(children, out, depth + 1),
-                Block::BulletList(items) => {
-                    for item in items {
-                        walk(item, out, depth + 1);
+                Block::Table(_) => {}
+                _ => block.each_part(&mut |part| {
+                    if let Part::Blocks(blocks) | Part::Caption(blocks) = part {
+                        walk(blocks, out, depth + 1);
                     }
-                }
-                Block::OrderedList(b) => {
-                    for item in &b.1 {
-                        walk(item, out, depth + 1);
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (_, definitions) in items {
-                        for definition in definitions {
-                            walk(definition, out, depth + 1);
-                        }
-                    }
-                }
-                Block::Figure(b) => {
-                    walk(&b.1.long, out, depth + 1);
-                    walk(&b.2, out, depth + 1);
-                }
-                _ => {}
+                }),
             }
         }
     }
@@ -62,13 +45,6 @@ pub(super) fn heading_plain_text(inlines: &[Inline]) -> String {
                 Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
                 Inline::Math(_, tex) => out.push_str(&tex_to_text(tex)),
                 Inline::RawInline(_) | Inline::Note(_) => {}
-                Inline::Emph(xs)
-                | Inline::Strong(xs)
-                | Inline::Underline(xs)
-                | Inline::Strikeout(xs)
-                | Inline::Superscript(xs)
-                | Inline::Subscript(xs)
-                | Inline::SmallCaps(xs) => push_inlines(xs, out, depth + 1),
                 Inline::Quoted(kind, xs) => {
                     let (open, close) = match kind {
                         QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
@@ -78,10 +54,7 @@ pub(super) fn heading_plain_text(inlines: &[Inline]) -> String {
                     push_inlines(xs, out, depth + 1);
                     out.push(close);
                 }
-                Inline::Cite(b) => push_inlines(&b.1, out, depth + 1),
-                Inline::Link(b) => push_inlines(&b.1, out, depth + 1),
-                Inline::Span(b) => push_inlines(&b.1, out, depth + 1),
-                Inline::Image(b) => push_inlines(&b.1, out, depth + 1),
+                _ => push_inlines(inline.children().unwrap_or_default(), out, depth + 1),
             }
         }
     }

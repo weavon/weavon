@@ -253,7 +253,9 @@ fn section(block: &Block, split_level: Option<i64>) -> Option<(i64, &Attr, &[Inl
     None
 }
 
-fn chunk_path(template: &str, index: usize, number: &str, id: &str, title: &str) -> Text {
+/// Fills the `%n`, `%s`, `%i` and `%h` fields of a chunk path template.
+#[doc(hidden)]
+pub fn chunk_path(template: &str, index: usize, number: &str, id: &str, title: &str) -> Text {
     let index = format!("{index:03}");
     let mut parts = template.split('%');
     let mut path = parts.next().unwrap_or_default().to_owned();

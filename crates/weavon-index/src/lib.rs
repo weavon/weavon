@@ -53,7 +53,6 @@ mod entity;
 mod error;
 mod fold;
 #[rustfmt::skip]
-mod fold_table;
 mod index;
 mod limits;
 mod schema;

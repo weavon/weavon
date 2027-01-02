@@ -370,47 +370,22 @@ pub struct LintOptions {
 pub fn collect_document_ids(doc: &Pandoc) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for_each_node(&doc.blocks, &mut |_, node| {
+        let attr = match node {
+            NodeRef::Block(block) => block.attr(),
+            NodeRef::Inline(inline) => inline.attr(),
+            _ => None,
+        };
+        let id = attr.map(|attr| attr.id.as_str()).unwrap_or_default();
         match node {
-            NodeRef::Block(block) => match block {
-                Block::CodeBlock(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Block::Header(b) if !b.1.id.is_empty() => {
-                    ids.insert(b.1.id.to_string());
-                }
-                Block::Table(table) => {
-                    if !table.attr.id.is_empty() {
-                        ids.insert(table.attr.id.to_string());
-                    } else if let Some(cap_id) = caption_label(&table.caption, "tbl:") {
-                        ids.insert(cap_id.to_owned());
-                    }
-                }
-                Block::Figure(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Block::Div(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Block::Para(inlines) | Block::Plain(inlines) => {
-                    ids.extend(equation_labels(inlines));
-                }
-                _ => {}
-            },
-            NodeRef::Inline(inline) => match inline {
-                Inline::Span(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Inline::Link(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Inline::Image(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                Inline::Code(b) if !b.0.id.is_empty() => {
-                    ids.insert(b.0.id.to_string());
-                }
-                _ => {}
-            },
+            _ if !id.is_empty() => {
+                ids.insert(id.to_owned());
+            }
+            NodeRef::Block(Block::Table(table)) => {
+                ids.extend(caption_label(&table.caption, "tbl:").map(str::to_owned));
+            }
+            NodeRef::Block(Block::Para(inlines) | Block::Plain(inlines)) => {
+                ids.extend(equation_labels(inlines));
+            }
             _ => {}
         }
         true

@@ -12,7 +12,6 @@ use weavon_core::{CompatMode, Context, Error, WriterOptions};
 use weavon_data::{concat2, concat3, push_slices};
 
 use super::document_parts::{document_language, flat_document, meta_xml, styles_xml};
-use super::resources::valid_uri_component;
 use super::{Format, escaped, render};
 use crate::ns::{OFFICE, is_el};
 
@@ -323,7 +322,7 @@ fn reference_path(name: &str, context: &mut Context) -> Result<String> {
             .unwrap_or(uri);
         let path = path.split(['?', '#']).next().unwrap_or_default();
         if path.starts_with('/')
-            && valid_uri_component(path, b":@/")
+            && weavon_core::shared::is_uri_component(path, b":@/")
             && let Some(bytes) = decode_percent_bytes(path, path.len())
             && !bytes.contains(&0)
             && let Ok(path) = String::from_utf8(bytes)

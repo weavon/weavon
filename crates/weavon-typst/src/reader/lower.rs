@@ -258,28 +258,10 @@ fn inline_weight(inline: &Inline) -> usize {
 
 fn inline_shape(inline: &Inline) -> Shape {
     let children = match inline {
-        Inline::Emph(xs)
-        | Inline::Strong(xs)
-        | Inline::Underline(xs)
-        | Inline::Strikeout(xs)
-        | Inline::Superscript(xs)
-        | Inline::Subscript(xs)
-        | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => shapes(xs.iter().map(inline_shape)),
-        Inline::Cite(b) => {
-            let (_, xs) = &**b;
-            shapes(xs.iter().map(inline_shape))
-        }
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, xs, _) = &**b;
-            shapes(xs.iter().map(inline_shape))
-        }
-        Inline::Span(b) => {
-            let (_, xs) = &**b;
-            shapes(xs.iter().map(inline_shape))
-        }
         Inline::Note(blocks) => shapes(blocks.iter().map(block_shape)),
-        _ => Shape::default(),
+        _ => inline.children().map_or_else(Shape::default, |content| {
+            shapes(content.iter().map(inline_shape))
+        }),
     };
     children.enclose(1, inline_weight(inline))
 }

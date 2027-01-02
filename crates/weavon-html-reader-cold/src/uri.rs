@@ -2,7 +2,7 @@
 
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{is_uri_authority, is_uri_component, text_from};
 
 /// The parts of a URI reference (RFC 3986, section 3).
 pub struct UriParts<'a> {
@@ -11,32 +11,6 @@ pub struct UriParts<'a> {
     path: &'a str,
     query: Option<&'a str>,
     fragment: Option<&'a str>,
-}
-
-/// Returns whether each character of `text` is unreserved, a sub-delimiter,
-/// one of `extra`, or the start of a percent escape with two hexadecimal
-/// digits (RFC 3986, section 2).
-fn is_uri_component(text: &str, extra: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        if byte == b'%' {
-            let escape = bytes.get(at + 1..at + 3);
-            if !escape.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) {
-                return false;
-            }
-            at += 3;
-            continue;
-        }
-        let allowed = byte.is_ascii_alphanumeric()
-            || b"-._~!$&'()*+,;=".contains(&byte)
-            || extra.as_bytes().contains(&byte);
-        if !allowed {
-            return false;
-        }
-        at += 1;
-    }
-    true
 }
 
 /// An IPv6 address of RFC 3986: eight groups of one to four hexadecimal
@@ -89,33 +63,6 @@ fn is_ipv4(text: &str) -> bool {
         })
 }
 
-/// An authority of RFC 3986: an optional user part and `@`, a host (a name,
-/// or an IP literal in brackets), and an optional `:` with a port of digits.
-fn is_authority(authority: &str) -> bool {
-    let (user, host_port) = match authority.split_once('@') {
-        Some((user, rest)) => (Some(user), rest),
-        None => (None, authority),
-    };
-    if user.is_some_and(|user| !is_uri_component(user, ":")) {
-        return false;
-    }
-    let (host_ok, port) = match host_port.strip_prefix('[') {
-        Some(rest) => match rest.split_once(']') {
-            Some((literal, port)) => (is_ip_literal(literal), port),
-            None => return false,
-        },
-        None => match host_port.split_once(':') {
-            Some((host, _)) => (is_uri_component(host, ""), host_port.at(host.len()..)),
-            None => (is_uri_component(host_port, ""), ""),
-        },
-    };
-    let port_ok = port.is_empty()
-        || port
-            .strip_prefix(':')
-            .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
-    host_ok && port_ok
-}
-
 /// An IPv6 address or a future IP literal: `v`, one hexadecimal digit, `.`,
 /// then unreserved characters or sub-delimiters. Found with the oracle: a
 /// second digit or a `:` makes the reference one that Pandoc keeps.
@@ -126,7 +73,7 @@ fn is_ip_literal(literal: &str) -> bool {
                 && version.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && !address.is_empty()
                 && !address.contains('%')
-                && is_uri_component(address, "")
+                && is_uri_component(address, b"")
         });
     }
     is_ipv6(literal)
@@ -189,10 +136,10 @@ pub fn uri_parts(text: &str) -> Option<UriParts<'_>> {
         }
         None => (None, rest),
     };
-    let valid = authority.is_none_or(is_authority)
-        && is_uri_component(path, ":@/")
-        && query.is_none_or(|query| is_uri_component(query, ":@/?"))
-        && fragment.is_none_or(|fragment| is_uri_component(fragment, ":@/?"));
+    let valid = authority.is_none_or(|authority| is_uri_authority(authority, is_ip_literal))
+        && is_uri_component(path, b":@/")
+        && query.is_none_or(|query| is_uri_component(query, b":@/?"))
+        && fragment.is_none_or(|fragment| is_uri_component(fragment, b":@/?"));
     valid.then_some(UriParts {
         scheme,
         authority,

@@ -26,6 +26,28 @@ pub fn pack(macros: &[&str]) -> io::Result<()> {
     )
 }
 
+/// Packs `texts` to `$OUT_DIR/named_texts.zlib`, and writes the index of each text
+/// to `$OUT_DIR/named_texts.rs` as a constant with its name. A name that starts
+/// with `_` gets no constant.
+pub fn pack_named(texts: &[(String, String)]) -> io::Result<()> {
+    let mut constants = String::new();
+    for (index, (name, text)) in texts.iter().enumerate() {
+        if text.contains(SEPARATOR) {
+            return Err(io::Error::other(format!("{name} has a reserved separator")));
+        }
+        if !name.starts_with('_') {
+            constants.push_str(&format!("pub(crate) const {name}: usize = {index};\n"));
+        }
+    }
+    let texts: Vec<&str> = texts.iter().map(|(_, text)| text.as_str()).collect();
+    let out = folder("OUT_DIR")?;
+    std::fs::write(out.join("named_texts.rs"), constants)?;
+    std::fs::write(
+        out.join("named_texts.zlib"),
+        crate::zlib(texts.join(SEPARATOR).as_bytes())?,
+    )
+}
+
 /// Writes the texts of `macros` in `src` to `$OUT_DIR/{table}.rs` as a sorted
 /// slice, and returns them in that order.
 ///

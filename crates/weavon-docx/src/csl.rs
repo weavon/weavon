@@ -598,14 +598,7 @@ fn uri_list(value: &MetaValue) -> Vec<String> {
 fn local_uri(id: &str) -> String {
     let mut out = String::with_capacity(LOCAL_URI.len() + id.len());
     out.push_str(LOCAL_URI);
-    for byte in id.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            weavon_data::push_hex(&mut out, u64::from(byte), 2, true);
-        }
-    }
+    weavon_core::shared::percent_encode(id, b"-._~", &mut out);
     out
 }
 

@@ -531,68 +531,33 @@ pub(super) fn markdown_units(text: &str) -> Vec<&str> {
 
 fn match_markdown_link(text: &str, open_bracket: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    if bytes.get(open_bracket) != Some(&b'[') {
+    let address = past_closing(bytes, open_bracket, b'[', b']')?;
+    past_closing(bytes, address, b'(', b')')
+}
+
+/// Returns the position after the byte that closes the `open` byte at
+/// `start`, when both are on one line.
+fn past_closing(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
+    if bytes.get(start) != Some(&open) {
         return None;
     }
     let mut depth = 0usize;
-    let mut i = open_bracket;
     let mut escaped = false;
-    let mut close_bracket = None;
-    while i < bytes.len() {
-        let b = bytes[i];
+    for (i, &byte) in bytes.iter().enumerate().skip(start) {
         if escaped {
             escaped = false;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
+        } else if byte == b'\\' {
             escaped = true;
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
+        } else if byte == open {
             depth += 1;
-        } else if b == b']' {
+        } else if byte == close {
             depth -= 1;
             if depth == 0 {
-                close_bracket = Some(i);
-                break;
+                return Some(i + 1);
             }
-        } else if b == b'\n' {
+        } else if byte == b'\n' {
             return None;
         }
-        i += 1;
-    }
-    let close_bracket = close_bracket?;
-    if bytes.get(close_bracket + 1) != Some(&b'(') {
-        return None;
-    }
-    let mut paren_depth = 0usize;
-    let mut j = close_bracket + 1;
-    escaped = false;
-    while j < bytes.len() {
-        let b = bytes[j];
-        if escaped {
-            escaped = false;
-            j += 1;
-            continue;
-        }
-        if b == b'\\' {
-            escaped = true;
-            j += 1;
-            continue;
-        }
-        if b == b'(' {
-            paren_depth += 1;
-        } else if b == b')' {
-            paren_depth -= 1;
-            if paren_depth == 0 {
-                return Some(j + 1);
-            }
-        } else if b == b'\n' {
-            return None;
-        }
-        j += 1;
     }
     None
 }

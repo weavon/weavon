@@ -19,92 +19,18 @@ pub(super) fn build_lines_cjk(
     breaks: &[usize],
     anchors: &[(usize, String)],
     config: BreakConfig,
-    _has_rtl: bool,
     ts: &mut Typeset,
 ) -> Vec<Line> {
-    let mut lines = Vec::with_capacity(breaks.len());
-    let mut line_start_search = 0usize;
-    let mut anchor_cursor = 0usize;
-
-    for (line_idx, &brk) in breaks.iter().enumerate() {
-        let is_final = line_idx + 1 == breaks.len();
-        let start = prefix.at(line_start_search).next_box;
-        line_start_search = brk + 1;
-
-        let mut line = Line::default();
-        while let Some((idx, name)) = anchors.get(anchor_cursor) {
-            if *idx > brk && !is_final {
-                break;
-            }
-            line.anchors.push(name.clone());
-            anchor_cursor += 1;
-        }
-        if start >= items.len() || brk < start {
-            if !line.anchors.is_empty() {
-                lines.push(line);
-            }
-            continue;
-        }
-
-        let mut end = brk;
-        while end > start
-            && matches!(
-                items.get(end - 1),
-                Some(KpItem::Glue { .. } | KpItem::Penalty { .. })
-            )
-        {
-            end -= 1;
-        }
-
-        let insert_hyphen = match items.get(brk) {
-            Some(KpItem::Penalty {
-                insert_hyphen: Some(style),
-                ..
-            }) => Some(*style),
-            _ => None,
-        };
-        line.join_without_space = !is_final
-            && matches!(
-                items.get(brk),
-                Some(
-                    KpItem::Penalty { .. }
-                        | KpItem::Glue {
-                            kind: GlueKind::Cjk(_),
-                            ..
-                        }
-                )
-            );
-
-        let indent = if line_idx == 0 {
-            config.text_indent
-        } else {
-            0.0
-        };
-        let left_prot = if indent > 0.0 {
-            0.0
-        } else {
-            line_left_protrusion(items, start, config)
-        };
-        let right_prot = line_right_protrusion(items, prefix, start, brk, is_final, config);
-        let justify = config.align == Align::Justify && !is_final;
-        let line_items = items.get_mut(start..end).unwrap_or_default();
-
-        let mut entries = collect_cjk_line_entries(line_items, insert_hyphen, ts);
+    let mut fill = |line: &mut Line, items: &mut [KpItem], frame: &LineFrame| {
+        let mut entries = collect_cjk_line_entries(items, frame.insert_hyphen, ts);
         restore_edge_ruby_overhang(&mut entries);
-
-        if !justify {
-            push_ragged_cjk_line(&mut line, entries, left_prot, indent, ts);
-            lines.push(line);
-            continue;
+        if frame.is_justified {
+            justify_cjk_line(line, entries, frame.width, config, ts);
+        } else {
+            push_ragged_cjk_line(line, entries, ts);
         }
-
-        justify_cjk_line(
-            &mut line, entries, indent, left_prot, right_prot, config, ts,
-        );
-        lines.push(line);
-    }
-
-    lines
+    };
+    place_lines(items, prefix, breaks, anchors, config, &mut fill)
 }
 
 fn collect_cjk_line_entries(
@@ -205,8 +131,6 @@ fn restore_edge_ruby_overhang(entries: &mut [(Seg, Option<CjkLineGlue>)]) {
 fn push_ragged_cjk_line(
     line: &mut Line,
     entries: Vec<(Seg, Option<CjkLineGlue>)>,
-    left_prot: f64,
-    indent: f64,
     ts: &mut Typeset,
 ) {
     for (mut seg, glue) in entries {
@@ -217,8 +141,6 @@ fn push_ragged_cjk_line(
     }
     line.has_cjk_spacing = true;
     line.width = line.segs.iter().map(|s| s.width + s.extra_advance).sum();
-    line.left_protrusion = left_prot;
-    line.indent = indent;
     line.tz = 100.0;
     line.justified = false;
 }
@@ -226,13 +148,10 @@ fn push_ragged_cjk_line(
 fn justify_cjk_line(
     line: &mut Line,
     entries: Vec<(Seg, Option<CjkLineGlue>)>,
-    indent: f64,
-    left_prot: f64,
-    right_prot: f64,
+    target_w: f64,
     config: BreakConfig,
     ts: &mut Typeset,
 ) {
-    let target_w = (config.width - indent).max(1.0) + left_prot + right_prot;
     let w_exp: f64 = entries
         .iter()
         .filter(|(s, _)| s.boxed.is_none() && s.expandable)
@@ -302,8 +221,6 @@ fn justify_cjk_line(
 
     line.justified = has_elastic && !force_ragged;
     line.has_cjk_spacing = true;
-    line.left_protrusion = left_prot;
-    line.indent = indent;
     line.tz = if force_ragged { 100.0 } else { tz };
     line.width = if has_elastic && !force_ragged {
         target_w

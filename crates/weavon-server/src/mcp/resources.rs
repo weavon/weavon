@@ -2,7 +2,7 @@ use std::path::{Component, Path};
 use std::time::Instant;
 
 use weavon::Context;
-use weavon_core::shared::percent_encode;
+use weavon_core::shared::{percent_decode_strict, percent_encode};
 
 use super::handlers::leaves_root;
 use super::tools::Out;
@@ -41,7 +41,7 @@ impl DocumentUri {
             )));
         }
         let decode = |text| {
-            decode_escapes(text)
+            percent_decode_strict(text)
                 .filter(|text| !text.contains('\0'))
                 .ok_or_else(|| {
                     invalid(cold!(
@@ -66,20 +66,6 @@ impl DocumentUri {
             part: (!part.is_empty()).then_some(part),
         })
     }
-}
-
-fn decode_escapes(text: &str) -> Option<String> {
-    let mut parts = text.split('%');
-    let mut bytes = parts.next()?.as_bytes().to_vec();
-    for part in parts {
-        let (hex, rest) = part.split_at_checked(2)?;
-        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        bytes.push(u8::from_str_radix(hex, 16).ok()?);
-        bytes.extend_from_slice(rest.as_bytes());
-    }
-    String::from_utf8(bytes).ok()
 }
 
 impl McpServer {

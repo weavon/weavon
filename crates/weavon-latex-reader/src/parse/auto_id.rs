@@ -120,23 +120,8 @@ pub(super) fn auto_identifier_large(
                     None
                 }
             }
-            Inline::Quoted(_, c)
-            | Inline::Emph(c)
-            | Inline::Underline(c)
-            | Inline::Strong(c)
-            | Inline::Strikeout(c)
-            | Inline::Superscript(c)
-            | Inline::Subscript(c)
-            | Inline::SmallCaps(c) => {
-                stack.extend(c.iter().rev());
-                None
-            }
-            Inline::Cite(b) => {
-                stack.extend(b.1.iter().rev());
-                None
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                stack.extend(b.1.iter().rev());
+            _ => {
+                stack.extend(inline.children().unwrap_or_default().iter().rev());
                 None
             }
         };

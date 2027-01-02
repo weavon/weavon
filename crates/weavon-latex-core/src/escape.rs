@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
+use weavon_ast::ucd::{general_category_15_1, is_haskell_space};
+pub use weavon_core::shared::{escape_uri, escape_uri_cow};
 
 /// The context of a string. Each context has its own escaping rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,32 +17,26 @@ pub enum StringContext {
     Url,
 }
 
-/// The UTF-8 bytes of the characters that text and code keep when
-/// `prefer_ascii` is `false`. Each character above ASCII that has an escape
-/// starts with the byte 0xC2 or 0xE2.
-const PLAIN_TEXT_RUN: [bool; 256] = {
+pub(crate) const fn letters_digits_and(extra: &[u8]) -> [bool; 256] {
     let mut table = [false; 256];
-    let mut b = b'0';
-    while b <= b'9' {
-        table[b as usize] = true;
+    let mut b = 0u8;
+    while b < 128 {
+        table[b as usize] = b.is_ascii_alphanumeric();
         b += 1;
     }
-    let mut b = b'A';
-    while b <= b'Z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let mut b = b'a';
-    while b <= b'z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let extra = *b" .,;:()*+=/@\"";
     let mut i = 0;
     while i < extra.len() {
         table[extra[i] as usize] = true;
         i += 1;
     }
+    table
+}
+
+/// The UTF-8 bytes of the characters that text and code keep when
+/// `prefer_ascii` is `false`. Each character above ASCII that has an escape
+/// starts with the byte 0xC2 or 0xE2.
+const PLAIN_TEXT_RUN: [bool; 256] = {
+    let mut table = letters_digits_and(b" .,;:()*+=/@\"");
     let mut b = 0x80;
     while b < 256 {
         table[b] = b != 0xC2 && b != 0xE2;
@@ -364,14 +359,9 @@ fn command(out: &mut String, name: &str, next: Option<char>, always_braces: bool
     match next {
         Some(c) if general_category_15_1(c).is_letter() => out.push(' '),
         None => out.push_str("{}"),
-        Some(c) if is_space(c) && !matches!(c, '\u{a0}' | '\u{202f}') => out.push_str("{}"),
+        Some(c) if is_haskell_space(c) && !matches!(c, '\u{a0}' | '\u{202f}') => out.push_str("{}"),
         Some(_) => {}
     }
-}
-
-/// The `isSpace` function of GHC: the controls from tab to carriage return, and Zs.
-fn is_space(c: char) -> bool {
-    matches!(c, '\t'..='\r') || general_category_15_1(c) == GeneralCategory::Space
 }
 
 fn quote(out: &mut String, ligature: &str, next: Option<char>) {
@@ -382,38 +372,6 @@ fn quote(out: &mut String, ligature: &str, next: Option<char>) {
     ) {
         out.push_str("\\,");
     }
-}
-
-fn is_unsafe_in_uri(c: char) -> bool {
-    is_space(c) || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-}
-
-/// Percent-encodes the characters that are not safe in a URI, as Pandoc's
-/// `escapeURI` does: white space and ``<>|"{}[]^` ``.
-pub fn escape_uri(input: &str) -> String {
-    escape_uri_cow(input).into_owned()
-}
-
-/// Percent-encodes URI-unsafe characters, borrowing `input` when unchanged.
-pub fn escape_uri_cow(input: &str) -> Cow<'_, str> {
-    if !input.contains(is_unsafe_in_uri) {
-        return Cow::Borrowed(input);
-    }
-    let mut out = String::with_capacity(input.len() + 8);
-    for c in input.chars() {
-        if is_unsafe_in_uri(c) {
-            let mut buffer = [0u8; 4];
-            for byte in c.encode_utf8(&mut buffer).bytes() {
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                out.push('%');
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0xf)]));
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    Cow::Owned(out)
 }
 
 /// Makes a LaTeX label from an identifier, as Pandoc does: the characters

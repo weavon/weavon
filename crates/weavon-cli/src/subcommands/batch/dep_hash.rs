@@ -11,6 +11,44 @@ fn hash_dep_path(builder: CacheKeyBuilder, label: &str, path: &str) -> CacheKeyB
     }
 }
 
+fn hash_dep_paths<'a>(
+    builder: CacheKeyBuilder,
+    label: &str,
+    paths: impl IntoIterator<Item = &'a String>,
+) -> CacheKeyBuilder {
+    (paths.into_iter()).fold(builder, |builder, path| hash_dep_path(builder, label, path))
+}
+
+/// Adds the files that a book and a batch read in the same way.
+fn hash_dep_files(
+    builder: CacheKeyBuilder,
+    bibliography: &[String],
+    csl: &Option<String>,
+    template: &Option<String>,
+    reference_doc: &Option<String>,
+) -> CacheKeyBuilder {
+    let builder = hash_dep_paths(builder, "bib", bibliography);
+    let builder = hash_dep_paths(builder, "csl", csl);
+    let builder = hash_dep_paths(builder, "template", template);
+    hash_dep_paths(builder, "reference_doc", reference_doc)
+}
+
+/// Adds style sheets, which are the text of a sheet or its path.
+fn hash_dep_css(
+    builder: CacheKeyBuilder,
+    sheets: &[String],
+    text_label: &str,
+    path_label: &str,
+) -> CacheKeyBuilder {
+    sheets.iter().fold(builder, |builder, css| {
+        if is_inline_css(css) {
+            builder.field_str(text_label, css)
+        } else {
+            hash_dep_path(builder, path_label, css)
+        }
+    })
+}
+
 pub(super) fn build_dep_hash_for_book(
     config: &ResolvedConfig,
     project_dir: &str,
@@ -48,46 +86,21 @@ pub(super) fn build_dep_hash_for_book(
             builder = hash_dep_path(builder, "var_pdf_css", v.trim());
         }
     }
-    for bib in &config.bibliography {
-        builder = hash_dep_path(builder, "bib", bib);
-    }
-    if let Some(csl) = &config.csl {
-        builder = hash_dep_path(builder, "csl", csl);
-    }
-    if let Some(tpl) = &config.template {
-        builder = hash_dep_path(builder, "template", tpl);
-    }
-    if let Some(ref_doc) = &config.reference_doc {
-        builder = hash_dep_path(builder, "reference_doc", ref_doc);
-    }
-    for css in &config.css {
-        builder = if is_inline_css(css) {
-            builder.field_str("inline_css", css)
-        } else {
-            hash_dep_path(builder, "css", css)
-        };
-    }
-    for syntax_def in &config.syntax_definitions {
-        builder = hash_dep_path(builder, "syntax_def", syntax_def);
-    }
+    builder = hash_dep_files(
+        builder,
+        &config.bibliography,
+        &config.csl,
+        &config.template,
+        &config.reference_doc,
+    );
+    builder = hash_dep_css(builder, &config.css, "inline_css", "css");
+    builder = hash_dep_paths(builder, "syntax_def", &config.syntax_definitions);
     for target in targets {
         builder = builder.field_str("target_fmt", &target.format);
-        if let Some(tpl) = &target.template {
-            builder = hash_dep_path(builder, "target_template", tpl);
-        }
-        if let Some(ref_doc) = &target.reference_doc {
-            builder = hash_dep_path(builder, "target_reference_doc", ref_doc);
-        }
-        for css in &target.css {
-            builder = if is_inline_css(css) {
-                builder.field_str("target_inline_css", css)
-            } else {
-                hash_dep_path(builder, "target_css", css)
-            };
-        }
-        for syntax_def in &target.syntax_definitions {
-            builder = hash_dep_path(builder, "target_syntax_def", syntax_def);
-        }
+        builder = hash_dep_paths(builder, "target_template", &target.template);
+        builder = hash_dep_paths(builder, "target_reference_doc", &target.reference_doc);
+        builder = hash_dep_css(builder, &target.css, "target_inline_css", "target_css");
+        builder = hash_dep_paths(builder, "target_syntax_def", &target.syntax_definitions);
     }
     builder.finish()
 }
@@ -112,27 +125,16 @@ pub(super) fn build_dep_hash_for_batch(settings: &Settings) -> String {
             }
         }
     }
-    for bib in &settings.bibliography {
-        builder = hash_dep_path(builder, "bib", bib);
-    }
-    if let Some(csl) = &settings.csl {
-        builder = hash_dep_path(builder, "csl", csl);
-    }
-    if let Some(tpl) = &settings.template {
-        builder = hash_dep_path(builder, "template", tpl);
-    }
-    if let Some(ref_doc) = &settings.reference_doc {
-        builder = hash_dep_path(builder, "reference_doc", ref_doc);
-    }
-    for css in &settings.css {
-        builder = hash_dep_path(builder, "css", css);
-    }
-    for syntax_def in &settings.syntax_definitions {
-        builder = hash_dep_path(builder, "syntax_def", syntax_def);
-    }
-    for meta_file in &settings.metadata_files {
-        builder = hash_dep_path(builder, "metadata_file", meta_file);
-    }
+    builder = hash_dep_files(
+        builder,
+        &settings.bibliography,
+        &settings.csl,
+        &settings.template,
+        &settings.reference_doc,
+    );
+    builder = hash_dep_paths(builder, "css", &settings.css);
+    builder = hash_dep_paths(builder, "syntax_def", &settings.syntax_definitions);
+    builder = hash_dep_paths(builder, "metadata_file", &settings.metadata_files);
     for path in settings
         .include_in_header
         .iter()

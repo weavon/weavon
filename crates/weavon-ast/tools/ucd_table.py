@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Writes src/ucd/table.rs from two UnicodeData.txt files.
+"""Writes ascii.bin and runs.bin from two UnicodeData.txt files.
 
-Usage: ucd_table.py UnicodeData-16.0.0.txt UnicodeData-15.1.0.txt OUTPUT.rs
+Usage: ucd_table.py UnicodeData-16.0.0.txt UnicodeData-15.1.0.txt crates/weavon-ast-core/src/ucd
 
 Get the files from https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt
 and https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt.
@@ -23,6 +23,7 @@ A run lasts until the start of the next row. The category numbers follow
 the order of the Haskell type `GeneralCategory`.
 """
 import sys
+from pathlib import Path
 
 CATEGORIES = [
     "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No",
@@ -84,28 +85,15 @@ def pack(runs):
     return out
 
 
-def write_bytes(out, name, data):
-    out.write("pub(super) static %s: [u8; %d] = [\n" % (name, len(data)))
-    for index in range(0, len(data), 16):
-        out.write("    " + " ".join("0x%02X," % byte for byte in data[index:index + 16]) + "\n")
-    out.write("];\n")
-
-
-def write(path, runs):
+def write(folder, runs):
     ascii_categories = []
     for (_, category, _), (step, _, _) in zip(runs, runs[1:]):
         ascii_categories += [category] * step
         if len(ascii_categories) >= 128:
             break
-    with open(path, "w", encoding="utf-8") as out:
-        out.write("//! The general categories of Unicode 16.0.0 and 15.1.0, from `UnicodeData.txt`.\n")
-        out.write("//! `weavon-ast/tools/ucd_table.py` writes this file. Do not edit it.\n\n")
-        out.write("/// The number of runs of equal categories.\n")
-        out.write("pub(super) const RUN_COUNT: usize = %d;\n\n" % len(runs))
-        out.write("/// The category of each ASCII character.\n")
-        write_bytes(out, "ASCII_CATS", ascii_categories[:128])
-        out.write("\n/// The runs, in the format of the script.\n")
-        write_bytes(out, "PACKED_RUNS", pack(runs))
+    Path(folder, "ascii.bin").write_bytes(bytes(ascii_categories[:128]))
+    Path(folder, "runs.bin").write_bytes(bytes(pack(runs)))
+    print(f"RUN_COUNT of ucd.rs: {len(runs)}")
 
 
 def main():

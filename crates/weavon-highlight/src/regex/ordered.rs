@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::chars::Chars;
 use super::compile::children;
 use super::fast_compile::may_be_wide;
 use super::{BOUNDARIES, CharPred, Direction, MAX_FIRST_DEPTH, ProgramCell, Regex};
@@ -27,34 +28,6 @@ pub(super) fn program<'p>(cell: &'p ProgramCell, re: &Regex) -> Option<&'p Progr
         Some(program)
     });
     program.as_ref()?.downcast_ref()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Chars {
-    ascii: u128,
-    wide: bool,
-}
-
-impl Chars {
-    const NONE: Chars = Chars {
-        ascii: 0,
-        wide: false,
-    };
-    const ALL: Chars = Chars {
-        ascii: u128::MAX,
-        wide: true,
-    };
-
-    fn union(self, other: Chars) -> Chars {
-        Chars {
-            ascii: self.ascii | other.ascii,
-            wide: self.wide || other.wide,
-        }
-    }
-
-    fn disjoint(self, other: Chars) -> bool {
-        self.ascii & other.ascii == 0 && !(self.wide && other.wide)
-    }
 }
 
 #[derive(Debug)]

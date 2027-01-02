@@ -5,18 +5,127 @@ use weavon_ast::Text;
 use crate::FormatId;
 use crate::compat::CompatMode;
 use crate::error::{Error, Result};
-pub use crate::extensions_data::Extension;
-#[cfg(test)]
-use crate::extensions_data::{ALL_EXTENSIONS, FORMAT_EXTENSIONS};
-use crate::extensions_data::{
-    EXTENSION_NAME_SPANS, EXTENSION_NAMES_TEXT, FORMAT_EXTENSION_INDEX, FORMAT_NAMES_TEXT,
-    UNIQUE_EXTENSION_MASKS,
+pub use crate::extensions_data::{ALL_EXTENSIONS, Extension, FORMAT_EXTENSIONS, FormatExtensions};
+use crate::extensions_data::{FORMATS, NATIVE_NAMES, PANDOC_EXTENSIONS, PANDOC_NAMES};
+
+/// Declares [`Extension`], the names, and the extensions of each format.
+///
+/// `extensions` has the Pandoc extensions in name order. `native` has the
+/// extensions of ADR 34. Pandoc has no extension with the `x_` prefix, so the
+/// tables of the Pandoc extensions do not list them. A row of `formats` has the
+/// extensions that are on by default, then the extensions that the format accepts.
+macro_rules! extension_tables {
+    (
+        extensions { $($variant:ident $name:literal,)+ }
+        native { $($native:ident $native_name:literal $summary:literal,)+ }
+        formats { $($format:ident [$($default:ident)*] [$($supported:ident)*],)+ }
+    ) => {
+        use weavon_ast::{keyword::Column, word_column};
+
+        use crate::FormatId;
+
+        /// A syntax extension that a format can enable or disable.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[repr(u8)]
+        pub enum Extension {
+            $(
+                #[doc = concat!("The `", $name, "` extension.")]
+                $variant,
+            )+
+            $(
+                #[doc = concat!("The native `", $native_name, "` extension: ", $summary, ".")]
+                $native,
+            )+
+        }
+
+        pub(crate) const PANDOC_NAMES: Column = word_column!([$($name),+]);
+        pub(crate) const NATIVE_NAMES: Column = word_column!([$($native_name),+]);
+
+        /// The extensions of [`ALL_EXTENSIONS`] without their names.
+        pub(crate) static PANDOC_EXTENSIONS: [Extension; [$($name),+].len()] =
+            [$(Extension::$variant),+];
+
+        /// Each extension with its Pandoc name, in name order.
+        pub const ALL_EXTENSIONS: [(Extension, &str); [$($name),+].len()] =
+            [$((Extension::$variant, $name)),+];
+
+        /// The extensions of one format.
+        pub struct FormatExtensions {
+            /// The format name.
+            pub format: &'static str,
+            /// The extensions that are on by default.
+            pub default: &'static [Extension],
+            /// The extensions that the format accepts.
+            pub supported: &'static [Extension],
+        }
+
+        pub(crate) const FORMATS: [FormatId; [$(stringify!($format)),+].len()] =
+            [$(FormatId::$format),+];
+
+        /// The extension sets of each format, in format name order.
+        pub const FORMAT_EXTENSIONS: [FormatExtensions; FORMATS.len()] = [$(
+            FormatExtensions {
+                format: FormatId::$format.as_str(),
+                default: &[$(Extension::$default),*],
+                supported: &[$(Extension::$supported),*],
+            }
+        ),+];
+    };
+}
+pub(crate) use extension_tables;
+
+const fn mask(extensions: &[Extension]) -> u128 {
+    let mut mask = 0;
+    let mut index = 0;
+    while index < extensions.len() {
+        mask |= extensions[index].bit();
+        index += 1;
+    }
+    mask
+}
+
+/// The sets of all formats without repetition, the number of these sets, and
+/// the positions of the default set and the supported set of each format.
+type PackedSets = (
+    [u128; 2 * FORMATS.len()],
+    usize,
+    [Option<[u8; 2]>; FormatId::ALL.len()],
+);
+
+const PACKED_SETS: PackedSets = {
+    let mut sets = [0; 2 * FORMATS.len()];
+    let mut len = 0;
+    let mut formats = [None; FormatId::ALL.len()];
+    let mut row = 0;
+    while row < FORMATS.len() {
+        let entry = &FORMAT_EXTENSIONS[row];
+        let pair = [mask(entry.default), mask(entry.supported)];
+        let mut places = [0; 2];
+        let mut side = 0;
+        while side < 2 {
+            let mut place = 0;
+            while place < len && sets[place] != pair[side] {
+                place += 1;
+            }
+            if place == len {
+                sets[len] = pair[side];
+                len += 1;
+            }
+            places[side] = place as u8;
+            side += 1;
+        }
+        formats[FORMATS[row] as usize] = Some(places);
+        row += 1;
+    }
+    (sets, len, formats)
 };
 
-fn span_text(text: &'static str, (start, end): (u16, u16)) -> &'static str {
-    text.get(usize::from(start)..usize::from(end))
-        .unwrap_or_default()
-}
+static EXTENSION_SETS: [u128; PACKED_SETS.1] = match PACKED_SETS.0.first_chunk() {
+    Some(sets) => *sets,
+    None => unreachable!(),
+};
+
+static FORMAT_SETS: [Option<[u8; 2]>; FormatId::ALL.len()] = PACKED_SETS.2;
 
 /// The Weavon native-only extensions of ADR 34, in name order.
 ///
@@ -67,47 +176,23 @@ const TREE_NATIVE_EXTENSIONS: &[Extension] = &[
 impl Extension {
     /// Returns the name of the extension, for example `smart` or `x_include`.
     pub fn name(self) -> &'static str {
-        if let Some(name) = self.native_name() {
-            return name;
+        let index = self as usize;
+        match index.checked_sub(PANDOC_EXTENSIONS.len()) {
+            None => PANDOC_NAMES.get(index),
+            Some(native) => NATIVE_NAMES.get(native),
         }
-        EXTENSION_NAME_SPANS
-            .iter()
-            .find(|(extension, _)| *extension == self)
-            .map_or("", |&(_, span)| span_text(EXTENSION_NAMES_TEXT, span))
-    }
-
-    fn native_name(self) -> Option<&'static str> {
-        Some(match self {
-            Extension::XHidden => "x_hidden",
-            Extension::XNotes => "x_notes",
-            Extension::XInclude => "x_include",
-            Extension::XCallouts => "x_callouts",
-            Extension::XAlerts => "x_alerts",
-            Extension::XEmbeds => "x_embeds",
-            Extension::XBlockRefs => "x_block_refs",
-            Extension::XTags => "x_tags",
-            Extension::XCrossref => "x_crossref",
-            Extension::XDiagrams => "x_diagrams",
-            Extension::XCharts => "x_charts",
-            Extension::XCriticmarkup => "x_criticmarkup",
-            Extension::XMdxSafe => "x_mdx_safe",
-            _ => return None,
-        })
     }
 
     /// Returns `true` for a Weavon native-only extension, one of
     /// [`NATIVE_EXTENSIONS`].
     pub fn is_native_only(self) -> bool {
-        self.native_name().is_some()
+        self as usize >= PANDOC_EXTENSIONS.len()
     }
 
     /// Returns the extension with the given Pandoc name. A native `x_` name
     /// gives `None`, as in Pandoc.
     pub fn from_name(name: &str) -> Option<Extension> {
-        let index = EXTENSION_NAME_SPANS
-            .binary_search_by(|&(_, span)| span_text(EXTENSION_NAMES_TEXT, span).cmp(name))
-            .ok()?;
-        Some(EXTENSION_NAME_SPANS[index].0)
+        PANDOC_EXTENSIONS.get(PANDOC_NAMES.find(name)?).copied()
     }
 
     /// Returns the extension with the given name in a mode. Native mode also
@@ -125,7 +210,7 @@ impl Extension {
         })
     }
 
-    fn bit(self) -> u128 {
+    const fn bit(self) -> u128 {
         1u128 << (self as u8)
     }
 }
@@ -172,10 +257,10 @@ impl Extensions {
     /// Returns the extensions of the set: the Pandoc extensions in name
     /// order, then the native extensions in name order.
     pub fn iter(self) -> impl Iterator<Item = Extension> {
-        EXTENSION_NAME_SPANS
+        PANDOC_EXTENSIONS
             .iter()
-            .map(|(extension, _)| *extension)
-            .chain(NATIVE_EXTENSIONS.iter().copied())
+            .chain(NATIVE_EXTENSIONS)
+            .copied()
             .filter(move |extension| self.contains(*extension))
     }
 }
@@ -201,14 +286,12 @@ impl FromIterator<Extension> for Extensions {
 /// Returns the default and supported Pandoc extension sets of `format`, or
 /// `None` for a format that Pandoc does not know.
 pub fn format_extensions(format: &str) -> Option<(Extensions, Extensions)> {
-    let index = FORMAT_EXTENSION_INDEX
-        .binary_search_by(|&(span, _, _)| span_text(FORMAT_NAMES_TEXT, span).cmp(format))
-        .ok()?;
-    let (_, default_idx, supported_idx) = FORMAT_EXTENSION_INDEX[index];
-    Some((
-        Extensions(UNIQUE_EXTENSION_MASKS[usize::from(default_idx)]),
-        Extensions(UNIQUE_EXTENSION_MASKS[usize::from(supported_idx)]),
-    ))
+    let places = FORMAT_SETS[FormatId::from_name(format)? as usize]?;
+    Some(
+        places
+            .map(|place| Extensions(EXTENSION_SETS[usize::from(place)]))
+            .into(),
+    )
 }
 
 /// Returns the extensions that Pandoc enables by default for `format`.
@@ -570,11 +653,6 @@ mod tests {
                 "{}",
                 entry.format
             );
-        }
-        assert_eq!(EXTENSION_NAME_SPANS.len(), ALL_EXTENSIONS.len());
-        for ((ext, name), &(p_ext, span)) in ALL_EXTENSIONS.iter().zip(&EXTENSION_NAME_SPANS) {
-            assert_eq!(*ext, p_ext);
-            assert_eq!(*name, span_text(EXTENSION_NAMES_TEXT, span));
         }
     }
 

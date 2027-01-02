@@ -307,9 +307,8 @@ fn try_simple_html_mathml(display: bool, tex: &str, out: &mut String) -> bool {
 /// );
 /// ```
 pub fn to_inlines(_kind: MathType, tex: &str, max_depth: usize) -> Result<Vec<Inline>, MathError> {
-    render_within(tex, max_depth, |items| {
-        render::inlines(items).map_err(|render::Unsupported| MathError::Unsupported)
-    })
+    let items = parse_within(tex, max_depth)?;
+    render::inlines(&items).map_err(|render::Unsupported| MathError::Unsupported)
 }
 
 // The shared parser and the renderers use the call stack of the caller.
@@ -329,49 +328,40 @@ fn parse_within(tex: &str, max_depth: usize) -> Result<Vec<tree::Exp>, MathError
 }
 
 /// Parses `tex` within the writer limit and renders the tree.
-fn render_within<T>(
+fn render_within(
+    kind: MathType,
     tex: &str,
     max_depth: usize,
-    render: impl FnOnce(&[tree::Exp]) -> Result<T, MathError>,
-) -> Result<T, MathError> {
-    render(&parse_within(tex, max_depth)?)
+    render: fn(&[tree::Exp], bool) -> Result<String, render::Unsupported>,
+) -> Result<String, MathError> {
+    let items = parse_within(tex, max_depth)?;
+    render(&items, kind == MathType::DisplayMath)
+        .map_err(|render::Unsupported| MathError::Unsupported)
 }
 
 /// Converts TeX to a Typst math body without dollar signs.
 /// Nesting deeper than `max_depth` is a failure.
 pub fn to_typst(kind: MathType, tex: &str, max_depth: usize) -> Result<String, MathError> {
-    let display = kind == MathType::DisplayMath;
-    render_within(tex, max_depth, move |items| {
-        typst::render(items, display).map_err(|render::Unsupported| MathError::Unsupported)
-    })
+    render_within(kind, tex, max_depth, typst::render)
 }
 
 /// Converts TeX to an Office Math Markup Language `<m:oMath>` element.
 /// The caller adds `<m:oMathPara>` for display math.
 /// Nesting deeper than `max_depth` is a failure.
 pub fn to_omml(kind: MathType, tex: &str, max_depth: usize) -> Result<String, MathError> {
-    let display = kind == MathType::DisplayMath;
-    render_within(tex, max_depth, move |items| {
-        omml::render(items, display).map_err(|render::Unsupported| MathError::Unsupported)
-    })
+    render_within(kind, tex, max_depth, omml::render)
 }
 
 /// Converts TeX to an eqn body without delimiters.
 /// Nesting deeper than `max_depth` is a failure.
 pub fn to_eqn(kind: MathType, tex: &str, max_depth: usize) -> Result<String, MathError> {
-    let display = kind == MathType::DisplayMath;
-    render_within(tex, max_depth, move |items| {
-        eqn::render(items, display).map_err(|render::Unsupported| MathError::Unsupported)
-    })
+    render_within(kind, tex, max_depth, eqn::render)
 }
 
 /// Converts TeX to a StarMath body. Nesting deeper than `max_depth` is a
 /// failure.
 pub fn to_starmath(kind: MathType, tex: &str, max_depth: usize) -> Result<String, MathError> {
-    let display = kind == MathType::DisplayMath;
-    render_within(tex, max_depth, move |items| {
-        starmath::render(items, display).map_err(|render::Unsupported| MathError::Unsupported)
-    })
+    render_within(kind, tex, max_depth, starmath::render)
 }
 
 /// Converts TeX math to a self-contained inline `<svg>` element for

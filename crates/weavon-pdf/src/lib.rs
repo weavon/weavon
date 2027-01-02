@@ -57,7 +57,7 @@ pub use assembly::{
 };
 pub use compliance::{
     ComplianceCheck, ComplianceReport, ComplianceStandard, PdfAuditSurface, check_pdf_compliance,
-    check_pdfa_2a, extract_pdf_audit_surface, pdf_page_count,
+    check_pdfa_2a, extract_pdf_audit_surface, human_report, json_report, pdf_page_count,
 };
 pub use embedded::{
     BatesSpec, DEFAULT_EMBEDDED_MAX_PAGES, EMBEDDED_FONT_FIELDS, EmbeddedPdfOptions,

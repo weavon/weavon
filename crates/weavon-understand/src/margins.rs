@@ -234,18 +234,7 @@ fn is_numeral(token: &str) -> bool {
 }
 
 fn is_roman_numeral(token: &str) -> bool {
-    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    const LETTERS: &str = "M CM D CD C XC L XL X IX V IV I";
-    let Some(mut value) = parse_roman_numeral(token) else {
-        return false;
-    };
-    let mut canonical = String::new();
-    for (unit, letters) in VALUES.into_iter().zip(LETTERS.split(' ')) {
-        let unit = u64::from(unit);
-        while value >= unit {
-            canonical.push_str(letters);
-            value -= unit;
-        }
-    }
-    canonical.eq_ignore_ascii_case(token)
+    parse_roman_numeral(token)
+        .and_then(|value| weavon_ast::roman_numeral(i64::try_from(value).ok()?, true))
+        .is_some_and(|canonical| canonical.eq_ignore_ascii_case(token))
 }

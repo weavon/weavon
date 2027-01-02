@@ -77,6 +77,31 @@ pub struct UnsupportedFeature {
     pub detail: String,
 }
 
+/// Returns the warning for the features of the image `source` that the
+/// rasterizer skipped, or `None` when it drew them all.
+pub fn skipped_features_warning(
+    source: &str,
+    unsupported: &[UnsupportedFeature],
+) -> Option<weavon_core::Diagnostic> {
+    let mut features: Vec<&str> = Vec::new();
+    for unsupported in unsupported {
+        if !features.contains(&unsupported.feature.as_str()) {
+            features.push(&unsupported.feature);
+        }
+    }
+    (!features.is_empty()).then(|| {
+        weavon_core::Diagnostic::warning(
+            "W_SVG_FEATURE_UNSUPPORTED",
+            weavon_ast::join_text!(
+                "SVG '",
+                source,
+                "' uses unsupported feature(s) skipped during rasterization: ",
+                features.join(", ")
+            ),
+        )
+    })
+}
+
 /// Errors returned by SVG parsing, rasterization, or PNG encoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VectorError {

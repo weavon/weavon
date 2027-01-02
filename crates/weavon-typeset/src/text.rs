@@ -1,5 +1,8 @@
 //! Builders of short strings without `core::fmt`, which keep the program small.
 
+pub use weavon_data::push_slices as push_parts;
+pub(crate) use weavon_data::{concat2 as cat2, concat3 as cat3};
+
 use weavon_data::push_u64;
 
 /// A PDF reader can limit an integer to 2147483647 (ISO 32000-1, Annex C).
@@ -37,14 +40,6 @@ pub fn push_num(out: &mut String, value: f64) {
     }
 }
 
-/// Appends a slice of string parts without `core::fmt`.
-#[inline(never)]
-pub fn push_parts(out: &mut String, parts: &[&str]) {
-    for part in parts {
-        out.push_str(part);
-    }
-}
-
 #[inline(never)]
 pub(crate) fn collapse_ws(text: &str) -> String {
     let mut out = String::new();
@@ -64,25 +59,6 @@ pub(crate) fn join_path(dir: &str, suffix: &str) -> String {
         "/",
         suffix.trim_start_matches('/'),
     )
-}
-
-/// Concatenates two slices into a `String`.
-#[inline(never)]
-pub(crate) fn cat2(a: &str, b: &str) -> String {
-    let mut out = String::with_capacity(a.len() + b.len());
-    out.push_str(a);
-    out.push_str(b);
-    out
-}
-
-/// Concatenates three slices into a `String`.
-#[inline(never)]
-pub(crate) fn cat3(a: &str, b: &str, c: &str) -> String {
-    let mut out = String::with_capacity(a.len() + b.len() + c.len());
-    out.push_str(a);
-    out.push_str(b);
-    out.push_str(c);
-    out
 }
 
 /// Formats `{a}{n}{b}` without `core::fmt`.

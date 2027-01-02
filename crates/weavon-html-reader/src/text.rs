@@ -52,27 +52,7 @@ impl Inlines {
 
     /// Appends one inline and joins it with the last one where the monoid does.
     pub(crate) fn push(&mut self, inline: Inline) {
-        let Some(last) = self.0.last_mut() else {
-            self.0.push(inline);
-            return;
-        };
-        match (last, inline) {
-            (Inline::Space, Inline::Space)
-            | (Inline::SoftBreak, Inline::Space | Inline::SoftBreak)
-            | (Inline::LineBreak, Inline::Space | Inline::SoftBreak) => {}
-            (last @ Inline::Space, Inline::SoftBreak) => *last = Inline::SoftBreak,
-            (last @ (Inline::Space | Inline::SoftBreak), Inline::LineBreak) => {
-                *last = Inline::LineBreak;
-            }
-            (Inline::Str(a), Inline::Str(b)) => a.push_str(&b),
-            (Inline::Emph(a), Inline::Emph(b))
-            | (Inline::Underline(a), Inline::Underline(b))
-            | (Inline::Strong(a), Inline::Strong(b))
-            | (Inline::Subscript(a), Inline::Subscript(b))
-            | (Inline::Superscript(a), Inline::Superscript(b))
-            | (Inline::Strikeout(a), Inline::Strikeout(b)) => a.extend(b),
-            (_, inline) => self.0.push(inline),
-        }
+        weavon_html_reader_cold::special::push_inline(&mut self.0, inline);
     }
 
     /// Appends a list, draining `other` in place so its buffer can be reused.
@@ -670,7 +650,7 @@ pub(crate) fn escape_uri(url: &str) -> Text {
     if url.bytes().all(is_kept) {
         return text_from(url);
     }
-    weavon_html_reader_cold::special::escape_uri_cold(url)
+    weavon_core::shared::escape_uri(url)
 }
 
 #[cfg(test)]

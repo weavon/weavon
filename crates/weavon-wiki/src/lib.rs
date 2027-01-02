@@ -128,15 +128,7 @@ fn cell_error() -> weavon_core::Error {
     crate::parse_err("Wiki table cell limit exceeded")
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_from(msg))
-}
-
-pub(crate) use weavon_core::error::BoxError;
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+pub(crate) use weavon_core::error::{BoxError, CrateResult, parse_err};
 
 #[cfg(test)]
 mod dialect_limits;

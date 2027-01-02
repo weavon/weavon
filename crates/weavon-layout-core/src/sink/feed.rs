@@ -4,6 +4,7 @@
 use super::engine::{Engine, Look, Run};
 use super::fast_line::{MultiText, SingleText, TextPayload};
 use super::tape::{Break, Ev, Event};
+use super::to_isize;
 
 impl Engine {
     /// Takes in one event. When the event ends a look-ahead, lays out the
@@ -78,6 +79,32 @@ impl Engine {
                 has_text: true,
             });
         }
+    }
+
+    /// Writes the open run, and returns `false` when the layout stops there.
+    #[inline(always)]
+    pub(super) fn flush_open_run(&mut self) -> bool {
+        match self.runs.last_mut() {
+            Some(run) if !run.is_empty() => {
+                let mut taken = std::mem::take(run);
+                self.flush_simple_run(&mut taken)
+            }
+            _ => true,
+        }
+    }
+
+    /// Writes text of several lines at once, and returns `false` when the
+    /// text does not fit in the byte limit.
+    #[inline(always)]
+    pub(super) fn write_lines(&mut self, text: &str, last_line_len: usize) -> bool {
+        if self.exceeded || self.written.saturating_add(text.len()) > self.limit {
+            return false;
+        }
+        self.out.push_str(text);
+        self.written += text.len();
+        self.column = to_isize(last_line_len);
+        self.newlines = 0;
+        true
     }
 
     #[inline(always)]

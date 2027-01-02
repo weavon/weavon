@@ -274,9 +274,7 @@ fn rows(table: &weavon_ast::Table) -> Vec<(bool, &weavon_ast::Row)> {
     out
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err, app_err_fmt};
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err, app_err_fmt};
 
 #[cfg(test)]
 mod tests;

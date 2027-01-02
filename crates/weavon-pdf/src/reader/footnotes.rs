@@ -2,7 +2,7 @@
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
 use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
-use weavon_ast::{Attr, Block, Caption, Inline, SortColdFn as _, Target, is_name};
+use weavon_ast::{Attr, Block, Caption, Inline, PartMut, SortColdFn as _, Target, is_name};
 use weavon_core::shared::{str_from, str_to, text_from};
 
 use super::content::{PageGraphic, PageRule, TextRun};
@@ -361,53 +361,13 @@ fn find_unused_footnote(marker: &str, footnotes: &[FootnoteEntry], used: &[bool]
 
 fn rewrite_blocks(blocks: &mut [Block], footnotes: &[FootnoteEntry], used: &mut [bool]) {
     for block in blocks {
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                rewrite_inlines(inlines, footnotes, used);
+        block.each_part_mut(&mut |part| match part {
+            PartMut::Inlines(text) => rewrite_inlines(text, footnotes, used),
+            PartMut::Blocks(blocks) | PartMut::Caption(blocks) => {
+                rewrite_blocks(blocks, footnotes, used);
             }
-            Block::Header(b) => rewrite_inlines(&mut b.2, footnotes, used),
-            Block::LineBlock(lines) => {
-                for line in lines {
-                    rewrite_inlines(line, footnotes, used);
-                }
-            }
-            Block::BlockQuote(inner) => rewrite_blocks(inner, footnotes, used),
-            Block::Div(b) => rewrite_blocks(&mut b.1, footnotes, used),
-            Block::Figure(b) => {
-                rewrite_blocks(&mut b.1.long, footnotes, used);
-                rewrite_blocks(&mut b.2, footnotes, used);
-            }
-            Block::BulletList(items) => {
-                for item in items {
-                    rewrite_blocks(item, footnotes, used);
-                }
-            }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    rewrite_blocks(item, footnotes, used);
-                }
-            }
-            Block::Table(table) => {
-                rewrite_blocks(&mut table.caption.long, footnotes, used);
-                for row in table
-                    .head
-                    .rows
-                    .iter_mut()
-                    .chain(
-                        table
-                            .bodies
-                            .iter_mut()
-                            .flat_map(|body| body.head.iter_mut().chain(body.body.iter_mut())),
-                    )
-                    .chain(table.foot.rows.iter_mut())
-                {
-                    for cell in &mut row.cells {
-                        rewrite_blocks(&mut cell.content, footnotes, used);
-                    }
-                }
-            }
-            _ => {}
-        }
+            PartMut::ShortCaption(_) => {}
+        });
     }
 }
 
@@ -580,16 +540,12 @@ fn rewrite_inlines(inlines: &mut Vec<Inline>, footnotes: &[FootnoteEntry], used:
                 }
             }
             mut other => {
-                match &mut other {
-                    Inline::Emph(inner)
-                    | Inline::Strong(inner)
-                    | Inline::Underline(inner)
-                    | Inline::Strikeout(inner)
-                    | Inline::SmallCaps(inner)
-                    | Inline::Quoted(_, inner) => rewrite_inlines(inner, footnotes, used),
-                    Inline::Span(b) => rewrite_inlines(&mut b.1, footnotes, used),
-                    Inline::Link(b) => rewrite_inlines(&mut b.1, footnotes, used),
-                    _ => {}
+                let skips = matches!(
+                    other,
+                    Inline::Subscript(_) | Inline::Cite(_) | Inline::Image(_)
+                );
+                if let Some(inner) = other.children_mut().filter(|_| !skips) {
+                    rewrite_inlines(inner, footnotes, used);
                 }
                 out.push(other);
             }
