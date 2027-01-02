@@ -338,39 +338,20 @@ impl Session {
 struct PdfHost(LentHost);
 
 impl Host for PdfHost {
+    weavon_core::forward_host! { self => self.0;
+        read_file
+        read_file_limited
+        file_exists
+        path_kind
+        fetch
+        fetch_url
+    }
+
     fn environment_variable(&mut self, name: &str) -> Option<Text> {
         if name == "WEAVON_NO_SYSTEM_FONTS" {
             return Some("1".into());
         }
         self.0.environment_variable(name)
-    }
-
-    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.0.read_file(path)
-    }
-
-    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.0.read_file_limited(path, max_bytes)
-    }
-
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.0.file_exists(path)
-    }
-
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.0.path_kind(path, follow_links)
-    }
-
-    fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon_core::Result<FetchResponse> {
-        self.0.fetch(request)
-    }
-
-    fn fetch_url(
-        &mut self,
-        url: &str,
-        headers: &[(Text, Text)],
-    ) -> weavon_core::Result<(Vec<u8>, Option<Text>)> {
-        self.0.fetch_url(url, headers)
     }
 
     fn create_temporary_directory(&mut self, _parent: &str, _template: &str) -> io::Result<Text> {
@@ -390,16 +371,11 @@ struct HookHost {
 }
 
 impl Host for HookHost {
-    fn is_sandboxed(&self) -> bool {
-        self.memory.is_sandboxed()
-    }
-
-    fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.memory.environment_variable(name)
-    }
-
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.memory.write_file(path, contents)
+    weavon_core::forward_host! { self => self.memory;
+        is_sandboxed
+        environment_variable
+        write_file
+        list_directory
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
@@ -440,10 +416,6 @@ impl Host for HookHost {
             PathKind::Missing if self.file_exists(path) => Ok(PathKind::File),
             kind => Ok(kind),
         }
-    }
-
-    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        self.memory.list_directory(path)
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon_core::Result<FetchResponse> {

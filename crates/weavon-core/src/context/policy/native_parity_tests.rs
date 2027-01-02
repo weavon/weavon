@@ -13,7 +13,7 @@ fn show<T: Debug>(result: io::Result<T>) -> String {
 
 const FILE_TIME: std::time::Duration = std::time::Duration::new(1_700_000_000, 123_000_000);
 
-fn file_time(times: PathTimes) -> Option<Timestamp> {
+fn file_time(times: PathTimes) -> Option<crate::Timestamp> {
     let is_file = times.modified.unix_seconds == FILE_TIME.as_secs().cast_signed();
     is_file.then_some(times.modified)
 }

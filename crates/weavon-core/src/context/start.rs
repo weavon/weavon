@@ -3,14 +3,9 @@ use std::sync::Arc;
 
 use weavon_ast::Text;
 
-use crate::byte_source::ByteSource;
 use crate::error::Result;
-use crate::logging::LogMessage;
 
-use super::{
-    Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
-    ProcessRequest, StandardStream, Timestamp,
-};
+use super::{FetchRequest, FetchResponse, Host, ProcessOutput, ProcessRequest};
 
 /// Why a [`StartGuard`] stops a start.
 ///
@@ -146,45 +141,43 @@ fn with_program<'a>(request: &ProcessRequest<'a>, program: &'a str) -> ProcessRe
 }
 
 impl Host for GuardedHost {
-    fn is_sandboxed(&self) -> bool {
-        self.host.is_sandboxed()
-    }
-
-    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.host.read_file(path)
-    }
-
-    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.host.read_file_limited(path, max_bytes)
-    }
-
-    fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.host.read_font(path, max_bytes)
-    }
-
-    fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-        self.host.read_regular_file(path, max_bytes)
-    }
-
-    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
-        self.host.open_regular_file(path, max_bytes)
-    }
-
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.host.file_exists(path)
-    }
-
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.host.write_file(path, contents)
-    }
-
-    fn write_media_file(
-        &mut self,
-        root_dir: &str,
-        rel_path: &str,
-        contents: &[u8],
-    ) -> io::Result<()> {
-        self.host.write_media_file(root_dir, rel_path, contents)
+    forward_host! { self => self.host;
+        is_sandboxed
+        read_file
+        read_file_limited
+        read_font
+        read_regular_file
+        open_regular_file
+        file_exists
+        write_file
+        write_media_file
+        supports_single_hop_fetch
+        current_time
+        random_bytes
+        environment_variable
+        show_log_message
+        show_process_stderr
+        write_standard_stream
+        list_directory
+        create_directory
+        remove_file
+        remove_directory
+        rename
+        copy_file
+        path_kind
+        is_regular_file
+        path_times
+        canonical_path
+        read_link
+        entry_access
+        accounts
+        user_id
+        working_directory
+        set_working_directory
+        environment
+        set_environment_variable
+        create_temporary_directory
+        processor_time
     }
 
     fn fetch_url(
@@ -194,10 +187,6 @@ impl Host for GuardedHost {
     ) -> Result<(Vec<u8>, Option<Text>)> {
         self.check_fetch(url)?;
         self.host.fetch_url(url, headers)
-    }
-
-    fn supports_single_hop_fetch(&self) -> bool {
-        self.host.supports_single_hop_fetch()
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
@@ -212,102 +201,6 @@ impl Host for GuardedHost {
     ) -> Result<FetchResponse> {
         self.check_fetch(request.url)?;
         self.host.fetch_with_idle(request, idle_timeout)
-    }
-
-    fn current_time(&mut self) -> Timestamp {
-        self.host.current_time()
-    }
-
-    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.host.random_bytes(count)
-    }
-
-    fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.host.environment_variable(name)
-    }
-
-    fn show_log_message(&mut self, message: &LogMessage) {
-        self.host.show_log_message(message);
-    }
-
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.host.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.host.write_standard_stream(stream, bytes);
-    }
-
-    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        self.host.list_directory(path)
-    }
-
-    fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
-        self.host.create_directory(path, parents)
-    }
-
-    fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        self.host.remove_file(path)
-    }
-
-    fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
-        self.host.remove_directory(path, recursive)
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.host.rename(from, to)
-    }
-
-    fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.host.copy_file(from, to)
-    }
-
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.host.path_kind(path, follow_links)
-    }
-
-    fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
-        self.host.is_regular_file(path)
-    }
-
-    fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
-        self.host.path_times(path)
-    }
-
-    fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        self.host.canonical_path(path)
-    }
-
-    fn read_link(&mut self, path: &str) -> io::Result<Text> {
-        self.host.read_link(path)
-    }
-
-    fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        self.host.entry_access(paths)
-    }
-
-    fn accounts(&mut self) -> io::Result<Accounts> {
-        self.host.accounts()
-    }
-
-    fn user_id(&mut self) -> io::Result<u32> {
-        self.host.user_id()
-    }
-
-    fn working_directory(&mut self) -> io::Result<Text> {
-        self.host.working_directory()
-    }
-
-    fn set_working_directory(&mut self, path: &str) -> io::Result<()> {
-        self.host.set_working_directory(path)
-    }
-
-    fn environment(&mut self) -> io::Result<Vec<(Text, Text)>> {
-        self.host.environment()
-    }
-
-    fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        self.host.set_environment_variable(name, value)
     }
 
     fn run_process(
@@ -352,14 +245,6 @@ impl Host for GuardedHost {
                 .run_process_with_idle(&with_program(request, &program), idle_timeout),
             None => self.host.run_process_with_idle(request, idle_timeout),
         }
-    }
-
-    fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        self.host.create_temporary_directory(parent, template)
-    }
-
-    fn processor_time(&mut self) -> io::Result<std::time::Duration> {
-        self.host.processor_time()
     }
 }
 

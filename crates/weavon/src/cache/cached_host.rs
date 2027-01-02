@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use weavon_ast::Text;
 use weavon_core::{
-    Accounts, CapabilityPolicy, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse,
-    Host, LogMessage, NetworkPolicy, PathKind, PathTimes, PolicyHost, ProcessOutput,
-    ProcessRequest, Result, StandardStream, Timestamp,
+    CapabilityPolicy, ConfiguredNativeHost, FetchRequest, FetchResponse, Host, NetworkPolicy,
+    PolicyHost, Result,
 };
 
 use super::{BatchCache, FileKey};
@@ -64,8 +63,42 @@ impl<H: Host> CachedHost<H> {
 }
 
 impl<H: Host> Host for CachedHost<H> {
-    fn is_sandboxed(&self) -> bool {
-        self.inner.is_sandboxed()
+    weavon_core::forward_host! { self => self.inner;
+        is_sandboxed
+        read_font
+        write_file
+        write_media_file
+        fetch_url
+        supports_single_hop_fetch
+        fetch_with_idle
+        current_time
+        random_bytes
+        environment_variable
+        show_log_message
+        show_process_stderr
+        write_standard_stream
+        list_directory
+        create_directory
+        remove_file
+        remove_directory
+        rename
+        copy_file
+        path_kind
+        is_regular_file
+        path_times
+        canonical_path
+        read_link
+        entry_access
+        accounts
+        user_id
+        working_directory
+        set_working_directory
+        environment
+        set_environment_variable
+        run_process
+        run_process_with
+        run_process_until
+        processor_time
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
@@ -96,10 +129,6 @@ impl<H: Host> Host for CachedHost<H> {
         }
     }
 
-    fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.inner.read_font(path, max_bytes)
-    }
-
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         if let Some(reads) = &mut self.reads {
             return reads.read_regular_file(path, max_bytes);
@@ -123,162 +152,11 @@ impl<H: Host> Host for CachedHost<H> {
         }
     }
 
-    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        self.inner.write_file(path, contents)
-    }
-
-    fn write_media_file(
-        &mut self,
-        root_dir: &str,
-        rel_path: &str,
-        contents: &[u8],
-    ) -> io::Result<()> {
-        self.inner.write_media_file(root_dir, rel_path, contents)
-    }
-
-    fn fetch_url(
-        &mut self,
-        url: &str,
-        headers: &[(Text, Text)],
-    ) -> Result<(Vec<u8>, Option<Text>)> {
-        self.inner.fetch_url(url, headers)
-    }
-
-    fn supports_single_hop_fetch(&self) -> bool {
-        self.inner.supports_single_hop_fetch()
-    }
-
     // The default of `Host::fetch` calls `fetch_url`, which follows each
     // redirect in the inner host. A `PolicyHost` around this host must see
     // each hop, so the call goes to the `fetch` of the inner host.
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
         self.inner.fetch(request)
-    }
-
-    fn fetch_with_idle(
-        &mut self,
-        request: &FetchRequest<'_>,
-        idle_timeout: Option<std::time::Duration>,
-    ) -> Result<FetchResponse> {
-        self.inner.fetch_with_idle(request, idle_timeout)
-    }
-
-    fn current_time(&mut self) -> Timestamp {
-        self.inner.current_time()
-    }
-
-    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.inner.random_bytes(count)
-    }
-
-    fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.inner.environment_variable(name)
-    }
-
-    fn show_log_message(&mut self, message: &LogMessage) {
-        self.inner.show_log_message(message);
-    }
-
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.inner.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.inner.write_standard_stream(stream, bytes);
-    }
-
-    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        self.inner.list_directory(path)
-    }
-
-    fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
-        self.inner.create_directory(path, parents)
-    }
-
-    fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        self.inner.remove_file(path)
-    }
-
-    fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
-        self.inner.remove_directory(path, recursive)
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.inner.rename(from, to)
-    }
-
-    fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.inner.copy_file(from, to)
-    }
-
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.inner.path_kind(path, follow_links)
-    }
-
-    fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
-        self.inner.is_regular_file(path)
-    }
-
-    fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
-        self.inner.path_times(path)
-    }
-
-    fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        self.inner.canonical_path(path)
-    }
-
-    fn read_link(&mut self, path: &str) -> io::Result<Text> {
-        self.inner.read_link(path)
-    }
-
-    fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        self.inner.entry_access(paths)
-    }
-
-    fn accounts(&mut self) -> io::Result<Accounts> {
-        self.inner.accounts()
-    }
-
-    fn user_id(&mut self) -> io::Result<u32> {
-        self.inner.user_id()
-    }
-
-    fn working_directory(&mut self) -> io::Result<Text> {
-        self.inner.working_directory()
-    }
-
-    fn set_working_directory(&mut self, path: &str) -> io::Result<()> {
-        self.inner.set_working_directory(path)
-    }
-
-    fn environment(&mut self) -> io::Result<Vec<(Text, Text)>> {
-        self.inner.environment()
-    }
-
-    fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        self.inner.set_environment_variable(name, value)
-    }
-
-    fn run_process(
-        &mut self,
-        program: &str,
-        arguments: &[Text],
-        input: &[u8],
-    ) -> io::Result<ProcessOutput> {
-        self.inner.run_process(program, arguments, input)
-    }
-
-    fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
-        self.inner.run_process_with(request)
-    }
-
-    fn run_process_until(
-        &mut self,
-        request: &ProcessRequest<'_>,
-        deadline: Option<std::time::Instant>,
-        cancel: Option<&weavon_core::CancelToken>,
-    ) -> io::Result<ProcessOutput> {
-        self.inner.run_process_until(request, deadline, cancel)
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
@@ -288,10 +166,6 @@ impl<H: Host> Host for CachedHost<H> {
             self.reads = Some(PolicyHost::new(reads.into_inner(), policy));
         }
         Ok(directory)
-    }
-
-    fn processor_time(&mut self) -> io::Result<std::time::Duration> {
-        self.inner.processor_time()
     }
 }
 

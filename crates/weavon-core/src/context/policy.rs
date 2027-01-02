@@ -9,7 +9,6 @@ use weavon_ast::Text;
 
 use crate::byte_source::ByteSource;
 use crate::error::Result;
-use crate::logging::LogMessage;
 
 #[cfg(unix)]
 mod pinned_folder;
@@ -27,7 +26,7 @@ use {crate::error::Error, resolve::url_host, std::path::PathBuf};
 use super::files::{is_plain_file_name, not_found, read_open_file};
 use super::{
     Accounts, EntryAccess, FetchRequest, FetchResponse, Host, PathKind, PathTimes, ProcessOutput,
-    ProcessRequest, StandardStream, Timestamp,
+    ProcessRequest,
 };
 
 /// The system access that a [`PolicyHost`] permits.
@@ -679,6 +678,16 @@ fn denied(subject: &str, what: &str) -> io::Error {
 }
 
 impl<H: Host> Host for PolicyHost<H> {
+    forward_host! { self => self.inner;
+        current_time
+        random_bytes
+        show_log_message
+        show_process_stderr
+        write_standard_stream
+        working_directory
+        processor_time
+    }
+
     fn is_sandboxed(&self) -> bool {
         self.policy.sandboxed
     }
@@ -752,32 +761,12 @@ impl<H: Host> Host for PolicyHost<H> {
         fetch_dyn(self.inner.as_dyn(), &self.policy, request, idle_timeout)
     }
 
-    fn current_time(&mut self) -> Timestamp {
-        self.inner.current_time()
-    }
-
-    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.inner.random_bytes(count)
-    }
-
     fn environment_variable(&mut self, name: &str) -> Option<Text> {
         if self.policy.allowed_env_vars.contains(name) {
             self.inner.environment_variable(name)
         } else {
             None
         }
-    }
-
-    fn show_log_message(&mut self, message: &LogMessage) {
-        self.inner.show_log_message(message);
-    }
-
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.inner.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.inner.write_standard_stream(stream, bytes);
     }
 
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
@@ -842,10 +831,6 @@ impl<H: Host> Host for PolicyHost<H> {
         self.inner.user_id()
     }
 
-    fn working_directory(&mut self) -> io::Result<Text> {
-        self.inner.working_directory()
-    }
-
     fn set_working_directory(&mut self, path: &str) -> io::Result<()> {
         Err(denied(path, "working directory change"))
     }
@@ -888,10 +873,6 @@ impl<H: Host> Host for PolicyHost<H> {
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
         self.core().create_temporary_directory(parent, template)
-    }
-
-    fn processor_time(&mut self) -> io::Result<std::time::Duration> {
-        self.inner.processor_time()
     }
 }
 

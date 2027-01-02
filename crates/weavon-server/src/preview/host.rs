@@ -2,10 +2,9 @@ use std::io;
 use std::path::Path;
 
 use weavon_ast::Text;
-use weavon_core::byte_source::ByteSource;
 use weavon_core::{
-    CapabilityPolicy, ConfiguredNativeHost, Host, LogMessage, NetworkPolicy, PathKind, PathTimes,
-    PinnedRoot, PolicyHost, StandardStream, Timestamp,
+    CapabilityPolicy, ConfiguredNativeHost, Host, NetworkPolicy, PathKind, PathTimes, PinnedRoot,
+    PolicyHost,
 };
 
 #[inline(never)]
@@ -76,24 +75,20 @@ impl PreviewPdfHost {
 }
 
 impl Host for PreviewPdfHost {
-    fn is_sandboxed(&self) -> bool {
-        self.doc.is_sandboxed()
-    }
-
-    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.doc.read_file(path)
-    }
-
-    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.doc.read_file_limited(path, max_bytes)
-    }
-
-    fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-        self.doc.read_regular_file(path, max_bytes)
-    }
-
-    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
-        self.doc.open_regular_file(path, max_bytes)
+    weavon_core::forward_host! { self => self.doc;
+        is_sandboxed
+        read_file
+        read_file_limited
+        read_regular_file
+        open_regular_file
+        file_exists
+        current_time
+        random_bytes
+        show_log_message
+        show_process_stderr
+        write_standard_stream
+        is_regular_file
+        canonical_path
     }
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
@@ -110,32 +105,8 @@ impl Host for PreviewPdfHost {
         }
     }
 
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.doc.file_exists(path)
-    }
-
-    fn current_time(&mut self) -> Timestamp {
-        self.doc.current_time()
-    }
-
-    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.doc.random_bytes(count)
-    }
-
     fn environment_variable(&mut self, name: &str) -> Option<Text> {
         self.fonts.environment_variable(name)
-    }
-
-    fn show_log_message(&mut self, message: &LogMessage) {
-        self.doc.show_log_message(message);
-    }
-
-    fn show_process_stderr(&mut self, bytes: &[u8]) {
-        self.doc.show_process_stderr(bytes);
-    }
-
-    fn write_standard_stream(&mut self, stream: StandardStream, bytes: &[u8]) {
-        self.doc.write_standard_stream(stream, bytes);
     }
 
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
@@ -150,18 +121,10 @@ impl Host for PreviewPdfHost {
             .or_else(|_| self.fonts.path_kind(path, follow_links))
     }
 
-    fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
-        self.doc.is_regular_file(path)
-    }
-
     fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
         self.doc
             .path_times(path)
             .or_else(|_| self.fonts.path_times(path))
-    }
-
-    fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        self.doc.canonical_path(path)
     }
 }
 
