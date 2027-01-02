@@ -161,7 +161,6 @@ NODE_INSTALL = "npm install weavon"
 BREW_INSTALL = "brew install weavon/tap/weavon"
 BREW_INSTALL_PANDOC = f"{BREW_INSTALL} && weavon setup pandoc"
 SCOOP_INSTALL = "scoop bucket add weavon https://github.com/weavon/scoop-bucket\nscoop install weavon/weavon"
-WINGET_INSTALL = "winget install Weavon.Weavon"
 AUR_INSTALL = "yay -S weavon-bin"
 MISE_INSTALL = "mise use -g github:weavon/weavon"
 ACTION_STEP = f"- uses: weavon/weavon@v{D.WEAVON_VERSION}\n  with:\n    as-pandoc: true"
@@ -197,8 +196,7 @@ INSTALL_MORE = [
     ("packages", "Package managers", [
         ("homebrew", "package", "Homebrew", "Installs from the Weavon tap with bash, zsh, and fish completions.", BREW_INSTALL),
         ("scoop", "windows", "Scoop", "Add the Weavon bucket once, then install on Windows.", SCOOP_INSTALL),
-        ("winget", "windows", "winget", "Installs the Windows x86_64 release through Windows Package Manager.", WINGET_INSTALL),
-        ("aur", "package", "AUR", "Installs the static Linux binary with bash, zsh, and fish completions on Arch Linux.", AUR_INSTALL),
+        ("aur", "package", "AUR", "Installs the prebuilt Linux binary with bash, zsh, and fish completions on Arch Linux.", AUR_INSTALL),
         ("mise", "package", "mise", "Installs the prebuilt binary from the GitHub release and verifies SHA-256.", MISE_INSTALL),
         ("cargo", "package", "Cargo", "Downloads the prebuilt binary. Use `cargo install --locked` to build from source.", CARGO_BINSTALL),
     ]),
@@ -1149,7 +1147,7 @@ weavon completions powershell &gt;&gt; $PROFILE</code></pre>
         ("What do I need to build Weavon from source?", "You need Rust [[msrv]] or later and a C compiler, which compiles the bundled Lua 5.4.8 and LPeg 1.1.0 C sources."),
         ("How do I install the Python package?", "Run `pip install weavon`, `uv pip install weavon`, or `uv add weavon`. Prebuilt wheels bundle the native PyO3 extension `weavon._native` and `libweavon_c` for macOS, Linux, and Windows, alongside a source distribution for unsupported platforms."),
         ("How do I install the Node package?", "Run `npm install weavon` on Node.js 22 or later. The package bundles `weavon_wasm.wasm` with TypeScript types, and the optional N-API native addon builds from `bindings/node/native`."),
-        ("How do I uninstall Weavon?", f"Run `curl -fsSL {D.SITE_URL}/install.sh | sh -s -- --uninstall` on macOS or Linux, or `install.ps1 -Uninstall` in PowerShell. For package managers, run `weavon setup pandoc --undo` then uninstall via Homebrew, Scoop, winget, AUR, or `cargo uninstall weavon-cli`."),
+        ("How do I uninstall Weavon?", f"Run `curl -fsSL {D.SITE_URL}/install.sh | sh -s -- --uninstall` on macOS or Linux, or `& ([scriptblock]::Create((irm {D.SITE_URL}/install.ps1))) -Uninstall` in PowerShell. For package managers, run `weavon setup pandoc --undo` then uninstall via Homebrew, Scoop, AUR, or `cargo uninstall weavon-cli`."),
     ],
 }
 

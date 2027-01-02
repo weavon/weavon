@@ -1426,3 +1426,268 @@ test("activate wires all 7 LSP providers and sends framed JSON-RPC requests", as
     assert.ok(sentMethods.includes(method), `expected LSP request ${method}`);
   }
 });
+
+test("provideFoldingRanges returns undefined when LSP is off or fails so VS Code falls back", async (t) => {
+  let foldingProvider;
+  const savedLanguages = stub.languages;
+  const savedCommands = stub.commands;
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => (key === "lsp.enable" ? false : "weavon"),
+  }));
+  t.after(async () => {
+    await extension.deactivate();
+    stub.languages = savedLanguages;
+    stub.commands = savedCommands;
+  });
+
+  stub.commands = { registerCommand: () => ({}), executeCommand: async () => {} };
+  stub.languages = {
+    createDiagnosticCollection: () => memoryCollection(),
+    registerDocumentFormattingEditProvider: () => ({ dispose() {} }),
+    registerFoldingRangeProvider: (_sel, provider) => {
+      foldingProvider = provider;
+      return { dispose() {} };
+    },
+  };
+  Object.assign(stub.workspace, { onDidSaveTextDocument: () => ({}), onDidCloseTextDocument: () => ({}) });
+
+  extension.activate({ subscriptions: [] });
+  const latexDoc = { ...document("/docs/paper.tex", "\\section{A}\n"), languageId: "latex" };
+  assert.equal(await foldingProvider.provideFoldingRanges(latexDoc), undefined);
+
+  const child = fakeSpawnChild();
+  const parser = new lsp.MessageParser();
+  child.stdin.on("data", (chunk) => {
+    for (const msg of parser.feed(chunk)) {
+      if (msg.id !== undefined && msg.method === "initialize") {
+        child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } }));
+      } else if (msg.id !== undefined && msg.method === "textDocument/foldingRange") {
+        child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "boom" } }));
+      } else if (msg.id !== undefined && msg.method === "shutdown") {
+        child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: null }));
+      }
+    }
+  });
+  const originalStart = lsp.LspClient.prototype.start;
+  t.mock.method(lsp.LspClient.prototype, "start", function () {
+    this.spawnFn = () => child;
+    return originalStart.call(this);
+  });
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => (key === "lsp.enable" ? true : "weavon"),
+  }));
+
+  extension.activate({ subscriptions: [] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await foldingProvider.provideFoldingRanges(latexDoc), undefined);
+});
+
+test("formatter registration covers markdown always, LSP formats only while running, and never HTML/LaTeX/Typst/BibTeX", async (t) => {
+  const registrations = [];
+  let onConfigChange;
+  let lspEnabled = false;
+  const savedLanguages = stub.languages;
+  const savedCommands = stub.commands;
+  const savedOnConfig = stub.workspace.onDidChangeConfiguration;
+
+  const originalStart = lsp.LspClient.prototype.start;
+  t.mock.method(lsp.LspClient.prototype, "start", function () {
+    const child = fakeSpawnChild();
+    const parser = new lsp.MessageParser();
+    child.stdin.on("data", (chunk) => {
+      for (const msg of parser.feed(chunk)) {
+        if (msg.id !== undefined && msg.method === "initialize") {
+          child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } }));
+        } else if (msg.id !== undefined && msg.method === "shutdown") {
+          child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: null }));
+        }
+      }
+    });
+    this.spawnFn = () => child;
+    return originalStart.call(this);
+  });
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => (key === "lsp.enable" ? lspEnabled : "weavon"),
+  }));
+  t.after(async () => {
+    await extension.deactivate();
+    stub.languages = savedLanguages;
+    stub.commands = savedCommands;
+    if (savedOnConfig === undefined) delete stub.workspace.onDidChangeConfiguration;
+    else stub.workspace.onDidChangeConfiguration = savedOnConfig;
+  });
+
+  const activeLanguages = () => {
+    const out = [];
+    for (const reg of registrations) {
+      if (reg.disposed) continue;
+      const list = Array.isArray(reg.sel) ? reg.sel : [reg.sel];
+      for (const item of list) out.push(item.language);
+    }
+    return out.sort();
+  };
+
+  stub.commands = { registerCommand: () => ({}), executeCommand: async () => {} };
+  stub.languages = {
+    createDiagnosticCollection: () => memoryCollection(),
+    registerDocumentFormattingEditProvider: (sel, provider) => {
+      const reg = { sel, provider, disposed: false, dispose() { this.disposed = true; } };
+      registrations.push(reg);
+      return reg;
+    },
+  };
+  Object.assign(stub.workspace, {
+    onDidSaveTextDocument: () => ({}),
+    onDidCloseTextDocument: () => ({}),
+    onDidChangeConfiguration: (fn) => {
+      onConfigChange = fn;
+      return {};
+    },
+  });
+
+  extension.activate({ subscriptions: [] });
+  assert.deepEqual(activeLanguages(), ["markdown"]);
+
+  lspEnabled = true;
+  onConfigChange({ affectsConfiguration: (key) => key === "weavon.lsp.enable" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(activeLanguages(), ["asciidoc", "djot", "markdown", "org", "restructuredtext"]);
+  for (const excluded of ["html", "latex", "tex", "typst", "bibtex"]) {
+    assert.ok(!activeLanguages().includes(excluded), `unexpected formatter registration for ${excluded}`);
+  }
+
+  lspEnabled = false;
+  onConfigChange({ affectsConfiguration: (key) => key === "weavon.lsp.enable" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(activeLanguages(), ["markdown"]);
+});
+
+test("didOpen maps VS Code language IDs to Weavon reader names and refresh events fire on LSP lifecycle", async (t) => {
+  const opened = [];
+  const fired = { folding: 0, inlay: 0, semantic: 0 };
+  let onOpenDoc;
+  let onConfigChange;
+  let lspEnabled = true;
+  const savedLanguages = stub.languages;
+  const savedCommands = stub.commands;
+  const savedEventEmitter = stub.EventEmitter;
+  const savedTextDocs = stub.workspace.textDocuments;
+  const savedOnOpen = stub.workspace.onDidOpenTextDocument;
+  const savedOnConfig = stub.workspace.onDidChangeConfiguration;
+
+  class StubEventEmitter {
+    constructor() {
+      this._listeners = [];
+      this.event = (listener) => {
+        this._listeners.push(listener);
+        return { dispose() {} };
+      };
+    }
+    fire(value) {
+      for (const listener of this._listeners) listener(value);
+    }
+    dispose() {
+      this._listeners.length = 0;
+    }
+  }
+
+  const originalStart = lsp.LspClient.prototype.start;
+  t.mock.method(lsp.LspClient.prototype, "start", function () {
+    const child = fakeSpawnChild();
+    const parser = new lsp.MessageParser();
+    child.stdin.on("data", (chunk) => {
+      for (const msg of parser.feed(chunk)) {
+        if (msg.method === "textDocument/didOpen") opened.push(msg.params.textDocument);
+        if (msg.id !== undefined && msg.method === "initialize") {
+          child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } }));
+        } else if (msg.id !== undefined && msg.method === "shutdown") {
+          child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result: null }));
+        }
+      }
+    });
+    this.spawnFn = () => child;
+    return originalStart.call(this);
+  });
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => (key === "lsp.enable" ? lspEnabled : "weavon"),
+  }));
+  t.after(async () => {
+    await extension.deactivate();
+    stub.languages = savedLanguages;
+    stub.commands = savedCommands;
+    if (savedEventEmitter === undefined) delete stub.EventEmitter;
+    else stub.EventEmitter = savedEventEmitter;
+    if (savedTextDocs === undefined) delete stub.workspace.textDocuments;
+    else stub.workspace.textDocuments = savedTextDocs;
+    if (savedOnOpen === undefined) delete stub.workspace.onDidOpenTextDocument;
+    else stub.workspace.onDidOpenTextDocument = savedOnOpen;
+    if (savedOnConfig === undefined) delete stub.workspace.onDidChangeConfiguration;
+    else stub.workspace.onDidChangeConfiguration = savedOnConfig;
+  });
+
+  stub.EventEmitter = StubEventEmitter;
+  stub.commands = { registerCommand: () => ({}), executeCommand: async () => {} };
+  stub.languages = {
+    createDiagnosticCollection: () => memoryCollection(),
+    registerDocumentFormattingEditProvider: () => ({ dispose() {} }),
+    registerFoldingRangeProvider: (_sel, provider) => {
+      assert.equal(typeof provider.onDidChangeFoldingRanges, "function");
+      provider.onDidChangeFoldingRanges(() => { fired.folding += 1; });
+      return { dispose() {} };
+    },
+    registerInlayHintsProvider: (_sel, provider) => {
+      assert.equal(typeof provider.onDidChangeInlayHints, "function");
+      provider.onDidChangeInlayHints(() => { fired.inlay += 1; });
+      return { dispose() {} };
+    },
+    registerDocumentSemanticTokensProvider: (_sel, provider) => {
+      assert.equal(typeof provider.onDidChangeSemanticTokens, "function");
+      provider.onDidChangeSemanticTokens(() => { fired.semantic += 1; });
+      return { dispose() {} };
+    },
+  };
+  stub.workspace.textDocuments = [
+    { ...document("/docs/guide.rst", "Title\n=====\n"), languageId: "restructuredtext" },
+  ];
+  Object.assign(stub.workspace, {
+    onDidSaveTextDocument: () => ({}),
+    onDidCloseTextDocument: () => ({}),
+    onDidOpenTextDocument: (fn) => {
+      onOpenDoc = fn;
+      return {};
+    },
+    onDidChangeConfiguration: (fn) => {
+      onConfigChange = fn;
+      return {};
+    },
+  });
+
+  extension.activate({ subscriptions: [] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(fired, { folding: 1, inlay: 1, semantic: 1 });
+
+  onOpenDoc({ ...document("/docs/main.tex", "\\section{A}\n"), languageId: "tex" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(
+    opened.map((d) => [d.uri, d.languageId]),
+    [
+      ["file:///docs/guide.rst", "rst"],
+      ["file:///docs/main.tex", "latex"],
+    ],
+  );
+
+  lspEnabled = false;
+  onConfigChange({ affectsConfiguration: (key) => key === "weavon.lsp.enable" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(fired, { folding: 2, inlay: 2, semantic: 2 });
+});
+
+test("package.json contributes semanticTokenTypes and semanticTokenScopes for all token types", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+  const declaredTypes = pkg.contributes.semanticTokenTypes.map((entry) => entry.id);
+  assert.deepEqual(declaredTypes, extension.SEMANTIC_TOKEN_TYPES);
+  const scopeMap = pkg.contributes.semanticTokenScopes[0].scopes;
+  for (const tokenType of extension.SEMANTIC_TOKEN_TYPES) {
+    assert.ok(Array.isArray(scopeMap[tokenType]) && scopeMap[tokenType].length > 0, `missing scope for ${tokenType}`);
+  }
+});

@@ -259,6 +259,9 @@ export interface ConversionDiagnostic {
   secondary: { location: DiagnosticLocation | null; label: string }[];
   help: string | null;
   suggestion: string | null;
+  schema_version?: number;
+  address?: string | null;
+  fix?: string | { text: string; kind?: "edit" | "argument"; replace?: string; from?: string; to?: string } | null;
 }
 
 /** Result of `convertWithLog` / `convertBytesWithLog`. */
@@ -517,6 +520,9 @@ export interface LintFinding {
   secondary: Array<{ location: LintLocation | null; label: string }>;
   help: string | null;
   suggestion: string | null;
+  schema_version?: number;
+  address?: string | null;
+  fix?: string | { text: string; kind?: "edit" | "argument"; replace?: string; from?: string; to?: string } | null;
 }
 
 /** The options of `WeavonWasm.inspect` and `WeavonWasm.check`. */
@@ -592,6 +598,8 @@ export interface ExtractResult {
   truncated: boolean;
   /** The address of the text, or the source name for the whole document. */
   address?: string;
+  /** Warnings emitted when source text was cut while reading. */
+  warnings?: Array<{ code: string; message: string }>;
 }
 
 /** One finding of `WeavonWasm.check`. Lines and columns start at 1. */

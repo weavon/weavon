@@ -16,7 +16,7 @@ class DiagnosticSecondary(TypedDict):
     label: Optional[str]
 
 
-class Diagnostic(TypedDict):
+class _DiagnosticRequired(TypedDict):
     code: Optional[str]
     severity: str
     message: Optional[str]
@@ -24,6 +24,12 @@ class Diagnostic(TypedDict):
     secondary: List[DiagnosticSecondary]
     help: Optional[str]
     suggestion: Optional[str]
+
+
+class Diagnostic(_DiagnosticRequired, total=False):
+    schema_version: int
+    address: Optional[str]
+    fix: Optional[Union[str, Dict[str, Any]]]
 
 
 class LintFinding(Diagnostic):
@@ -104,6 +110,11 @@ class InspectResult(TypedDict):
     parts: List[InspectPart]
 
 
+class ExtractWarning(TypedDict):
+    code: str
+    message: str
+
+
 class _ExtractResultRequired(TypedDict):
     text: str
     revision: Revision
@@ -113,6 +124,7 @@ class _ExtractResultRequired(TypedDict):
 
 class ExtractResult(_ExtractResultRequired, total=False):
     address: str
+    warnings: List[ExtractWarning]
 
 
 class _CheckFindingRequired(TypedDict):

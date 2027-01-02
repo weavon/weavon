@@ -132,16 +132,15 @@ shell completions for bash, zsh and fish.
 brew install weavon/tap/weavon
 ```
 
-Scoop and winget install Weavon on Windows.
+Scoop installs Weavon on Windows.
 
 ```powershell
 scoop bucket add weavon https://github.com/weavon/scoop-bucket
 scoop install weavon/weavon
-winget install Weavon.Weavon
 ```
 
-Arch Linux users can install the static binary and shell completions from the
-AUR.
+Arch Linux users can install the prebuilt Linux binary and shell completions
+from the AUR.
 
 ```sh
 yay -S weavon-bin
@@ -655,7 +654,7 @@ These commands show the native workflows.
 weavon build docs/ --output-dir site/ -j 8 --profile web
 
 # Convert again each time that the input or a file that it reads changes.
-weavon convert --watch notes.md -o notes.html
+weavon watch notes.md -o notes.html
 
 # Turn a web page into clean Markdown, then into chunks for a vector store.
 weavon page.html --main-content -t llm-markdown -o page.md

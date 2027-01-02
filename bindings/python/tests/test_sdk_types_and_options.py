@@ -27,6 +27,7 @@ from weavon import (  # noqa: E402
     EditReceipt,
     EditResult,
     ExtractResult,
+    ExtractWarning,
     FormatsResult,
     InspectPart,
     InspectResult,
@@ -72,6 +73,7 @@ class PythonSdkTypingAndOptionsTest(unittest.TestCase):
             "EditReceipt",
             "EditResult",
             "ExtractResult",
+            "ExtractWarning",
             "FormatsResult",
             "InspectPart",
             "InspectResult",
@@ -173,10 +175,24 @@ class PythonSdkTypingAndOptionsTest(unittest.TestCase):
         self.assertTrue({"output", "diagnostics"} <= set(ConvertDiagnosticsResult.__annotations__))
         self.assertTrue({"output", "log", "diagnostics"} <= set(ConvertLogResult.__annotations__))
         self.assertTrue({"code", "severity", "message", "location", "secondary", "help", "suggestion"} <= set(Diagnostic.__annotations__))
+        self.assertEqual(
+            Diagnostic.__required_keys__,
+            frozenset({"code", "severity", "message", "location", "secondary", "help", "suggestion"}),
+        )
+        self.assertEqual(Diagnostic.__optional_keys__, frozenset({"schema_version", "address", "fix"}))
+        diagnostic_hints = typing.get_type_hints(Diagnostic)
+        self.assertIs(diagnostic_hints["schema_version"], int)
+        self.assertEqual(diagnostic_hints["address"], typing.Optional[str])
+        self.assertEqual(diagnostic_hints["fix"], typing.Optional[typing.Union[str, typing.Dict[str, typing.Any]]])
+        self.assertEqual(LintFinding.__optional_keys__, frozenset({"schema_version", "address", "fix"}))
         self.assertTrue({"code", "severity", "message"} <= set(LintFinding.__annotations__))
         self.assertTrue({"index", "heading_path", "markdown", "token_estimate", "char_count", "block_start", "block_end", "metadata"} <= set(Chunk.__annotations__))
         self.assertTrue({"format", "blocks", "metadata", "outline", "revision", "parts"} <= set(InspectResult.__annotations__))
-        self.assertTrue({"text", "revision", "tokens", "truncated", "address"} <= set(ExtractResult.__annotations__))
+        self.assertTrue({"text", "revision", "tokens", "truncated", "address", "warnings"} <= set(ExtractResult.__annotations__))
+        self.assertEqual(ExtractResult.__optional_keys__, frozenset({"address", "warnings"}))
+        extract_hints = typing.get_type_hints(ExtractResult)
+        self.assertEqual(extract_hints["warnings"], typing.List[ExtractWarning])
+        self.assertEqual(typing.get_type_hints(ExtractWarning), {"code": str, "message": str})
         self.assertTrue({"findings", "revision"} <= set(CheckResult.__annotations__))
         self.assertTrue({"output", "receipt"} <= set(EditResult.__annotations__))
         self.assertTrue({"input", "output"} <= set(FormatsResult.__annotations__))

@@ -6,12 +6,15 @@ import {
   convertWithLogAsync,
   diff,
   diffAsync,
+  extract,
   lint,
   lintAsync,
   loadWeavon,
   type ConvertOptions,
+  type ConvertWithLogResult,
   type DiffCallOptions,
   type DiffOptions,
+  type ExtractResult,
   type FilterFunction,
   type LintCallOptions,
   type LintFinding,
@@ -98,6 +101,32 @@ export async function checkTypes(
   };
   const filteredHtml = convert("# Hi", { to: "html", filters: [filter] });
 
+  const annotatedHtml: string = convert("x", { to: "html" });
+  const annotatedPdf: Buffer = await convertAsync({ input: "x", to: "pdf" });
+  const annotatedLogHtml: ConvertWithLogResult<string> = convertWithLog("x", { to: "html" });
+  const annotatedLogPdf: ConvertWithLogResult<Buffer> = await convertWithLogAsync({ input: "x", to: "pdf" });
+  function returnHtml(): string {
+    return convert("x", { to: "html" });
+  }
+  const parsedJson: unknown = JSON.parse(convert("x", { to: "json" }));
+  const mappedHtml = ["a"].map((s) => convert(s, { to: "html" }));
+  const extracted: ExtractResult = extract("x");
+  const extractWarnings = extracted.warnings;
+  const findingSchema = findings[0]?.schema_version;
+  const findingAddress = findings[0]?.address;
+  const findingFix = findings[0]?.fix;
+  void [
+    annotatedHtml,
+    annotatedPdf,
+    annotatedLogHtml,
+    annotatedLogPdf,
+    returnHtml,
+    parsedJson,
+    findingSchema,
+    findingAddress,
+    findingFix,
+  ];
+
   const _checks: [
     Assert<Exact<typeof html, string>>,
     Assert<Exact<typeof mdExt, string>>,
@@ -139,13 +168,15 @@ export async function checkTypes(
     Assert<Exact<typeof diffDocxAsync, Uint8Array>>,
     Assert<Exact<typeof diffDynAsync, string | Uint8Array>>,
     Assert<Exact<typeof filteredHtml, string>>,
+    Assert<Exact<typeof mappedHtml, string[]>>,
+    Assert<Exact<typeof extractWarnings, Array<{ code: string; message: string }> | undefined>>,
     Assert<Exact<Parameters<FilterFunction>[0], PandocDocument>>,
   ] = [
     true, true, true, true, true, true, true, true, true, true,
     true, true, true, true, true, true, true, true, true, true,
     true, true, true, true, true, true, true, true, true, true,
     true, true, true, true, true, true, true, true, true, true,
-    true,
+    true, true, true,
   ];
   void _checks;
 

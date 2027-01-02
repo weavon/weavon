@@ -291,11 +291,11 @@ export declare function version(): WeavonVersion;
 export declare function formats(options?: Sync<FormatsOptions>): FormatNames;
 
 /** Converts a document. A text format gives a string, and a binary format gives a `Buffer`. */
-export declare function convert<T extends string>(
+export declare function convert<const T extends string>(
   input: string | BinaryInput,
   options: Omit<Sync<NativeConvertOptions>, "to"> & { to: T },
 ): ConvertOutput<T>;
-export declare function convert<T extends string>(
+export declare function convert<const T extends string>(
   options: Omit<Sync<ConvertOptions>, "to"> & { to: T },
 ): ConvertOutput<T>;
 
@@ -308,27 +308,27 @@ export declare function convert<T extends string>(
  * uses a worker thread when the call has one of the three stop options, and
  * else it runs on the calling thread.
  */
-export declare function convertAsync<T extends string>(
+export declare function convertAsync<const T extends string>(
   input: string | BinaryInput,
   options: Omit<NativeConvertOptions, "to"> & { to: T },
 ): Promise<ConvertOutput<T>>;
-export declare function convertAsync<T extends string>(
+export declare function convertAsync<const T extends string>(
   options: Omit<ConvertOptions, "to"> & { to: T },
 ): Promise<ConvertOutput<T>>;
 
 /** Converts a document and returns `{ output, log, diagnostics }`. */
-export declare function convertWithLog<T extends string>(
+export declare function convertWithLog<const T extends string>(
   input: string | BinaryInput,
   options: Omit<Sync<NativeConvertOptions>, "to"> & { to: T },
 ): ConvertWithLogResult<ConvertOutput<T>>;
-export declare function convertWithLog<T extends string>(
+export declare function convertWithLog<const T extends string>(
   options: Omit<Sync<ConvertOptions>, "to"> & { to: T },
 ): ConvertWithLogResult<ConvertOutput<T>>;
-export declare function convertWithLogAsync<T extends string>(
+export declare function convertWithLogAsync<const T extends string>(
   input: string | BinaryInput,
   options: Omit<NativeConvertOptions, "to"> & { to: T },
 ): Promise<ConvertWithLogResult<ConvertOutput<T>>>;
-export declare function convertWithLogAsync<T extends string>(
+export declare function convertWithLogAsync<const T extends string>(
   options: Omit<ConvertOptions, "to"> & { to: T },
 ): Promise<ConvertWithLogResult<ConvertOutput<T>>>;
 

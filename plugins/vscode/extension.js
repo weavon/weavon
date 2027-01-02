@@ -34,6 +34,7 @@ const SEMANTIC_TOKEN_TYPES = Object.freeze([
   "footnote",
 ]);
 const SEMANTIC_TOKEN_MODIFIERS = Object.freeze([]);
+const LSP_FORMAT_LANGUAGES = Object.freeze(["org", "asciidoc", "djot", "restructuredtext"]);
 
 // `standalone` adds -s, so HTML and LaTeX outputs are complete documents.
 const OUTPUT_FORMATS = Object.freeze([
@@ -64,6 +65,7 @@ const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const running = new Set();
 const previewManager = new PreviewManager();
 let activeLsp = null;
+let activeLspCleanup = null;
 
 function runWeavon(args, { cwd, input, token } = {}) {
   const program = vscode.workspace.getConfiguration("weavon").get("binaryPath") || "weavon";
@@ -742,12 +744,64 @@ function activate(context) {
   context.subscriptions.push(collection, injections, lspDiagnostics);
 
   const lspSelector = Object.keys(INPUT_FORMATS).map((language) => ({ language }));
+  const foldingEmitter = vscode.EventEmitter ? new vscode.EventEmitter() : null;
+  const inlayHintsEmitter = vscode.EventEmitter ? new vscode.EventEmitter() : null;
+  const semanticTokensEmitter = vscode.EventEmitter ? new vscode.EventEmitter() : null;
+  for (const emitter of [foldingEmitter, inlayHintsEmitter, semanticTokensEmitter]) {
+    if (emitter) context.subscriptions.push(emitter);
+  }
+  const refreshLspProviders = () => {
+    foldingEmitter?.fire();
+    inlayHintsEmitter?.fire();
+    semanticTokensEmitter?.fire();
+  };
+
+  const formattingProvider = {
+    async provideDocumentFormattingEdits(document, options) {
+      try {
+        if (activeLsp?.state === "running") {
+          const edits = await activeLsp.formatting(document.uri.toString(), {
+            tabSize: options?.tabSize ?? 2,
+            insertSpaces: options?.insertSpaces ?? true,
+          });
+          return lspTextEditsToVsCode(edits);
+        }
+        if (document.languageId !== "markdown") return [];
+        return await formatEdits(document);
+      } catch (error) {
+        vscode.window.showErrorMessage(error.message);
+        return [];
+      }
+    },
+  };
+
+  let lspFormatterDisposable = null;
+  const disposeLspFormatter = () => {
+    if (!lspFormatterDisposable) return;
+    const registration = lspFormatterDisposable;
+    lspFormatterDisposable = null;
+    registration.dispose?.();
+  };
+  const registerLspFormatter = () => {
+    disposeLspFormatter();
+    lspFormatterDisposable = vscode.languages.registerDocumentFormattingEditProvider(
+      LSP_FORMAT_LANGUAGES.map((language) => ({ language })),
+      formattingProvider,
+    );
+  };
+  context.subscriptions.push({ dispose: disposeLspFormatter });
+  activeLspCleanup = () => {
+    disposeLspFormatter();
+    refreshLspProviders();
+  };
 
   const stopLsp = async () => {
     const current = activeLsp;
     activeLsp = null;
     lspDiagnostics.clear?.();
+    disposeLspFormatter();
     if (current) await current.stop();
+    refreshLspProviders();
   };
 
   const syncOpenDocuments = (client) => {
@@ -755,7 +809,7 @@ function activate(context) {
       if (doc.languageId in INPUT_FORMATS) {
         client.didOpen({
           uri: doc.uri.toString(),
-          languageId: doc.languageId,
+          languageId: INPUT_FORMATS[doc.languageId],
           version: doc.version ?? 1,
           text: doc.getText(),
         });
@@ -787,6 +841,8 @@ function activate(context) {
         if (activeLsp === client) {
           activeLsp = null;
           lspDiagnostics.clear?.();
+          disposeLspFormatter();
+          refreshLspProviders();
         }
       },
     });
@@ -794,12 +850,15 @@ function activate(context) {
     try {
       if (previous) {
         lspDiagnostics.clear?.();
+        disposeLspFormatter();
         await previous.stop();
         if (activeLsp !== client) return false;
       }
       await client.start();
       if (activeLsp !== client) return false;
+      registerLspFormatter();
       syncOpenDocuments(client);
+      refreshLspProviders();
       return true;
     } catch (error) {
       if (activeLsp !== client) return false;
@@ -941,25 +1000,8 @@ function activate(context) {
       }),
     ),
     vscode.languages.registerDocumentFormattingEditProvider(
-      lspSelector,
-      {
-        async provideDocumentFormattingEdits(document, options) {
-          try {
-            if (activeLsp?.state === "running") {
-              const edits = await activeLsp.formatting(document.uri.toString(), {
-                tabSize: options?.tabSize ?? 2,
-                insertSpaces: options?.insertSpaces ?? true,
-              });
-              return lspTextEditsToVsCode(edits);
-            }
-            if (document.languageId !== "markdown") return [];
-            return await formatEdits(document);
-          } catch (error) {
-            vscode.window.showErrorMessage(error.message);
-            return [];
-          }
-        },
-      },
+      { language: "markdown" },
+      formattingProvider,
     ),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
@@ -992,7 +1034,7 @@ function activate(context) {
         if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
           activeLsp.didOpen({
             uri: document.uri.toString(),
-            languageId: document.languageId,
+            languageId: INPUT_FORMATS[document.languageId],
             version: document.version ?? 1,
             text: document.getText(),
           });
@@ -1146,12 +1188,13 @@ function activate(context) {
   if (vscode.languages.registerFoldingRangeProvider) {
     context.subscriptions.push(
       vscode.languages.registerFoldingRangeProvider(lspSelector, {
+        ...(foldingEmitter ? { onDidChangeFoldingRanges: foldingEmitter.event } : {}),
         async provideFoldingRanges(document) {
-          if (activeLsp?.state !== "running") return [];
+          if (activeLsp?.state !== "running") return undefined;
           try {
             return lspFoldingRangesToVsCode(await activeLsp.foldingRanges(document.uri.toString()));
           } catch {
-            return [];
+            return undefined;
           }
         },
       }),
@@ -1160,6 +1203,7 @@ function activate(context) {
   if (vscode.languages.registerInlayHintsProvider) {
     context.subscriptions.push(
       vscode.languages.registerInlayHintsProvider(lspSelector, {
+        ...(inlayHintsEmitter ? { onDidChangeInlayHints: inlayHintsEmitter.event } : {}),
         async provideInlayHints(document, range) {
           if (activeLsp?.state !== "running") return [];
           try {
@@ -1179,6 +1223,7 @@ function activate(context) {
       vscode.languages.registerDocumentSemanticTokensProvider(
         lspSelector,
         {
+          ...(semanticTokensEmitter ? { onDidChangeSemanticTokens: semanticTokensEmitter.event } : {}),
           async provideDocumentSemanticTokens(document) {
             if (activeLsp?.state !== "running") return undefined;
             try {
@@ -1213,6 +1258,9 @@ function activate(context) {
 function deactivate() {
   for (const child of running) child.kill();
   previewManager.stopAll();
+  const cleanup = activeLspCleanup;
+  activeLspCleanup = null;
+  cleanup?.();
   if (activeLsp) {
     const client = activeLsp;
     activeLsp = null;
