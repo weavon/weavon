@@ -96,7 +96,8 @@ pub fn is_uri_authority(authority: &str, is_literal: fn(&str) -> bool) -> bool {
 
 /// Tells whether `literal` is an IPv6 address or the `IPvFuture` form.
 pub fn is_ip_literal(literal: &str) -> bool {
-    let Some(future) = literal.strip_prefix(['v', 'V']) else {
+    let version = literal.strip_prefix('v');
+    let Some(future) = version.or_else(|| literal.strip_prefix('V')) else {
         return literal.parse::<std::net::Ipv6Addr>().is_ok();
     };
     future.split_once('.').is_some_and(|(version, address)| {
@@ -143,11 +144,11 @@ pub fn percent_encode_chars(text: &str, escapes: &dyn Fn(char) -> bool) -> Strin
 }
 
 fn is_unsafe_in_uri(ch: char) -> bool {
-    is_haskell_space(ch)
-        || matches!(
-            ch,
-            '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`'
-        )
+    match ch {
+        '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`' => true,
+        '!'..='~' => false,
+        _ => is_haskell_space(ch),
+    }
 }
 
 /// Escapes the characters of a URL that Pandoc escapes, borrowing when unchanged.

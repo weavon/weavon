@@ -44,7 +44,7 @@ fn external_id(cur: &mut Cursor<'_>, is_notation: bool, quote: fn(&str) -> Strin
             return Err(cur.fault(format!("invalid public identifier: {}", quote(id))));
         }
         if is_notation {
-            if cur.eat_space() && cur.rest().starts_with(['"', '\'']) {
+            if cur.eat_space() && cur.at_quote() {
                 literal(cur)?;
             }
             return Ok(());
@@ -67,7 +67,10 @@ fn literal<'a>(cur: &mut Cursor<'a>) -> Parsed<&'a str> {
 }
 
 fn is_public_id_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || " \r\n-'()+,./:=?;!*#@$_%".contains(c)
+    matches!(
+        c,
+        'a'..='z' | '?'..='Z' | '\''..=';' | '#'..='%' | '!' | '=' | '_' | ' ' | '\r' | '\n'
+    )
 }
 
 fn declaration(
@@ -182,7 +185,7 @@ fn element(cur: &mut Cursor<'_>) -> Parsed<()> {
         cur.eat("ANY");
     } else if cur.eat("(") {
         group(cur)?;
-        if cur.rest().starts_with(['*', '+', '?']) {
+        if matches!(cur.peek(), Some('*' | '+' | '?')) {
             cur.bump();
         }
     } else {
@@ -219,7 +222,7 @@ fn attribute_list(cur: &mut Cursor<'_>) -> Parsed<()> {
             return Ok(());
         } else if cur.eat("(") {
             group(cur)?;
-        } else if cur.rest().starts_with(['"', '\'']) {
+        } else if cur.at_quote() {
             literal(cur)?;
         } else {
             return Err(cur.fault(NO_END));

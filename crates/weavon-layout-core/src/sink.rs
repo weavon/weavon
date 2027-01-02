@@ -165,12 +165,13 @@ impl Sink {
     /// engine at once.
     #[inline(always)]
     fn direct(&mut self) -> Option<(&mut Engine, &mut usize)> {
-        match &mut self.base {
-            Base::Layout(engine) if self.stack.is_empty() && self.base_deferred.is_empty() => {
-                Some((engine, &mut self.count))
-            }
-            _ => None,
+        if self.stack.is_empty()
+            && self.base_deferred.is_empty()
+            && let Base::Layout(engine) = &mut self.base
+        {
+            return Some((engine, &mut self.count));
         }
+        None
     }
 
     #[inline(always)]

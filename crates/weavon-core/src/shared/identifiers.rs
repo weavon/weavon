@@ -262,7 +262,7 @@ impl PandocSink {
 }
 
 impl IdSink for PandocSink {
-    #[inline]
+    #[inline(always)]
     fn push_ascii_byte(&mut self, b: u8) {
         match b {
             b'a'..=b'z' => {
@@ -339,7 +339,7 @@ impl GfmSink {
 }
 
 impl IdSink for GfmSink {
-    #[inline]
+    #[inline(always)]
     fn push_ascii_byte(&mut self, b: u8) {
         match b {
             b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => self.out.push(char::from(b)),

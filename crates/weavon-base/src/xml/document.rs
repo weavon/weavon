@@ -100,15 +100,19 @@ pub fn parse_document(
         entity_bytes: 0,
         expanding: Vec::new(),
     };
-    parser
-        .document(input.trim_start_matches('\u{feff}'))
-        .map_err(|error| {
-            let (place, message) = *error.0;
-            match place {
-                Some((line, column)) => format!("{line}:{column}: {message}"),
-                None => message,
-            }
-        })
+    // Later crates would call the copy of `trim_start_matches` that this crate
+    // makes, and could not inline their own.
+    let mut text = input;
+    while let Some(rest) = text.strip_prefix('\u{feff}') {
+        text = rest;
+    }
+    parser.document(text).map_err(|error| {
+        let (place, message) = *error.0;
+        match place {
+            Some((line, column)) => format!("{line}:{column}: {message}"),
+            None => message,
+        }
+    })
 }
 
 /// The line and the column of an error, or `None` for a limit, and the text.
@@ -253,6 +257,10 @@ impl<'a> Cursor<'a> {
             return Err(self.fault(format!("character '\\{code}' cannot start a name")));
         }
         Ok(self.take(rest.find(|c| !is_name_char(c)).unwrap_or(rest.len())))
+    }
+
+    fn at_quote(&self) -> bool {
+        matches!(self.peek(), Some('"' | '\''))
     }
 
     /// Reads the quote that starts a value.
@@ -496,7 +504,7 @@ impl Parser {
 
     /// Adds text of the source, where each line end is a line feed.
     fn push_source_text(&mut self, text: &str) {
-        if text.contains('\r') {
+        if text.bytes().any(|byte| byte == b'\r') {
             self.push_text(&text.replace("\r\n", "\n").replace('\r', "\n"));
         } else {
             self.push_text(text);

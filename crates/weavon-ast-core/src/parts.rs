@@ -34,12 +34,37 @@ pub enum PartMut<'a> {
     Caption(&'a mut Vec<Block>),
 }
 
+impl Block {
+    fn is_leaf(&self) -> bool {
+        matches!(
+            self,
+            Block::CodeBlock(_) | Block::RawBlock(_) | Block::HorizontalRule
+        )
+    }
+}
+
+impl Inline {
+    fn is_leaf(&self) -> bool {
+        matches!(
+            self,
+            Inline::Str(_)
+                | Inline::Space
+                | Inline::SoftBreak
+                | Inline::LineBreak
+                | Inline::Code(_)
+                | Inline::Math(..)
+                | Inline::RawInline(_)
+        )
+    }
+}
+
 /// Defines one walk for shared nodes and for changes, so that both have the
 /// same order.
 macro_rules! walks {
     ($iter:ident, $rows:ident, [$($change:tt)?], $part:ident, $children:ident, $attr:ident,
      $caption_parts:ident, $table_attrs:ident,
-     $all_parts:ident, $each_part:ident, $try_each_part:ident, $each_attr:ident) => {
+     $all_parts:ident, $each_part:ident, $visit_parts:ident, $try_each_part:ident,
+     $each_attr:ident) => {
         fn $caption_parts<'a>(
             caption: &'a $($change)? Caption,
             test: &mut dyn FnMut($part<'a>) -> bool,
@@ -65,6 +90,7 @@ macro_rules! walks {
         impl Block {
             /// Gives each part to `test` until one fails. Returns `true` when
             /// none fails.
+            #[inline(always)]
             pub fn $all_parts<'a>(
                 &'a $($change)? self,
                 test: &mut dyn FnMut($part<'a>) -> bool,
@@ -128,8 +154,10 @@ macro_rules! walks {
             }
         }
 
-        walks!(@visits Block, [$($change)?], $part, $all_parts, $each_part, $try_each_part);
-        walks!(@visits Inline, [$($change)?], $part, $all_parts, $each_part, $try_each_part);
+        walks!(@visits Block, [$($change)?], $part, $all_parts, $each_part, $visit_parts,
+               $try_each_part);
+        walks!(@visits Inline, [$($change)?], $part, $all_parts, $each_part, $visit_parts,
+               $try_each_part);
 
         impl Inline {
             /// Returns the inlines that this inline wraps, or `None` for an
@@ -155,6 +183,7 @@ macro_rules! walks {
             /// Gives each part to `test` until one fails. Returns `true` when
             /// none fails. The prefix and the suffix of each citation come
             /// before the text of the citation group.
+            #[inline(always)]
             pub fn $all_parts<'a>(
                 &'a $($change)? self,
                 test: &mut dyn FnMut($part<'a>) -> bool,
@@ -188,10 +217,17 @@ macro_rules! walks {
         }
     };
     (@visits $node:ident, [$($change:tt)?], $part:ident, $all_parts:ident, $each_part:ident,
-     $try_each_part:ident) => {
+     $visit_parts:ident, $try_each_part:ident) => {
         impl $node {
             /// Gives each part to `visit`.
+            #[inline(always)]
             pub fn $each_part<'a>(&'a $($change)? self, visit: &mut dyn FnMut($part<'a>)) {
+                if !self.is_leaf() {
+                    self.$visit_parts(visit);
+                }
+            }
+
+            fn $visit_parts<'a>(&'a $($change)? self, visit: &mut dyn FnMut($part<'a>)) {
                 self.$all_parts(&mut |part| {
                     visit(part);
                     true
@@ -227,12 +263,13 @@ walks!(
     table_attrs,
     all_parts,
     each_part,
+    visit_parts,
     try_each_part,
     each_attr
 );
 walks!(
     iter_mut, rows_mut, [mut], PartMut, children_mut, attr_mut, caption_parts_mut, table_attrs_mut,
-    all_parts_mut, each_part_mut, try_each_part_mut, each_attr_mut
+    all_parts_mut, each_part_mut, visit_parts_mut, try_each_part_mut, each_attr_mut
 );
 
 #[cfg(test)]

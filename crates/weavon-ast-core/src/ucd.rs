@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 const RUN_COUNT: usize = 4115;
 
 /// The category of each ASCII character. `weavon-ast/tools/ucd_table.py` writes both files.
-static ASCII_CATS: &[u8; 128] = include_bytes!("ucd/ascii.bin");
+static ASCII_CATS: [u8; 128] = *include_bytes!("ucd/ascii.bin");
 static PACKED_RUNS: &[u8] = include_bytes!("ucd/runs.bin");
 
 /// Reads `PACKED_RUNS` in the format of `weavon-ast/tools/ucd_table.py`.
