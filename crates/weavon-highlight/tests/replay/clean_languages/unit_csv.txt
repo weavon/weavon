@@ -1,0 +1,124 @@
+@@ case	csv/text after a closing quote	csv
+a,"b"c,d
+e,"f""g"h"i,j
+k,"l" ,m
+"n"o,p
+@@ tokens
+--:a,	va:"b"	er:c	va:,	st:d
+--:e,	va:"f""g"	er:h"i	va:,	st:j
+--:k,	va:"l"	er: 	va:,	st:m
+--:"n"	er:o	--:,	va:p
+@@ case	csv/quote inside a field without quotes	csv
+a,b"c,d
+e"f"g,h"i"
+j"k,l
+@@ tokens
+--:a,	va:b"c,	st:d
+--:e"f"g,	va:h"i"
+--:j"k,	va:l
+@@ case	csv/quoted field with line ends	csv
+a,"b
+c,d
+""e",f
+g,"h
+i"j,k
+l,"m
+@@ tokens
+--:a,	va:"b
+va:c,d
+va:""e",	st:f
+--:g,	va:"h
+va:i"	er:j	va:,	st:k
+--:l,	va:"m
+@@ case	csv/doubled quotes at the end of a line	csv
+a,"b""
+c,d",e
+f,""",g
+h"
+@@ tokens
+--:a,	va:"b""
+va:c,d",	st:e
+--:f,	va:""",g
+va:h"
+@@ case	csv/spaces before a quote	csv
+a, "b,c",d
+  "e"f,g
+h,	"i,j"
+k , "l" , m
+@@ tokens
+--:a,	va: "b,c",	st:d
+--:  "e"	er:f	--:,	va:g
+--:h,	va:\t"i,j"
+--:k ,	va: "l"	er: 	va:,	st: m
+@@ case	csv/more than ten fields	csv
+0,1,2,3,4,5,6,7,8,9,10,"11"x,"12
+0,1
+@@ tokens
+--:0,	va:1,	st:2,	bu:3,	pp:4,	ch:5,	fu:6,	bn:7,	op:8,	dt:9,	--:10,	va:"11"	er:x	va:,	st:"12
+st:0,1
+@@ case	csv/semicolon as separator	csv
+a;"b,c"d;e
+"f;g";h"i;j
+k;"l
+m"n;o
+@@ tokens
+--:a;	va:"b,c"	er:d	va:;	st:e
+--:"f;g";	va:h"i;	st:j
+--:k;	va:"l
+va:m"	er:n	va:;	st:o
+@@ case	csv/pipe as separator has no quotes	csv
+a|"b|c"|d
+"e"|f"g|h
+"i
+|"j"k|
+@@ tokens
+--:a|	va:"b|	st:c"|	bu:d
+--:"e"|	va:f"g|	st:h
+--:"i
+--:|	va:"j"k|
+@@ case	csv/pipe after a quoted first field	csv
+"a"|b|c
+d|e
+@@ tokens
+--:"a"|b|c
+--:d|	va:e
+@@ case	csv/space as separator	csv
+a b "c d" e
+f  g
+ h i
+@@ tokens
+--:a 	va:b 	st:"c 	bu:d" 	pp:e
+--:f  	va:g
+--: 	va:h 	st:i
+@@ case	csv/space before the first field	csv
+  a b
+c d
+@@ tokens
+--:  a b
+--:c 	va:d
+@@ case	csv/separator in a later line	csv
+a
+"b"c,d
+
+e,f
+g;h
+@@ tokens
+--:a
+--:"b"c,d
+
+--:e,	va:f
+--:g;h
+@@ case	csv/quoted first field before each separator	csv
+"a;b","c"
+"d"e,f
+@@ tokens
+--:"a;b",	va:"c"
+--:"d"	er:e	--:,	va:f
+@@ case	csv/empty fields	csv
+"",,""
+,"",
+;"";
+@@ tokens
+--:"",	va:,	st:""
+--:,	va:"",
+--:;"";

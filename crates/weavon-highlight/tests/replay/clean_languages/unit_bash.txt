@@ -1,0 +1,3182 @@
+@@ case	issue 231/the reported lines and escapes after options	bash
+x --f ~/a\ b
+X=<dir> y
+x <you> --bind 0
+t [--hours N]
+cp a\ b c
+x -f ~/a\ b
+x --f a\ b
+x --f=a\ b
+x -f\ b
+x --f\ b c
+x --f a\ b --g c\ d
+x --f "a b" c\ d
+x a\ b --f c\ d
+x --f a\nb
+x --f \$HOME
+x --f a\ b; y c\ d
+x --f a\ b | y c\ d
+x --f
+x c\ d
+@@ tokens
+ex:x	--: 	at:--f	--: ~/a\\ b
+va:X	op:=<	--:dir	op:>	--: y
+ex:x	--: 	op:<	--:you	op:>	--: --bind 0
+ex:t	--: [--hours N]
+fu:cp	--: a	dt:\\ 	--:b c
+ex:x	--: 	at:-f	--: ~/a\\ b
+ex:x	--: 	at:--f	--: a	dt:\\ 	--:b
+ex:x	--: 	at:--f	op:=	--:a	dt:\\ 	--:b
+ex:x	--: 	at:-f\\ b
+ex:x	--: 	at:--f\\ b	--: c
+ex:x	--: 	at:--f	--: a	dt:\\ 	--:b 	at:--g	--: c	dt:\\ 	--:d
+ex:x	--: 	at:--f	--: 	st:"a b"	--: c	dt:\\ 	--:d
+ex:x	--: a	dt:\\ 	--:b 	at:--f	--: c	dt:\\ 	--:d
+ex:x	--: 	at:--f	--: a	dt:\\n	--:b
+ex:x	--: 	at:--f	--: 	dt:\\$	--:HOME
+ex:x	--: 	at:--f	--: a	dt:\\ 	--:b	kw:;	--: 	ex:y	--: c	dt:\\ 	--:d
+ex:x	--: 	at:--f	--: a	dt:\\ 	--:b 	kw:|	--: 	ex:y	--: c	dt:\\ 	--:d
+ex:x	--: 	at:--f
+ex:x	--: c	dt:\\ 	--:d
+@@ case	issue 231/escapes in a path after a tilde	bash
+x ~/a\ b
+x ~ a\ b
+x ~/a b\ c
+x a~/b\ c
+x ~a\ b
+x --f ~ a\ b
+x ~/a\ b c\ d
+x ~/a\ b; y c\ d
+x ~/a$b\ c
+x "~/a\ b"
+x ~/a\ b --g
+x ~/a/b
+x ~/a\$b
+x ~/a\nb
+x --f=~/a\ b
+x a/~/b\ c
+x ./a\ b
+x /a\ b
+x a=~/b\ c
+cd ~/a\ b
+X=~/a\ b
+@@ tokens
+ex:x	--: ~/a\\ b
+ex:x	--: ~ a	dt:\\ 	--:b
+ex:x	--: ~/a b	dt:\\ 	--:c
+ex:x	--: a~/b\\ c
+ex:x	--: ~a	dt:\\ 	--:b
+ex:x	--: 	at:--f	--: ~ a	dt:\\ 	--:b
+ex:x	--: ~/a\\ b c	dt:\\ 	--:d
+ex:x	--: ~/a\\ b	kw:;	--: 	ex:y	--: c	dt:\\ 	--:d
+ex:x	--: ~/a	va:$b	dt:\\ 	--:c
+ex:x	--: 	st:"~/a\\ b"
+ex:x	--: ~/a\\ b 	at:--g
+ex:x	--: ~/a/b
+ex:x	--: ~/a\\$b
+ex:x	--: ~/a\\nb
+ex:x	--: 	at:--f	op:=	--:~/a\\ b
+ex:x	--: a/~/b\\ c
+ex:x	--: ./a\\ b
+ex:x	--: /a\\ b
+ex:x	--: a=~/b\\ c
+bu:cd	--: ~/a\\ b
+va:X	op:=	--:~/a\\ b
+@@ case	issue 231/the characters of a path 1	bash
+x a\ b/c
+x a\ b/c\ d
+x a/b\ c/d\ e
+x a/b*\ c
+x a/b?\ c
+x a/{b,c}\ d
+x a/{1..2}\ d
+x a/[b]\ c
+x a/"b"\ c
+x a/'b'\ c
+x a/$b\ c
+x a/${b}\ c
+x a/$(b)\ c
+x a/`b`\ c
+x a/b\ c*d
+x a/b\ c{d,e}
+x a/b\ c[d]
+x a/b\ c$d
+x /\ c
+x a/\ c
+x a/b\\c
+x a/b\
+@@ tokens
+ex:x	--: a\\ b/c
+ex:x	--: a\\ b/c\\ d
+ex:x	--: a/b\\ c/d\\ e
+ex:x	--: a/b	pp:*	dt:\\ 	--:c
+ex:x	--: a/b	pp:?	dt:\\ 	--:c
+ex:x	--: a/	dt:{b	op:,	dt:c}\\ 	--:d
+ex:x	--: a/{1..2}\\ d
+ex:x	--: a/	pp:[	ss:b	pp:]	dt:\\ 	--:c
+ex:x	--: a/	st:"b"	dt:\\ 	--:c
+ex:x	--: a/	st:'b'	dt:\\ 	--:c
+ex:x	--: a/	va:$b	dt:\\ 	--:c
+ex:x	--: a/	va:${b}	dt:\\ 	--:c
+ex:x	--: a/	va:$(	ex:b	va:)	dt:\\ 	--:c
+ex:x	--: a/	kw:`	ex:b	kw:`	dt:\\ 	--:c
+ex:x	--: a/b\\ c	pp:*	--:d
+ex:x	--: a/b\\ c	dt:{d	op:,	dt:e}
+ex:x	--: a/b\\ c	pp:[	ss:d	pp:]
+ex:x	--: a/b\\ c	va:$d
+ex:x	--: /\\ c
+ex:x	--: a/\\ c
+ex:x	--: a/b\\\\c
+ex:x	--: a/b	dt:\\
+@@ case	issue 231/the characters of a path 2	bash
+x a/b=c\ d
+x a/b:c\ d
+x a/b-c\ d
+x a/b@c\ d
+x a/b%c\ d
+x a/b,c\ d
+x a/b+c\ d
+x a/b!c\ d
+x a/b~c\ d
+x a/b^c\ d
+x a/b.c\ d
+x .\ a
+x ~\ a
+x a~\ b
+@@ tokens
+ex:x	--: a/b=c\\ d
+ex:x	--: a/b:c\\ d
+ex:x	--: a/b-c\\ d
+ex:x	--: a/b@c\\ d
+ex:x	--: a/b%c\\ d
+ex:x	--: a/b,c\\ d
+ex:x	--: a/b+c\\ d
+ex:x	--: a/b!c\\ d
+ex:x	--: a/b~c\\ d
+ex:x	--: a/b^c\\ d
+ex:x	--: a/b.c\\ d
+ex:x	--: .	dt:\\ 	--:a
+ex:x	--: ~	dt:\\ 	--:a
+ex:x	--: a~	dt:\\ 	--:b
+@@ case	issue 231/the ends of a path 1	bash
+x {1..2}\ d
+x a{1..2}\ d
+x {1..2}/a\ b
+x a/{1..2}
+x a/{1..2}b\ c
+x a/{1..2} c\ d
+x a/{b}\ c
+x a/{b\ c
+x a/}b\ c
+x a/b}c\ d
+x a/b]c\ d
+x a/b#c\ d
+x a/b(c\ d
+@@ tokens
+ex:x	--: 	dt:{	dv:1	dt:..	dv:2	dt:}\\ 	--:d
+ex:x	--: a	dt:{	dv:1	dt:..	dv:2	dt:}\\ 	--:d
+ex:x	--: 	dt:{	dv:1	dt:..	dv:2	dt:}	--:/a\\ b
+ex:x	--: a/{1..2}
+ex:x	--: a/{1..2}b\\ c
+ex:x	--: a/{1..2} c	dt:\\ 	--:d
+ex:x	--: a/{b}\\ c
+ex:x	--: a/{b\\ c
+ex:x	--: a/}b\\ c
+ex:x	--: a/b}c\\ d
+ex:x	--: a/b]c\\ d
+ex:x	--: a/b#c\\ d
+ex:x	--: a/b	er:(	ex:c\\ d
+@@ case	issue 231/the ends of a path 2	bash
+x a/b)c\ d
+x a/b&c\ d
+x a/b<c\ d
+x a*b/c\ d
+x a$b/c\ d
+x a\ b\ c/d
+x a"b"/c\ d
+x -a/b\ c
+x --f/a\ b
+x --f a/b\ c
+./a\ b x
+~/a\ b x
+a/b\ c x
+x a/b\ c\
+@@ tokens
+ex:x	--: a/b	er:)	ex:c\\ d
+ex:x	--: a/b	kw:&	ex:c\\ d
+ex:x	--: a/b	op:<	--:c\\ d
+ex:x	--: a	pp:*	--:b/c\\ d
+ex:x	--: a	va:$b	--:/c\\ d
+ex:x	--: a\\ b\\ c/d
+ex:x	--: a	st:"b"	--:/c\\ d
+ex:x	--: 	at:-a	--:/b\\ c
+ex:x	--: 	at:--f	--:/a\\ b
+ex:x	--: 	at:--f	--: a/b\\ c
+ex:./a\\ b	--: x
+ex:~/a\\ b	--: x
+ex:a/b\\ c	--: x
+ex:x	--: a/b\\ c	dt:\\
+@@ case	issue 231/the ends of a path 3	bash
+x /
+x a/
+x a/b/c\ d/e
+x a/b\	c
+x a/b\é c
+x é/b\ c
+x a/b;c\ d
+x a/b|c\ d
+x a/b{c,d}\ e
+x a/b[c]\ d
+X=a/b\ c y
+x <a/b\ c d\ e
+@@ tokens
+ex:x	--: /
+ex:x	--: a/
+ex:x	--: a/b/c\\ d/e
+ex:x	--: a/b\\\tc
+ex:x	--: a/b\\é c
+ex:x	--: é/b\\ c
+ex:x	--: a/b	kw:;	ex:c\\ d
+ex:x	--: a/b	kw:|	ex:c\\ d
+ex:x	--: a/b	dt:{c	op:,	dt:d}\\ 	--:e
+ex:x	--: a/b	pp:[	ss:c	pp:]	dt:\\ 	--:d
+va:X	op:=	--:a/b\\ c 	ex:y
+ex:x	--: 	op:<	--:a/b\\ c d	dt:\\ 	--:e
+@@ case	issue 231/paths and targets in other contexts	bash
+echo ${x:-a/b} c\ d
+echo ${x:-a/b\ c} d
+echo ${x/a\/b/c\ d} e
+X=(a/b\ c d\ e)
+echo $(a/b\ c d\ e)
+echo `a/b\ c d\ e`
+echo "a/b\ c"
+echo a/b[c d\ e
+echo a/[--x y]
+echo a/b[c]d\ e
+x >a[b] c\ d
+x >a]b\ c
+x >a}b\ c
+x >{a}\ b
+x >{1..2}\ b
+x >[a\ b
+x >a/{b,c}\ d
+x >a{1..2}\ b
+>$a x
+>"a" x
+>a$b x
+>a* x
+>a{b,c} x
+> a\ b x
+x [#a
+t [$a --b
+t [a/b\ c --d]
+for f in a/b\ c; do x; done
+case a/b\ c in x) y;; esac
+x --f=a/b\ c --g
+x --f=a/b\ c\ d e\ f
+x a/b\ c=d\ e
+x a/b\ \ c
+x a/b\\\ c
+X=a/b\ c\ d e\ f
+x a/b\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}	--: c	dt:\\ 	--:d
+bu:echo	--: 	va:${x	op::-	--:a/b\\ c	va:}	--: d
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\/	ss:b	op:/	--:c	dt:\\ 	--:d	va:}	--: e
+va:X	op:=	va:(	--:a/b\\ c d	dt:\\ 	--:e	va:)
+bu:echo	--: 	va:$(	ex:a/b\\ c	--: d	dt:\\ 	--:e	va:)
+bu:echo	--: 	kw:`	ex:a/b\\ c	--: d	dt:\\ 	--:e	kw:`
+bu:echo	--: 	st:"a/b\\ c"
+bu:echo	--: a/b[c d	dt:\\ 	--:e
+bu:echo	--: a/[--x y]
+bu:echo	--: a/b	pp:[	ss:c	pp:]	--:d\\ e
+ex:x	--: 	op:>	--:a	pp:[	ss:b	pp:]	--: c	dt:\\ 	--:d
+ex:x	--: 	op:>	--:a]b\\ c
+ex:x	--: 	op:>	--:a}b\\ c
+ex:x	--: 	op:>	--:{a}\\ b
+ex:x	--: 	op:>	--:{1..2}\\ b
+ex:x	--: 	op:>	--:[a	dt:\\ 	--:b
+ex:x	--: 	op:>	--:a/	dt:{b	op:,	dt:c}\\ 	--:d
+ex:x	--: 	op:>	--:a{1..2}\\ b
+op:>	va:$a	--: 	ex:x
+op:>	st:"a"	--: 	ex:x
+op:>	--:a	va:$b	--: 	ex:x
+op:>	--:a	pp:*	--: 	ex:x
+op:>	--:a	dt:{b	op:,	dt:c}	--: 	ex:x
+op:>	--: a\\ b 	ex:x
+ex:x	--: [#a
+ex:t	--: [	va:$a	--: 	at:--b
+ex:t	--: [a/b\\ c 	at:--d]
+cf:for	--: f 	kw:in	--: a/b\\ c	kw:;	--: 	cf:do	--: 	ex:x	kw:;	--: 	cf:done
+cf:case	--: a/b	dt:\\ 	--:c 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+ex:x	--: 	at:--f	op:=	--:a/b\\ c 	at:--g
+ex:x	--: 	at:--f	op:=	--:a/b\\ c\\ d e	dt:\\ 	--:f
+ex:x	--: a/b\\ c=d\\ e
+ex:x	--: a/b\\ \\ c
+ex:x	--: a/b\\\\\\ c
+va:X	op:=	--:a/b\\ c\\ d 	ex:e\\ f
+ex:x	--: a/b	dt:\\
+@@ case	issue 231/paths in parameter words	bash
+echo ${x:-a\ b}
+echo ${x:-a}b\ c}
+echo ${x:-a/b}c\ d}
+echo ${x:-a/{b}\ c}
+echo ${x:-{a}/b\ c}
+echo ${x:-a/b
+echo ${x:=a/b\ c}
+echo ${x#a/b\ c}
+echo ${x:-$(a/b\ c)}
+x a/b{c}d\ e
+x a/{b}
+x a/}
+x {a}/b\ c
+x }/b\ c
+x a}/b\ c
+x a}b/c\ d
+x a{b}/c\ d
+x a{b/c\ d
+x {/a\ b
+x a{/b\ c
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a	dt:\\ 	--:b	va:}
+bu:echo	--: 	va:${x	op::-	--:a	va:}	--:b	dt:\\ 	--:c}
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}	--:c	dt:\\ 	--:d}
+bu:echo	--: 	va:${x	op::-	--:a/{b	va:}	dt:\\ 	--:c}
+bu:echo	--: 	va:${x	op::-	--:{a	va:}	--:/b\\ c}
+bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: 	va:${x	op::=	--:a/b\\ c	va:}
+bu:echo	--: 	va:${x	op:#	--:a/b\\ c	va:}
+bu:echo	--: 	va:${x	op::-	va:$(	ex:a/b\\ c	va:)}
+ex:x	--: a/b{c}d\\ e
+ex:x	--: a/{b}
+ex:x	--: a/}
+ex:x	--: {a}/b\\ c
+ex:x	--: }/b\\ c
+ex:x	--: a}/b\\ c
+ex:x	--: a}b/c\\ d
+ex:x	--: a{b}/c\\ d
+ex:x	--: a{b/c\\ d
+ex:x	--: {/a\\ b
+ex:x	--: a{/b\\ c
+@@ case	issue 231/plain text after a glob class	bash
+x a[b]c\ d
+x [b]c\ d
+x [b]\ d
+x a[b]c d\ e
+x a/b[c]d/e\ f
+x a/b[c]\ d
+x a/[b]c\ d
+x a/b[c]$d\ e
+x a[b]c/d\ e
+x a[b]/c\ d
+x [a]/b\ c
+x a/b[c][d]e\ f
+x a/b[c]d*\ e
+x a[b]c*\ d
+x a[b]c$d\ e
+x a[b]cd\nx
+x a[b]c\\d
+x a[b]c\ d\ e
+x a[b]c"d"\ e
+x a[b]c[d]e\ f
+x a[^b]c\ d
+x a[b-c]d\ e
+x a*b\ c
+x a?b\ c
+x a{b,c}d\ e
+x "a"b\ c
+x $a\ b
+x $a/b\ c
+x a$b/c\ d
+@@ tokens
+ex:x	--: a	pp:[	ss:b	pp:]	--:c\\ d
+ex:x	--: 	pp:[	ss:b	pp:]	--:c\\ d
+ex:x	--: 	pp:[	ss:b	pp:]	dt:\\ 	--:d
+ex:x	--: a	pp:[	ss:b	pp:]	--:c d	dt:\\ 	--:e
+ex:x	--: a/b	pp:[	ss:c	pp:]	--:d/e\\ f
+ex:x	--: a/b	pp:[	ss:c	pp:]	dt:\\ 	--:d
+ex:x	--: a/	pp:[	ss:b	pp:]	--:c\\ d
+ex:x	--: a/b	pp:[	ss:c	pp:]	va:$d	dt:\\ 	--:e
+ex:x	--: a	pp:[	ss:b	pp:]	--:c/d\\ e
+ex:x	--: a	pp:[	ss:b	pp:]	--:/c\\ d
+ex:x	--: 	pp:[	ss:a	pp:]	--:/b\\ c
+ex:x	--: a/b	pp:[	ss:c	pp:][	ss:d	pp:]	--:e\\ f
+ex:x	--: a/b	pp:[	ss:c	pp:]	--:d	pp:*	dt:\\ 	--:e
+ex:x	--: a	pp:[	ss:b	pp:]	--:c	pp:*	dt:\\ 	--:d
+ex:x	--: a	pp:[	ss:b	pp:]	--:c	va:$d	dt:\\ 	--:e
+ex:x	--: a	pp:[	ss:b	pp:]	--:cd\\nx
+ex:x	--: a	pp:[	ss:b	pp:]	--:c\\\\d
+ex:x	--: a	pp:[	ss:b	pp:]	--:c\\ d\\ e
+ex:x	--: a	pp:[	ss:b	pp:]	--:c	st:"d"	dt:\\ 	--:e
+ex:x	--: a	pp:[	ss:b	pp:]	--:c	pp:[	ss:d	pp:]	--:e\\ f
+ex:x	--: a	pp:[^	ss:b	pp:]	--:c\\ d
+ex:x	--: a	pp:[	ss:b	pp:-	ss:c	pp:]	--:d\\ e
+ex:x	--: a	pp:*	--:b\\ c
+ex:x	--: a	pp:?	--:b\\ c
+ex:x	--: a	dt:{b	op:,	dt:c}	--:d	dt:\\ 	--:e
+ex:x	--: 	st:"a"	--:b	dt:\\ 	--:c
+ex:x	--: 	va:$a	dt:\\ 	--:b
+ex:x	--: 	va:$a	--:/b\\ c
+ex:x	--: a	va:$b	--:/c\\ d
+@@ case	issue 231/plain text after a glob	bash
+x a]b\ c
+x ]b\ c
+x a}b\ c
+x }b\ c
+x a{b}c\ d
+x a*b{c}\ d
+x a*b{c,d}\ e
+x a*b}c\ d
+x a*b]c\ d
+x a*b~c\ d
+x a*b=c\ d
+x a*b#c\ d
+x a*b-c\ d
+x *b\ c
+x **b\ c
+x a*\\b
+x --f=a*b\ c
+X=a*b\ c y
+echo ${x:-a*b\ c}
+echo ${x:-a*b}c\ d
+echo ${x:-[a]b\ c}
+x >#a b\ c
+x >\ a b\ c
+x > \ a b\ c
+x >a\ b*c\ d
+x a/b*c\ d
+x a[b]c/d*e\ f
+case $x in a*b\ c) y;; esac
+x $(a*b\ c)
+x `a*b\ c`
+x [b]c\ d e*f\ g h\ i
+@@ tokens
+ex:x	--: a]b	dt:\\ 	--:c
+ex:x	--: ]b	dt:\\ 	--:c
+ex:x	--: a}b	dt:\\ 	--:c
+ex:x	--: }b	dt:\\ 	--:c
+ex:x	--: a{b}c	dt:\\ 	--:d
+ex:x	--: a	pp:*	--:b{c}\\ d
+ex:x	--: a	pp:*	--:b	dt:{c	op:,	dt:d}\\ 	--:e
+ex:x	--: a	pp:*	--:b}c\\ d
+ex:x	--: a	pp:*	--:b]c\\ d
+ex:x	--: a	pp:*	--:b~c\\ d
+ex:x	--: a	pp:*	--:b=c\\ d
+ex:x	--: a	pp:*	--:b#c\\ d
+ex:x	--: a	pp:*	--:b-c\\ d
+ex:x	--: 	pp:*	--:b\\ c
+ex:x	--: 	pp:**	--:b\\ c
+ex:x	--: a	pp:*	dt:\\\\	--:b
+ex:x	--: 	at:--f	op:=	--:a	pp:*	--:b\\ c
+va:X	op:=	--:a	pp:*	--:b\\ c 	ex:y
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	--:b\\ c	va:}
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	--:b	va:}	--:c	dt:\\ 	--:d
+bu:echo	--: 	va:${x	op::-	--:[a]b	dt:\\ 	--:c	va:}
+ex:x	--: 	op:>	co:#a b\\ c
+ex:x	--: 	op:>	dt:\\ 	--:a b	dt:\\ 	--:c
+ex:x	--: 	op:>	--: 	dt:\\ 	--:a b	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a\\ b	pp:*	--:c\\ d
+ex:x	--: a/b	pp:*	--:c\\ d
+ex:x	--: a	pp:[	ss:b	pp:]	--:c/d	pp:*	--:e\\ f
+cf:case	--: 	va:$x	--: 	kw:in	--: 	ss:a	pp:*	ss:b	dt:\\ 	ss:c	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+ex:x	--: 	va:$(	ex:a*b\\ c	va:)
+ex:x	--: 	kw:`	ex:a*b\\ c	kw:`
+ex:x	--: 	pp:[	ss:b	pp:]	--:c\\ d e	pp:*	--:f\\ g h	dt:\\ 	--:i
+@@ case	issue 231/redirections in assignment values 1	bash
+X=<dir> y
+X=<dir>
+X=<dir> y z
+X=<dir>; y
+X=< y
+X=<dir y
+X=a<b y
+X=1 y
+X=1 y z
+X=a>b y
+X=>dir y
+X=a <b y
+X=<(y) z
+X=<<EOF y
+@@ tokens
+va:X	op:=<	--:dir	op:>	--: y
+va:X	op:=<	--:dir	op:>
+va:X	op:=<	--:dir	op:>	--: y 	ex:z
+va:X	op:=<	--:dir	op:>	kw:;	--: 	ex:y
+va:X	op:=<	--: y
+va:X	op:=<	--:dir 	ex:y
+va:X	op:=	--:a	op:<	--:b 	ex:y
+va:X	op:=	--:1 	ex:y
+va:X	op:=	--:1 	ex:y	--: z
+va:X	op:=	--:a	op:>	--:b 	ex:y
+va:X	op:=>	--:dir 	ex:y
+va:X	op:=	--:a 	op:<	--:b 	ex:y
+va:X	op:=<(	ex:y	op:)	--: 	ex:z
+va:X	op:=<<EOF	--: y
+@@ case	issue 231/redirections in assignment values 2	bash
+X+=<dir> y
+X[1]=<dir> y
+local X=<dir> y
+x X=<dir> y
+X=$(<dir) y
+X=<dir> --y
+X=<dir>y z
+X=>a y
+X=<dir>&& y
+X=<dir> >out y
+@@ tokens
+va:X	op:+=<	--:dir	op:>	--: y
+va:X	op:[	dv:1	op:]=<	--:dir	op:>	--: y
+bu:local	--: 	va:X	op:=<	--:dir	op:>	--: y
+ex:x	--: X=	op:<	--:dir	op:>	--: y
+va:X	op:=	va:$(	op:<	--:dir	va:)	--: 	ex:y
+va:X	op:=<	--:dir	op:>	--: --y
+va:X	op:=<	--:dir	op:>	--:y 	ex:z
+va:X	op:=>	--:a 	ex:y
+va:X	op:=<	--:dir	op:>&	kw:&	--: 	ex:y
+va:X	op:=<	--:dir	op:>	--: 	op:>	--:out 	ex:y
+@@ case	issue 231/redirection targets in arguments	bash
+x <you> --bind 0
+x <you --bind 0
+x < in --opt
+x <in --opt
+x > out --opt
+x >out --opt
+x >out a --opt
+x 2>err --opt
+x <in -o
+x <in a -o
+x <in; y --opt
+x <in | y --opt
+x >&2 --opt
+x <<< a --opt
+x <(y) --opt
+x &>o --opt
+x >>o --opt
+x --a <in --b
+x --a=<in --b
+x a <in "b" --c
+x <in $a --c
+x <in a\ b
+x <in [a] --c
+x <in {a,b} --c
+x <in `y` --c
+x <in $(y) --c
+x <in # c
+x < in > out --opt
+x <you> -b 0
+x <you> a\ b
+x <you> 'q' -b
+@@ tokens
+ex:x	--: 	op:<	--:you	op:>	--: --bind 0
+ex:x	--: 	op:<	--:you 	at:--bind	--: 0
+ex:x	--: 	op:<	--: in 	at:--opt
+ex:x	--: 	op:<	--:in 	at:--opt
+ex:x	--: 	op:>	--: out 	at:--opt
+ex:x	--: 	op:>	--:out 	at:--opt
+ex:x	--: 	op:>	--:out a 	at:--opt
+ex:x	--: 	dv:2	op:>	--:err 	at:--opt
+ex:x	--: 	op:<	--:in 	at:-o
+ex:x	--: 	op:<	--:in a 	at:-o
+ex:x	--: 	op:<	--:in	kw:;	--: 	ex:y	--: 	at:--opt
+ex:x	--: 	op:<	--:in 	kw:|	--: 	ex:y	--: 	at:--opt
+ex:x	--: 	op:>&	dv:2	--: 	at:--opt
+ex:x	--: 	op:<<<	--: a 	at:--opt
+ex:x	--: 	op:<(	ex:y	op:)	--: 	at:--opt
+ex:x	--: 	op:&>	--:o 	at:--opt
+ex:x	--: 	op:>>	--:o 	at:--opt
+ex:x	--: 	at:--a	--: 	op:<	--:in 	at:--b
+ex:x	--: 	at:--a	op:=<	--:in 	at:--b
+ex:x	--: a 	op:<	--:in 	st:"b"	--: 	at:--c
+ex:x	--: 	op:<	--:in 	va:$a	--: 	at:--c
+ex:x	--: 	op:<	--:in a	dt:\\ 	--:b
+ex:x	--: 	op:<	--:in 	pp:[	ss:a	pp:]	--: 	at:--c
+ex:x	--: 	op:<	--:in 	dt:{a	op:,	dt:b}	--: 	at:--c
+ex:x	--: 	op:<	--:in 	kw:`	ex:y	kw:`	--: 	at:--c
+ex:x	--: 	op:<	--:in 	va:$(	ex:y	va:)	--: 	at:--c
+ex:x	--: 	op:<	--:in 	co:# c
+ex:x	--: 	op:<	--: in 	op:>	--: out 	at:--opt
+ex:x	--: 	op:<	--:you	op:>	--: -b 0
+ex:x	--: 	op:<	--:you	op:>	--: a\\ b
+ex:x	--: 	op:<	--:you	op:>	--: 	st:'q'	--: 	at:-b
+@@ case	issue 231/redirection targets and command words	bash
+x > a\ b c\ d
+x >a\ b c\ d
+x >a$b c
+x > $a\ b
+x > "a" b\ c
+x >a"b"\ c
+x >a*\ b
+x >a{b,c}\ d
+x > a[b]\ c
+x >-a\ b
+x >--a b\ c
+x >a`b`\ c
+x >a$(b)\ c
+x >a${b}\ c
+x >a/b\ c d\ e
+x >	a\ b
+x >a#b c\ d
+x >a=b\ c
+x >a b --c
+x 2> a\ b c\ d
+x >>a\ b c\ d
+x &>a\ b c\ d
+x >|a\ b c\ d
+x <>a\ b c\ d
+x >&a\ b c\ d
+x <<<a\ b c\ d
+>a\ b x
+> a x --y
+>a\ b x\ y
+<you> --bind 0
+x --a <b> --c
+x <a> <b> --c
+x <a> b <c> --d
+x <a> "b" --c
+x <a>
+x <a> 
+x a\ b x
+a\ b x
+cp\ x y
+x; c\ d
+x; c\ d e
+x; ./c\ d e
+@@ tokens
+ex:x	--: 	op:>	--: a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>	--:a	va:$b	--: c
+ex:x	--: 	op:>	--: 	va:$a	dt:\\ 	--:b
+ex:x	--: 	op:>	--: 	st:"a"	--: b	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a	st:"b"	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a	pp:*	dt:\\ 	--:b
+ex:x	--: 	op:>	--:a	dt:{b	op:,	dt:c}\\ 	--:d
+ex:x	--: 	op:>	--: a	pp:[	ss:b	pp:]	dt:\\ 	--:c
+ex:x	--: 	op:>	--:-a\\ b
+ex:x	--: 	op:>	--:--a b	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a	kw:`	ex:b	kw:`	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a	va:$(	ex:b	va:)	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a	va:${b}	dt:\\ 	--:c
+ex:x	--: 	op:>	--:a/b\\ c d	dt:\\ 	--:e
+ex:x	--: 	op:>	--:\ta\\ b
+ex:x	--: 	op:>	--:a#b c	dt:\\ 	--:d
+ex:x	--: 	op:>	--:a=b\\ c
+ex:x	--: 	op:>	--:a b 	at:--c
+ex:x	--: 	dv:2	op:>	--: a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>>	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:&>	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>|	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:<>	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>&	--:a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:<<<	--:a	dt:\\ 	--:b c	dt:\\ 	--:d
+op:>	--:a\\ b 	ex:x
+op:>	--: a 	ex:x	--: 	at:--y
+op:>	--:a\\ b 	ex:x\\ y
+op:<	--:you	op:>	--: --bind 	ex:0
+ex:x	--: 	at:--a	--: 	op:<	--:b	op:>	--: --c
+ex:x	--: 	op:<	--:a	op:>	--: 	op:<	--:b	op:>	--: --c
+ex:x	--: 	op:<	--:a	op:>	--: b 	op:<	--:c	op:>	--: --d
+ex:x	--: 	op:<	--:a	op:>	--: 	st:"b"	--: 	at:--c
+ex:x	--: 	op:<	--:a	op:>
+ex:x	--: 	op:<	--:a	op:>	--: 
+ex:x	--: a	dt:\\ 	--:b x
+ex:a\\ b	--: x
+fu:cp	dt:\\ 	--:x y
+ex:x	kw:;	--: 	ex:c\\ d
+ex:x	kw:;	--: 	ex:c\\ d	--: e
+ex:x	kw:;	--: 	ex:./c\\ d	--: e
+@@ case	issue 231/globs at the start of a redirection target	bash
+x > *a b
+>*a x
+> *a x
+> ?a x
+> [a] x
+>[a] x
+x >[a] b
+x > *
+> * x
+x >*.txt y
+x > a*b c
+> a*b c
+>a* x
+>{a,b} x
+>{1..2} x
+x >{a,b} y
+>\ a x
+x 2>*a b
+@@ tokens
+ex:x	--: 	op:>	--: 	pp:*	--:a b
+op:>	ex:*a	--: x
+op:>	--: 	ex:*a	--: x
+op:>	--: 	ex:?a	--: x
+op:>	--: 	ex:[a]	--: x
+op:>	ex:[a]	--: x
+ex:x	--: 	op:>	pp:[	ss:a	pp:]	--: b
+ex:x	--: 	op:>	--: 	pp:*
+op:>	--: 	ex:*	--: x
+ex:x	--: 	op:>	pp:*	--:.txt y
+ex:x	--: 	op:>	--: a	pp:*	--:b c
+op:>	--: a	pp:*	--:b 	ex:c
+op:>	--:a	pp:*	--: 	ex:x
+op:>	dt:{a	op:,	dt:b}	--: x
+op:>	--:{1..2} 	ex:x
+ex:x	--: 	op:>	dt:{a	op:,	dt:b}	--: y
+op:>	dt:\\ 	--:a 	ex:x
+ex:x	--: 	dv:2	op:>	pp:*	--:a b
+@@ case	issue 231/brackets that open no glob class	bash
+t [--hours N]
+t [--quick]
+t [-q]
+t [-q N]
+t [--a N] --b
+t [--a N] -b c
+t [--a] [--b N] --c
+t [a b] --c
+t [a b]
+t [a
+t [a --b
+t [ --b ]
+t [-a|--b]
+t [--a=N]
+t [--a=N M]
+t [--a\ b]
+t [--a "b"]
+t [--a $b]
+t [--a N]x --c
+t [--a N]; y --c
+t [--a N] | y --c
+t x[--a N] --c
+t [[--a N]] --c
+t [] --c
+t ] --c
+t [a]b --c
+t [a] --c
+t [--a N
+t [--a N] [--b] --c
+t [--a {b,c}] --d
+t [-a N] -b
+[ -f x ]
+[ -f x ] --a
+[[ --opt N ]]
+[[ -f x ]] --a
+@@ tokens
+ex:t	--: [--hours N]
+ex:t	--: 	pp:[--	ss:quick	pp:]
+ex:t	--: 	pp:[-	ss:q	pp:]
+ex:t	--: [-q N]
+ex:t	--: [--a N] 	at:--b
+ex:t	--: [--a N] 	at:-b	--: c
+ex:t	--: 	pp:[--	ss:a	pp:]	--: [--b N] 	at:--c
+ex:t	--: [a b] 	at:--c
+ex:t	--: [a b]
+ex:t	--: [a
+ex:t	--: [a 	at:--b
+ex:t	--: [ 	at:--b	--: ]
+ex:t	--: [-a	kw:|	ex:--b]
+ex:t	--: 	pp:[--	ss:a=N	pp:]
+ex:t	--: [--a=N M]
+ex:t	--: 	pp:[--	ss:a	dt:\\ 	ss:b	pp:]
+ex:t	--: [--a 	st:"b"	--:]
+ex:t	--: [--a 	va:$b	--:]
+ex:t	--: [--a N]x 	at:--c
+ex:t	--: [--a N]	kw:;	--: 	ex:y	--: 	at:--c
+ex:t	--: [--a N] 	kw:|	--: 	ex:y	--: 	at:--c
+ex:t	--: x[--a N] 	at:--c
+ex:t	--: [[--a N]] 	at:--c
+ex:t	--: [] 	at:--c
+ex:t	--: ] 	at:--c
+ex:t	--: 	pp:[	ss:a	pp:]	--:b 	at:--c
+ex:t	--: 	pp:[	ss:a	pp:]	--: 	at:--c
+ex:t	--: [--a N
+ex:t	--: [--a N] 	pp:[--	ss:b	pp:]	--: 	at:--c
+ex:t	--: [--a 	dt:{b	op:,	dt:c}	--:] 	at:--d
+ex:t	--: [-a N] 	at:-b
+bu:[	--: 	ot:-f	--: x 	bu:]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+kw:[[	--: --opt N 	kw:]]
+kw:[[	--: 	ot:-f	--: x 	kw:]]	--: 	ex:--a
+@@ case	bash/options and the end of a test expression	bash
+[ --opt ]
+[ --opt N ]
+[[ --opt ]]
+[[ -opt N ]]
+[[ -f --g ]]
+[[ a\ b ]]
+[ a\ b ]
+[ -f x ] y
+[ -f x ] y --z
+[ -f x ] && y --z
+[ -f x ]; y --z
+[[ x ]] y --z
+[[ x ]] "y" --z
+[ x ] "y" --z
+[ x ] $y --z
+[ x ] 1
+test -f x --a
+test -f x ] --a
+x; [ -f x ] --a
+[ x ] -a
+[[ x ]] -a
+[[ x ]]	--a
+[ x ]  --a b --c
+[ x ] a\ b
+[[ x == --a ]]
+[[ x =~ --a ]]
+[[ $x ]] --a
+@@ tokens
+bu:[	--: --opt 	bu:]
+bu:[	--: --opt N 	bu:]
+kw:[[	--: --opt 	kw:]]
+kw:[[	--: -opt N 	kw:]]
+kw:[[	--: 	ot:-f	--: --g 	kw:]]
+kw:[[	--: a	dt:\\ 	--:b 	kw:]]
+bu:[	--: a	dt:\\ 	--:b 	bu:]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	kw:&&	--: 	ex:y	--: 	at:--z
+bu:[	--: 	ot:-f	--: x 	bu:]	kw:;	--: 	ex:y	--: 	at:--z
+kw:[[	--: x 	kw:]]	--: 	ex:y	--: 	at:--z
+kw:[[	--: x 	kw:]]	--: 	st:"y"	--: 	at:--z
+bu:[	--: x 	bu:]	--: 	st:"y"	--: 	at:--z
+bu:[	--: x 	bu:]	--: 	va:$y	--: 	at:--z
+bu:[	--: x 	bu:]	--: 	ex:1
+bu:test	--: 	at:-f	--: x 	at:--a
+bu:test	--: 	at:-f	--: x ] 	at:--a
+ex:x	kw:;	--: 	bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+bu:[	--: x 	bu:]	--: 	ex:-a
+kw:[[	--: x 	kw:]]	--: 	ex:-a
+kw:[[	--: x 	kw:]]	--:\t	ex:--a
+bu:[	--: x 	bu:]	--:  	ex:--a	--: b 	at:--c
+bu:[	--: x 	bu:]	--: 	ex:a\\ b
+kw:[[	--: x 	ot:==	--: --a 	kw:]]
+kw:[[	--: x 	ot:=~	--: 	ss:--a	--: 	kw:]]
+kw:[[	--: 	va:$x	--: 	kw:]]	--: 	ex:--a
+@@ case	bash/binary operators of test expressions	bash
+[ x -a y ]
+[[ x -a y ]]
+[ x -b y ]
+[[ x -b y ]]
+[ x -c y ]
+[[ x -c y ]]
+[ x -d y ]
+[[ x -d y ]]
+[ x -e y ]
+[[ x -e y ]]
+[ x -f y ]
+[[ x -f y ]]
+[ x -g y ]
+[[ x -g y ]]
+[ x -h y ]
+[[ x -h y ]]
+[ x -i y ]
+[[ x -i y ]]
+[ x -j y ]
+[[ x -j y ]]
+[ x -k y ]
+[[ x -k y ]]
+[ x -l y ]
+[[ x -l y ]]
+[ x -m y ]
+[[ x -m y ]]
+[ x -n y ]
+[[ x -n y ]]
+[ x -o y ]
+[[ x -o y ]]
+[ x -p y ]
+[[ x -p y ]]
+[ x -q y ]
+[[ x -q y ]]
+[ x -r y ]
+[[ x -r y ]]
+[ x -s y ]
+[[ x -s y ]]
+[ x -t y ]
+[[ x -t y ]]
+[ x -u y ]
+[[ x -u y ]]
+[ x -v y ]
+[[ x -v y ]]
+[ x -w y ]
+[[ x -w y ]]
+[ x -x y ]
+[[ x -x y ]]
+[ x -y y ]
+[[ x -y y ]]
+[ x -z y ]
+[[ x -z y ]]
+[ x -A y ]
+[[ x -A y ]]
+[ x -B y ]
+[[ x -B y ]]
+[ x -C y ]
+[[ x -C y ]]
+[ x -D y ]
+[[ x -D y ]]
+[ x -E y ]
+[[ x -E y ]]
+[ x -F y ]
+[[ x -F y ]]
+[ x -G y ]
+[[ x -G y ]]
+[ x -H y ]
+[[ x -H y ]]
+[ x -I y ]
+[[ x -I y ]]
+[ x -J y ]
+[[ x -J y ]]
+[ x -K y ]
+[[ x -K y ]]
+[ x -L y ]
+[[ x -L y ]]
+[ x -M y ]
+[[ x -M y ]]
+[ x -N y ]
+[[ x -N y ]]
+[ x -O y ]
+[[ x -O y ]]
+[ x -P y ]
+[[ x -P y ]]
+[ x -Q y ]
+[[ x -Q y ]]
+[ x -R y ]
+[[ x -R y ]]
+[ x -S y ]
+[[ x -S y ]]
+[ x -T y ]
+[[ x -T y ]]
+[ x -U y ]
+[[ x -U y ]]
+[ x -V y ]
+[[ x -V y ]]
+[ x -W y ]
+[[ x -W y ]]
+[ x -X y ]
+[[ x -X y ]]
+[ x -Y y ]
+[[ x -Y y ]]
+[ x -Z y ]
+[[ x -Z y ]]
+[ x -nt y ]
+[[ x -nt y ]]
+[ x -ot y ]
+[[ x -ot y ]]
+[ x -ef y ]
+[[ x -ef y ]]
+[ x -eq y ]
+[[ x -eq y ]]
+[ x -ne y ]
+[[ x -ne y ]]
+[ x -lt y ]
+[[ x -lt y ]]
+[ x -le y ]
+[[ x -le y ]]
+[ x -gt y ]
+[[ x -gt y ]]
+[ x -ge y ]
+[[ x -ge y ]]
+[ x -ab y ]
+[[ x -ab y ]]
+[ x -fx y ]
+[[ x -fx y ]]
+[ x -zz y ]
+[[ x -zz y ]]
+@@ tokens
+bu:[	--: x -a y 	bu:]
+kw:[[	--: x -a y 	kw:]]
+bu:[	--: x -b y 	bu:]
+kw:[[	--: x -b y 	kw:]]
+bu:[	--: x -c y 	bu:]
+kw:[[	--: x -c y 	kw:]]
+bu:[	--: x -d y 	bu:]
+kw:[[	--: x -d y 	kw:]]
+bu:[	--: x -e y 	bu:]
+kw:[[	--: x -e y 	kw:]]
+bu:[	--: x -f y 	bu:]
+kw:[[	--: x -f y 	kw:]]
+bu:[	--: x -g y 	bu:]
+kw:[[	--: x -g y 	kw:]]
+bu:[	--: x -h y 	bu:]
+kw:[[	--: x -h y 	kw:]]
+bu:[	--: x -i y 	bu:]
+kw:[[	--: x -i y 	kw:]]
+bu:[	--: x -j y 	bu:]
+kw:[[	--: x -j y 	kw:]]
+bu:[	--: x -k y 	bu:]
+kw:[[	--: x -k y 	kw:]]
+bu:[	--: x -l y 	bu:]
+kw:[[	--: x -l y 	kw:]]
+bu:[	--: x -m y 	bu:]
+kw:[[	--: x -m y 	kw:]]
+bu:[	--: x -n y 	bu:]
+kw:[[	--: x -n y 	kw:]]
+bu:[	--: x -o y 	bu:]
+kw:[[	--: x -o y 	kw:]]
+bu:[	--: x -p y 	bu:]
+kw:[[	--: x -p y 	kw:]]
+bu:[	--: x -q y 	bu:]
+kw:[[	--: x -q y 	kw:]]
+bu:[	--: x -r y 	bu:]
+kw:[[	--: x -r y 	kw:]]
+bu:[	--: x -s y 	bu:]
+kw:[[	--: x -s y 	kw:]]
+bu:[	--: x -t y 	bu:]
+kw:[[	--: x -t y 	kw:]]
+bu:[	--: x -u y 	bu:]
+kw:[[	--: x -u y 	kw:]]
+bu:[	--: x -v y 	bu:]
+kw:[[	--: x -v y 	kw:]]
+bu:[	--: x -w y 	bu:]
+kw:[[	--: x -w y 	kw:]]
+bu:[	--: x -x y 	bu:]
+kw:[[	--: x -x y 	kw:]]
+bu:[	--: x -y y 	bu:]
+kw:[[	--: x -y y 	kw:]]
+bu:[	--: x -z y 	bu:]
+kw:[[	--: x -z y 	kw:]]
+bu:[	--: x -A y 	bu:]
+kw:[[	--: x -A y 	kw:]]
+bu:[	--: x -B y 	bu:]
+kw:[[	--: x -B y 	kw:]]
+bu:[	--: x -C y 	bu:]
+kw:[[	--: x -C y 	kw:]]
+bu:[	--: x -D y 	bu:]
+kw:[[	--: x -D y 	kw:]]
+bu:[	--: x -E y 	bu:]
+kw:[[	--: x -E y 	kw:]]
+bu:[	--: x -F y 	bu:]
+kw:[[	--: x -F y 	kw:]]
+bu:[	--: x -G y 	bu:]
+kw:[[	--: x -G y 	kw:]]
+bu:[	--: x -H y 	bu:]
+kw:[[	--: x -H y 	kw:]]
+bu:[	--: x -I y 	bu:]
+kw:[[	--: x -I y 	kw:]]
+bu:[	--: x -J y 	bu:]
+kw:[[	--: x -J y 	kw:]]
+bu:[	--: x -K y 	bu:]
+kw:[[	--: x -K y 	kw:]]
+bu:[	--: x -L y 	bu:]
+kw:[[	--: x -L y 	kw:]]
+bu:[	--: x -M y 	bu:]
+kw:[[	--: x -M y 	kw:]]
+bu:[	--: x -N y 	bu:]
+kw:[[	--: x -N y 	kw:]]
+bu:[	--: x -O y 	bu:]
+kw:[[	--: x -O y 	kw:]]
+bu:[	--: x -P y 	bu:]
+kw:[[	--: x -P y 	kw:]]
+bu:[	--: x -Q y 	bu:]
+kw:[[	--: x -Q y 	kw:]]
+bu:[	--: x -R y 	bu:]
+kw:[[	--: x -R y 	kw:]]
+bu:[	--: x -S y 	bu:]
+kw:[[	--: x -S y 	kw:]]
+bu:[	--: x -T y 	bu:]
+kw:[[	--: x -T y 	kw:]]
+bu:[	--: x -U y 	bu:]
+kw:[[	--: x -U y 	kw:]]
+bu:[	--: x -V y 	bu:]
+kw:[[	--: x -V y 	kw:]]
+bu:[	--: x -W y 	bu:]
+kw:[[	--: x -W y 	kw:]]
+bu:[	--: x -X y 	bu:]
+kw:[[	--: x -X y 	kw:]]
+bu:[	--: x -Y y 	bu:]
+kw:[[	--: x -Y y 	kw:]]
+bu:[	--: x -Z y 	bu:]
+kw:[[	--: x -Z y 	kw:]]
+bu:[	--: x 	ot:-nt	--: y 	bu:]
+kw:[[	--: x 	ot:-nt	--: y 	kw:]]
+bu:[	--: x 	ot:-ot	--: y 	bu:]
+kw:[[	--: x 	ot:-ot	--: y 	kw:]]
+bu:[	--: x 	ot:-ef	--: y 	bu:]
+kw:[[	--: x 	ot:-ef	--: y 	kw:]]
+bu:[	--: x 	ot:-eq	--: y 	bu:]
+kw:[[	--: x 	ot:-eq	--: y 	kw:]]
+bu:[	--: x 	ot:-ne	--: y 	bu:]
+kw:[[	--: x 	ot:-ne	--: y 	kw:]]
+bu:[	--: x 	ot:-lt	--: y 	bu:]
+kw:[[	--: x 	ot:-lt	--: y 	kw:]]
+bu:[	--: x 	ot:-le	--: y 	bu:]
+kw:[[	--: x 	ot:-le	--: y 	kw:]]
+bu:[	--: x 	ot:-gt	--: y 	bu:]
+kw:[[	--: x 	ot:-gt	--: y 	kw:]]
+bu:[	--: x 	ot:-ge	--: y 	bu:]
+kw:[[	--: x 	ot:-ge	--: y 	kw:]]
+bu:[	--: x -ab y 	bu:]
+kw:[[	--: x -ab y 	kw:]]
+bu:[	--: x -fx y 	bu:]
+kw:[[	--: x -fx y 	kw:]]
+bu:[	--: x -zz y 	bu:]
+kw:[[	--: x -zz y 	kw:]]
+@@ case	bash/unary operators of test expressions	bash
+[ -a y ]
+[[ -a y ]]
+[ -b y ]
+[[ -b y ]]
+[ -c y ]
+[[ -c y ]]
+[ -d y ]
+[[ -d y ]]
+[ -e y ]
+[[ -e y ]]
+[ -f y ]
+[[ -f y ]]
+[ -g y ]
+[[ -g y ]]
+[ -h y ]
+[[ -h y ]]
+[ -i y ]
+[[ -i y ]]
+[ -j y ]
+[[ -j y ]]
+[ -k y ]
+[[ -k y ]]
+[ -l y ]
+[[ -l y ]]
+[ -m y ]
+[[ -m y ]]
+[ -n y ]
+[[ -n y ]]
+[ -o y ]
+[[ -o y ]]
+[ -p y ]
+[[ -p y ]]
+[ -q y ]
+[[ -q y ]]
+[ -r y ]
+[[ -r y ]]
+[ -s y ]
+[[ -s y ]]
+[ -t y ]
+[[ -t y ]]
+[ -u y ]
+[[ -u y ]]
+[ -v y ]
+[[ -v y ]]
+[ -w y ]
+[[ -w y ]]
+[ -x y ]
+[[ -x y ]]
+[ -y y ]
+[[ -y y ]]
+[ -z y ]
+[[ -z y ]]
+[ -A y ]
+[[ -A y ]]
+[ -B y ]
+[[ -B y ]]
+[ -C y ]
+[[ -C y ]]
+[ -D y ]
+[[ -D y ]]
+[ -E y ]
+[[ -E y ]]
+[ -F y ]
+[[ -F y ]]
+[ -G y ]
+[[ -G y ]]
+[ -H y ]
+[[ -H y ]]
+[ -I y ]
+[[ -I y ]]
+[ -J y ]
+[[ -J y ]]
+[ -K y ]
+[[ -K y ]]
+[ -L y ]
+[[ -L y ]]
+[ -M y ]
+[[ -M y ]]
+[ -N y ]
+[[ -N y ]]
+[ -O y ]
+[[ -O y ]]
+[ -P y ]
+[[ -P y ]]
+[ -Q y ]
+[[ -Q y ]]
+[ -R y ]
+[[ -R y ]]
+[ -S y ]
+[[ -S y ]]
+[ -T y ]
+[[ -T y ]]
+[ -U y ]
+[[ -U y ]]
+[ -V y ]
+[[ -V y ]]
+[ -W y ]
+[[ -W y ]]
+[ -X y ]
+[[ -X y ]]
+[ -Y y ]
+[[ -Y y ]]
+[ -Z y ]
+[[ -Z y ]]
+[ -nt y ]
+[[ -nt y ]]
+[ -eq y ]
+[[ -eq y ]]
+[ -ab y ]
+[[ -ab y ]]
+[ -fx y ]
+[[ -fx y ]]
+[ -zz y ]
+[[ -zz y ]]
+@@ tokens
+bu:[	--: 	ot:-a	--: y 	bu:]
+kw:[[	--: 	ot:-a	--: y 	kw:]]
+bu:[	--: 	ot:-b	--: y 	bu:]
+kw:[[	--: 	ot:-b	--: y 	kw:]]
+bu:[	--: 	ot:-c	--: y 	bu:]
+kw:[[	--: 	ot:-c	--: y 	kw:]]
+bu:[	--: 	ot:-d	--: y 	bu:]
+kw:[[	--: 	ot:-d	--: y 	kw:]]
+bu:[	--: 	ot:-e	--: y 	bu:]
+kw:[[	--: 	ot:-e	--: y 	kw:]]
+bu:[	--: 	ot:-f	--: y 	bu:]
+kw:[[	--: 	ot:-f	--: y 	kw:]]
+bu:[	--: 	ot:-g	--: y 	bu:]
+kw:[[	--: 	ot:-g	--: y 	kw:]]
+bu:[	--: 	ot:-h	--: y 	bu:]
+kw:[[	--: 	ot:-h	--: y 	kw:]]
+bu:[	--: -i y 	bu:]
+kw:[[	--: -i y 	kw:]]
+bu:[	--: -j y 	bu:]
+kw:[[	--: -j y 	kw:]]
+bu:[	--: 	ot:-k	--: y 	bu:]
+kw:[[	--: 	ot:-k	--: y 	kw:]]
+bu:[	--: -l y 	bu:]
+kw:[[	--: -l y 	kw:]]
+bu:[	--: -m y 	bu:]
+kw:[[	--: -m y 	kw:]]
+bu:[	--: 	ot:-n	--: y 	bu:]
+kw:[[	--: 	ot:-n	--: y 	kw:]]
+bu:[	--: 	ot:-o	--: y 	bu:]
+kw:[[	--: 	ot:-o	--: y 	kw:]]
+bu:[	--: 	ot:-p	--: y 	bu:]
+kw:[[	--: 	ot:-p	--: y 	kw:]]
+bu:[	--: -q y 	bu:]
+kw:[[	--: -q y 	kw:]]
+bu:[	--: 	ot:-r	--: y 	bu:]
+kw:[[	--: 	ot:-r	--: y 	kw:]]
+bu:[	--: 	ot:-s	--: y 	bu:]
+kw:[[	--: 	ot:-s	--: y 	kw:]]
+bu:[	--: 	ot:-t	--: y 	bu:]
+kw:[[	--: 	ot:-t	--: y 	kw:]]
+bu:[	--: 	ot:-u	--: y 	bu:]
+kw:[[	--: 	ot:-u	--: y 	kw:]]
+bu:[	--: 	ot:-v	--: y 	bu:]
+kw:[[	--: 	ot:-v	--: y 	kw:]]
+bu:[	--: 	ot:-w	--: y 	bu:]
+kw:[[	--: 	ot:-w	--: y 	kw:]]
+bu:[	--: 	ot:-x	--: y 	bu:]
+kw:[[	--: 	ot:-x	--: y 	kw:]]
+bu:[	--: -y y 	bu:]
+kw:[[	--: -y y 	kw:]]
+bu:[	--: 	ot:-z	--: y 	bu:]
+kw:[[	--: 	ot:-z	--: y 	kw:]]
+bu:[	--: -A y 	bu:]
+kw:[[	--: -A y 	kw:]]
+bu:[	--: -B y 	bu:]
+kw:[[	--: -B y 	kw:]]
+bu:[	--: -C y 	bu:]
+kw:[[	--: -C y 	kw:]]
+bu:[	--: -D y 	bu:]
+kw:[[	--: -D y 	kw:]]
+bu:[	--: -E y 	bu:]
+kw:[[	--: -E y 	kw:]]
+bu:[	--: -F y 	bu:]
+kw:[[	--: -F y 	kw:]]
+bu:[	--: 	ot:-G	--: y 	bu:]
+kw:[[	--: 	ot:-G	--: y 	kw:]]
+bu:[	--: -H y 	bu:]
+kw:[[	--: -H y 	kw:]]
+bu:[	--: -I y 	bu:]
+kw:[[	--: -I y 	kw:]]
+bu:[	--: -J y 	bu:]
+kw:[[	--: -J y 	kw:]]
+bu:[	--: -K y 	bu:]
+kw:[[	--: -K y 	kw:]]
+bu:[	--: 	ot:-L	--: y 	bu:]
+kw:[[	--: 	ot:-L	--: y 	kw:]]
+bu:[	--: -M y 	bu:]
+kw:[[	--: -M y 	kw:]]
+bu:[	--: 	ot:-N	--: y 	bu:]
+kw:[[	--: 	ot:-N	--: y 	kw:]]
+bu:[	--: 	ot:-O	--: y 	bu:]
+kw:[[	--: 	ot:-O	--: y 	kw:]]
+bu:[	--: -P y 	bu:]
+kw:[[	--: -P y 	kw:]]
+bu:[	--: -Q y 	bu:]
+kw:[[	--: -Q y 	kw:]]
+bu:[	--: 	ot:-R	--: y 	bu:]
+kw:[[	--: 	ot:-R	--: y 	kw:]]
+bu:[	--: 	ot:-S	--: y 	bu:]
+kw:[[	--: 	ot:-S	--: y 	kw:]]
+bu:[	--: -T y 	bu:]
+kw:[[	--: -T y 	kw:]]
+bu:[	--: -U y 	bu:]
+kw:[[	--: -U y 	kw:]]
+bu:[	--: -V y 	bu:]
+kw:[[	--: -V y 	kw:]]
+bu:[	--: -W y 	bu:]
+kw:[[	--: -W y 	kw:]]
+bu:[	--: -X y 	bu:]
+kw:[[	--: -X y 	kw:]]
+bu:[	--: -Y y 	bu:]
+kw:[[	--: -Y y 	kw:]]
+bu:[	--: -Z y 	bu:]
+kw:[[	--: -Z y 	kw:]]
+bu:[	--: -nt y 	bu:]
+kw:[[	--: -nt y 	kw:]]
+bu:[	--: -eq y 	bu:]
+kw:[[	--: -eq y 	kw:]]
+bu:[	--: -ab y 	bu:]
+kw:[[	--: -ab y 	kw:]]
+bu:[	--: -fx y 	bu:]
+kw:[[	--: -fx y 	kw:]]
+bu:[	--: -zz y 	bu:]
+kw:[[	--: -zz y 	kw:]]
+@@ case	bash/operands of test expressions 1	bash
+[ ! -f x ]
+[ -f x -a -d y ]
+[ -f x -o -d y ]
+[[ -f x && -d y ]]
+[[ -f x || -d y ]]
+[[ ! -f x ]]
+[ x -f ]
+[ x = -f ]
+[ x -eq -f ]
+[[ ( -f x ) ]]
+[ \( -f x \) ]
+[ "x" -f y ]
+[ $x -f y ]
+[ -f$x ]
+[ -f"x" ]
+[ -fx ]
+[ -f-x ]
+[ -f=x ]
+[ x -nt y -f z ]
+[ -f x ] --a
+[ x ] >out --a
+[ x ] 2>&1 --a
+[ x ] || y
+( [ x ] )
+{ [ x ] }
+[ x ] then
+if [ x ] then
+[ x ]x --a
+@@ tokens
+bu:[	--: 	ot:!	--: 	ot:-f	--: x 	bu:]
+bu:[	--: 	ot:-f	--: x 	ot:-a	--: 	ot:-d	--: y 	bu:]
+bu:[	--: 	ot:-f	--: x 	ot:-o	--: 	ot:-d	--: y 	bu:]
+kw:[[	--: 	ot:-f	--: x 	kw:&&	--: 	ot:-d	--: y 	kw:]]
+kw:[[	--: 	ot:-f	--: x 	kw:||	--: 	ot:-d	--: y 	kw:]]
+kw:[[	--: 	ot:!	--: 	ot:-f	--: x 	kw:]]
+bu:[	--: x -f 	bu:]
+bu:[	--: x 	ot:=	--: -f 	bu:]
+bu:[	--: x 	ot:-eq	--: -f 	bu:]
+kw:[[	--: 	op:(	--: 	ot:-f	--: x 	op:)	--: 	kw:]]
+bu:[	--: 	dt:\\(	--: -f x 	er:\\)	--: 	ex:]
+bu:[	--: 	st:"x"	--: -f y 	bu:]
+bu:[	--: 	va:$x	--: -f y 	bu:]
+bu:[	--: -f	va:$x	--: 	bu:]
+bu:[	--: -f	st:"x"	--: 	bu:]
+bu:[	--: -fx 	bu:]
+bu:[	--: -f-x 	bu:]
+bu:[	--: -f=x 	bu:]
+bu:[	--: x 	ot:-nt	--: y 	er:-f	--: 	ex:z	--: ]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+bu:[	--: x 	bu:]	--: 	op:>	--:out 	ex:--a
+bu:[	--: x 	bu:]	--: 	dv:2	op:>&	dv:1	--: 	ex:--a
+bu:[	--: x 	bu:]	--: 	kw:||	--: 	ex:y
+kw:(	--: 	bu:[	--: x 	bu:]	--: 	kw:)
+kw:{	--: 	bu:[	--: x 	bu:]	--: 	kw:}
+bu:[	--: x 	bu:]	--: 	cf:then
+cf:if	--: 	bu:[	--: x 	bu:]	--: 	cf:then
+bu:[	--: x ]x --a
+@@ case	bash/operands of test expressions 2	bash
+[ x ]] --a
+@@ tokens
+bu:[	--: x ]] --a
+@@ case	bash/operands of test expressions 3	bash
+[[ x ] --a
+@@ tokens
+kw:[[	--: x ] --a
+@@ case	bash/operands of test expressions 4	bash
+[[ x ]]x --a
+@@ tokens
+kw:[[	--: x ]]x --a
+@@ case	bash/operands of test expressions 5	bash
+[ x ]
+[ x ] # c
+[ x ] `y`
+[ x ] {a,b}
+[ x ] ./y --z
+[[ -n "$1" ]] && y --z
+@@ tokens
+bu:[	--: x 	bu:]
+bu:[	--: x 	bu:]	--: 	co:# c
+bu:[	--: x 	bu:]	--: 	kw:`	ex:y	kw:`
+bu:[	--: x 	bu:]	--: 	dt:{a	op:,	dt:b}
+bu:[	--: x 	bu:]	--: 	ex:./y	--: 	at:--z
+kw:[[	--: 	ot:-n	--: 	st:"	va:$1	st:"	--: 	kw:]]	--: 	kw:&&	--: 	ex:y	--: 	at:--z
+@@ case	bash/states of test expressions	bash
+[ x y ]
+[ x y z ]
+[ x y z w ]
+[ x y z w v ]
+[ -f x y ]
+[ -f x y z ]
+[ -f x -a y ]
+[ -f x -o -d y ]
+[ x -a y ]
+[ x = y -a -f z ]
+[ x = y -o z = w ]
+[ x = y z ]
+[ ! x ]
+[ ! x = y ]
+[ ! ! -f x ]
+[ -f ! x ]
+[ x ! y ]
+[ x = ! ]
+[ -f -f ]
+[ -f -a ]
+[ -n "$x" -a -z "$y" ]
+[ "$a" = "$b" ]
+[ "$a" != "$b" -o -n "$c" ]
+[[ x y ]]
+[[ x == y && -f z ]]
+[[ x == y -a -f z ]]
+[[ -f x -a -d y ]]
+[[ x -f ]]
+[[ ( x ) ]]
+[[ ( -f x ) && ( -d y ) ]]
+[[ ! -f x ]]
+[[ x = y z ]]
+[[ x < y ]]
+[[ -f x ]] && [[ -d y ]]
+[ -f x ] && [ -d y ]
+[ $# -eq 0 ]
+[ "$1" == "-h" ]
+[ -z "${x:-}" ]
+[ x -nt y -f z ] w
+[ x -nt y z ]
+[ x -nt y z ] w
+[ x -nt y -a z ]
+[ x -nt y ; z
+@@ tokens
+bu:[	--: x y 	bu:]
+bu:[	--: x y z 	bu:]
+bu:[	--: x y z 	er:w	--: 	ex:]
+bu:[	--: x y z 	er:w	--: 	ex:v	--: ]
+bu:[	--: 	ot:-f	--: x 	er:y	--: 	ex:]
+bu:[	--: 	ot:-f	--: x 	er:y	--: 	ex:z	--: ]
+bu:[	--: 	ot:-f	--: x 	ot:-a	--: y 	bu:]
+bu:[	--: 	ot:-f	--: x 	ot:-o	--: 	ot:-d	--: y 	bu:]
+bu:[	--: x -a y 	bu:]
+bu:[	--: x 	ot:=	--: y 	ot:-a	--: 	ot:-f	--: z 	bu:]
+bu:[	--: x 	ot:=	--: y 	ot:-o	--: z 	ot:=	--: w 	bu:]
+bu:[	--: x 	ot:=	--: y 	er:z	--: 	ex:]
+bu:[	--: 	ot:!	--: x 	bu:]
+bu:[	--: 	ot:!	--: x 	ot:=	--: y 	bu:]
+bu:[	--: 	ot:!	--: ! -f x 	bu:]
+bu:[	--: 	ot:-f	--: ! 	er:x	--: 	ex:]
+bu:[	--: x ! y 	bu:]
+bu:[	--: x 	ot:=	--: ! 	bu:]
+bu:[	--: 	ot:-f	--: -f 	bu:]
+bu:[	--: 	ot:-f	--: -a 	bu:]
+bu:[	--: 	ot:-n	--: 	st:"	va:$x	st:"	--: 	ot:-a	--: 	ot:-z	--: 	st:"	va:$y	st:"	--: 	bu:]
+bu:[	--: 	st:"	va:$a	st:"	--: 	ot:=	--: 	st:"	va:$b	st:"	--: 	bu:]
+bu:[	--: 	st:"	va:$a	st:"	--: 	ot:!=	--: 	st:"	va:$b	st:"	--: 	ot:-o	--: 	ot:-n	--: 	st:"	va:$c	st:"	--: 	bu:]
+kw:[[	--: x y 	kw:]]
+kw:[[	--: x 	ot:==	--: y 	kw:&&	--: 	ot:-f	--: z 	kw:]]
+kw:[[	--: x 	ot:==	--: y 	er:-a	--: 	ex:-f	--: z ]]
+kw:[[	--: 	ot:-f	--: x -a -d 	er:y	--: 	ex:]]
+kw:[[	--: x -f 	kw:]]
+kw:[[	--: 	op:(	--: x 	op:)	--: 	kw:]]
+kw:[[	--: 	op:(	--: 	ot:-f	--: x 	op:)	--: 	kw:&&	--: 	op:(	--: 	ot:-d	--: y 	op:)	--: 	kw:]]
+kw:[[	--: 	ot:!	--: 	ot:-f	--: x 	kw:]]
+kw:[[	--: x 	ot:=	--: y 	er:z	--: 	ex:]]
+kw:[[	--: x 	ot:<	--: y 	kw:]]
+kw:[[	--: 	ot:-f	--: x 	kw:]]	--: 	kw:&&	--: 	kw:[[	--: 	ot:-d	--: y 	kw:]]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	kw:&&	--: 	bu:[	--: 	ot:-d	--: y 	bu:]
+bu:[	--: 	va:$#	--: 	ot:-eq	--: 0 	bu:]
+bu:[	--: 	st:"	va:$1	st:"	--: 	ot:==	--: 	st:"-h"	--: 	bu:]
+bu:[	--: 	ot:-z	--: 	st:"	va:${x	op::-	va:}	st:"	--: 	bu:]
+bu:[	--: x 	ot:-nt	--: y 	er:-f	--: 	ex:z	--: ] w
+bu:[	--: x 	ot:-nt	--: y 	er:z	--: 	ex:]
+bu:[	--: x 	ot:-nt	--: y 	er:z	--: 	ex:]	--: w
+bu:[	--: x 	ot:-nt	--: y 	ot:-a	--: z 	bu:]
+bu:[	--: x 	ot:-nt	--: y 	er:;	--: 	ex:z
+@@ case	bash/transitions of test expressions 1	bash
+[ -f ]
+[ ! ]
+[ x = ]
+[ ]
+[[ ]]
+[ x > y ]
+[ x \< y ]
+[ x < y ]
+[ x >y ]
+[[ x =~ ^a ]] y
+[[ x =~ a b ]]
+[[ x =~ a ]] && y
+[ x
+@@ tokens
+bu:[	--: 	ot:-f	--: 	bu:]
+bu:[	--: 	ot:!	--: 	bu:]
+bu:[	--: x 	ot:=	--: 	bu:]
+bu:[	--: 	bu:]
+kw:[[	--: 	kw:]]
+bu:[	--: x 	er:>	--: y 	bu:]
+bu:[	--: x 	dt:\\<	--: y 	bu:]
+bu:[	--: x 	er:<	--: y 	bu:]
+bu:[	--: x 	er:>	--:y 	bu:]
+kw:[[	--: x 	ot:=~	--: 	pp:^	ss:a	--: 	kw:]]	--: 	ex:y
+kw:[[	--: x 	ot:=~	--: 	ss:a	--: 	er:b	--: 	ex:]]
+kw:[[	--: x 	ot:=~	--: 	ss:a	--: 	kw:]]	--: 	kw:&&	--: 	ex:y
+bu:[	--: x
+@@ case	bash/transitions of test expressions 2	bash
+[ -f x
+@@ tokens
+bu:[	--: 	ot:-f	--: x
+@@ case	bash/transitions of test expressions 3	bash
+[ x = y ] && z
+[ x -eq 1 ] || y
+[ `x` = y ]
+[ $(x) = y ]
+[ x = y ]; z
+[ x = y ]x
+[ x = y]
+@@ tokens
+bu:[	--: x 	ot:=	--: y 	bu:]	--: 	kw:&&	--: 	ex:z
+bu:[	--: x 	ot:-eq	--: 1 	bu:]	--: 	kw:||	--: 	ex:y
+bu:[	--: 	kw:`	ex:x	kw:`	--: 	ot:=	--: y 	bu:]
+bu:[	--: 	va:$(	ex:x	va:)	--: 	ot:=	--: y 	bu:]
+bu:[	--: x 	ot:=	--: y 	bu:]	kw:;	--: 	ex:z
+bu:[	--: x 	ot:=	--: y 	er:]x
+bu:[	--: x 	ot:=	--: y]
+@@ case	bash/transitions of test expressions 4	bash
+[ x]
+@@ tokens
+bu:[	--: x]
+@@ case	bash/transitions of test expressions 5	bash
+[ -f x] y
+[[ -f x]] y
+@@ tokens
+bu:[	--: 	ot:-f	--: x] 	er:y
+kw:[[	--: 	ot:-f	--: x]] y
+@@ case	bash/transitions of test expressions 6	bash
+[[ x == y ]]
+[[ x != y ]]
+[[ x -eq 1 || y -lt 2 ]]
+[[ ( x == y ) ]]
+[[ ! ( x ) ]]
+[[ ( ! x ) ]]
+[[ ( x ) y ]]
+[[ x ( y ) ]]
+[[ -f ( ]]
+@@ tokens
+kw:[[	--: x 	ot:==	--: y 	kw:]]
+kw:[[	--: x 	ot:!=	--: y 	kw:]]
+kw:[[	--: x 	ot:-eq	--: 1 	kw:||	--: y 	ot:-lt	--: 2 	kw:]]
+kw:[[	--: 	op:(	--: x 	ot:==	--: y 	op:)	--: 	kw:]]
+kw:[[	--: 	ot:!	--: 	op:(	--: x 	op:)	--: 	kw:]]
+kw:[[	--: 	op:(	--: ! x 	op:)	--: 	kw:]]
+kw:[[	--: 	op:(	--: x 	op:)	--: y 	kw:]]
+kw:[[	--: x 	op:(	--: y 	op:)	--: 	kw:]]
+kw:[[	--: 	ot:-f	--: 	op:(	--: 	kw:]]
+@@ case	bash/transitions of test expressions 7	bash
+[ ( x ) ]
+[ ! -f x -a ! -d y ]
+[ ! x -a y ]
+[[ ! x && ! y ]]
+[ -f x -a y = z ]
+[ -f x -a ]
+[ -f x -o ! -d y ]
+[[ -n $x ]] && y
+[ -n "$x" ] && [ -z "$y" ]
+if [ -f x ]; then y; fi
+while [ $i -lt 3 ]; do i=1; done
+[ -f x ] || [ -d y ] && z
+test -f x && y
+@@ tokens
+bu:[	--: 	er:(	--: x 	er:)	--: 	bu:]
+bu:[	--: 	ot:!	--: 	ot:-f	--: x 	ot:-a	--: 	ot:!	--: 	ot:-d	--: y 	bu:]
+bu:[	--: 	ot:!	--: x -a y 	bu:]
+kw:[[	--: 	ot:!	--: x 	kw:&&	--: 	ot:!	--: y 	kw:]]
+bu:[	--: 	ot:-f	--: x 	ot:-a	--: y 	ot:=	--: z 	bu:]
+bu:[	--: 	ot:-f	--: x 	ot:-a	--: 	bu:]
+bu:[	--: 	ot:-f	--: x 	ot:-o	--: 	ot:!	--: 	ot:-d	--: y 	bu:]
+kw:[[	--: 	ot:-n	--: 	va:$x	--: 	kw:]]	--: 	kw:&&	--: 	ex:y
+bu:[	--: 	ot:-n	--: 	st:"	va:$x	st:"	--: 	bu:]	--: 	kw:&&	--: 	bu:[	--: 	ot:-z	--: 	st:"	va:$y	st:"	--: 	bu:]
+cf:if	--: 	bu:[	--: 	ot:-f	--: x 	bu:]	kw:;	--: 	cf:then	--: 	ex:y	kw:;	--: 	cf:fi
+cf:while	--: 	bu:[	--: 	va:$i	--: 	ot:-lt	--: 3 	bu:]	kw:;	--: 	cf:do	--: 	va:i	op:=	--:1	kw:;	--: 	cf:done
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	kw:||	--: 	bu:[	--: 	ot:-d	--: y 	bu:]	--: 	kw:&&	--: 	ex:z
+bu:test	--: 	at:-f	--: x 	kw:&&	--: 	ex:y
+@@ case	bash/command words with escapes	bash
+a\ b x
+\ a x
+a\ x
+\a x
+a\$b x
+a\"b x
+a*b x
+*b x
+a?b x
+a[b] x
+[b]c x
+a{b,c} x
+a/b x
+a/b\ c x
+a\ b/c x
+cp\ x y
+echo\ x y
+if\ x y
+a\ b\ c x
+a\ b=c x
+a\=b c
+a=b\ c d
+a\\ x
+a\ b; c\ d
+x | a\ b c
+>#a x
+x >#a
+a\ b"c" x
+a\ b$c x
+a\ b'c' x
+a\ b--c x
+a\ b# x
+a\ b] x
+a\ b} x
+a\ b{ x
+a\ b( x
+a\ b() x
+a\ b=( x
+@@ tokens
+ex:a\\ b	--: x
+ex:\\ a	--: x
+ex:a\\ x
+ex:\\a	--: x
+ex:a\\$b	--: x
+ex:a\\"b	--: x
+ex:a*b	--: x
+ex:*b	--: x
+ex:a?b	--: x
+va:a	op:[	--:b	op:]	--: 	ex:x
+ex:[b]c	--: x
+ex:a	dt:{b	op:,	dt:c}	--: x
+ex:a/b	--: x
+ex:a/b\\ c	--: x
+ex:a\\ b/c	--: x
+fu:cp	dt:\\ 	--:x y
+bu:echo	dt:\\ 	--:x y
+cf:if	ex:\\ x	--: y
+ex:a\\ b\\ c	--: x
+ex:a\\ b=c	--: x
+ex:a\\=b	--: c
+va:a	op:=	--:b	dt:\\ 	--:c 	ex:d
+ex:a\\\\	--: x
+ex:a\\ b	kw:;	--: 	ex:c\\ d
+ex:x	--: 	kw:|	--: 	ex:a\\ b	--: c
+op:>	co:#a x
+ex:x	--: 	op:>	co:#a
+ex:a\\ b	st:"c"	--: x
+ex:a\\ b	va:$c	--: x
+ex:a\\ b	st:'c'	--: x
+ex:a\\ b--c	--: x
+ex:a\\ b#	--: x
+ex:a\\ b]	--: x
+ex:a\\ b}	--: x
+ex:a\\ b{	--: x
+ex:a\\ b	er:(	--: 	ex:x
+ex:a\\ b	er:(	kw:)	--: 	ex:x
+ex:a\\ b=	er:(	--: 	ex:x
+@@ case	bash/keywords before an escape	bash
+ab$c x
+a$b x
+a\ b$c x
+\cp x
+\ls x
+\echo x
+[\ x ]
+{\ x; }
+.\ x
+:\ x
+for f in\ x; do y; done
+fi\ x
+done\ x
+esac\ x
+local\ x
+read\ x
+case\ x in y) z;; esac
+function\ x
+then\ x
+x >& a\ b c\ d
+x >&a\ b
+x >&-
+x 2>&1-
+x >&$a\ b
+x 2>&1 --a
+case a*b\ c in x) y;; esac
+case a\ b in x) y;; esac
+case $a/b\ c in x) y;; esac
+x a*#b c
+x a*-b c
+a[b] x
+a[b]=c x
+a[b]\ c x
+X=a/b\ c\ d e\ f
+@@ tokens
+ex:ab	va:$c	--: x
+ex:a	va:$b	--: x
+ex:a\\ b	va:$c	--: x
+ex:\\cp	--: x
+ex:\\ls	--: x
+ex:\\echo	--: x
+ex:[\\ x	--: ]
+ex:{\\ x	kw:;	--: 	er:}
+bu:.	dt:\\ 	--:x
+bu::	dt:\\ 	--:x
+cf:for	--: f 	kw:in	dt:\\ 	--:x	kw:;	--: 	cf:do	--: 	ex:y	kw:;	--: 	cf:done
+cf:fi	ex:\\ x
+cf:done	ex:\\ x
+er:esac	ex:\\ x
+bu:local	dt:\\ 	--:x
+bu:read	dt:\\ 	--:x
+cf:case	dt:\\ 	--:x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac
+kw:function	ex:\\ x
+cf:then	ex:\\ x
+ex:x	--: 	op:>&	--: a\\ b c	dt:\\ 	--:d
+ex:x	--: 	op:>&	--:a\\ b
+ex:x	--: 	op:>&	--:-
+ex:x	--: 	dv:2	op:>&	dv:1	kw:-
+ex:x	--: 	op:>&	va:$a	dt:\\ 	--:b
+ex:x	--: 	dv:2	op:>&	dv:1	--: 	at:--a
+cf:case	--: a*b	dt:\\ 	--:c 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a	dt:\\ 	--:b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: 	va:$a	--:/b	dt:\\ 	--:c 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+ex:x	--: a	pp:*	--:#b c
+ex:x	--: a	pp:*	--:-b c
+va:a	op:[	--:b	op:]	--: 	ex:x
+va:a	op:[	--:b	op:]=	--:c 	ex:x
+va:a	op:[	--:b	op:]	ex:\\ c	--: x
+va:X	op:=	--:a/b\\ c\\ d 	ex:e\\ f
+@@ case	bash/case words and file descriptors	bash
+case --a in x) y;; esac
+case a{b,c} in x) y;; esac
+case [a] in x) y;; esac
+case a#b in x) y;; esac
+case `x` in x) y;; esac
+case "$x" in x) y;; esac
+case $x/a*b?c\ d in x) y;; esac
+case a <b in x) y;; esac
+case a b in x) y;; esac
+case a ; in x) y;; esac
+case {1..2} in x) y;; esac
+case ~/a\ b in x) y;; esac
+case $(a/b\ c) in x) y;; esac
+x 2>&1-x
+x 2>&1 -
+x 2>&10- y
+x <&- y
+x 2>&- --a
+@@ tokens
+cf:case	--: --a 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a{b,c} 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: [a] 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a#b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: 	kw:`	ex:x	kw:`	--: 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: 	st:"	va:$x	st:"	--: 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: 	va:$x	--:/a*b?c	dt:\\ 	--:d 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a <b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: a ; 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: {1..2} 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: ~/a	dt:\\ 	--:b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: 	va:$(	ex:a/b\\ c	va:)	--: 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+ex:x	--: 	dv:2	op:>&	--:1-x
+ex:x	--: 	dv:2	op:>&	dv:1	--: 	at:-
+ex:x	--: 	dv:2	op:>&	dv:10	kw:-	--: y
+ex:x	--: 	op:<&	--:- y
+ex:x	--: 	dv:2	op:>&	--:- 	at:--a
+@@ case	bash/a dollar sign as a command	bash
+$ cargo login
+$ python -m pip install requests
+$ x
+a $ b
+$
+$$ x
+@@ tokens
+ex:$	--: cargo login
+ex:$	--: python 	at:-m	--: pip install requests
+ex:$	--: x
+ex:a	--: $ b
+ex:$
+va:$$	--: x
+@@ case	bash/keywords, declarations and case patterns	bash
+fi x
+fi --a
+done x y
+esac x
+fi\ x y
+fi\x y
+done\ x --y
+local\ x y
+local a\ b c
+read\ x y
+read a\ b c
+local\ x=1 y
+[; x
+[\ x ]
+case x in a\)b) y;; esac
+case x in a\ b) y;; esac
+case x in a\|b) y;; esac
+case x in \*) y;; esac
+echo ${x/a\/b/c}
+echo ${x//a\ b/c}
+echo ${x/a\}b/c}
+x >[a\ b
+x >a[b c\ d
+x a/[--x y]
+x a/[b c\ d
+@@ tokens
+cf:fi	--: 	ex:x
+cf:fi	--: 	ex:--a
+cf:done	--: 	ex:x	--: y
+er:esac	--: 	ex:x
+cf:fi	ex:\\ x	--: y
+cf:fi	ex:\\x	--: y
+cf:done	ex:\\ x	--: 	at:--y
+bu:local	dt:\\ 	--:x y
+bu:local	--: 	va:a	dt:\\ 	--:b 	va:c
+bu:read	dt:\\ 	--:x y
+bu:read	--: 	va:a	dt:\\ 	--:b 	va:c
+bu:local	dt:\\ 	--:x=1 y
+ex:[	kw:;	--: 	ex:x
+ex:[\\ x	--: ]
+cf:case	--: x 	kw:in	--: 	ss:a	dt:\\)	ss:b	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: x 	kw:in	--: 	ss:a	dt:\\ 	ss:b	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: x 	kw:in	--: 	ss:a	dt:\\|	ss:b	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+cf:case	--: x 	kw:in	--: 	dt:\\*	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\/	ss:b	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op://	ss:a	dt:\\ 	ss:b	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\}	ss:b	op:/	--:c	va:}
+ex:x	--: 	op:>	--:[a	dt:\\ 	--:b
+ex:x	--: 	op:>	--:a[b c	dt:\\ 	--:d
+ex:x	--: a/[--x y]
+ex:x	--: a/[b c	dt:\\ 	--:d
+@@ case	bash/words after keywords and declarations	bash
+done < f
+done < f x
+done > f x
+fi 2>&1
+done | sort
+done; x
+done)
+esac; x
+local a-b c
+local a.b c
+read a$b c
+local a"b" c
+read -r a b
+local -a x=(1 2)
+export A B=1
+declare -A m
+@@ tokens
+cf:done	--: 	op:<	--: f
+cf:done	--: 	op:<	--: f 	ex:x
+cf:done	--: 	op:>	--: f 	ex:x
+cf:fi	--: 	dv:2	op:>&	dv:1
+cf:done	--: 	kw:|	--: 	fu:sort
+cf:done	kw:;	--: 	ex:x
+cf:done	er:)
+er:esac	kw:;	--: 	ex:x
+bu:local	--: 	va:a	--:-b 	va:c
+bu:local	--: 	va:a	--:.b 	va:c
+bu:read	--: 	va:a$b	--: 	va:c
+bu:local	--: 	va:a	st:"b"	--: 	va:c
+bu:read	--: 	at:-r	--: 	va:a	--: 	va:b
+bu:local	--: 	at:-a	--: 	va:x	op:=	va:(	--:1 2	va:)
+bu:export	--: 	va:A	--: 	va:B	op:=	--:1
+bu:declare	--: 	at:-A	--: 	va:m
+@@ case	bash/redirection targets with quotes	bash
+weavon completions zsh > "${fpath[1]}/_weavon"
+> remote: Counting objects: 75, done.
+> From https://{% data variables.product.product_url %}/OCTOCAT
+x > "${a[1]}/b"
+x > "a"/b
+x > $a/b
+@@ tokens
+ex:weavon	--: completions zsh 	op:>	--: 	st:"	va:${fpath	op:[	dv:1	op:]	va:}	st:/_weavon"
+op:>	--: remote: 	ex:Counting	--: objects: 75, done.
+op:>	--: From 	ex:https://{%	--: data variables.product.product_url %}/OCTOCAT
+ex:x	--: 	op:>	--: 	st:"	va:${a	op:[	dv:1	op:]	va:}	st:/b"
+ex:x	--: 	op:>	--: 	st:"a"	--:/b
+ex:x	--: 	op:>	--: 	va:$a	--:/b
+@@ case	bash/array indexes	bash
+echo ${a[1]}
+echo ${a[12]x}
+echo ${a[i+1]}
+echo ${a[$i]}
+echo ${a[1a]}
+echo ${a[-1]}
+echo ${#a[1]}
+@@ tokens
+bu:echo	--: 	va:${a	op:[	dv:1	op:]	va:}
+bu:echo	--: 	va:${a	op:[	dv:12	op:]	er:x	va:}
+bu:echo	--: 	va:${a	op:[	--:i+1	op:]	va:}
+bu:echo	--: 	va:${a	op:[	va:$i	op:]	va:}
+bu:echo	--: 	va:${a	op:[	dv:1	--:a	op:]	va:}
+bu:echo	--: 	va:${a	op:[	--:-1	op:]	va:}
+bu:echo	--: 	va:${	op:#	va:a	op:[	dv:1	op:]	va:}
+@@ case	bash/parameter operators	bash
+echo ${x@Q}
+echo ${x y}
+echo ${x[1]@Q}
+echo ${!x*}
+echo ${!x@}
+echo ${x.y}
+echo ${x[1]x}
+echo ${x~}
+echo ${x[1]:2}
+echo ${x[1]#a}
+@@ tokens
+bu:echo	--: 	va:${x	op:@	va:Q}
+bu:echo	--: 	va:${x	er: y	va:}
+bu:echo	--: 	va:${x	op:[	dv:1	op:]@	va:Q}
+bu:echo	--: 	va:${	op:!	va:x	op:*	va:}
+bu:echo	--: 	va:${	op:!	va:x	op:@	va:}
+bu:echo	--: 	va:${x	er:.y	va:}
+bu:echo	--: 	va:${x	op:[	dv:1	op:]	er:x	va:}
+bu:echo	--: 	va:${x	er:~	va:}
+bu:echo	--: 	va:${x	op:[	dv:1	op:]:	dv:2	va:}
+bu:echo	--: 	va:${x	op:[	dv:1	op:]#	--:a	va:}
+@@ case	bash/parameter expansions 1	bash
+echo ${x} ${x:-a} ${x:=a} ${x:+a} ${x:?a} ${x-a} ${x=a} ${x+a} ${x?a}
+echo ${#x} ${#x[@]} ${x[@]} ${x[*]} ${!x} ${!x[@]}
+echo ${x#a} ${x##a} ${x%a} ${x%%a} ${x/a/b} ${x//a/b} ${x/#a/b} ${x/%a/b}
+echo ${x^} ${x^^} ${x,} ${x,,} ${x:1} ${x:1:2} ${x: -1} ${x:(-1)}
+echo ${1} ${10} ${@} ${*} ${#} ${?} ${$} ${!} ${-} ${_}
+echo ${x[i]} ${x[$i]} ${x[i+1]} ${x["a"]} ${x[1]:-a} ${x[@]:1:2}
+echo "${x}" "${x:-$y}" "${x[0]}" "${#x[@]}"
+echo ${x
+@@ tokens
+bu:echo	--: 	va:${x}	--: 	va:${x	op::-	--:a	va:}	--: 	va:${x	op::=	--:a	va:}	--: 	va:${x	op::+	--:a	va:}	--: 	va:${x	op::?	--:a	va:}	--: 	va:${x	op:-	--:a	va:}	--: 	va:${x	op:=	--:a	va:}	--: 	va:${x	op:+	--:a	va:}	--: 	va:${x	op:?	--:a	va:}
+bu:echo	--: 	va:${	op:#	va:x}	--: 	va:${	op:#	va:x	op:[@]	va:}	--: 	va:${x	op:[@]	va:}	--: 	va:${x	op:[*]	va:}	--: 	va:${	op:!	va:x}	--: 	va:${	op:!	va:x	op:[@]	va:}
+bu:echo	--: 	va:${x	op:#	--:a	va:}	--: 	va:${x	op:##	--:a	va:}	--: 	va:${x	op:%	--:a	va:}	--: 	va:${x	op:%%	--:a	va:}	--: 	va:${x	op:/	ss:a	op:/	--:b	va:}	--: 	va:${x	op://	ss:a	op:/	--:b	va:}	--: 	va:${x	op:/#	ss:a	op:/	--:b	va:}	--: 	va:${x	op:/%	ss:a	op:/	--:b	va:}
+bu:echo	--: 	va:${x	op:^	va:}	--: 	va:${x	op:^^	va:}	--: 	va:${x	op:,	va:}	--: 	va:${x	op:,,	va:}	--: 	va:${x	op::	dv:1	va:}	--: 	va:${x	op::	dv:1	op::	dv:2	va:}	--: 	va:${x	op::	--: -	dv:1	va:}	--: 	va:${x	op::	--:(-	dv:1	--:)	va:}
+bu:echo	--: 	va:${1}	--: 	va:${10}	--: 	va:${@}	--: 	va:${*}	--: 	va:${	op:#	va:}	--: 	va:${?}	--: 	va:${$}	--: 	va:${!}	--: 	va:${-}	--: 	va:${_}
+bu:echo	--: 	va:${x	op:[	--:i	op:]	va:}	--: 	va:${x	op:[	va:$i	op:]	va:}	--: 	va:${x	op:[	--:i+1	op:]	va:}	--: 	va:${x	op:[	st:"a"	op:]	va:}	--: 	va:${x	op:[	dv:1	op:]:-	--:a	va:}	--: 	va:${x	op:[@]:	dv:1	op::	dv:2	va:}
+bu:echo	--: 	st:"	va:${x}	st:"	--: 	st:"	va:${x	op::-	va:$y}	st:"	--: 	st:"	va:${x	op:[	dv:0	op:]	va:}	st:"	--: 	st:"	va:${	op:#	va:x	op:[@]	va:}	st:"
+bu:echo	--: 	va:${x
+@@ case	bash/parameter expansions 2	bash
+echo ${}
+echo ${x:}
+echo ${x@P} ${x@a} ${!x@} ${!x*} ${x[0]@Q}
+@@ tokens
+bu:echo	--: 	va:${}
+bu:echo	--: 	va:${x	op::	va:}
+bu:echo	--: 	va:${x	op:@	va:P}	--: 	va:${x	op:@	va:a}	--: 	va:${	op:!	va:x	op:@	va:}	--: 	va:${	op:!	va:x	op:*	va:}	--: 	va:${x	op:[	dv:0	op:]@	va:Q}
+@@ case	bash/brace lists in parameter words	bash
+echo ${x:-{a,b}/c}
+echo ${x:-{a,b}c}
+echo ${x:-{1..3}c}
+echo ${x:-a{b,c}d}
+echo ${x#{a,b}}
+echo ${x:-{a,b}}
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:{a,b	va:}	--:/c}
+bu:echo	--: 	va:${x	op::-	--:{a,b	va:}	--:c}
+bu:echo	--: 	va:${x	op::-	--:{1..3	va:}	--:c}
+bu:echo	--: 	va:${x	op::-	--:a{b,c	va:}	--:d}
+bu:echo	--: 	va:${x	op:#	--:{a,b	va:}	--:}
+bu:echo	--: 	va:${x	op::-	--:{a,b	va:}	--:}
+@@ case	bash/line continuations 1	bash
+echo ${x:-a\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a	dt:\\
+@@ case	bash/line continuations 2	bash
+echo ${x:-a/b\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b	dt:\\
+@@ case	bash/line continuations 3	bash
+echo a/b\
+@@ tokens
+bu:echo	--: a/b	dt:\\
+@@ case	bash/line continuations 4	bash
+echo ${x:-a*\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	dt:\\
+@@ case	bash/line continuations 5	bash
+echo ${x#a/\
+@@ tokens
+bu:echo	--: 	va:${x	op:#	--:a/	dt:\\
+@@ case	bash/line continuations 6	bash
+echo ${x#a\
+@@ tokens
+bu:echo	--: 	va:${x	op:#	--:a	dt:\\
+@@ case	bash/line continuations 7	bash
+echo ${x:-a/b\ \
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b\\ 	dt:\\
+@@ case	bash/line continuations 8	bash
+echo ${x/a*b/c}
+echo ${x/a?b/c}
+echo ${x//*/c}
+echo ${x/[ab]/c}
+echo ${x/a\*b/c}
+echo ${x/*}
+echo ${x/a\
+@@ tokens
+bu:echo	--: 	va:${x	op:/	ss:a	pp:*	ss:b	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	ss:a	pp:?	ss:b	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op://	pp:*	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	ss:[ab]	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\*	ss:b	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	pp:*	va:}
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\
+@@ case	bash/line continuations 9	bash
+echo ${x/a/b\
+@@ tokens
+bu:echo	--: 	va:${x	op:/	ss:a	op:/	--:b	dt:\\
+@@ case	bash/line continuations 10	bash
+echo ${x:1\
+@@ tokens
+bu:echo	--: 	va:${x	op::	dv:1	dt:\\
+@@ case	bash/line continuations 11	bash
+echo ${x[a\
+@@ tokens
+bu:echo	--: 	va:${x	op:[	--:a	dt:\\
+@@ case	bash/line continuations 12	bash
+x --a=b\
+@@ tokens
+ex:x	--: 	at:--a	op:=	--:b	dt:\\
+@@ case	bash/line continuations 13	bash
+x >a/b\
+@@ tokens
+ex:x	--: 	op:>	--:a/b	dt:\\
+@@ case	bash/line continuations 14	bash
+x a*b\
+@@ tokens
+ex:x	--: a	pp:*	--:b	dt:\\
+@@ case	bash/line continuations 15	bash
+x [ab]c\
+@@ tokens
+ex:x	--: 	pp:[	ss:ab	pp:]	--:c	dt:\\
+@@ case	bash/line continuations 16	bash
+echo "${x:-a\
+@@ tokens
+bu:echo	--: 	st:"	va:${x	op::-	--:a	dt:\\
+@@ case	bash/line continuations 17	bash
+echo ${x/a/*\
+@@ tokens
+bu:echo	--: 	va:${x	op:/	ss:a	op:/	pp:*	dt:\\
+@@ case	bash/line continuations 18	bash
+echo ${x:-$(a\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	va:$(	ex:a	dt:\\
+@@ case	bash/line continuations 19	bash
+echo ${x^^\
+@@ tokens
+bu:echo	--: 	va:${x	op:^^	dt:\\
+@@ case	bash/line continuations 20	bash
+echo ${x/a*b?c}
+echo ${x/#a*}
+echo ${x/%*b}
+echo ${x:-a/{b,c}d}
+echo ${x:-a*{b,c\ d}
+echo ${x:-{1..3}\ c}
+x <you> --bind 0\
+@@ tokens
+bu:echo	--: 	va:${x	op:/	ss:a	pp:*	ss:b	pp:?	ss:c	va:}
+bu:echo	--: 	va:${x	op:/#	ss:a	pp:*	va:}
+bu:echo	--: 	va:${x	op:/%	pp:*	ss:b	va:}
+bu:echo	--: 	va:${x	op::-	--:a/{b,c	va:}	--:d}
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	--:{b,c\\ d	va:}
+bu:echo	--: 	va:${x	op::-	--:{1..3	va:}	dt:\\ 	--:c}
+ex:x	--: 	op:<	--:you	op:>	--: --bind 0	dt:\\
+@@ case	bash/line continuations 21	bash
+x <in --opt\
+@@ tokens
+ex:x	--: 	op:<	--:in 	at:--opt	dt:\\
+@@ case	bash/line continuations 22	bash
+x >out a --opt\
+@@ tokens
+ex:x	--: 	op:>	--:out a 	at:--opt	dt:\\
+@@ case	bash/line continuations 23	bash
+x <in; y --opt\
+@@ tokens
+ex:x	--: 	op:<	--:in	kw:;	--: 	ex:y	--: 	at:--opt	dt:\\
+@@ case	bash/line continuations 24	bash
+x <<< a --opt\
+@@ tokens
+ex:x	--: 	op:<<<	--: a 	at:--opt	dt:\\
+@@ case	bash/line continuations 25	bash
+x <in $a --c\
+@@ tokens
+ex:x	--: 	op:<	--:in 	va:$a	--: 	at:--c	dt:\\
+@@ case	bash/line continuations 26	bash
+x <in {a,b} --c\
+@@ tokens
+ex:x	--: 	op:<	--:in 	dt:{a	op:,	dt:b}	--: 	at:--c	dt:\\
+@@ case	bash/line continuations 27	bash
+x <in # c\
+@@ tokens
+ex:x	--: 	op:<	--:in 	co:# c\\
+@@ case	bash/line continuations 28	bash
+x <you> a\ b\
+@@ tokens
+ex:x	--: 	op:<	--:you	op:>	--: a\\ b	dt:\\
+@@ case	bash/line continuations 29	bash
+x > a\ b c\ d\
+@@ tokens
+ex:x	--: 	op:>	--: a\\ b c	dt:\\ 	--:d	dt:\\
+@@ case	bash/line continuations 30	bash
+x > $a\ b\
+@@ tokens
+ex:x	--: 	op:>	--: 	va:$a	dt:\\ 	--:b	dt:\\
+@@ case	bash/line continuations 31	bash
+x >a*\ b\
+@@ tokens
+ex:x	--: 	op:>	--:a	pp:*	dt:\\ 	--:b	dt:\\
+@@ case	bash/line continuations 32	bash
+x >-a\ b\
+@@ tokens
+ex:x	--: 	op:>	--:-a\\ b	dt:\\
+@@ case	bash/line continuations 33	bash
+x >a$(b)\ c\
+@@ tokens
+ex:x	--: 	op:>	--:a	va:$(	ex:b	va:)	dt:\\ 	--:c	dt:\\
+@@ case	bash/line continuations 34	bash
+x >	a\ b\
+@@ tokens
+ex:x	--: 	op:>	--:\ta\\ b	dt:\\
+@@ case	bash/line continuations 35	bash
+x >a b --c\
+@@ tokens
+ex:x	--: 	op:>	--:a b 	at:--c	dt:\\
+@@ case	bash/line continuations 36	bash
+x <>a\ b c\ d\
+@@ tokens
+ex:x	--: 	op:<>	--:a\\ b c	dt:\\ 	--:d	dt:\\
+@@ case	bash/line continuations 37	bash
+x <a> <b> --c\
+@@ tokens
+ex:x	--: 	op:<	--:a	op:>	--: 	op:<	--:b	op:>	--: --c	dt:\\
+@@ case	bash/line continuations 38	bash
+x <a>\
+@@ tokens
+ex:x	--: 	op:<	--:a	op:>	dt:\\
+@@ case	bash/line continuations 39	bash
+[ -f x ] --a\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a	dt:\\
+@@ case	bash/line continuations 40	bash
+[ --opt ]\
+@@ tokens
+bu:[	--: --opt ]	dt:\\
+@@ case	bash/line continuations 41	bash
+[[ -opt N ]]\
+@@ tokens
+kw:[[	--: -opt N ]]	dt:\\
+@@ case	bash/line continuations 42	bash
+[ a\ b ]\
+@@ tokens
+bu:[	--: a	dt:\\ 	--:b ]	dt:\\
+@@ case	bash/line continuations 43	bash
+[ -f x ] && y --z\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	kw:&&	--: 	ex:y	--: 	at:--z	dt:\\
+@@ case	bash/line continuations 44	bash
+[[ x ]] "y" --z\
+@@ tokens
+kw:[[	--: x 	kw:]]	--: 	st:"y"	--: 	at:--z	dt:\\
+@@ case	bash/line continuations 45	bash
+[ x ] 1\
+@@ tokens
+bu:[	--: x 	bu:]	--: 	ex:1	dt:\\
+@@ case	bash/line continuations 46	bash
+[[ x ]]	--a\
+@@ tokens
+kw:[[	--: x 	kw:]]	--:\t	ex:--a	dt:\\
+@@ case	bash/line continuations 47	bash
+[[ x == --a ]]\
+@@ tokens
+kw:[[	--: x 	ot:==	--: --a 	er:]]\\
+@@ case	bash/line continuations 48	bash
+[ ! -f x ]\
+@@ tokens
+bu:[	--: 	ot:!	--: 	ot:-f	--: x 	er:]\\
+@@ case	bash/line continuations 49	bash
+[[ -f x && -d y ]]\
+@@ tokens
+kw:[[	--: 	ot:-f	--: x 	kw:&&	--: 	ot:-d	--: y ]]	dt:\\
+@@ case	bash/line continuations 50	bash
+[ x -f ]\
+@@ tokens
+bu:[	--: x -f ]	dt:\\
+@@ case	bash/line continuations 51	bash
+[[ ( -f x ) ]]\
+@@ tokens
+kw:[[	--: 	op:(	--: 	ot:-f	--: x 	op:)	--: ]]	dt:\\
+@@ case	bash/line continuations 52	bash
+[ $x -f y ]\
+@@ tokens
+bu:[	--: 	va:$x	--: -f y 	er:]\\
+@@ case	bash/line continuations 53	bash
+[ -fx ]\
+@@ tokens
+bu:[	--: -fx ]	dt:\\
+@@ case	bash/line continuations 54	bash
+[ x -nt y -f z ]\
+@@ tokens
+bu:[	--: x 	ot:-nt	--: y 	er:-f	--: 	ex:z	--: ]	dt:\\
+@@ case	bash/line continuations 55	bash
+[ x ] 2>&1 --a\
+@@ tokens
+bu:[	--: x 	bu:]	--: 	dv:2	op:>&	dv:1	--: 	ex:--a	dt:\\
+@@ case	bash/line continuations 56	bash
+[ x ]x --a\
+@@ tokens
+bu:[	--: x ]x --a	dt:\\
+@@ case	bash/line continuations 57	bash
+[[ x ]]x --a\
+@@ tokens
+kw:[[	--: x ]]x --a	dt:\\
+@@ case	bash/line continuations 58	bash
+[ x ] `y`\
+@@ tokens
+bu:[	--: x 	bu:]	--: 	kw:`	ex:y	kw:`	dt:\\
+@@ case	bash/line continuations 59	bash
+[[ -n "$1" ]] && y --z\
+@@ tokens
+kw:[[	--: 	ot:-n	--: 	st:"	va:$1	st:"	--: 	kw:]]	--: 	kw:&&	--: 	ex:y	--: 	at:--z	dt:\\
+@@ case	bash/line continuations 60	bash
+echo ${x/a\/b/c\ d} e\
+@@ tokens
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\/	ss:b	op:/	--:c	dt:\\ 	--:d	va:}	--: e	dt:\\
+@@ case	bash/line continuations 61	bash
+x >a}b\ c\
+@@ tokens
+ex:x	--: 	op:>	--:a}b\\ c	dt:\\
+@@ case	bash/line continuations 62	bash
+x >[a\ b\
+@@ tokens
+ex:x	--: 	op:>	--:[a	dt:\\ 	--:b	dt:\\
+@@ case	bash/line continuations 63	bash
+case a/b\ c in x) y;; esac\
+@@ tokens
+cf:case	--: a/b	dt:\\ 	--:c 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 64	bash
+echo ${x:-a/b}c\ d}\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}	--:c	dt:\\ 	--:d}	dt:\\
+@@ case	bash/line continuations 65	bash
+echo ${x:-$(a/b\ c)}\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	va:$(	ex:a/b\\ c	va:)}	dt:\\
+@@ case	bash/line continuations 66	bash
+echo ${x:-[a]b\ c}\
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:[a]b	dt:\\ 	--:c	va:}	dt:\\
+@@ case	bash/line continuations 67	bash
+x > \ a b\ c\
+@@ tokens
+ex:x	--: 	op:>	--: 	dt:\\ 	--:a b	dt:\\ 	--:c	dt:\\
+@@ case	bash/line continuations 68	bash
+[b]c x\
+@@ tokens
+ex:[b]c	--: x	dt:\\
+@@ case	bash/line continuations 69	bash
+done\ x\
+@@ tokens
+cf:done	ex:\\ x	dt:\\
+@@ case	bash/line continuations 70	bash
+case\ x in y) z;; esac\
+@@ tokens
+cf:case	dt:\\ 	--:x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 71	bash
+x >&-\
+@@ tokens
+ex:x	--: 	op:>&	--:-	dt:\\
+@@ case	bash/line continuations 72	bash
+case a\ b in x) y;; esac\
+@@ tokens
+cf:case	--: a	dt:\\ 	--:b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 73	bash
+case a{b,c} in x) y;; esac\
+@@ tokens
+cf:case	--: a{b,c} 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 74	bash
+case `x` in x) y;; esac\
+@@ tokens
+cf:case	--: 	kw:`	ex:x	kw:`	--: 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 75	bash
+case a <b in x) y;; esac\
+@@ tokens
+cf:case	--: a <b 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 76	bash
+case {1..2} in x) y;; esac\
+@@ tokens
+cf:case	--: {1..2} 	kw:in	--: 	ss:x	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 77	bash
+x <&- y\
+@@ tokens
+ex:x	--: 	op:<&	--:- y	dt:\\
+@@ case	bash/line continuations 78	bash
+local\ x y\
+@@ tokens
+bu:local	dt:\\ 	--:x y	dt:\\
+@@ case	bash/line continuations 79	bash
+read a\ b c\
+@@ tokens
+bu:read	--: 	va:a	dt:\\ 	--:b 	va:c	dt:\\
+@@ case	bash/line continuations 80	bash
+[\ x ]\
+@@ tokens
+ex:[\\ x	--: ]	dt:\\
+@@ case	bash/line continuations 81	bash
+case x in a\|b) y;; esac\
+@@ tokens
+cf:case	--: x 	kw:in	--: 	ss:a	dt:\\|	ss:b	kw:)	--: 	ex:y	cf:;;	--: 	cf:esac	dt:\\
+@@ case	bash/line continuations 82	bash
+echo ${x//a\ b/c}\
+@@ tokens
+bu:echo	--: 	va:${x	op://	ss:a	dt:\\ 	ss:b	op:/	--:c	va:}	dt:\\
+@@ case	bash/line continuations 83	bash
+x >a[b c\ d\
+@@ tokens
+ex:x	--: 	op:>	--:a[b c	dt:\\ 	--:d	dt:\\
+@@ case	bash/line continuations 84	bash
+done > f x\
+@@ tokens
+cf:done	--: 	op:>	--: f 	ex:x	dt:\\
+@@ case	bash/line continuations 85	bash
+done)\
+@@ tokens
+cf:done	er:)	dt:\\
+@@ case	bash/line continuations 86	bash
+read a$b c\
+@@ tokens
+bu:read	--: 	va:a$b	--: 	va:c	dt:\\
+@@ case	bash/line continuations 87	bash
+local -a x=(1 2)\
+@@ tokens
+bu:local	--: 	at:-a	--: 	va:x	op:=	va:(	--:1 2	va:)	dt:\\
+@@ case	bash/line continuations 88	bash
+[ x y z ]\
+@@ tokens
+bu:[	--: x y z 	er:]\\
+@@ case	bash/line continuations 89	bash
+[ -f x y ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	er:y	--: 	ex:]	dt:\\
+@@ case	bash/line continuations 90	bash
+[ -f x -o -d y ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	ot:-o	--: 	ot:-d	--: y 	er:]\\
+@@ case	bash/line continuations 91	bash
+[ x = y -o z = w ]\
+@@ tokens
+bu:[	--: x 	ot:=	--: y 	ot:-o	--: z 	ot:=	--: w 	er:]\\
+@@ case	bash/line continuations 92	bash
+[ ! x = y ]\
+@@ tokens
+bu:[	--: 	ot:!	--: x 	ot:=	--: y 	er:]\\
+@@ case	bash/line continuations 93	bash
+[ x ! y ]\
+@@ tokens
+bu:[	--: x ! y 	er:]\\
+@@ case	bash/line continuations 94	bash
+[ -f -a ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: -a 	er:]\\
+@@ case	bash/line continuations 95	bash
+[ "$a" != "$b" -o -n "$c" ]\
+@@ tokens
+bu:[	--: 	st:"	va:$a	st:"	--: 	ot:!=	--: 	st:"	va:$b	st:"	--: 	ot:-o	--: 	ot:-n	--: 	st:"	va:$c	st:"	--: 	er:]\\
+@@ case	bash/line continuations 96	bash
+[[ x == y -a -f z ]]\
+@@ tokens
+kw:[[	--: x 	ot:==	--: y 	er:-a	--: 	ex:-f	--: z ]]	dt:\\
+@@ case	bash/line continuations 97	bash
+[[ ( x ) ]]\
+@@ tokens
+kw:[[	--: 	op:(	--: x 	op:)	--: ]]	dt:\\
+@@ case	bash/line continuations 98	bash
+[[ x = y z ]]\
+@@ tokens
+kw:[[	--: x 	ot:=	--: y 	er:z	--: 	ex:]]	dt:\\
+@@ case	bash/line continuations 99	bash
+[ -f x ] && [ -d y ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	kw:&&	--: 	bu:[	--: 	ot:-d	--: y 	er:]\\
+@@ case	bash/line continuations 100	bash
+[ -z "${x:-}" ]\
+@@ tokens
+bu:[	--: 	ot:-z	--: 	st:"	va:${x	op::-	va:}	st:"	--: 	er:]\\
+@@ case	bash/line continuations 101	bash
+[ x -nt y z ] w\
+@@ tokens
+bu:[	--: x 	ot:-nt	--: y 	er:z	--: 	ex:]	--: w	dt:\\
+@@ case	bash/line continuations 102	bash
+[ -f ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: ]	dt:\\
+@@ case	bash/line continuations 103	bash
+[ ]\
+@@ tokens
+bu:[	--: ]	dt:\\
+@@ case	bash/line continuations 104	bash
+[ x >y ]\
+@@ tokens
+bu:[	--: x 	er:>	--:y ]	dt:\\
+@@ case	bash/line continuations 105	bash
+[[ x =~ a ]] && y\
+@@ tokens
+kw:[[	--: x 	ot:=~	--: 	ss:a	--: 	kw:]]	--: 	kw:&&	--: 	ex:y	dt:\\
+@@ case	bash/line continuations 106	bash
+[ x = y ] && z\
+@@ tokens
+bu:[	--: x 	ot:=	--: y 	bu:]	--: 	kw:&&	--: 	ex:z	dt:\\
+@@ case	bash/line continuations 107	bash
+[ $(x) = y ]\
+@@ tokens
+bu:[	--: 	va:$(	ex:x	va:)	--: 	ot:=	--: y 	er:]\\
+@@ case	bash/line continuations 108	bash
+[ x = y]\
+@@ tokens
+bu:[	--: x 	ot:=	--: y]	dt:\\
+@@ case	bash/line continuations 109	bash
+[[ -f x]] y\
+@@ tokens
+kw:[[	--: 	ot:-f	--: x]] y	dt:\\
+@@ case	bash/line continuations 110	bash
+[[ x -eq 1 || y -lt 2 ]]\
+@@ tokens
+kw:[[	--: x 	ot:-eq	--: 1 	kw:||	--: y 	ot:-lt	--: 2 	er:]]\\
+@@ case	bash/line continuations 111	bash
+[[ ( x ) y ]]\
+@@ tokens
+kw:[[	--: 	op:(	--: x 	op:)	--: y ]]	dt:\\
+@@ case	bash/line continuations 112	bash
+[ ! -f x -a ! -d y ]\
+@@ tokens
+bu:[	--: 	ot:!	--: 	ot:-f	--: x 	ot:-a	--: 	ot:!	--: 	ot:-d	--: y 	er:]\\
+@@ case	bash/line continuations 113	bash
+[ -f x -a y = z ]\
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	ot:-a	--: y 	ot:=	--: z 	er:]\\
+@@ case	bash/line continuations 114	bash
+[[ -n $x ]] && y\
+@@ tokens
+kw:[[	--: 	ot:-n	--: 	va:$x	--: 	kw:]]	--: 	kw:&&	--: 	ex:y	dt:\\
+@@ case	bash/line continuations 115	bash
+x > "${a[1]}/b"\
+@@ tokens
+ex:x	--: 	op:>	--: 	st:"	va:${a	op:[	dv:1	op:]	va:}	st:/b"	dt:\\
+@@ case	bash/line continuations 116	bash
+echo ${a[1]}\
+@@ tokens
+bu:echo	--: 	va:${a	op:[	dv:1	op:]	va:}	dt:\\
+@@ case	bash/line continuations 117	bash
+echo ${a[$i]}\
+@@ tokens
+bu:echo	--: 	va:${a	op:[	va:$i	op:]	va:}	dt:\\
+@@ case	bash/line continuations 118	bash
+echo ${#a[1]}\
+@@ tokens
+bu:echo	--: 	va:${	op:#	va:a	op:[	dv:1	op:]	va:}	dt:\\
+@@ case	bash/line continuations 119	bash
+x > *\
+@@ tokens
+ex:x	--: 	op:>	--: 	pp:*	dt:\\
+@@ case	bash/line continuations 120	bash
+x >{a,b} y\
+@@ tokens
+ex:x	--: 	op:>	dt:{a	op:,	dt:b}	--: y	dt:\\
+@@ case	bash/line continuations 121	bash
+echo ${x[1]@Q}\
+@@ tokens
+bu:echo	--: 	va:${x	op:[	dv:1	op:]@	va:Q}	dt:\\
+@@ case	bash/line continuations 122	bash
+echo ${x.y}\
+@@ tokens
+bu:echo	--: 	va:${x	er:.y	va:}	dt:\\
+@@ case	bash/line continuations 123	bash
+echo ${x[1]:2}\
+@@ tokens
+bu:echo	--: 	va:${x	op:[	dv:1	op:]:	dv:2	va:}	dt:\\
+@@ case	bash/line continuations 124	bash
+echo ${#x} ${#x[@]} ${x[@]} ${x[*]} ${!x} ${!x[@]}\
+@@ tokens
+bu:echo	--: 	va:${	op:#	va:x}	--: 	va:${	op:#	va:x	op:[@]	va:}	--: 	va:${x	op:[@]	va:}	--: 	va:${x	op:[*]	va:}	--: 	va:${	op:!	va:x}	--: 	va:${	op:!	va:x	op:[@]	va:}	dt:\\
+@@ case	bash/line continuations 125	bash
+echo ${1} ${10} ${@} ${*} ${#} ${?} ${$} ${!} ${-} ${_}\
+@@ tokens
+bu:echo	--: 	va:${1}	--: 	va:${10}	--: 	va:${@}	--: 	va:${*}	--: 	va:${	op:#	va:}	--: 	va:${?}	--: 	va:${$}	--: 	va:${!}	--: 	va:${-}	--: 	va:${_}	dt:\\
+@@ case	bash/line continuations 126	bash
+echo ${}\
+@@ tokens
+bu:echo	--: 	va:${}	dt:\\
+@@ case	bash/case modification and search patterns 1	bash
+echo ${x^^a*b}
+echo ${x,,[ab]}
+echo ${x^a?}
+echo ${x,$y}
+echo ${x^^a\ b}
+echo ${x^^a/b}
+echo ${x^^}
+echo ${x^^a}b
+echo ${x^^a b}
+echo ${x^^a\
+@@ tokens
+bu:echo	--: 	va:${x	op:^^	ss:a	pp:*	ss:b	va:}
+bu:echo	--: 	va:${x	op:,,	ss:[ab]	va:}
+bu:echo	--: 	va:${x	op:^	ss:a	pp:?	va:}
+bu:echo	--: 	va:${x	op:,	va:$y}
+bu:echo	--: 	va:${x	op:^^	ss:a	dt:\\ 	ss:b	va:}
+bu:echo	--: 	va:${x	op:^^	ss:a/b	va:}
+bu:echo	--: 	va:${x	op:^^	va:}
+bu:echo	--: 	va:${x	op:^^	ss:a	va:}	--:b
+bu:echo	--: 	va:${x	op:^^	ss:a b	va:}
+bu:echo	--: 	va:${x	op:^^	ss:a	dt:\\
+@@ case	bash/case modification and search patterns 2	bash
+echo ${x\
+@@ tokens
+bu:echo	--: 	va:${x	er:\\
+@@ case	bash/case modification and search patterns 3	bash
+echo ${x:\
+@@ tokens
+bu:echo	--: 	va:${x	op::	dt:\\
+@@ case	bash/case modification and search patterns 4	bash
+echo ${x#\
+@@ tokens
+bu:echo	--: 	va:${x	op:#	dt:\\
+@@ case	bash/case modification and search patterns 5	bash
+echo ${x/$y/c}
+echo ${x/a$y/c}
+echo ${x,a$y}
+echo ${x,${y}}
+echo ${x^"a"}
+echo ${x/"a"/c}
+echo ${x^^$(y)}
+echo ${x,,a}}
+echo ${x^^a{b,c}}
+@@ tokens
+bu:echo	--: 	va:${x	op:/	va:$y	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:/	ss:a	va:$y	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:,	ss:a	va:$y}
+bu:echo	--: 	va:${x	op:,	va:${y}}
+bu:echo	--: 	va:${x	op:^	st:"a"	va:}
+bu:echo	--: 	va:${x	op:/	st:"a"	op:/	--:c	va:}
+bu:echo	--: 	va:${x	op:^^	va:$(	ex:y	va:)}
+bu:echo	--: 	va:${x	op:,,	ss:a	va:}	--:}
+bu:echo	--: 	va:${x	op:^^	ss:a{b,c	va:}	--:}
+@@ case	bash/words after esac	bash
+case x in y) z;; esac\ a
+case x in y) z;; esac\
+case x in y) z; esac\
+case x in y) z; esac\ b
+case x in y) z;; esac
+case x in y) z;; esac x
+case x in y) z;; esac -a
+case x in y) z;; esac; x
+case x in y) z;; esac | x
+case x in y) z;; esac > f
+case x in y) z;; esac && x -a
+case x in y) z;; esac echo
+case x in y) z;; esac x y
+case x in y) z;; esac )
+case x in y) z;; esac }
+case x in y) z;; esac fi
+case x in y) z;; esac $x
+case x in y) z; esac x
+case x in y) z; esac -a
+case x in y) z; esac; x
+case x in y) z; esac | x
+case x in y) z; esac > f
+case x in y) z; esac && x -a
+case x in y) z; esac echo
+case x in y) z; esac x y
+case x in y) z; esac )
+case x in y) z; esac }
+case x in y) z; esac fi
+case x in y) z; esac $x
+@@ tokens
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	ex:\\ a
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	dt:\\
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	dt:\\
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	ex:\\ b
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	ex:-a
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	kw:;	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	kw:|	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	op:>	--: f
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	kw:&&	--: 	ex:x	--: 	at:-a
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	bu:echo
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	ex:x	--: y
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	er:)
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	er:}
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	cf:fi
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	cf:;;	--: 	cf:esac	--: 	va:$x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	ex:-a
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	kw:;	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	kw:|	--: 	ex:x
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	op:>	--: f
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	kw:&&	--: 	ex:x	--: 	at:-a
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	bu:echo
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	ex:x	--: y
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	er:)
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	er:}
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	cf:fi
+cf:case	--: x 	kw:in	--: 	ss:y	kw:)	--: 	ex:z	kw:;	--: 	cf:esac	--: 	va:$x
+@@ case	bash/line ends in parameter expansions and tests 1	bash
+echo ${x:-a
+echo b}
+echo ${x:-a b
+echo c}
+echo ${x
+echo}
+echo ${x:-a/b
+echo c
+echo ${x:-ab
+echo c
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a
+--:echo b	va:}
+bu:echo	--: 	va:${x	op::-	--:a b
+--:echo c	va:}
+bu:echo	--: 	va:${x
+er:echo	va:}
+bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: c
+bu:echo	--: 	va:${x	op::-	--:ab
+--:echo c
+@@ case	bash/line ends in parameter expansions and tests 2	bash
+echo ${x:-a\ b
+echo c
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a	dt:\\ 	--:b
+--:echo c
+@@ case	bash/line ends in parameter expansions and tests 3	bash
+echo ${x:-a*b
+echo c
+echo ${x:-"a
+b"}
+echo ${x:-a/b c
+echo d
+echo ${x:-a/b
+}
+x a/b
+echo
+x a*b
+echo
+}
+echo a
+}
+(echo ${x:-a/b
+echo c)
+x $(echo ${x:-a/b
+echo c)
+echo ${x:-a/b
+echo ${y}
+echo ${x:-a/b
+-c d
+echo ${x:-a/b
+)
+echo ${x:-a/b
+fi
+if x; then echo ${x:-a/b
+fi
+echo ${x:-a?b
+c
+echo ${x:-a[b]c
+d
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	--:b
+bu:echo	--: c
+bu:echo	--: 	va:${x	op::-	st:"a
+st:b"	va:}
+bu:echo	--: 	va:${x	op::-	--:a/b c
+bu:echo	--: d
+bu:echo	--: 	va:${x	op::-	--:a/b
+er:}
+ex:x	--: a/b
+bu:echo
+ex:x	--: a	pp:*	--:b
+bu:echo
+er:}
+bu:echo	--: a
+er:}
+kw:(	bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: c	kw:)
+ex:x	--: 	va:$(	bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: c	va:)
+bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: 	va:${y}
+bu:echo	--: 	va:${x	op::-	--:a/b
+ex:-c	--: d
+bu:echo	--: 	va:${x	op::-	--:a/b
+er:)
+bu:echo	--: 	va:${x	op::-	--:a/b
+cf:fi
+cf:if	--: 	ex:x	kw:;	--: 	cf:then	--: 	bu:echo	--: 	va:${x	op::-	--:a/b
+cf:fi
+bu:echo	--: 	va:${x	op::-	--:a	pp:?	--:b
+ex:c
+bu:echo	--: 	va:${x	op::-	--:a[b]c
+--:d
+@@ case	bash/line ends in parameter expansions and tests 4	bash
+echo ${x:-a/b*c
+d
+echo ${x:-a/
+d
+echo ${x#a/b
+d
+echo ${x/a\/b/c
+d
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b	pp:*	--:c
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a/
+ex:d
+bu:echo	--: 	va:${x	op:#	--:a/b
+ex:d
+bu:echo	--: 	va:${x	op:/	ss:a	dt:\\/	ss:b	op:/	--:c
+--:d
+@@ case	bash/line ends in parameter expansions and tests 5	bash
+echo ${x:-a/b\
+d
+case ${x:-a/b
+in
+echo "${x:-ab
+c" d
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b	dt:\\
+--:d
+cf:case	--: 	va:${x	op::-	--:a/b
+er:in
+bu:echo	--: 	st:"	va:${x	op::-	--:ab
+--:c	st:" d
+@@ case	bash/line ends in parameter expansions and tests 6	bash
+in
+[[ -z c ]]
+x=${x:-a/b
+echo c
+x <${x:-a/b
+echo c
+echo ${x:-a/b}${y:-c/d
+echo e
+echo ${x:-a/b} ${y:-c*d
+echo e
+echo `x ${y:-a/b
+echo c`
+echo ${x:-a/b
+echo ${x:-a/b
+echo c
+echo ${x:-/
+d
+echo ${x:-a\ b/c
+d
+echo ${x:-$y/b
+d
+echo ${x:-"a"/b
+d
+echo ${x#a*b
+d
+echo ${x#*
+d
+echo ${x%a?b
+d
+echo ${x##*/
+d
+echo ${x/a/b/c
+d
+echo ${x/a*b/c
+d
+@@ tokens
+er:in
+kw:[[	--: 	ot:-z	--: c 	kw:]]
+va:x	op:=	va:${x	op::-	--:a/b
+bu:echo	--: c
+ex:x	--: 	op:<	va:${x	op::-	--:a/b
+bu:echo	--: c
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}${y	op::-	--:c/d
+bu:echo	--: e
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}	--: 	va:${y	op::-	--:c	pp:*	--:d
+bu:echo	--: e
+bu:echo	--: 	kw:`	ex:x	--: 	va:${y	op::-	--:a/b
+bu:echo	--: c	kw:`
+bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: 	va:${x	op::-	--:a/b
+bu:echo	--: c
+bu:echo	--: 	va:${x	op::-	--:/
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a\\ b/c
+ex:d
+bu:echo	--: 	va:${x	op::-	va:$y	--:/b
+ex:d
+bu:echo	--: 	va:${x	op::-	st:"a"	--:/b
+ex:d
+bu:echo	--: 	va:${x	op:#	--:a	pp:*	--:b
+ex:d
+bu:echo	--: 	va:${x	op:#	pp:*
+ex:d
+bu:echo	--: 	va:${x	op:%	--:a	pp:?	--:b
+ex:d
+bu:echo	--: 	va:${x	op:##	pp:*	--:/
+ex:d
+bu:echo	--: 	va:${x	op:/	ss:a	op:/	--:b/c
+ex:d
+bu:echo	--: 	va:${x	op:/	ss:a	pp:*	ss:b	op:/	--:c
+--:d
+@@ case	bash/line ends in parameter expansions and tests 7	bash
+echo ${x:1/2
+d
+@@ tokens
+bu:echo	--: 	va:${x	op::	dv:1	--:/	dv:2
+--:d
+@@ case	bash/line ends in parameter expansions and tests 8	bash
+echo ${x[a/b
+d
+@@ tokens
+bu:echo	--: 	va:${x	op:[	--:a/b
+--:d
+@@ case	bash/line ends in parameter expansions and tests 9	bash
+echo ${x:-a/b "q
+r" s}
+echo ${x:-a/b${y}
+c
+echo ${x:-a*
+c
+echo ${x:-*
+c
+echo ${x:-{a,b}/c
+d
+echo ${x:-a/b}
+c
+echo ${x:+a/b
+c
+echo ${x-a/b
+c
+echo ${x:=a?
+c
+echo ${x:-a/b c/d
+e
+echo ${x:-a/b'c
+d'
+echo ${x:-a[b]/c
+d
+echo ${x%/
+d
+echo ${x/a/
+d
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a/b 	st:"q
+st:r"	--: s	va:}
+bu:echo	--: 	va:${x	op::-	--:a/b	va:${y}
+ex:c
+bu:echo	--: 	va:${x	op::-	--:a	pp:*
+ex:c
+bu:echo	--: 	va:${x	op::-	pp:*
+ex:c
+bu:echo	--: 	va:${x	op::-	--:{a,b	va:}	--:/c
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a/b	va:}
+ex:c
+bu:echo	--: 	va:${x	op::+	--:a/b
+ex:c
+bu:echo	--: 	va:${x	op:-	--:a/b
+ex:c
+bu:echo	--: 	va:${x	op::=	--:a	pp:?
+ex:c
+bu:echo	--: 	va:${x	op::-	--:a/b c/d
+ex:e
+bu:echo	--: 	va:${x	op::-	--:a/b	st:'c
+st:d'
+bu:echo	--: 	va:${x	op::-	--:a[b]/c
+ex:d
+bu:echo	--: 	va:${x	op:%	--:/
+ex:d
+bu:echo	--: 	va:${x	op:/	ss:a	op:/
+--:d
+@@ case	bash/line ends in parameter expansions and tests 10	bash
+echo ${x:-a b/c
+d
+echo ${x:-a/b c
+d
+echo ${x:-a*b c
+d
+echo ${x:-a b
+c
+@@ tokens
+bu:echo	--: 	va:${x	op::-	--:a b/c
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a/b c
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a	pp:*	--:b c
+ex:d
+bu:echo	--: 	va:${x	op::-	--:a b
+--:c
+@@ case	bash/line ends in parameter expansions and tests 11	bash
+[ -f x ] y
+)
+[ -f x ] y
+}
+[ -f x ] y
+fi
+[ -f x ] y
+done
+[ -f x ] y
+esac
+[ -f x ] y
+echo b
+[ -f x ] y
+-c d
+[ -f x ] y
+]
+[ -f x ] y
+]]
+[[ x ]] y
+)
+[[ x ]] y
+}
+[[ x ]] y
+fi
+[[ x ]] y
+done
+[[ x ]] y
+esac
+[[ x ]] y
+echo b
+[[ x ]] y
+-c d
+[[ x ]] y
+]
+[[ x ]] y
+]]
+[ x ] y --z
+)
+[ x ] y --z
+}
+[ x ] y --z
+fi
+[ x ] y --z
+done
+[ x ] y --z
+esac
+[ x ] y --z
+echo b
+[ x ] y --z
+-c d
+[ x ] y --z
+]
+[ x ] y --z
+]]
+x a/b\
+)
+x a/b\
+}
+x a/b\
+fi
+x a/b\
+done
+x a/b\
+esac
+x a/b\
+echo b
+x a/b\
+]
+x a/b\
+]]
+[ -f x ] --a
+)
+[ -f x ] --a
+}
+[ -f x ] --a
+fi
+[ -f x ] --a
+done
+[ -f x ] --a
+esac
+[ -f x ] --a
+echo b
+[ -f x ] --a
+-c d
+[ -f x ] --a
+]
+[ -f x ] --a
+]]
+echo a
+)
+echo a
+fi
+echo a
+done
+echo a
+esac
+echo a
+echo b
+echo a
+-c d
+echo a
+]
+echo a
+]]
+x --a=b\
+-c d
+x a/b\
+c d
+x \
+  -c d
+x a \
+  -c d
+x a\
+ -c d
+x a\
+b -c
+[[ ${x:-ab
+-z c ]]
+@@ tokens
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+er:)
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+er:}
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+cf:fi
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+cf:done
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+er:esac
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+bu:echo	--: b
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+ex:-c	--: d
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+ex:]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:y
+ex:]]
+kw:[[	--: x 	kw:]]	--: 	ex:y
+er:)
+kw:[[	--: x 	kw:]]	--: 	ex:y
+er:}
+kw:[[	--: x 	kw:]]	--: 	ex:y
+cf:fi
+kw:[[	--: x 	kw:]]	--: 	ex:y
+cf:done
+kw:[[	--: x 	kw:]]	--: 	ex:y
+er:esac
+kw:[[	--: x 	kw:]]	--: 	ex:y
+bu:echo	--: b
+kw:[[	--: x 	kw:]]	--: 	ex:y
+ex:-c	--: d
+kw:[[	--: x 	kw:]]	--: 	ex:y
+ex:]
+kw:[[	--: x 	kw:]]	--: 	ex:y
+ex:]]
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+er:)
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+er:}
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+cf:fi
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+cf:done
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+er:esac
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+bu:echo	--: b
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+ex:-c	--: d
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+ex:]
+bu:[	--: x 	bu:]	--: 	ex:y	--: 	at:--z
+ex:]]
+ex:x	--: a/b	dt:\\
+er:)
+ex:x	--: a/b	dt:\\
+--:}
+ex:x	--: a/b	dt:\\
+--:fi
+ex:x	--: a/b	dt:\\
+--:done
+ex:x	--: a/b	dt:\\
+--:esac
+ex:x	--: a/b	dt:\\
+--:echo b
+ex:x	--: a/b	dt:\\
+--:]
+ex:x	--: a/b	dt:\\
+--:]]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+er:)
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+er:}
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+cf:fi
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+cf:done
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+er:esac
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+bu:echo	--: b
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+ex:-c	--: d
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+ex:]
+bu:[	--: 	ot:-f	--: x 	bu:]	--: 	ex:--a
+ex:]]
+bu:echo	--: a
+er:)
+bu:echo	--: a
+cf:fi
+bu:echo	--: a
+cf:done
+bu:echo	--: a
+er:esac
+bu:echo	--: a
+bu:echo	--: b
+bu:echo	--: a
+ex:-c	--: d
+bu:echo	--: a
+ex:]
+bu:echo	--: a
+ex:]]
+ex:x	--: 	at:--a	op:=	--:b	dt:\\
+--:-c d
+ex:x	--: a/b	dt:\\
+--:c d
+ex:x	--: 	dt:\\
+--:  	at:-c	--: d
+ex:x	--: a 	dt:\\
+--:  	at:-c	--: d
+ex:x	--: a	dt:\\
+--: 	at:-c	--: d
+ex:x	--: a	dt:\\
+--:b 	at:-c
+kw:[[	--: 	va:${x	op::-	--:ab
+--:-z c ]]
+@@ case	bash/line ends in parameter expansions and tests 12	bash
+echo ${x^^a/b
+c
+@@ tokens
+bu:echo	--: 	va:${x	op:^^	ss:a/b
+ss:c
+@@ case	bash/line ends in parameter expansions and tests 13	bash
+echo ${x^^a*
+c
+@@ tokens
+bu:echo	--: 	va:${x	op:^^	ss:a	pp:*
+ss:c
+@@ case	bash/line ends in parameter expansions and tests 14	bash
+echo ${x^^a
+c}
+@@ tokens
+bu:echo	--: 	va:${x	op:^^	ss:a
+ss:c	va:}

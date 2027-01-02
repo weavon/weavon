@@ -1,80 +1,19 @@
 //! Regression cases of the clean-room languages and of CSV: inputs written for the
-//! black-box runs, with the tokens of the oracle (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->). Each case
-//! is the name, the classes, the inline flag, the code and the token dump:
-//! one `class<TAB>text` line for each token (`--` for `Normal`, a tab as
-//! `\t`, a backslash as `\\`), and an empty line after each source line.
-//! `tools/oracle-tokens.py` compares each case with the oracle.
+//! black-box runs, with the tokens of the oracle (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->).
+//!
+//! A case of a file in `replay/clean_languages/` starts with the line `@@ case`, the name,
+//! the classes and, for inline code, `inline`, with a tab between the parts. The code
+//! and the line `@@ tokens` follow. Then each source line has one line of
+//! `class:text` tokens with tabs between them (`--` for `Normal`, a tab as `\t`, a
+//! backslash as `\\`). `tools/oracle-tokens.py` compares each case with the oracle.
 
-#[path = "clean_languages/unit_a_1.rs"]
-mod unit_a_1;
-#[path = "clean_languages/unit_a_2.rs"]
-mod unit_a_2;
-#[path = "clean_languages/unit_a_3.rs"]
-mod unit_a_3;
-#[path = "clean_languages/unit_a_4.rs"]
-mod unit_a_4;
-#[path = "clean_languages/unit_a_5.rs"]
-mod unit_a_5;
-#[path = "clean_languages/unit_bash_1.rs"]
-mod unit_bash_1;
-#[path = "clean_languages/unit_bash_2.rs"]
-mod unit_bash_2;
-#[path = "clean_languages/unit_bash_3.rs"]
-mod unit_bash_3;
-#[path = "clean_languages/unit_bash_4.rs"]
-mod unit_bash_4;
-#[path = "clean_languages/unit_bash_5.rs"]
-mod unit_bash_5;
-#[path = "clean_languages/unit_bash_6.rs"]
-mod unit_bash_6;
-#[path = "clean_languages/unit_bash_7.rs"]
-mod unit_bash_7;
-#[path = "clean_languages/unit_bash_8.rs"]
-mod unit_bash_8;
-#[path = "clean_languages/unit_c_1.rs"]
-mod unit_c_1;
-#[path = "clean_languages/unit_c_2.rs"]
-mod unit_c_2;
-#[path = "clean_languages/unit_c_family_1.rs"]
-mod unit_c_family_1;
-#[path = "clean_languages/unit_c_family_2.rs"]
-mod unit_c_family_2;
-#[path = "clean_languages/unit_c_family_3.rs"]
-mod unit_c_family_3;
-#[path = "clean_languages/unit_css.rs"]
-mod unit_css;
-#[path = "clean_languages/unit_csv.rs"]
-mod unit_csv;
-#[path = "clean_languages/unit_d_1.rs"]
-mod unit_d_1;
-#[path = "clean_languages/unit_d_2.rs"]
-mod unit_d_2;
-#[path = "clean_languages/unit_e.rs"]
-mod unit_e;
-#[path = "clean_languages/unit_fg_1.rs"]
-mod unit_fg_1;
-#[path = "clean_languages/unit_fg_2.rs"]
-mod unit_fg_2;
-#[path = "clean_languages/unit_html.rs"]
-mod unit_html;
-#[path = "clean_languages/unit_latex.rs"]
-mod unit_latex;
-#[path = "clean_languages/unit_lua.rs"]
-mod unit_lua;
-#[path = "clean_languages/unit_markdown.rs"]
-mod unit_markdown;
-#[path = "clean_languages/unit_python.rs"]
-mod unit_python;
-#[path = "clean_languages/unit_web_and_shell.rs"]
-mod unit_web_and_shell;
-#[path = "clean_languages/unit_yaml_1.rs"]
-mod unit_yaml_1;
-#[path = "clean_languages/unit_yaml_2.rs"]
-mod unit_yaml_2;
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a failed step stops the test with a panic"
+)]
 
 use weavon_highlight::{Registry, SourceLine, TokenType};
-
-type Case = (&'static str, &'static str, bool, &'static str, &'static str);
 
 /// The token dump of highlighted lines. The writers merge neighbouring
 /// `Normal` text, so the dump does too.
@@ -108,35 +47,43 @@ fn dump(lines: Option<Vec<SourceLine>>, inline: bool) -> String {
                 _ => tokens.push((class, text)),
             }
         }
-        for (class, text) in tokens {
-            let text = text.replace('\\', "\\\\").replace('\t', "\\t");
-            out.push_str(&format!("{class}\t{text}\n"));
-        }
+        let tokens: Vec<String> = tokens
+            .iter()
+            .map(|(class, text)| {
+                format!(
+                    "{class}:{}",
+                    text.replace('\\', "\\\\").replace('\t', "\\t")
+                )
+            })
+            .collect();
+        out.push_str(&tokens.join("\t"));
         out.push('\n');
     }
     out
 }
 
-enum Comparison {
-    Exact,
-    IgnoreTrailingSpace,
-}
-
-fn assert_cases(tables: &[&[Case]], comparison: Comparison) {
+/// Checks each case of `file`, which must hold `count` cases.
+fn assert_cases(file: &str, count: usize) {
     let registry = Registry::embedded();
     let mut failed = Vec::new();
-    for (name, classes, inline, code, expected) in tables.iter().copied().flatten() {
+    let cases: Vec<&str> = file.split("@@ case\t").skip(1).collect();
+    assert_eq!(cases.len(), count);
+    for case in cases {
+        let (input, expected) = case.split_once("\n@@ tokens\n").unwrap();
+        let (header, code) = input.split_once('\n').unwrap();
+        let fields: Vec<&str> = header.split('\t').collect();
+        let (name, classes, inline) = match fields[..] {
+            [name, classes] => (name, classes, false),
+            [name, classes, "inline"] => (name, classes, true),
+            _ => panic!("bad case header: {header}"),
+        };
         let classes: Vec<String> = classes.split(',').map(str::to_string).collect();
         let lines = registry
             .highlight_classes(&classes, code, 128)
             .and_then(Result::ok)
             .map(|c| c.lines);
-        let got = dump(lines, *inline);
-        let same = match comparison {
-            Comparison::Exact => got == *expected,
-            Comparison::IgnoreTrailingSpace => got.trim_end() == expected.trim_end(),
-        };
-        if !same {
+        let got = dump(lines, inline);
+        if got != expected {
             failed.push(format!("{name}:\n{got}"));
         }
     }
@@ -145,67 +92,53 @@ fn assert_cases(tables: &[&[Case]], comparison: Comparison) {
 
 #[test]
 fn clean_languages_give_the_tokens_of_the_oracle() {
-    assert_cases(
-        &[
-            unit_a_1::CASES,
-            unit_a_2::CASES,
-            unit_a_3::CASES,
-            unit_a_4::CASES,
-            unit_a_5::CASES,
-        ],
-        Comparison::IgnoreTrailingSpace,
-    );
+    assert_cases(include_str!("replay/clean_languages/unit_a.txt"), 80);
 }
 
 #[test]
 fn unit_c_gives_the_tokens_of_the_oracle() {
-    assert_cases(
-        &[unit_c_1::CASES, unit_c_2::CASES],
-        Comparison::IgnoreTrailingSpace,
-    );
+    assert_cases(include_str!("replay/clean_languages/unit_c.txt"), 14);
 }
 
 #[test]
 fn csv_gives_the_exact_tokens_of_the_oracle() {
-    assert_cases(&[unit_csv::CASES], Comparison::Exact);
+    assert_cases(include_str!("replay/clean_languages/unit_csv.txt"), 14);
 }
 
 #[test]
 fn unit_d_gives_the_tokens_of_the_oracle() {
-    assert_cases(
-        &[unit_d_1::CASES, unit_d_2::CASES],
-        Comparison::IgnoreTrailingSpace,
-    );
+    assert_cases(include_str!("replay/clean_languages/unit_d.txt"), 13);
 }
 
 #[test]
 fn unit_e_gives_the_exact_tokens_of_the_oracle() {
-    assert_cases(&[unit_e::CASES], Comparison::Exact);
+    assert_cases(include_str!("replay/clean_languages/unit_e.txt"), 10);
 }
 
 #[test]
 fn unit_fg_gives_the_tokens_of_the_oracle() {
-    assert_cases(
-        &[unit_fg_1::CASES, unit_fg_2::CASES],
-        Comparison::IgnoreTrailingSpace,
-    );
+    assert_cases(include_str!("replay/clean_languages/unit_fg.txt"), 25);
 }
 
 #[test]
 fn bash_gives_the_exact_tokens_of_the_oracle() {
+    assert_cases(include_str!("replay/clean_languages/unit_bash.txt"), 191);
+}
+
+#[test]
+fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
+    assert_cases(include_str!("replay/clean_languages/unit_lua.txt"), 3);
+    assert_cases(include_str!("replay/clean_languages/unit_yaml.txt"), 127);
+    assert_cases(include_str!("replay/clean_languages/unit_c_family.txt"), 6);
+    assert_cases(include_str!("replay/clean_languages/unit_css.txt"), 1);
+    assert_cases(include_str!("replay/clean_languages/unit_latex.txt"), 5);
     assert_cases(
-        &[
-            unit_bash_1::CASES,
-            unit_bash_2::CASES,
-            unit_bash_3::CASES,
-            unit_bash_4::CASES,
-            unit_bash_5::CASES,
-            unit_bash_6::CASES,
-            unit_bash_7::CASES,
-            unit_bash_8::CASES,
-        ],
-        Comparison::Exact,
+        include_str!("replay/clean_languages/unit_web_and_shell.txt"),
+        10,
     );
+    assert_cases(include_str!("replay/clean_languages/unit_html.txt"), 3);
+    assert_cases(include_str!("replay/clean_languages/unit_markdown.txt"), 6);
+    assert_cases(include_str!("replay/clean_languages/unit_python.txt"), 5);
 }
 
 #[test]
@@ -281,26 +214,5 @@ fn probe_inputs() {
     println!(
         "PROBE-OUTPUT {}",
         serde_json::to_string(&dumps).unwrap_or_default()
-    );
-}
-
-#[test]
-fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
-    assert_cases(
-        &[
-            unit_lua::CASES,
-            unit_yaml_1::CASES,
-            unit_yaml_2::CASES,
-            unit_c_family_1::CASES,
-            unit_c_family_2::CASES,
-            unit_c_family_3::CASES,
-            unit_css::CASES,
-            unit_latex::CASES,
-            unit_web_and_shell::CASES,
-            unit_html::CASES,
-            unit_markdown::CASES,
-            unit_python::CASES,
-        ],
-        Comparison::Exact,
     );
 }
