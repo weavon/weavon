@@ -1,0 +1,109 @@
+/* The PDF editor of pdf-reflow.html. The sheet stays white in both themes, as the saved PDF does. */
+.rf-intro { max-width: 40ch; color: var(--ink-2); font-size: 17px; line-height: 1.5; }
+.rf-drop {
+  display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; padding: clamp(28px, 4vw, 52px) 20px clamp(24px, 3vw, 36px);
+  border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--s1); cursor: pointer; transition: border-color 0.14s var(--ease);
+}
+.rf-drop strong { font: 600 24px/1.2 var(--sans); letter-spacing: -0.03em; }
+.rf-drop small, .rf-sample small { font: 400 12.5px/1.4 var(--mono); color: var(--ink-3); }
+#rf-landing svg { fill: none; stroke: var(--ink-3); stroke-linecap: square; }
+#rf-landing .rf-sheet { fill: var(--paper); stroke: var(--line-strong); }
+#rf-landing .rf-caret { stroke: var(--ink); stroke-width: 2; }
+#rf-status { margin-top: 14px; }
+.rf-h2 { margin-top: clamp(28px, 4vw, 48px); font-size: 20px; letter-spacing: -0.03em; }
+.rf-samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.rf-sample {
+  display: flex; align-items: center; gap: 16px; width: 100%; height: 100%; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 12px;
+  background: transparent; font-weight: 500; text-align: left; cursor: pointer; transition: border-color 0.14s var(--ease), opacity 0.14s var(--ease);
+}
+.rf-sample svg { flex: none; }
+.rf-sample small { display: block; margin-top: 4px; }
+.rf-sample:disabled { opacity: 0.5; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .rf-drop:hover, .rf-sample:hover:enabled { border-color: var(--ink); }
+}
+.rf-facts { margin-top: clamp(40px, 6vw, 80px); }
+.rf-sources .caveats { max-width: 76ch; }
+.rf-licence { max-height: 260px; margin-top: 20px; overflow: auto; white-space: pre-wrap; }
+
+/* Workspace */
+body.is-editing .float-dock { display: none; }
+.rf-tool { display: flex; flex-direction: column; height: calc(100dvh - var(--bar-h)); min-height: 420px; border-bottom: 1px solid var(--rule); }
+.rf-bar { display: flex; align-items: center; gap: 4px; flex: none; min-height: 48px; padding: 0 var(--gx); border-bottom: 1px solid var(--rule); }
+.rf-bar h2 { flex: 1; min-width: 0; overflow: hidden; font: 500 13px/1.4 var(--mono); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.rf-body { display: grid; grid-template-columns: clamp(300px, 30vw, 420px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.rf-editor { min-width: 0; padding: 20px 24px 24px var(--gx); overflow: auto; border-right: 1px solid var(--rule); }
+#rf-confidence { margin: 0 0 20px; }
+#rf-badge { color: var(--ink); }
+#rf-confidence[open] #rf-badge { margin-bottom: 10px; }
+#rf-explain { font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.rf-step { display: flex; align-items: center; margin-bottom: 8px; }
+.rf-step label { flex: 1; font-weight: 600; }
+#rf-position, #rf-page { font: 400 12.5px/1 var(--mono); color: var(--ink-3); }
+#rf-position { margin-right: 6px; }
+.rf-back { transform: scaleX(-1); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+#rf-text {
+  display: block; width: 100%; min-height: 84px; max-height: 45vh; padding: 12px 14px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--paper); color: var(--ink); font: 400 16px/1.5 var(--sans);
+}
+#rf-text:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+#rf-text[aria-invalid="true"] { border-style: dashed; }
+.rf-warning { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--ink); font-size: 14px; line-height: 1.45; }
+.rf-note { margin-top: 10px; font: 400 12.5px/1.5 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.rf-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.rf-quiet { height: 36px; border: 1px solid var(--rule); border-radius: 8px; background: transparent; font: 400 13px/1 var(--mono); cursor: pointer; }
+.rf-quiet:disabled { opacity: 0.35; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .rf-quiet:hover:enabled { border-color: var(--ink); }
+}
+.rf-desk { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--s2); }
+.rf-desk nav { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 52px; }
+#rf-scroll { flex: 1; min-height: 0; padding: 2px 0 32px; overflow: auto; }
+#rf-holder { margin: 0 auto; }
+
+/* The sheet. `paint` in pdf-reflow.js sets the custom properties of each block. */
+#rf-paper { --ink: #080808; background: #ffffff; color: #080808; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 12px 32px -18px rgba(0, 0, 0, 0.4); font-family: "Reflow", "Reflow Symbols", sans-serif; }
+#rf-paper:not(.is-reading) { position: relative; width: 612px; height: 792px; transform-origin: top left; }
+#rf-paper button {
+  display: flex; align-items: flex-start; padding: 0; border: 0; border-radius: 2px; background: transparent; color: inherit;
+  font-weight: var(--weight); font-kerning: normal; text-align: start; cursor: pointer;
+}
+#rf-paper:not(.is-reading) button {
+  position: absolute; left: calc(var(--x) * 1px); top: calc(var(--y) * 1px); width: calc(var(--w) * 1px); height: calc(var(--h) * 1px);
+  font-size: calc(var(--size) * 1px); line-height: calc(var(--leading) * 1px); white-space: pre;
+}
+#rf-paper.is-reading { display: flex; flex-wrap: wrap; padding: 10px 8px 24px; }
+#rf-paper.is-reading button { flex: 0 0 calc(100% / var(--cells)); min-width: 0; min-height: 32px; padding: 7px 8px; font-size: calc(var(--size) * 0.5px + 11px); line-height: 1.45; overflow-wrap: anywhere; }
+#rf-paper .is-mixed { font-family: "Reflow Symbols", sans-serif; }
+#rf-paper .is-cell { box-shadow: 0 0 0 0.5px #b5b5b5; }
+#rf-paper:not(.is-reading) .is-cell { padding: 3px; }
+#rf-paper button[aria-pressed="true"] { background: #ebebeb; outline: 1px solid #080808; }
+#rf-paper .is-held { outline: 1px dashed #080808; }
+@media (hover: hover) and (pointer: fine) {
+  #rf-paper button:hover { background: #f2f2f2; outline: 1px solid #767676; }
+}
+
+#rf-notice, #rf-veil { position: fixed; z-index: 62; }
+#rf-notice {
+  left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: min(620px, calc(100vw - 32px)); padding: 12px 18px; translate: -50% 0;
+  border-radius: 10px; background: var(--ink); color: var(--bg); font: 400 13px/1.5 var(--mono);
+}
+#rf-veil { inset: 12px; display: grid; place-items: center; border: 1px dashed var(--ink); border-radius: 16px; background: color-mix(in srgb, var(--bg) 94%, transparent); font: 600 26px/1.2 var(--sans); letter-spacing: -0.03em; pointer-events: none; }
+
+@media (hover: none), (pointer: coarse) {
+  .rf-quiet { height: 44px; }
+}
+@media (max-width: 680px) {
+  .rf-samples { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .rf-drop svg { height: 92px; }
+  .rf-body { display: flex; flex-direction: column; }
+  .rf-editor { flex: none; max-height: 48%; padding: 10px var(--gx) 12px; border-right: 0; border-bottom: 1px solid var(--rule); }
+  .rf-desk { flex: 1; }
+  #rf-confidence { margin-bottom: 4px; }
+  #rf-text { height: 84px; min-height: 56px; padding: 8px 10px; }
+  .rf-actions { grid-template-columns: auto auto 1fr 1fr; margin-top: 8px; }
+  .rf-actions .button, .rf-quiet { padding: 0 10px; }
+  .rf-editor > .rf-note { display: none; }
+  #rf-scroll { padding: 0; }
+}

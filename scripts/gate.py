@@ -2938,6 +2938,7 @@ CHECKS: list[Check] = [
     Check("facts-check", check_facts, ("local", "quick", "release", "publish", "measure"), "Single-source repository facts"),
     Check("site-assets", check_site_assets, ("ci", "pages"), "Hosted site assets, CNAME, JS syntax, and IndexNow"),
     Check("site-wasm", check_site_wasm, ("pages",), "The site WebAssembly module is a WebAssembly file"),
+    Check("site-reflow", cmd_check([PYTHON, "-B", "tools/site/stage_reflow.py", "--check"], tool_from_checkout=True), ("pages",), "The PDF editor has its engine without imports, and its samples"),
     Check("site-seo", cmd_check([PYTHON, "-B", "-m", "unittest", "tools/measure/test_site_seo.py"], env={"PYTHONDONTWRITEBYTECODE": "1"}), ("local", "ci", "pages", "release", "publish", "measure"), "Static site SEO and integrity suite"),
     Check("changelog-fragments", check_changelog_fragments, ("local", "quick", "ci"), "Changelog fragments parse, and a pull request does not edit [Unreleased] in CHANGELOG.md"),
     Check("changelog-released", check_changelog_released, ("release", "publish"), "No changelog fragment and no [Unreleased] line at a release tag"),

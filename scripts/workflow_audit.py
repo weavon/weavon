@@ -159,6 +159,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (PAGES, "build", "Install the Rust toolchain from rust-toolchain.toml and the wasm32 target"): _RUST + " and the wasm32 target",
     (PAGES, "build", "Build the WebAssembly module with the PDF feature"): "build: the pages gate checks the module",
     (PAGES, "build", "Copy the module into the site"): "build: puts the module into site/",
+    (PAGES, "build", "Build the PDF editor engine into the site"): "build: the pages gate checks the engine and the samples",
     (PAGES, "deploy", "Verify live site matches deployed commit"): "publish: reads the deployed site at weavon.org after the deploy, not the repository",
     (PAGES, "notify-indexnow", "Notify IndexNow for weavon.org"): "publish: tells IndexNow about the deployed site",
     (DOCKER, "image", "Choose the tag and the image name"): "setup: chooses the tag and the image name",

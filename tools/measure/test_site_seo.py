@@ -14,6 +14,7 @@ installers, and that the site loads nothing from another origin.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import importlib.util
@@ -75,6 +76,7 @@ EXPECTED_PAGES = {
     "benchmarks.html": f"Weavon benchmarks against Pandoc {MEASURED_PANDOC}",
     "install.html": "Install Weavon on macOS, Linux, and Windows",
     "playground.html": "Weavon playground, convert documents in your browser",
+    "pdf-reflow.html": "Edit a PDF in your browser with Weavon",
     "dashboard.html": "Weavon compatibility report for Pandoc 3.15",
     "proof.html": "Weavon proof, each number with its result file and command",
     "privacy.html": "Weavon privacy policy",
@@ -106,6 +108,7 @@ EXPECTED_GRAPHS = {
     "benchmarks.html": ["TechArticle", "Dataset", "BreadcrumbList"],
     "install.html": ["HowTo", "BreadcrumbList", "FAQPage"],
     "playground.html": ["WebApplication", "BreadcrumbList"],
+    "pdf-reflow.html": ["WebApplication", "BreadcrumbList"],
     "dashboard.html": ["Dataset", "BreadcrumbList"],
     "proof.html": ["TechArticle", "Dataset", "BreadcrumbList"],
     "privacy.html": ["WebPage", "BreadcrumbList"],
@@ -198,7 +201,7 @@ CRAWLERS = (
     "KagiBot", "ExaBot", "PhindBot", "TavilyBot",
 )
 
-NOSCRIPT_PAGES = ("index.html", "benchmarks.html", "playground.html", "dashboard.html")
+NOSCRIPT_PAGES = ("index.html", "benchmarks.html", "playground.html", "pdf-reflow.html", "dashboard.html")
 
 FORBIDDEN_CHARACTERS = {"—": "em dash", "–": "en dash", "‘": "curly quote", "’": "curly quote", "“": "curly quote", "”": "curly quote"}
 HYPE = re.compile(
@@ -632,7 +635,7 @@ class SiteSeoTests(unittest.TestCase):
                     ],
                 )
                 self.assertEqual([link["href"] for link in rels["apple-touch-icon"]], ["./assets/apple-touch-icon.png"])
-                sheets = ["./styles.css", "./home.css"] if name == "index.html" else ["./styles.css"]
+                sheets = ["./styles.css", *({"index.html": ["./home.css"], "pdf-reflow.html": ["./pdf-reflow.css"]}.get(name, []))]
                 self.assertEqual([link["href"] for link in rels["stylesheet"]], sheets)
                 expected = {
                     "og:site_name": ["Weavon"],
@@ -838,11 +841,12 @@ class SiteSeoTests(unittest.TestCase):
                         self.assertFalse(re.match(r"^(https?:)?//", ref), ref)
                 tracker_scan = re.sub(r"<code\b[^>]*>.*?</code>", "", raw, flags=re.DOTALL) if name == "privacy.html" else raw
                 self.assertIsNone(TRACKERS.search(tracker_scan))
-        home_css = (SITE / "home.css").read_text(encoding="utf-8")
-        self.assertNotIn("@import", home_css)
-        self.assertNotIn("@font-face", home_css)
-        for url in re.findall(r"url\(([^)]*)\)", home_css):
-            self.assertRegex(url.strip("\"'"), r"^#[a-z0-9-]+$", "home.css may only point at inline SVG patterns")
+        for name in ("home.css", "pdf-reflow.css"):
+            page_css = (SITE / name).read_text(encoding="utf-8")
+            self.assertNotIn("@import", page_css)
+            self.assertNotIn("@font-face", page_css)
+            for url in re.findall(r"url\(([^)]*)\)", page_css):
+                self.assertRegex(url.strip("\"'"), r"^#[a-z0-9-]+$", f"{name} may only point at inline SVG patterns")
         css = (SITE / "styles.css").read_text(encoding="utf-8")
         self.assertNotIn("@import", css)
         faces = re.findall(r"@font-face\s*\{([^}]*)\}", css)
@@ -868,6 +872,17 @@ class SiteSeoTests(unittest.TestCase):
             self.assertIsNone(TRACKERS.search(source), path.name)
             for spec in re.findall(r"^\s*import\b[^\"']*[\"']([^\"']+)[\"']", source, re.MULTILINE):
                 self.assertTrue(spec.startswith("./"), f"{path.name}: {spec}")
+
+    def test_pdf_editor_policy_blocks_the_network(self) -> None:
+        raw, page = parse("pdf-reflow.html")
+        (policy,) = re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', raw)
+        rules = dict(rule.split(" ", 1) for rule in policy.split("; "))
+        self.assertEqual(rules["default-src"], "'none'")
+        self.assertEqual(rules["connect-src"], "'none'")
+        digest = base64.b64encode(hashlib.sha256(page.inline_scripts[0].encode()).digest()).decode()
+        self.assertEqual(rules["script-src"], f"'self' 'wasm-unsafe-eval' 'sha256-{digest}'")
+        self.assertLess(raw.index("Content-Security-Policy"), raw.index("<script"))
+        self.assertNotRegex(raw, r"\sstyle=|\son[a-z]+=", "the policy blocks inline styles and handlers")
 
     # Copy, contrast, and design rules --------------------------------------
 

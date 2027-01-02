@@ -27,6 +27,7 @@
 
 - [Overview](https://weavon.org/) shows what Weavon is, the live browser workbench, measured parity, speed, native mode, and known limits.
 - [Playground](https://weavon.org/playground.html) runs the WebAssembly module in the browser.
+- [PDF editor](https://weavon.org/pdf-reflow.html) opens a PDF, reflows the page as you edit its text, and saves a PDF or DOCX copy without an upload.
 - [Benchmarks](https://weavon.org/benchmarks.html) has all 11 v0.3.3 workloads against Pandoc 3.15 on macOS, Linux, and Windows, the PDF engine results, SVG plots, and the method.
 - [Compatibility](https://weavon.org/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
 - [Proof](https://weavon.org/proof.html) links each conformance, speed, and memory number to its result file and to the command that writes it, and shows the checks that have no run yet as pending.

@@ -41,6 +41,7 @@ import site_copy  # noqa: E402
 import site_data as D  # noqa: E402
 import site_home  # noqa: E402
 import site_proof  # noqa: E402
+import site_reflow  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
@@ -92,6 +93,7 @@ FOOTER_PRIMARY = FOOTER_PRODUCT + FOOTER_PROJECT
 # Guide pages stay indexed in sitemap.xml, llms.txt, and the Command K quick
 # jump palette, while the site footer stays minimal with core links only.
 PALETTE_GUIDES = [
+    ("./pdf-reflow.html", "PDF editor"),
     ("./pandoc-rust.html", "Pandoc in Rust"),
     ("./weavon-vs-carta.html", "Weavon vs Carta"),
     ("./weavon-vs-ferrodoc.html", "Weavon vs ferrodoc"),
@@ -1113,7 +1115,7 @@ def palette() -> str:
 </dialog>"""
 
 
-def head(page: str, title: str, description: str, og_type: str, graph: list[dict] | None, scripts: list[str], robots: str = "index,follow,max-image-preview:large,max-snippet:-1", base: str | None = None, styles: tuple[str, ...] = ("styles.css",), fonts: tuple[str, ...] = tuple(FONTS)) -> str:
+def head(page: str, title: str, description: str, og_type: str, graph: list[dict] | None, scripts: list[str], robots: str = "index,follow,max-image-preview:large,max-snippet:-1", base: str | None = None, styles: tuple[str, ...] = ("styles.css",), fonts: tuple[str, ...] = tuple(FONTS), policy: str = "") -> str:
     url = canonical(page)
     title, description = fill(title), fill(description)
     base_tag = f'<base href="{base}">\n' if base else ""
@@ -1125,12 +1127,13 @@ def head(page: str, title: str, description: str, og_type: str, graph: list[dict
     t, d = escape(title), escape(description)
     preload = "".join(f'<link rel="preload" href="./assets/fonts/{name}" as="font" type="font/woff2" crossorigin>\n' for name in fonts)
     sheets = "\n".join(f'<link rel="stylesheet" href="./{name}">' for name in styles)
+    policy_tag = f'<meta http-equiv="Content-Security-Policy" content="{policy}">\n' if policy else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-{base_tag}<title>{t}</title>
+{policy_tag}{base_tag}<title>{t}</title>
 <meta name="description" content="{d}">
 <meta name="robots" content="{robots}">
 <meta name="color-scheme" content="light dark">
@@ -1170,7 +1173,7 @@ def head(page: str, title: str, description: str, og_type: str, graph: list[dict
 
 def page_html(page: str, spec: dict, main: str, graph: list[dict]) -> str:
     return (
-        head(page, spec["title"], spec["description"], spec.get("og_type", "article"), graph, spec.get("scripts", []))
+        head(page, spec["title"], spec["description"], spec.get("og_type", "article"), graph, spec.get("scripts", []), styles=spec.get("styles", ("styles.css",)), policy=spec.get("policy", ""))
         + f'\n<body class="{spec.get("body_class", "doc-page")}">\n'
         + header(page)
         + f'\n<main id="main">\n{main}\n</main>\n'
@@ -1859,6 +1862,7 @@ def playground_main() -> str:
 </div>
 </div>
 <p id="pg-compat-hint" class="tool-hint" role="note" hidden>Pandoc {D.PANDOC_VERSION} compat disables native options such as PDF 1.7 output and PDF input. Uncheck it to run the embedded PDF engine in WebAssembly.</p>
+<p class="tool-hint"><span>To change the text of a PDF, open the <a href="./pdf-reflow.html">PDF editor</a>.</span></p>
 </div>
 <div class="panes">
 <section class="pane" id="pg-pane-single" aria-labelledby="pg-input-title">
@@ -1964,17 +1968,14 @@ def render_proof() -> str:
     return page
 
 
-def render_playground() -> str:
-    spec = dict(site_copy.PLAYGROUND)
-    spec["main"] = playground_main()
-    spec["body_class"] = "tool-page"
-    spec["webapp"] = {
+def web_app(page: str, spec: dict, name: str, category: str) -> dict:
+    return {
         "@type": "WebApplication",
-        "@id": f"{ORIGIN}playground.html#app",
-        "name": "Weavon playground",
-        "url": f"{ORIGIN}playground.html",
+        "@id": f"{ORIGIN}{page}#app",
+        "name": name,
+        "url": f"{ORIGIN}{page}",
         "description": spec["description"],
-        "applicationCategory": "DeveloperApplication",
+        "applicationCategory": category,
         "operatingSystem": "Any",
         "browserRequirements": "Requires JavaScript and WebAssembly.",
         "softwareVersion": D.WEAVON_VERSION,
@@ -1983,7 +1984,22 @@ def render_playground() -> str:
         "publisher": {"@id": ORG_ID},
         "isBasedOn": {"@id": SOFTWARE_ID},
     }
+
+
+def render_playground() -> str:
+    spec = dict(site_copy.PLAYGROUND)
+    spec["main"] = playground_main()
+    spec["body_class"] = "tool-page"
+    spec["webapp"] = web_app("playground.html", spec, "Weavon playground", "DeveloperApplication")
     return render_article("playground.html", spec)
+
+
+def render_pdf_reflow() -> str:
+    spec = dict(site_reflow.PAGE)
+    spec["main"] = site_reflow.reflow_main()
+    spec["webapp"] = web_app("pdf-reflow.html", spec, "Weavon PDF editor", "BusinessApplication")
+    spec["policy"] = site_reflow.content_policy(JS_SCRIPT)
+    return render_article("pdf-reflow.html", spec)
 
 
 def render_embedded_pdf() -> str:
@@ -2239,6 +2255,7 @@ PAGES = [
     "benchmarks.html",
     "install.html",
     "playground.html",
+    "pdf-reflow.html",
     "dashboard.html",
     "proof.html",
     "privacy.html",
@@ -2418,6 +2435,7 @@ def _render_outputs(repo: dict, root: Path = ROOT) -> dict[str, str | bytes]:
         "dashboard.html": render_dashboard(latest),
         "proof.html": proof,
         "playground.html": render_playground(),
+        "pdf-reflow.html": render_pdf_reflow(),
         "embedded-pdf.html": render_embedded_pdf(),
         "privacy.html": privacy_html,
         "404.html": render_404(),

@@ -7025,6 +7025,18 @@
       "text": "para(491,\"Redesigned the evening service with drivers and dispatchers. The revised timetable cut the wait at the ferry terminal by nine minutes without adding a bus.\")",
       "class": "not-a-fact",
       "reason": "This is the text of a sample document."
+    },
+    {
+      "path": "site/pdf-reflow.js",
+      "text": "note(file.size ? \"This PDF is larger than 32 MiB. Try fewer pages.\" : \"This file is empty. Choose another PDF.\", true);",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
+    },
+    {
+      "path": "tools/site/site_reflow.py",
+      "text": "<button type=\"button\" id=\"rf-choose\" class=\"rf-drop\">{DROP_ART}<strong>Open or drop a PDF</strong><span class=\"button\">Choose a file</span><small>Up to 32 MiB</small></button>",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
     }
   ],
   "classes": [

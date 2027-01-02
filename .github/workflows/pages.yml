@@ -1,6 +1,6 @@
 name: Pages
 
-# Builds the WebAssembly module, checks the static site in site/, publishes
+# Builds the WebAssembly modules, checks the static site in site/, publishes
 # it to https://weavon.org/, and pings IndexNow. The site also serves the
 # installers so `curl -fsSL https://weavon.org/install.sh | sh` and
 # `irm https://weavon.org/install.ps1 | iex` work.
@@ -10,6 +10,10 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "companions/**"
+      - "crates/weavon-base/**"
+      - "crates/weavon-data/data/fonts/arimo-*.ttf"
+      - "crates/weavon-opc-kernel/**"
       - "crates/weavon-wasm/**"
       - "crates/weavon-lua/MODULES.md"
       - "crates/weavon/src/formats.rs"
@@ -71,6 +75,10 @@ jobs:
           rustup show
           rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        with:
+          workspaces: |
+            . -> target
+            companions -> target
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -81,6 +89,8 @@ jobs:
         run: cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features pdf
       - name: Copy the module into the site
         run: cp target/wasm32-unknown-unknown/dist/weavon_wasm.wasm site/wasm/weavon_wasm.wasm
+      - name: Build the PDF editor engine into the site
+        run: python3 -B tools/site/stage_reflow.py
       - name: Run the unified pages gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"

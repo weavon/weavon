@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-nweJiIE0Y+EZqzE4avjJJ4Puha6PYUsySBUJ4f+yrDo='; worker-src 'self' blob:; connect-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Edit a PDF in your browser with Weavon</title>
+<meta name="description" content="Open a PDF, change its text, and watch the page reflow as you type. Save a new PDF or Word file. The editor runs on your device and uploads nothing.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://weavon.org/pdf-reflow.html">
+<link rel="alternate" type="text/markdown" href="https://weavon.org/llms.txt" title="LLMs.txt">
+<link rel="alternate" type="text/markdown" href="https://weavon.org/llms-full.txt" title="LLMs full reference">
+<link rel="alternate" type="application/json" href="./data/facts.json" title="Weavon facts">
+<link rel="alternate" type="application/atom+xml" href="./feed.xml" title="Weavon releases">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/x-icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+<link rel="icon" type="image/png" sizes="48x48" href="./assets/favicon-48.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+<link rel="preload" href="./assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="./physics.js">
+<link rel="modulepreload" href="./app.js">
+<link rel="modulepreload" href="./pdf-reflow.js">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./pdf-reflow.css">
+<meta property="og:site_name" content="Weavon">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Edit a PDF in your browser with Weavon">
+<meta property="og:description" content="Open a PDF, change its text, and watch the page reflow as you type. Save a new PDF or Word file. The editor runs on your device and uploads nothing.">
+<meta property="og:url" content="https://weavon.org/pdf-reflow.html">
+<meta property="og:image" content="https://weavon.org/assets/og-card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Weavon v0.3.3 social card with the weavon wordmark, Drop-in Pandoc 3.15 in 11.33 MB of Rust as of v0.3.3, five folded format sheets, 17x to 43x faster in v0.3.3, 100.00% of stored tests pass, and weavon.org.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Edit a PDF in your browser with Weavon">
+<meta name="twitter:description" content="Open a PDF, change its text, and watch the page reflow as you type. Save a new PDF or Word file. The editor runs on your device and uploads nothing.">
+<meta name="twitter:image" content="https://weavon.org/assets/og-card.png">
+<meta name="twitter:image:alt" content="Weavon v0.3.3 social card with the weavon wordmark, Drop-in Pandoc 3.15 in 11.33 MB of Rust as of v0.3.3, five folded format sheets, 17x to 43x faster in v0.3.3, 100.00% of stored tests pass, and weavon.org.">
+<script>(function(){var r=document.documentElement;r.classList.add("js");try{var t=localStorage.getItem("weavon-theme");if(t==="dark"||t==="light"){r.dataset.theme=t;}else if(matchMedia("(prefers-color-scheme:dark)").matches){r.dataset.theme="dark";}else{r.dataset.theme="light";}}catch(e){r.dataset.theme="light";}})()</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://weavon.org/pdf-reflow.html#app","name":"Weavon PDF editor","url":"https://weavon.org/pdf-reflow.html","description":"Open a PDF, change its text, and watch the page reflow as you type. Save a new PDF or Word file. The editor runs on your device and uploads nothing.","applicationCategory":"BusinessApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly.","softwareVersion":"0.3.3","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://weavon.org/#organization"},"isBasedOn":{"@id":"https://weavon.org/#software"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Overview","item":"https://weavon.org/"},{"@type":"ListItem","position":2,"name":"PDF editor","item":"https://weavon.org/pdf-reflow.html"}]}]}</script>
+<script type="module" src="./app.js"></script>
+<script type="module" src="./pdf-reflow.js"></script>
+</head>
+<body class="tool-page">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="scroll-progress" aria-hidden="true"></div>
+<header class="topbar site-header">
+<div class="topbar-inner">
+<a class="brand" href="./" aria-label="Weavon home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M22 8H42L54 20V57H10V20Z" fill="none" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><path class="mk-ear mk-ear-l" d="M22 8V20H10Z" fill="var(--panda-ink)" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><path class="mk-ear mk-ear-r" d="M42 8V20H54Z" fill="var(--panda-ink)" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><g fill="var(--panda-ink)"><ellipse cx="24.5" cy="35.5" rx="4.6" ry="6.6" transform="rotate(32 24.5 35.5)"/><ellipse cx="39.5" cy="35.5" rx="4.6" ry="6.6" transform="rotate(-32 39.5 35.5)"/><ellipse cx="32" cy="46" rx="3.6" ry="2.6"/></g></svg></a>
+<nav class="nav site-nav" aria-label="Main"><a href="./" class="opt-overview">Overview</a><a href="./playground.html">Playground</a><a href="./benchmarks.html">Benchmarks</a><a href="./dashboard.html">Compatibility</a><a href="./proof.html">Proof</a><a href="./install.html">Install</a></nav>
+<div class="topbar-actions">
+<a class="nav-ext" href="https://github.com/weavon/weavon" aria-label="Weavon source code on GitHub">GitHub</a>
+<button type="button" class="icon-btn theme-switch" id="theme-toggle" aria-label="Switch color theme" aria-pressed="false" aria-keyshortcuts="D"><svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z"/></svg><svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg></button>
+<button type="button" class="kbd" id="palBtn" aria-label="Open quick jump (Command K)" aria-keyshortcuts="Meta+K"><span class="kbd-k">⌘K</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+</div>
+</div>
+</header>
+<main id="main">
+<div id="rf-app">
+<div id="rf-landing">
+<header class="container studio-head">
+<h1 class="studio-h1">Edit a PDF in your browser</h1>
+<p class="rf-intro">Change a paragraph, a heading, or a table cell. The page reflows as you type, and you save the result as a PDF or a Word file.</p>
+</header>
+<noscript><div class="container"><p class="noscript-note">The PDF editor needs JavaScript and WebAssembly. <a href="./pdf-to-markdown-rust.html">Use Weavon on the command line</a> to read a PDF without a browser.</p></div></noscript>
+<div class="container">
+<button type="button" id="rf-choose" class="rf-drop"><svg viewBox="0 0 172 122" width="172" height="122" aria-hidden="true"><path class="rf-sheet" d="M14 22l62-13 21 97-62 13z"/><path d="M27 34l42-9M29 44l42-9M31 54l30-6M36 74l42-9M38 84l34-7"/><path class="rf-sheet" d="M70 9h72v104H70z"/><path d="M80 24h34" stroke-width="4"/><path d="M80 37h52M80 46h40M80 72h52M80 81h46M80 90h52M80 99h30"/><path d="M80 59h38" stroke-width="3"/><path class="rf-caret" d="M124 51v16"/></svg><strong>Open or drop a PDF</strong><span class="button">Choose a file</span><small>Up to 32 MiB</small></button>
+<input type="file" id="rf-file" accept="application/pdf,.pdf" aria-label="PDF file" hidden>
+<p id="rf-status" class="tool-status" role="status" data-state="loading">Loading the editor</p>
+<h2 class="rf-h2">Or try a sample</h2>
+<ul class="rf-samples"><li><button type="button" class="rf-sample" data-sample="agreement" disabled><svg viewBox="0 0 62 80" width="62" height="80" aria-hidden="true"><path class="rf-sheet" d="M.5.5h61v79H.5z"/><path d="M8 10h34" stroke-width="3"/><path d="M8 19h46M8 23h46M8 56h46M8 60h46M8 64h46"/><path d="M8 30h46v18H8zM8 36h46M8 42h46M24 30v18M39 30v18"/></svg><span>Service agreement<small>A table of fees and terms</small></span></button></li><li><button type="button" class="rf-sample" data-sample="resume" disabled><svg viewBox="0 0 62 80" width="62" height="80" aria-hidden="true"><path class="rf-sheet" d="M.5.5h61v79H.5z"/><path d="M8 10h22" stroke-width="3"/><path d="M8 17h46M8 32h46M8 36h46M8 40h46M8 55h46M8 59h46M8 63h46"/><path d="M8 26h16M8 49h20" stroke-width="2"/></svg><span>Résumé<small>Headings and experience</small></span></button></li><li><button type="button" class="rf-sample" data-sample="paper" disabled><svg viewBox="0 0 62 80" width="62" height="80" aria-hidden="true"><path class="rf-sheet" d="M.5.5h61v79H.5z"/><path d="M14 9h34" stroke-width="3"/><path d="M8 18h21M8 22h21M8 26h21M8 30h21M8 34h21M8 50h21M8 54h21M8 58h21M8 62h21M8 66h21M33 18h21M33 22h21M33 26h21M33 42h21M33 46h21M33 50h21M33 54h21M33 58h21M33 62h21"/><path d="M12 42h13M37 34h13" stroke-width="2"/></svg><span>Research paper<small>Two columns with equations</small></span></button></li></ul>
+<ul class="features rf-facts">
+<li><h3>Your file stays on this device</h3><p>The code that reads your file cannot make network requests. When the editor is ready, it also works offline.</p></li>
+<li><h3>It rebuilds the text, not the picture</h3><p>The editor finds paragraphs, headings, tables, and formulas, then sets them again with its own fonts. It leaves out images and drawings.</p></li>
+<li><h3>Check the copy before you share it</h3><p>The editor shows how much of the text a second reading confirmed. Keep the original file and compare columns, symbols, and equations.</p></li>
+</ul>
+<details class="fold rf-sources"><summary>Limits, sources, and licences</summary>
+<ul class="caveats">
+<li>A file can have up to 1,024 pages. Scanned pages need OCR first, because they hold no text.</li>
+<li>Chinese, Japanese, and Korean text in a saved PDF uses the fonts of the PDF reader. A character that no font covers, such as a Thai letter, appears as a square.</li>
+<li>The research sample is <a href="https://arxiv.org/abs/2612.00515v1">Internal Josephson effect in gravitational atoms</a> by Wen-Yuan Ai, used unchanged under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</li>
+<li>The editor uses Arimo under Apache-2.0 and DejaVu Sans under the licence below. The <a href="https://github.com/weavon/weavon/blob/main/THIRD_PARTY_NOTICES.md">third-party notices</a> list all sources.</li>
+</ul>
+<pre class="rf-licence" tabindex="0" aria-label="DejaVu Sans licence">Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
+Glyphs imported from Arev fonts are (c) Tavmjong Bah (see below)
+
+Bitstream Vera Fonts Copyright
+------------------------------
+
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
+a trademark of Bitstream, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license ("Fonts") and associated
+documentation files (the "Font Software"), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words "Bitstream" or the word
+"Vera".
+
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the "Bitstream
+Vera" names.
+
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org. 
+
+Arev Fonts Copyright
+------------------------------
+
+Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license ("Fonts") and
+associated documentation files (the "Font Software"), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words "Tavmjong Bah" or the word "Arev".
+
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the 
+"Tavmjong Bah Arev" names.
+
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.
+
+$Id: LICENSE 2133 2007-11-28 02:46:28Z lechimp $</pre>
+</details>
+</div>
+</div>
+<section id="rf-workspace" class="rf-tool" aria-label="PDF editor" hidden>
+<header class="rf-bar">
+<h2 id="rf-filename" aria-level="1"></h2>
+<button type="button" id="rf-replace" class="pane-button">Open another</button>
+<button type="button" id="rf-close" class="pane-button">Close</button>
+</header>
+<div class="rf-body">
+<div class="rf-editor">
+<details id="rf-confidence" class="fold"><summary id="rf-badge"></summary><p id="rf-explain"></p></details>
+<div class="rf-step"><label id="rf-label" for="rf-text"></label><span id="rf-position" aria-live="polite"></span>
+<button type="button" id="rf-earlier" class="icon-btn" aria-label="Previous block"><svg class="icon rf-back" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg></button><button type="button" id="rf-later" class="icon-btn" aria-label="Next block"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg></button></div>
+<textarea id="rf-text" rows="7" spellcheck="false" dir="auto" aria-describedby="rf-held"></textarea>
+<p id="rf-held" class="rf-warning" aria-live="polite" hidden></p>
+<p id="rf-lost" class="rf-warning" aria-live="polite" hidden></p>
+<p id="rf-face" class="rf-note"></p>
+<div class="rf-actions"><button type="button" id="rf-undo" class="rf-quiet">Undo</button><button type="button" id="rf-redo" class="rf-quiet">Redo</button><button type="button" id="rf-pdf" class="button">Save PDF</button><button type="button" id="rf-docx" class="button">Save DOCX</button></div>
+<p class="rf-note">Select text on the page to edit it here. Your changes stay in this tab until you save a copy.</p>
+</div>
+<div class="rf-desk">
+<nav aria-label="Page controls">
+<button type="button" id="rf-prev" class="icon-btn" aria-label="Previous page"><svg class="icon rf-back" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg></button><span id="rf-page" aria-live="polite"></span><button type="button" id="rf-next" class="icon-btn" aria-label="Next page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg></button>
+<button type="button" id="rf-zoom" class="pane-button">Zoom in</button>
+</nav>
+<div id="rf-scroll"><div id="rf-holder"><div id="rf-paper" role="group" aria-label="Reflowed page"></div></div></div>
+</div>
+</div>
+</section>
+<div id="rf-notice" role="status" aria-live="polite" hidden></div>
+<div id="rf-veil" hidden>Drop your PDF to open it</div>
+</div>
+</main>
+<footer class="footer site-footer">
+<div class="container colo-lite" aria-hidden="true">
+<div class="colo-word">weavon</div>
+<div class="colo-line"><span class="colo-reg"></span></div>
+</div>
+<div class="container footer-inner">
+<p class="brand brand-sm" aria-label="Weavon"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M22 8H42L54 20V57H10V20Z" fill="none" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><path class="mk-ear mk-ear-l" d="M22 8V20H10Z" fill="var(--panda-ink)" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><path class="mk-ear mk-ear-r" d="M42 8V20H54Z" fill="var(--panda-ink)" stroke="var(--panda-ink)" stroke-width="4.5" stroke-linejoin="round"/><g fill="var(--panda-ink)"><ellipse cx="24.5" cy="35.5" rx="4.6" ry="6.6" transform="rotate(32 24.5 35.5)"/><ellipse cx="39.5" cy="35.5" rx="4.6" ry="6.6" transform="rotate(-32 39.5 35.5)"/><ellipse cx="32" cy="46" rx="3.6" ry="2.6"/></g></svg></p>
+<div class="footer-col"><p class="footer-h">Product</p><nav class="footer-nav" aria-label="Product"><a href="./">Overview</a><a href="./playground.html">Playground</a><a href="./benchmarks.html">Benchmarks</a><a href="./dashboard.html">Compatibility</a><a href="./proof.html">Proof</a><a href="./install.html">Install</a></nav></div>
+<div class="footer-col"><p class="footer-h">Project</p><nav class="footer-nav footer-nav-project" aria-label="Project"><a href="https://github.com/weavon/weavon">GitHub</a><a href="https://github.com/weavon/weavon/releases">Releases</a><a href="https://github.com/weavon/weavon/discussions/new?category=ideas">Ideas</a><a href="https://github.com/weavon/weavon/issues">Issues</a><a href="https://github.com/weavon/weavon/blob/main/docs/INTEGRATIONS.md">Integrations</a><a href="./privacy.html">Privacy</a></nav></div>
+<div class="footer-col"><p class="footer-h">Edition</p><dl class="footer-edition"><div><dt>Version</dt><dd class="num">0.3.3</dd></div><div><dt>Released</dt><dd class="num">2026-12-26</dd></div><div><dt>Pandoc</dt><dd class="num">3.15</dd></div><div><dt>Binary</dt><dd class="num">11.33 MB in v0.3.3</dd></div><div><dt>Licence</dt><dd class="num">MIT or Apache-2.0</dd></div></dl></div>
+</div>
+<div class="container footer-legal">
+<span>Weavon 0.3.3, MIT or Apache-2.0. Independent project, design owed to John MacFarlane and the Pandoc contributors. See <code>THIRD_PARTY_NOTICES.md</code>.</span>
+</div>
+</footer>
+<nav class="float-dock" id="floatDock" aria-label="Quick navigation"><span class="dock-knob" aria-hidden="true"></span><a href="./" aria-label="Overview"><b class="dk-n num" aria-hidden="true">00</b><span class="lbl">Overview</span></a><a href="./playground.html" aria-label="Playground"><b class="dk-n num" aria-hidden="true">01</b><span class="lbl">Playground</span></a><a href="./benchmarks.html" aria-label="Benchmarks"><b class="dk-n num" aria-hidden="true">02</b><span class="lbl">Benchmarks</span></a><a href="./dashboard.html" aria-label="Compatibility"><b class="dk-n num" aria-hidden="true">03</b><span class="lbl">Compatibility</span></a><a href="./proof.html" aria-label="Proof"><b class="dk-n num" aria-hidden="true">04</b><span class="lbl">Proof</span></a><a href="./install.html" aria-label="Install"><b class="dk-n num" aria-hidden="true">05</b><span class="lbl">Install</span></a><button type="button" class="dock-top" data-scroll-top aria-label="Back to top"><b class="dk-n" aria-hidden="true">↑</b><span class="lbl">Top</span></button></nav>
+<dialog class="pal" id="pal" aria-label="Quick jump">
+<input id="palIn" type="text" placeholder="Jump to a page or section" autocomplete="off" spellcheck="false" aria-label="Filter commands" aria-controls="palList">
+<ul id="palList" role="listbox" aria-label="Commands"></ul>
+</dialog>
+</body>
+</html>

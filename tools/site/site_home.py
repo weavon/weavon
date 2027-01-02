@@ -432,7 +432,7 @@ def try_section() -> str:
     return f"""<section class="sec" id="try" aria-labelledby="try-h">
 <span id="workbench" class="sr-only" aria-hidden="true"></span>
 <div class="hw">
-{sec_head("try", "try")}
+{sec_head("try", "try", '<a class="link" href="./pdf-reflow.html">Edit a PDF in your browser</a>')}
 <div class="frame rv">
 <div class="tabs" role="tablist" aria-label="Examples" id="tryTabs">{buttons}</div>
 {site_paper.pipe()}
