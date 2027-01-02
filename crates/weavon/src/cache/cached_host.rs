@@ -21,20 +21,11 @@ use super::{BatchCache, FileKey};
 /// used. A relative path is relative to the working directory of the inner
 /// host, such as a [`weavon_core::ScopedNativeHost`]. A path that is not a
 /// regular file goes to the inner host.
+#[derive(Debug)]
 pub struct CachedHost<H> {
     pub(super) inner: H,
     cache: Arc<BatchCache>,
-    reads: Option<PolicyHost<Box<dyn Host>>>,
-}
-
-impl<H: std::fmt::Debug> std::fmt::Debug for CachedHost<H> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CachedHost")
-            .field("inner", &self.inner)
-            .field("cache", &self.cache)
-            .field("reads", &self.reads.as_ref().map(PolicyHost::policy))
-            .finish()
-    }
+    reads: Option<PolicyHost<ConfiguredNativeHost>>,
 }
 
 impl<H: Host> CachedHost<H> {
@@ -53,7 +44,7 @@ impl<H: Host> CachedHost<H> {
     /// host. The policy does not limit [`Host::read_font`].
     #[must_use]
     pub fn with_read_policy(mut self, policy: CapabilityPolicy) -> Self {
-        let native = ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed();
+        let native = ConfiguredNativeHost::new(NetworkPolicy::Disabled);
         self.reads = Some(PolicyHost::new(native, policy));
         self
     }
@@ -353,4 +344,21 @@ pub(super) fn read_file_bounded(path: &Path, max_bytes: Option<usize>) -> io::Re
         ));
     }
     read_bounded(file, path, max_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{RefUnwindSafe, UnwindSafe};
+
+    use super::CachedHost;
+
+    fn assert_auto_traits<T: Send + Sync + UnwindSafe + RefUnwindSafe>() {}
+
+    #[test]
+    fn cached_host_preserves_send_sync_and_unwind_safety() {
+        fn check_generic<H: Send + Sync + UnwindSafe + RefUnwindSafe>() {
+            assert_auto_traits::<CachedHost<H>>();
+        }
+        check_generic::<weavon_core::PureHost>();
+    }
 }
