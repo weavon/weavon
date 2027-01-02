@@ -23,6 +23,9 @@ ASSETS = (
     PEERS / "proof/src/font/expansions.txt",
     PEERS / "proof/src/font/glyphs.tsv",
     PEERS / "proof/src/font/names.txt",
+    PEERS / "web-reflow/fonts/DejaVuSans.ttf",
+    *sorted(PEERS.glob("crates/weavon-font-subset/src/unicode/*.bin")),
+    *sorted(PEERS.glob("crates/weavon-script-shaper/src/unicode/*.bin")),
 )
 MARKERS = (b"pdf.glyph-v1", b"pdf.glyphs", b"invoice.validate", b"pdf.brotli.decode",
            b"closure_sha256", b"E_FOR_UPSTREAM_MISMATCH", b"EN16931-1.3.17", b"ZUGFeRD-2.6")
@@ -121,7 +124,10 @@ def inspect(program, link_map, excluded):
         asset = path.read_bytes()
         require(len(asset) > 512, path)
         for start in {*range(0, len(asset) - 255, 256), len(asset) - 256}:
-            require(asset[start:start + 256] not in data, f"{path.name} at {start}")
+            block = asset[start:start + 256]
+            if len(set(block)) == 1:
+                continue
+            require(block not in data, f"{path.name} at {start}")
             blocks += 1
     for marker in MARKERS:
         require(marker not in data, marker)

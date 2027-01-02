@@ -3,6 +3,8 @@
 Press and Proof are private executables with their own workspace and lockfile.
 Only the host starts them. Both services use the root copies of the libraries
 they need. The main workspace excludes this directory.
+[`web-reflow`](web-reflow/README.md) is the WebAssembly engine of the PDF
+editor on weavon.org.
 
 ## Build and test
 

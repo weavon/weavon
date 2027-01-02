@@ -15,6 +15,8 @@ __pycache__/
 
 # The Pages workflow builds the WebAssembly module. A local copy for tests stays out of Git.
 /site/wasm/weavon_wasm.wasm
+/site/wasm/reflow.wasm
+/site/samples/
 
 # Out-of-workspace native binding build outputs.
 bindings/*/native/target/
