@@ -51,17 +51,7 @@ impl<'a, 'd> State<'a, 'd> {
         caption: &str,
         mut widths: Vec<usize>,
     ) -> Result<String> {
-        let has_multiline_para = table
-            .head
-            .rows
-            .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
-            .chain(&table.foot.rows)
+        let has_multiline_para = table.rows()
             .flat_map(|row| &row.cells)
             .any(|cell| {
                 cell.content.iter().any(|block| {

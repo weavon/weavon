@@ -339,7 +339,6 @@ fn section(parser: &mut Parser<'_>) -> Parse<Section> {
         }
     })
 }
-
 fn row(parser: &mut Parser<'_>, section: &mut Section) -> Parse<()> {
     let attr = open_attr(parser);
     let element = parser.element();

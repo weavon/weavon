@@ -11,6 +11,8 @@
 //! [`CommonmarkIdentifierSet`]).
 
 use std::collections::HashMap;
+use std::collections::hash_map::{Entry, RandomState};
+use std::hash::BuildHasher;
 use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::ucd::{self, GeneralCategory};
@@ -23,6 +25,7 @@ use super::packed::Reader;
 #[cfg(test)]
 use super::tables::PANDOC_ASCII;
 use super::text::{Purpose, identifier_text, is_html_break};
+use super::text_from;
 use crate::{Extension, Extensions};
 
 /// The class of a character that the identifier rules use.
@@ -721,9 +724,7 @@ pub(super) fn push_usize(out: &mut String, mut n: usize) {
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct IdentifierSet {
-    used: HashMap<Text, usize>,
-    #[cfg(test)]
-    probes: usize,
+    ids: UsedIds<RandomState>,
 }
 
 impl IdentifierSet {
@@ -749,11 +750,7 @@ impl IdentifierSet {
     /// assert!(!ids.register("a-1"));
     /// ```
     pub fn register(&mut self, id: &str) -> bool {
-        if self.used.contains_key(id) {
-            return false;
-        }
-        self.used.insert(super::text_from(id), 1);
-        true
+        self.ids.register(id)
     }
 
     /// Returns a unique identifier for `base` and records it.
@@ -768,38 +765,60 @@ impl IdentifierSet {
     /// assert_eq!(ids.unique("x-1"), "x-1-1");
     /// ```
     pub fn unique(&mut self, base: &str) -> Text {
+        self.ids.unique(base)
+    }
+}
+
+/// The identifiers of one document and the next suffix of each one.
+#[derive(Debug, Clone, Default)]
+pub(super) struct UsedIds<S> {
+    pub(super) used: HashMap<Text, usize, S>,
+    candidate: String,
+    #[cfg(test)]
+    probes: usize,
+}
+
+impl<S: BuildHasher> UsedIds<S> {
+    pub(super) fn register(&mut self, id: &str) -> bool {
+        let Entry::Vacant(place) = self.used.entry(text_from(id)) else {
+            return false;
+        };
+        place.insert(1);
+        true
+    }
+    pub(super) fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
-        let Some(next_slot) = self.used.get_mut(base) else {
-            let text = super::text_from(base);
+        let Some(counter) = self.used.get_mut(base) else {
+            let text = text_from(base);
             self.used.insert(text.clone(), 1);
             return text;
         };
-        let initial_next = *next_slot;
-        *next_slot = initial_next + 1;
-        let mut next = initial_next;
-        let mut candidate = String::with_capacity(base.len() + 12);
-        candidate.push_str(base);
-        candidate.push('-');
-        let prefix_len = candidate.len();
-        loop {
+        let first = *counter;
+        *counter += 1;
+        let mut next = first;
+        self.candidate.clear();
+        self.candidate.push_str(base);
+        self.candidate.push('-');
+        let text = loop {
             #[cfg(test)]
             {
                 self.probes += 1;
             }
-            candidate.truncate_at(prefix_len);
-            push_usize(&mut candidate, next);
+            self.candidate.truncate_at(base.len() + 1);
+            push_usize(&mut self.candidate, next);
             next += 1;
-            if !self.used.contains_key(candidate.as_str()) {
-                if next != initial_next + 1
-                    && let Some(slot) = self.used.get_mut(base)
-                {
-                    *slot = next;
-                }
-                let text = super::text_from(&candidate);
-                self.used.insert(text.clone(), 1);
-                return text;
+            let text = text_from(&self.candidate);
+            if let Entry::Vacant(place) = self.used.entry(text.clone()) {
+                place.insert(1);
+                break text;
             }
+        };
+        if next != first + 1
+            && let Some(counter) = self.used.get_mut(base)
+        {
+            *counter = next;
         }
+        text
     }
 }
 
@@ -845,10 +864,7 @@ impl CommonmarkIdentifierSet {
     /// ```
     pub fn with_explicit<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
-            counts: ids
-                .into_iter()
-                .map(|id| (super::text_from(id), 0))
-                .collect(),
+            counts: ids.into_iter().map(|id| (text_from(id), 0)).collect(),
         }
     }
 
@@ -952,9 +968,9 @@ mod tests {
             ids.unique("x");
         }
         assert!(
-            (size..=3 * size).contains(&ids.probes),
+            (size..=3 * size).contains(&ids.ids.probes),
             "{} probes",
-            ids.probes
+            ids.ids.probes
         );
     }
 

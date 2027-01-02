@@ -472,18 +472,7 @@ pub(super) fn min_heading_level(blocks: &[Block]) -> Option<i64> {
             }
             Block::Table(table) => {
                 stack.extend(table.caption.long.iter());
-                let rows = table
-                    .head
-                    .rows
-                    .iter()
-                    .chain(
-                        table
-                            .bodies
-                            .iter()
-                            .flat_map(|b| b.head.iter().chain(b.body.iter())),
-                    )
-                    .chain(table.foot.rows.iter());
-                for row in rows {
+                for row in table.rows() {
                     for cell in &row.cells {
                         stack.extend(cell.content.iter());
                     }

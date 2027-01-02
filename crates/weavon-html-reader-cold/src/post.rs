@@ -59,28 +59,47 @@ fn is_main(block: &Block) -> bool {
     matches!(block, Block::Div(b) if b.0.get("role") == Some("main"))
 }
 
+pub(crate) fn lower_tag(name: &str) -> Option<String> {
+    if !name.contains(':') {
+        return lower_attribute(name);
+    }
+    let lower = to_lower(name);
+    Some(
+        lower
+            .rsplit_once(':')
+            .map_or("", |(_, local)| local)
+            .to_owned(),
+    )
+}
+
+pub(crate) fn lower_attribute(name: &str) -> Option<String> {
+    let lower = name.bytes().all(|b| b < 128 && !b.is_ascii_uppercase());
+    (!lower).then(|| to_lower(name))
+}
+
+pub(crate) fn upper_declaration(name: &str) -> Option<String> {
+    let upper = name.bytes().all(|b| b < 128 && !b.is_ascii_lowercase());
+    (!upper).then(|| weavon_ast::join_text!("!", name.to_uppercase()))
+}
+
+/// The simple lower case of Unicode, as `toLower` of Haskell. U+0130 is the one
+/// letter whose full lower case has two characters.
+fn to_lower(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let mut lowered = c.to_lowercase();
+            match (lowered.next(), lowered.next()) {
+                (Some(single), None) => single,
+                _ if c == '\u{130}' => 'i',
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 /// Makes the names of tags and attributes canonical, as Pandoc does: lower
 /// case, a declaration name in upper case, and no namespace prefix on a tag.
 pub fn canonicalize_compact(input: &str, tokens: &mut CompactTokens) {
-    // The simple lower case of Unicode, as `toLower` of Haskell. U+0130 is
-    // the one letter whose full lower case has two characters.
-    let lower = |text: &str| -> String {
-        text.chars()
-            .map(|c| {
-                let mut lowered = c.to_lowercase();
-                match (lowered.next(), lowered.next()) {
-                    (Some(single), None) => single,
-                    _ if c == '\u{130}' => 'i',
-                    _ => c,
-                }
-            })
-            .collect()
-    };
-    let canonical = |text: &str| text.bytes().all(|b| b < 128 && !b.is_ascii_uppercase());
-    let canonical_tag = |name: &str| {
-        name.bytes()
-            .all(|b| b < 128 && !b.is_ascii_uppercase() && b != b':')
-    };
     let tok_len = tokens.tokens.len();
     for i in 0..tok_len {
         let tok = tokens.tokens.copy_at(i);
@@ -88,43 +107,25 @@ pub fn canonicalize_compact(input: &str, tokens: &mut CompactTokens) {
             CompactKind::Open => {
                 let name = tokens.resolve(input, tok.text);
                 if let Some(declaration) = name.strip_prefix('!') {
-                    if !declaration
-                        .bytes()
-                        .all(|b| b.is_ascii() && !b.is_ascii_lowercase())
-                    {
-                        let upper = weavon_ast::join_text!("!", declaration.to_uppercase());
+                    if let Some(upper) = upper_declaration(declaration) {
                         tokens.tokens[i].text = tokens.push_arena(&upper);
                     }
                 } else {
-                    if !canonical_tag(name) {
-                        let lowered = lower(name);
-                        let target = match lowered.rsplit_once(':') {
-                            Some((_, local)) => local,
-                            None => lowered.as_str(),
-                        };
-                        tokens.tokens[i].text = tokens.push_arena(target);
+                    if let Some(lower) = lower_tag(name) {
+                        tokens.tokens[i].text = tokens.push_arena(&lower);
                     }
-                    let range = tok.attr_range().as_range();
-                    for j in range {
-                        if let Some(attr) = tokens.attrs.get(j).copied() {
-                            let key = tokens.resolve(input, attr.key);
-                            if !canonical(key) {
-                                let lowered = lower(key);
-                                tokens.attrs[j].key = tokens.push_arena(&lowered);
-                            }
+                    for j in tok.attr_range().as_range() {
+                        if let Some(attr) = tokens.attrs.get(j).copied()
+                            && let Some(lower) = lower_attribute(tokens.resolve(input, attr.key))
+                        {
+                            tokens.attrs[j].key = tokens.push_arena(&lower);
                         }
                     }
                 }
             }
             CompactKind::Close => {
-                let name = tokens.resolve(input, tok.text);
-                if !canonical_tag(name) {
-                    let lowered = lower(name);
-                    let target = match lowered.rsplit_once(':') {
-                        Some((_, local)) => local,
-                        None => lowered.as_str(),
-                    };
-                    tokens.tokens[i].text = tokens.push_arena(target);
+                if let Some(lower) = lower_tag(tokens.resolve(input, tok.text)) {
+                    tokens.tokens[i].text = tokens.push_arena(&lower);
                 }
             }
             CompactKind::Text | CompactKind::Comment => {}

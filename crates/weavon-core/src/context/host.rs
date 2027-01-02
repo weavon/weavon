@@ -63,6 +63,22 @@ pub struct ProcessRequest<'a> {
     pub max_stderr_bytes: Option<u64>,
 }
 
+impl<'a> ProcessRequest<'a> {
+    /// Makes a request in the host directory, with the environment of the host
+    /// and no limits.
+    pub fn new(program: &'a str, arguments: &'a [Text], input: &'a [u8]) -> Self {
+        ProcessRequest {
+            program,
+            arguments,
+            input,
+            working_directory: None,
+            environment: &[],
+            max_stdout_bytes: None,
+            max_stderr_bytes: None,
+        }
+    }
+}
+
 /// The result of a process that ran to its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {

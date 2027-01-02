@@ -12,12 +12,13 @@
 //! 4. Render the tokens of the selected container, without the removed
 //!    subtrees, as an HTML fragment for the normal reader.
 
+use crate::post::{lower_attribute, lower_tag, upper_declaration};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Result;
 use weavon_core::shared::IntoText;
 use weavon_tagsoup::{
-    BorrowedAttr, BorrowedToken, BorrowedTokenKind, BorrowedTokens, escape_into, render_close,
-    render_open, render_open_borrowed,
+    BorrowedAttr, BorrowedToken, BorrowedTokenKind, BorrowedTokens, escape_into, is_void,
+    render_close, render_open, render_open_borrowed,
 };
 
 fn attribute<'a>(
@@ -662,26 +663,6 @@ fn is_inline(name: &str) -> bool {
     )
 }
 
-fn is_void(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
-
 fn closes_paragraph(name: &str) -> bool {
     weavon_ast::is_name!(
         name,
@@ -718,60 +699,29 @@ fn closes_paragraph(name: &str) -> bool {
 /// Makes the names of tags and attributes canonical on `BorrowedTokens`
 /// (used by readability extraction).
 fn canonicalize(tokens: &mut BorrowedTokens<'_>) {
-    let lower = |text: &str| -> String {
-        text.chars()
-            .map(|c| {
-                let mut lowered = c.to_lowercase();
-                match (lowered.next(), lowered.next()) {
-                    (Some(single), None) => single,
-                    _ if c == '\u{130}' => 'i',
-                    _ => c,
-                }
-            })
-            .collect()
-    };
-    let canonical = |text: &str| text.bytes().all(|b| b < 128 && !b.is_ascii_uppercase());
-    let canonical_tag = |name: &str| {
-        name.bytes()
-            .all(|b| b < 128 && !b.is_ascii_uppercase() && b != b':')
-    };
     for token in &mut tokens.tokens {
         match &mut token.kind {
             BorrowedTokenKind::Open(name, attr_range) => {
                 if let Some(declaration) = name.strip_prefix('!') {
-                    if !declaration
-                        .bytes()
-                        .all(|b| b.is_ascii() && !b.is_ascii_lowercase())
-                    {
-                        *name = std::borrow::Cow::Owned(weavon_ast::join_text!(
-                            "!",
-                            declaration.to_uppercase()
-                        ));
+                    if let Some(upper) = upper_declaration(declaration) {
+                        *name = upper.into();
                     }
                 } else {
-                    if !canonical_tag(name) {
-                        let lowered = lower(name);
-                        *name = std::borrow::Cow::Owned(match lowered.rsplit_once(':') {
-                            Some((_, local)) => local.to_owned(),
-                            None => lowered,
-                        });
+                    if let Some(lower) = lower_tag(name) {
+                        *name = lower.into();
                     }
                     if let Some(attrs) = tokens.attrs.get_mut(attr_range.as_range()) {
                         for (key, _) in attrs {
-                            if !canonical(key) {
-                                *key = std::borrow::Cow::Owned(lower(key));
+                            if let Some(lower) = lower_attribute(key) {
+                                *key = lower.into();
                             }
                         }
                     }
                 }
             }
             BorrowedTokenKind::Close(name) => {
-                if !canonical_tag(name) {
-                    let lowered = lower(name);
-                    *name = std::borrow::Cow::Owned(match lowered.rsplit_once(':') {
-                        Some((_, local)) => local.to_owned(),
-                        None => lowered,
-                    });
+                if let Some(lower) = lower_tag(name) {
+                    *name = lower.into();
                 }
             }
             BorrowedTokenKind::Text(_) | BorrowedTokenKind::Comment(_) => {}

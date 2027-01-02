@@ -452,7 +452,7 @@ fn visit_anchors(doc: &mut Pandoc, visit: VisitAnchor<'_>) {
                     for body in &mut table.bodies {
                         self.attr(&mut body.attr, &[], false);
                     }
-                    for row in table_rows(table) {
+                    for row in table.rows_mut() {
                         self.attr(&mut row.attr, &[], false);
                         for cell in &mut row.cells {
                             self.attr(&mut cell.attr, &[], false);
@@ -464,20 +464,6 @@ fn visit_anchors(doc: &mut Pandoc, visit: VisitAnchor<'_>) {
         }
     }
     walk::walk_mut(doc, &mut Anchors(visit));
-}
-
-fn table_rows(table: &mut weavon_ast::Table) -> impl Iterator<Item = &mut weavon_ast::Row> {
-    table
-        .head
-        .rows
-        .iter_mut()
-        .chain(
-            table
-                .bodies
-                .iter_mut()
-                .flat_map(|body| body.head.iter_mut().chain(&mut body.body)),
-        )
-        .chain(&mut table.foot.rows)
 }
 
 fn collaboration(attr: &Attr) -> bool {

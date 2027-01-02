@@ -52,7 +52,6 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-
     fn block_untracked(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         self.step()?;
         let Some(&mark) = self.marks.get(self.pos) else {

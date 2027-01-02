@@ -197,31 +197,31 @@ pub fn parse_table_with<L: AsRef<str>, P: CellParser>(
         attr.attributes
             .push((GRID_MARK.into(), weavon_ast::Text::default()));
     }
+    Some((table_block(attr, caption, parts), pos))
+}
+
+fn table_block(attr: Attr, caption: Caption, parts: Parts) -> Block {
     let empty_head = parts
         .head
         .iter()
         .all(|row| row.cells.iter().all(|cell| cell.content.is_empty()));
-    let head_rows = if empty_head { Vec::new() } else { parts.head };
-    let table = Table {
+    Block::Table(Box::new(Table {
         attr,
         caption,
         col_specs: parts.col_specs,
         head: TableHead {
             attr: Attr::default(),
-            rows: head_rows,
+            rows: if empty_head { Vec::new() } else { parts.head },
         },
         bodies: vec![TableBody {
-            attr: Attr::default(),
-            row_head_columns: 0,
-            head: Vec::new(),
             body: parts.body,
+            ..TableBody::default()
         }],
         foot: TableFoot {
             attr: Attr::default(),
             rows: parts.foot,
         },
-    };
-    Some((Block::Table(Box::new(table)), pos))
+    }))
 }
 
 /// The parts of a parsed table, before the caption is added.
@@ -539,7 +539,6 @@ pub fn pipe_separator<P: CellParser>(
     }
     Some(out)
 }
-
 pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
     if inlines.is_empty() {
         Vec::new()
@@ -741,31 +740,7 @@ impl Parser {
                 pos += count_blank(rest(lines, pos));
             }
             let (attr, caption) = build_caption(caption_text.as_deref(), &options, self);
-            let empty_head = parts
-                .head
-                .iter()
-                .all(|row| row.cells.iter().all(|cell| cell.content.is_empty()));
-            let head_rows = if empty_head { Vec::new() } else { parts.head };
-            let table = Table {
-                attr,
-                caption,
-                col_specs: parts.col_specs,
-                head: TableHead {
-                    attr: Attr::default(),
-                    rows: head_rows,
-                },
-                bodies: vec![TableBody {
-                    attr: Attr::default(),
-                    row_head_columns: 0,
-                    head: Vec::new(),
-                    body: parts.body,
-                }],
-                foot: TableFoot {
-                    attr: Attr::default(),
-                    rows: parts.foot,
-                },
-            };
-            out.push(Block::Table(Box::new(table)));
+            out.push(table_block(attr, caption, parts));
             return Some(pos.max(1));
         }
         let (block, used) = parse_table_with(lines, &options, self, |form, body, opts, p| {
@@ -793,7 +768,6 @@ impl CellParser for Parser {
     fn has_block_tag(&mut self, text: &str) -> bool {
         (self.cold.inline_block_tag)(self, text, 0).is_some()
     }
-
     fn plain_trimmed_inlines(&mut self, trimmed: &str, no_backslash: bool) -> Vec<Inline> {
         let eager = self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths);
         if eager {

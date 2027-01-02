@@ -524,17 +524,7 @@ impl Walker<'_> {
         if !self.profile.simple_tables {
             return;
         }
-        let rows = table
-            .head
-            .rows
-            .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
-            .chain(&table.foot.rows);
+        let rows = table.rows();
         let mut merged = 0usize;
         let mut block_cells = 0usize;
         for cell in rows.flat_map(|row| &row.cells) {

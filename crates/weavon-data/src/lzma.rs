@@ -76,7 +76,6 @@ impl Dec<'_> {
     fn bit(&mut self, prob: &mut u16) -> u32 {
         self.tree_bits(std::slice::from_mut(prob), 0, 0) as u32
     }
-
     fn tree_bits(&mut self, probs: &mut [u16], mut node: usize, end_node: usize) -> usize {
         let (mut range, mut code) = (self.range, self.code);
         while let Some(prob) = probs.get_mut(node) {

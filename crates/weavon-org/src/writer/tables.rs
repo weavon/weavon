@@ -30,12 +30,7 @@ impl Render<'_> {
         };
         let rows = head_rows
             .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
+            .chain(table.body_rows())
             .chain(&table.foot.rows);
         let count = rows.clone().count();
         self.charge_cells(cols.saturating_mul(count.saturating_add(1)))?;

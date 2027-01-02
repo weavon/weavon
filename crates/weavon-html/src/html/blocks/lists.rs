@@ -37,7 +37,6 @@ impl Html<'_> {
             self.out.text_sized(tag, tag.len());
         }
     }
-
     pub(crate) fn items<T>(
         &mut self,
         (mut open, close): Tags<'_>,

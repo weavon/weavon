@@ -1,5 +1,5 @@
 use crate::shared::IntoText;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Row, Table};
+use weavon_ast::{Attr, Block, Inline, MetaValue, Table};
 
 use crate::{Error, Result};
 
@@ -81,7 +81,7 @@ fn inspect_tree_dyn<'a>(
                 }
                 pending.extend(table.caption.long.iter().map(|b| (child, B(b))));
                 visit_table(table);
-                for row in rows(table) {
+                for row in table.rows() {
                     pending.extend(
                         row.cells
                             .iter()
@@ -119,20 +119,6 @@ fn inspect_tree_dyn<'a>(
     Ok(())
 }
 
-fn rows(table: &Table) -> impl Iterator<Item = &Row> {
-    table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(&body.body)),
-        )
-        .chain(&table.foot.rows)
-}
-
 /// Visits the attributes of a block and of its table parts, if it is a table.
 pub fn block_attrs(block: &mut Block, mut visit: impl FnMut(&mut Attr)) {
     block_attrs_dyn(block, &mut visit);
@@ -152,18 +138,7 @@ fn block_attrs_dyn(block: &mut Block, visit: &mut dyn FnMut(&mut Attr)) {
             for body in &mut table.bodies {
                 visit(&mut body.attr);
             }
-            let rows = table
-                .head
-                .rows
-                .iter_mut()
-                .chain(
-                    table
-                        .bodies
-                        .iter_mut()
-                        .flat_map(|body| body.head.iter_mut().chain(&mut body.body)),
-                )
-                .chain(&mut table.foot.rows);
-            for row in rows {
+            for row in table.rows_mut() {
                 visit(&mut row.attr);
                 for cell in &mut row.cells {
                     visit(&mut cell.attr);

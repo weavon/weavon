@@ -3,7 +3,7 @@
 use crate::walk::{Visitor, query};
 use crate::{
     Alignment, Attr, Block, Caption, Cell, Format, Inline, ListAttributes, MathType, Meta,
-    MetaValue, Pandoc, QuoteType, Row, Table, TableBody, Target, Text,
+    MetaValue, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 
 #[test]
@@ -277,4 +277,42 @@ fn a_tree_at_the_documented_depth_is_safe_on_a_small_stack() {
     clone_compare_and_drop(nested_table_cells, SAFE_TABLE_DEPTH);
     clone_compare_and_drop(nested_emphasis, SAFE_CONTAINER_DEPTH);
     clone_compare_and_drop(nested_meta_lists, SAFE_CONTAINER_DEPTH);
+}
+
+#[test]
+fn table_rows_are_in_document_order() {
+    let rows = |ids: &[&str]| -> Vec<Row> {
+        let row = |id: &&str| Row {
+            attr: Attr {
+                id: Text::new(id),
+                ..Attr::default()
+            },
+            ..Row::default()
+        };
+        ids.iter().map(row).collect()
+    };
+    let body = |head: &[&str], body: &[&str]| TableBody {
+        head: rows(head),
+        body: rows(body),
+        ..TableBody::default()
+    };
+    let mut table = Table {
+        head: TableHead {
+            rows: rows(&["a"]),
+            ..TableHead::default()
+        },
+        bodies: vec![body(&["b"], &["c", "d"]), body(&[], &["e"])],
+        foot: TableFoot {
+            rows: rows(&["f"]),
+            ..TableFoot::default()
+        },
+        ..Table::default()
+    };
+    let ids: String = table.rows().map(|row| row.attr.id.as_str()).collect();
+    assert_eq!(ids, "abcdef");
+    let ids: String = table.body_rows().map(|row| row.attr.id.as_str()).collect();
+    assert_eq!(ids, "bcde");
+    let ids: String = table.rows_mut().map(|row| row.attr.id.as_str()).collect();
+    assert_eq!(ids, "abcdef");
+    assert_eq!(table.row_count(), 6);
 }

@@ -243,7 +243,6 @@ impl Parser {
         }
         self.parse_inlines_in(text, false, self.depth, try_plain)
     }
-
     pub(super) fn parse_inlines_in(
         &mut self,
         text: &str,
@@ -277,7 +276,6 @@ impl Parser {
         self.spare_tables = Some(tables);
         out
     }
-
     pub(super) fn parse_window(
         &mut self,
         slice: Slice<'_>,

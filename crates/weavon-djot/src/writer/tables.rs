@@ -12,18 +12,7 @@ impl<'a> Render<'a> {
     pub(super) fn table(&mut self, table: &'a Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let head = table.head.rows.len();
-        let rows = table
-            .head
-            .rows
-            .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
-            .chain(&table.foot.rows)
-            .collect::<Vec<_>>();
+        let rows = table.rows().collect::<Vec<_>>();
         let columns = table.col_specs.len();
         self.table_cells = self
             .table_cells

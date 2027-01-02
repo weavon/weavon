@@ -62,7 +62,6 @@ impl Html<'_> {
     pub(super) fn render_flat_sections(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
         self.render_flat_sections_with_open(blocks, depth, [0i64; 8], 0)
     }
-
     pub(super) fn render_flat_sections_with_open(
         &mut self,
         blocks: &[Block],

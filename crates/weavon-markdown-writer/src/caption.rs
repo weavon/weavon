@@ -126,12 +126,7 @@ impl W<'_> {
                 continue;
             }
             if let Block::Table(table) = block {
-                let bodies = table
-                    .bodies
-                    .iter()
-                    .flat_map(|b| b.head.iter().chain(&b.body));
-                let rows = table.head.rows.iter().chain(bodies).chain(&table.foot.rows);
-                for row in rows {
+                for row in table.rows() {
                     let start = if out.is_empty() { starts.0 } else { starts.1 };
                     let row_lead = !out.is_empty() || trim_first_leading;
                     let cells: Vec<&[Block]> =

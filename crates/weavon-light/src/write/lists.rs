@@ -1,6 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Block, Inline};
+use weavon_ast::{Block, Inline, ListAttributes};
+use weavon_core::shared::{delimited_number, list_number};
 use weavon_layout::sink::TapeEvent;
 use weavon_layout::{Sink, Tape, doc_to_tape, strip_suffix, tape_to_doc};
 
@@ -472,44 +473,14 @@ impl<'a, 'd> State<'a, 'd> {
     }
 }
 
-fn list_marker(attr: weavon_ast::ListAttributes, value: i64, format: Format) -> String {
-    use weavon_ast::{ListNumberDelim as Delim, ListNumberStyle as Style};
-    let label = match (format, attr.style) {
-        (Format::Muse | Format::Vimdoc, Style::LowerAlpha | Style::UpperAlpha)
-            if (1..=26).contains(&value) =>
-        {
-            let first = if attr.style == Style::LowerAlpha {
-                b'a'
-            } else {
-                b'A'
-            };
-            String::from(char::from(first + value as u8 - 1))
-        }
-        (Format::Muse | Format::Vimdoc, Style::LowerRoman | Style::UpperRoman)
-            if (1..=3999).contains(&value) =>
-        {
-            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-            const DIGITS: &str = "M\0CM\0D\0CD\0C\0XC\0L\0XL\0X\0IX\0V\0IV\0I";
-            let mut value = value;
-            let mut roman = String::new();
-            for (&number, letters) in VALS.iter().zip(DIGITS.split('\0')) {
-                while value >= number {
-                    roman.push_str(letters);
-                    value -= number;
-                }
-            }
-            if attr.style == Style::LowerRoman {
-                roman.make_ascii_lowercase();
-            }
-            roman
-        }
+fn list_marker(attributes: ListAttributes, value: i64, format: Format) -> String {
+    let label = match format {
+        Format::Muse | Format::Vimdoc => list_number(attributes.style, value),
         _ => weavon_data::i64_str(value),
     };
-    match (format, attr.delim) {
-        (Format::Muse, _) => weavon_data::concat2(&label, "."),
-        (_, Delim::TwoParens) => weavon_data::concat3("(", &label, ")"),
-        (_, Delim::OneParen) => weavon_data::concat2(&label, ")"),
-        _ => weavon_data::concat2(&label, "."),
+    match format {
+        Format::Muse => weavon_data::concat2(&label, "."),
+        _ => delimited_number(attributes.delim, &label),
     }
 }
 

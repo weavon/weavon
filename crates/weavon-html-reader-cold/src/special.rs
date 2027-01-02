@@ -8,6 +8,7 @@ use weavon_core::shared::text_from;
 
 use weavon_ast::{Format, Inline, MathType, QuoteType, Text};
 use weavon_core::shared::is_haskell_alphanum;
+pub use weavon_core::shared::is_haskell_space;
 use weavon_core::{Extension, Extensions};
 use weavon_tagsoup::is_haskell_alpha;
 
@@ -736,13 +737,6 @@ pub fn escape_uri_cold(url: &str) -> Text {
         }
     }
     out
-}
-
-/// White space as `isSpace` of Haskell: the Latin-1 spaces, and the space
-/// separators above U+0377.
-pub fn is_haskell_space(c: char) -> bool {
-    matches!(c, ' ' | '\t'..='\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}')
-        || matches!(c, '\u{202f}' | '\u{205f}' | '\u{3000}')
 }
 
 /// Returns the value of one property of a `style` attribute.

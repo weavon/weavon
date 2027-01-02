@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use weavon_ast::{Block, Meta, Row, Table};
+use weavon_ast::{Block, Meta};
 use weavon_core::shared::chunks::inspect_tree;
 
 pub(crate) use weavon_core::shared::chunks::{block_attrs, inline_attr};
@@ -14,7 +14,7 @@ pub(crate) fn inspect(blocks: &[Block], meta: Option<&Meta>, max_depth: usize) -
     inspect_tree(blocks, meta_iter, max_depth.min(STACK_DEPTH), |table| {
         let width = table.col_specs.len();
         cells = cells.saturating_add(width);
-        for row in rows(table) {
+        for row in table.rows() {
             // The HTML reader pads short rows with empty cells.
             let written = row
                 .cells
@@ -25,15 +25,4 @@ pub(crate) fn inspect(blocks: &[Block], meta: Option<&Meta>, max_depth: usize) -
         }
     })?;
     Ok(cells)
-}
-
-fn rows(table: &Table) -> Vec<&Row> {
-    let mut out = Vec::new();
-    out.extend(&table.head.rows);
-    for body in &table.bodies {
-        out.extend(&body.head);
-        out.extend(&body.body);
-    }
-    out.extend(&table.foot.rows);
-    out
 }

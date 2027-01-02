@@ -359,46 +359,38 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    fn defined_def_name(&mut self) -> R<Text> {
+    fn name_token(&mut self) -> R<Option<Text>> {
         self.skip_spaces();
-        if let Some(&tok) = self.peek_raw() {
-            match tok.kind() {
-                Kind::Word => {
-                    self.bump();
-                    return Ok(text_from(self.tok_word(&tok).unwrap_or_default()));
-                }
-                Kind::Symbol(c) => {
-                    self.bump();
-                    let mut text = Text::default();
-                    text.push(c);
-                    return Ok(text);
-                }
-                Kind::Open | Kind::Close | Kind::Par => {}
-                _ => {
-                    self.bump();
-                    return Ok(Text::default());
-                }
+        let Some(&tok) = self.peek_raw() else {
+            return Ok(None);
+        };
+        let name = match tok.kind() {
+            Kind::Word => text_from(self.tok_word(&tok).unwrap_or_default()),
+            Kind::Symbol(c) => {
+                let mut text = Text::default();
+                text.push(c);
+                text
             }
+            _ => return Ok(None),
+        };
+        self.bump();
+        Ok(Some(name))
+    }
+
+    fn defined_def_name(&mut self) -> R<Text> {
+        let name = self.name_token()?;
+        if name.is_none()
+            && let Some(tok) = self.peek_raw()
+            && !matches!(tok.kind(), Kind::Open | Kind::Close | Kind::Par)
+        {
+            self.bump();
         }
-        Ok(Text::default())
+        Ok(name.unwrap_or_default())
     }
 
     pub(super) fn defined_name(&mut self) -> R<Text> {
-        self.skip_spaces();
-        if let Some(&tok) = self.peek_raw() {
-            match tok.kind() {
-                Kind::Word => {
-                    self.bump();
-                    return Ok(text_from(self.tok_word(&tok).unwrap_or_default()));
-                }
-                Kind::Symbol(c) => {
-                    self.bump();
-                    let mut text = Text::default();
-                    text.push(c);
-                    return Ok(text);
-                }
-                _ => {}
-            }
+        if let Some(name) = self.name_token()? {
+            return Ok(name);
         }
         let tokens = self.closed_argument()?;
         Ok(tokens

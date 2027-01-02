@@ -20,7 +20,7 @@ use super::secrets::{credential_key, has_doc_aws_context, secret};
 use super::terms::{Atom, Terms, glob_matches};
 use super::{
     Category, Hit, METADATA, RedactProfile, Scrubber, cleanup_after_inline_redaction,
-    collaboration, raw_fragments, rewrite_raw_fragments, table_rows, visit_anchors,
+    collaboration, raw_fragments, rewrite_raw_fragments, visit_anchors,
 };
 
 impl Scrubber {
@@ -727,7 +727,7 @@ impl VisitorMut for Scrubber {
                 for body in &mut table.bodies {
                     self.attr(&mut body.attr);
                 }
-                for row in table_rows(table) {
+                for row in table.rows_mut() {
                     self.attr(&mut row.attr);
                     for cell in &mut row.cells {
                         self.attr(&mut cell.attr);

@@ -247,46 +247,21 @@ fn rule_prefix_masks(rule: &Rule) -> (u128, SecondFilter) {
             }
         }
         Matcher::AnyChar(set) => (set.ascii_mask(), SecondFilter::ANY),
-        Matcher::StringDetect(s) => {
-            if rule.dynamic || !rule.case_sensitive {
-                (u128::MAX, SecondFilter::ANY)
-            } else {
-                let sb = s.as_bytes();
-                match sb.first() {
-                    Some(&b0) if b0 < 128 => {
-                        let second = match sb.get(1) {
-                            Some(&b1) if b1 < 128 => SecondFilter {
-                                ascii: 1u128 << b1,
-                                allow_other: false,
-                            },
-                            _ => SecondFilter::ANY,
-                        };
-                        (1u128 << b0, second)
-                    }
-                    _ => (0, SecondFilter::ANY),
-                }
-            }
+        Matcher::StringDetect(_) if rule.dynamic => (u128::MAX, SecondFilter::ANY),
+        Matcher::StringDetect(_) | Matcher::WordDetect(_) if !rule.case_sensitive => {
+            (u128::MAX, SecondFilter::ANY)
         }
-        Matcher::WordDetect(s) => {
-            if !rule.case_sensitive {
-                (u128::MAX, SecondFilter::ANY)
-            } else {
-                let sb = s.as_bytes();
-                match sb.first() {
-                    Some(&b0) if b0 < 128 => {
-                        let second = match sb.get(1) {
-                            Some(&b1) if b1 < 128 => SecondFilter {
-                                ascii: 1u128 << b1,
-                                allow_other: false,
-                            },
-                            _ => SecondFilter::ANY,
-                        };
-                        (1u128 << b0, second)
-                    }
-                    _ => (0, SecondFilter::ANY),
-                }
+        Matcher::StringDetect(s) | Matcher::WordDetect(s) => match *s.as_bytes() {
+            [b0, b1, ..] if b0 < 128 && b1 < 128 => {
+                let second = SecondFilter {
+                    ascii: 1u128 << b1,
+                    allow_other: false,
+                };
+                (1u128 << b0, second)
             }
-        }
+            [b0, ..] if b0 < 128 => (1u128 << b0, SecondFilter::ANY),
+            _ => (0, SecondFilter::ANY),
+        },
         Matcher::RegExpr(re) => {
             if rule.dynamic {
                 (u128::MAX, SecondFilter::ANY)

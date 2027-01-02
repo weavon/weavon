@@ -40,18 +40,7 @@ pub(super) fn shift_cites_block(block: &mut Block, shift: i64) {
                 shift_cites_inlines(short, shift);
             }
             shift_cites_blocks(&mut table.caption.long, shift);
-            for row in table
-                .head
-                .rows
-                .iter_mut()
-                .chain(
-                    table
-                        .bodies
-                        .iter_mut()
-                        .flat_map(|b| b.head.iter_mut().chain(b.body.iter_mut())),
-                )
-                .chain(table.foot.rows.iter_mut())
-            {
+            for row in table.rows_mut() {
                 for cell in &mut row.cells {
                     shift_cites_blocks(&mut cell.content, shift);
                 }

@@ -6,13 +6,10 @@ mod out;
 mod tables;
 
 use weavon_ast::walk::query_inlines;
-use weavon_ast::{
-    Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Pandoc,
-    QuoteType, Target,
-};
+use weavon_ast::{Attr, Block, Inline, ListAttributes, MathType, Pandoc, QuoteType, Target};
 use weavon_core::{
     Context, FormatId, WrapOption, WriterOptions,
-    shared::{meta_context::meta_to_context, str_to, stringify},
+    shared::{list_marker, meta_context::meta_to_context, str_to, stringify},
 };
 use weavon_layout::{self as layout, Tape, tape_to_doc};
 use weavon_templates::Val;
@@ -437,7 +434,7 @@ impl<'a> Render<'a> {
             }
             let mut mark = attrs.map_or_else(
                 || bullet.to_string(),
-                |attr| number_marker(attr, attr.start.saturating_add(i as i64)),
+                |attr| list_marker(attr, attr.start.saturating_add(i as i64)),
             );
             let nest = Held::Nest(mark.len() + 1);
             let chomp_tail = saved.2 && i == last_index;
@@ -876,44 +873,5 @@ fn is_tight_item(item: &[Block], remaining_depth: usize) -> bool {
         }
         [Block::OrderedList(b)] => remaining_depth > 0 && is_tight_list(&b.1, remaining_depth - 1),
         _ => false,
-    }
-}
-
-#[inline(never)]
-fn number_marker(attr: ListAttributes, number: i64) -> String {
-    let value = match attr.style {
-        ListNumberStyle::LowerAlpha | ListNumberStyle::UpperAlpha if (1..=26).contains(&number) => {
-            let a = if attr.style == ListNumberStyle::LowerAlpha {
-                b'a'
-            } else {
-                b'A'
-            };
-            char::from(a + number as u8 - 1).to_string()
-        }
-        ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman
-            if (1..=3999).contains(&number) =>
-        {
-            const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-            const SYMBOLS: &str = "M CM D CD C XC L XL X IX V IV I";
-            let mut number = number;
-            let mut roman = String::new();
-            for (value, symbol) in VALUES.into_iter().zip(SYMBOLS.split(' ')) {
-                let value = i64::from(value);
-                while number >= value {
-                    roman.push_str(symbol);
-                    number -= value;
-                }
-            }
-            if attr.style == ListNumberStyle::LowerRoman {
-                roman.make_ascii_lowercase();
-            }
-            roman
-        }
-        _ => weavon_data::i64_str(number),
-    };
-    match attr.delim {
-        ListNumberDelim::OneParen => weavon_data::concat2(&value, ")"),
-        ListNumberDelim::TwoParens => weavon_data::concat3("(", &value, ")"),
-        _ => weavon_data::concat2(&value, "."),
     }
 }

@@ -730,14 +730,7 @@ fn push_block(out: &mut Vec<Markup>, block: &Block, depth: usize) -> Result<()> 
             }
         }
         Block::Table(table) => {
-            let bodies = table
-                .bodies
-                .iter()
-                .flat_map(|body| [&body.head, &body.body]);
-            let parts = std::iter::once(&table.head.rows)
-                .chain(bodies)
-                .chain([&table.foot.rows]);
-            for (index, row) in parts.flatten().enumerate() {
+            for (index, row) in table.rows().enumerate() {
                 if index > 0 {
                     out.push(text("\n"));
                 }

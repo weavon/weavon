@@ -196,11 +196,7 @@ pub(super) fn split_table(
     max_tokens: usize,
     context: &mut Context,
 ) -> Result<Vec<String>> {
-    let mut rows: Vec<_> = table
-        .bodies
-        .iter()
-        .flat_map(|body| body.head.iter().chain(&body.body))
-        .collect();
+    let mut rows: Vec<_> = table.body_rows().collect();
     let foot_start = rows.len();
     rows.extend(&table.foot.rows);
     if rows.is_empty() {

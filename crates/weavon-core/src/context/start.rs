@@ -135,15 +135,7 @@ pub fn find_on_absolute_path<H: Host + ?Sized>(
 }
 
 fn plain_request(program: &str) -> ProcessRequest<'_> {
-    ProcessRequest {
-        program,
-        arguments: &[],
-        input: &[],
-        working_directory: None,
-        environment: &[],
-        max_stdout_bytes: None,
-        max_stderr_bytes: None,
-    }
+    ProcessRequest::new(program, &[], &[])
 }
 
 fn with_program<'a>(request: &ProcessRequest<'a>, program: &'a str) -> ProcessRequest<'a> {
@@ -324,15 +316,7 @@ impl Host for GuardedHost {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
-        self.run_process_with(&ProcessRequest {
-            program,
-            arguments,
-            input,
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        })
+        self.run_process_with(&ProcessRequest::new(program, arguments, input))
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
@@ -416,15 +400,7 @@ mod tests {
     }
 
     fn starts(context: &mut Context, program: &str) -> Vec<io::Result<ProcessOutput>> {
-        let request = ProcessRequest {
-            program,
-            arguments: &[],
-            input: b"",
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        };
+        let request = ProcessRequest::new(program, &[], b"");
         let host = context.host();
         vec![
             host.run_process(program, &[], b""),

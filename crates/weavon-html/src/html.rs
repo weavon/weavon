@@ -143,7 +143,7 @@ fn write_with_slides_serial(
             if writer.wrote_highlighting
                 && let Some(style) = &options.highlight_style
             {
-                let css = weavon_highlight::style_css(&crate::highlight::load_style(
+                let css = weavon_highlight::style_css(&weavon_highlight::Style::load(
                     style,
                     options.highlight_theme.as_ref(),
                     context,
@@ -252,7 +252,7 @@ pub(crate) fn write_epub_chapter(
     let (body, highlighted) = render_fragment(blocks, options, context, version)?;
     let highlighting_css = match &options.highlight_style {
         Some(style) if highlighted => Some(Text::from(weavon_highlight::style_css(
-            &crate::highlight::load_style(style, options.highlight_theme.as_ref(), context)?,
+            &weavon_highlight::Style::load(style, options.highlight_theme.as_ref(), context)?,
         ))),
         _ => None,
     };

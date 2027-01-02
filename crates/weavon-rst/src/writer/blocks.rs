@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use crate::gather::Put as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
-use weavon_core::shared::auto_identifier;
+use weavon_core::shared::{auto_identifier, cyclic_list_number, delimited_number};
 use weavon_core::{Extension, FormatId};
 use weavon_layout::{split_edges, tape_to_doc};
 
@@ -479,47 +479,19 @@ fn takes_indent(block: &Block) -> bool {
 }
 
 #[inline(never)]
-fn number_marker(
-    ListAttributes {
+fn number_marker(attributes: ListAttributes, index: usize) -> String {
+    let ListAttributes {
         start,
         style,
         delim,
-    }: ListAttributes,
-    index: usize,
-) -> String {
-    use ListNumberStyle::{DefaultStyle, LowerAlpha, LowerRoman, UpperAlpha, UpperRoman};
-    if (start, style, delim) == (1, DefaultStyle, ListNumberDelim::DefaultDelim) {
+    } = attributes;
+    let default = (
+        1,
+        ListNumberStyle::DefaultStyle,
+        ListNumberDelim::DefaultDelim,
+    );
+    if (start, style, delim) == default {
         return "#.".into();
     }
-    let index = i64::try_from(index).unwrap_or(i64::MAX);
-    let number = start.saturating_add(index);
-    let mut text = match style {
-        LowerAlpha | UpperAlpha => {
-            let letter = (start.saturating_sub(1).max(0) % 26 + index % 26) % 26;
-            String::from(char::from(b'a' + letter as u8))
-        }
-        LowerRoman | UpperRoman if (0..4000).contains(&number) => {
-            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-            const DIGITS: &str = "m\0cm\0d\0cd\0c\0xc\0l\0xl\0x\0ix\0v\0iv\0i";
-            let mut n = number;
-            let mut roman = String::new();
-            for (&value, digit) in VALS.iter().zip(DIGITS.split('\0')) {
-                while n >= value {
-                    roman.push_str(digit);
-                    n -= value;
-                }
-            }
-            roman
-        }
-        LowerRoman | UpperRoman => "?".to_owned(),
-        _ => number.to_string(),
-    };
-    if matches!(style, UpperAlpha | UpperRoman) {
-        text.make_ascii_uppercase();
-    }
-    match delim {
-        ListNumberDelim::OneParen => [&text, ")"].concat(),
-        ListNumberDelim::TwoParens => ["(", &text, ")"].concat(),
-        _ => [&text, "."].concat(),
-    }
+    delimited_number(delim, &cyclic_list_number(style, start, index))
 }

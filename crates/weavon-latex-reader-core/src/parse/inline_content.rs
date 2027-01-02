@@ -50,7 +50,6 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn inlines_into_trimmed(&mut self, out: &mut Inlines, until: Until) -> R<()> {
         self.inlines_into_inner(out, until, true)
     }
-
     fn inlines_into_inner(&mut self, out: &mut Inlines, until: Until, trim_leading: bool) -> R<()> {
         let mut open_quotes: Vec<(QuoteType, Inlines, usize)> = Vec::new();
         let mut result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
@@ -422,35 +421,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline(always)]
     fn fast_is_latex_block_only(&self, name: &str) -> bool {
-        let bytes = name.as_bytes();
-        let Some(&b0) = bytes.first() else {
-            return false;
-        };
-        if !matches!(
-            b0,
-            b'a' | b'b'
-                | b'c'
-                | b'd'
-                | b'e'
-                | b'f'
-                | b'g'
-                | b'i'
-                | b'l'
-                | b'm'
-                | b'n'
-                | b'p'
-                | b'r'
-                | b's'
-                | b't'
-                | b'u'
-                | b'D'
-                | b'E'
-        ) || bytes.last() == Some(&b'k')
-            || (b0 == b't' && bytes.get(1) == Some(&b'e'))
-        {
-            return false;
-        }
-        (self.cold.is_latex_block_only)(name)
+        can_be_latex_block_only(name) && (self.cold.is_latex_block_only)(name)
     }
 
     #[inline(always)]
@@ -624,4 +595,15 @@ fn overlay_may_follow(tokens: &[Tok], pos: usize) -> bool {
         .iter()
         .find(|tok| !(after_word && tok.tag() == KindTag::Space))
         .is_some_and(|tok| tok.tag() == KindTag::Other && tok.raw_payload() == u32::from(b'<'))
+}
+
+/// Returns false for most commands that are not block-only. Its tests of the
+/// first and last letters are faster than the full test.
+#[inline(always)]
+pub fn can_be_latex_block_only(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let first = bytes.first().copied().unwrap_or_default();
+    matches!(first, b'a'..=b'g' | b'i' | b'l'..=b'n' | b'p' | b'r'..=b'u' | b'D' | b'E')
+        && bytes.last() != Some(&b'k')
+        && !bytes.starts_with(b"te")
 }

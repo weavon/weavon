@@ -226,13 +226,9 @@ struct CurlCall {
 impl CurlCall {
     fn process<'a>(&'a self, request: &FetchRequest<'_>) -> ProcessRequest<'a> {
         ProcessRequest {
-            program: &self.program,
-            arguments: &self.arguments,
-            input: &self.headers,
-            working_directory: None,
-            environment: &[],
             max_stdout_bytes: Some(request.max_bytes),
             max_stderr_bytes: Some(MAX_STDERR_BYTES),
+            ..ProcessRequest::new(&self.program, &self.arguments, &self.headers)
         }
     }
 }

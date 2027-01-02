@@ -191,18 +191,7 @@ impl Parser {
                     attributes.retain(|(k, _)| k.as_str() != GRID_MARK);
                 }
                 let saved = std::mem::replace(&mut self.inline_cells, !grid);
-                for row in table
-                    .head
-                    .rows
-                    .iter_mut()
-                    .chain(
-                        table
-                            .bodies
-                            .iter_mut()
-                            .flat_map(|b| b.head.iter_mut().chain(b.body.iter_mut())),
-                    )
-                    .chain(table.foot.rows.iter_mut())
-                {
+                for row in table.rows_mut() {
                     for cell in &mut row.cells {
                         self.resolve_blocks_in_place(&mut cell.content);
                     }

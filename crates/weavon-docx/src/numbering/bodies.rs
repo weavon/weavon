@@ -143,7 +143,7 @@ pub(super) fn parse_num_body(
                     };
                     if let Some(idx) = slot {
                         if let Ok(val_s) = std::str::from_utf8(val_b)
-                            && let Some(v) = parse_ascii_i64(val_s)
+                            && let Some(v) = val_s.parse::<i64>().ok()
                             && let Ok(v32) = i32::try_from(v)
                             && v32 != NO_FAST_START_OV
                         {
@@ -247,7 +247,7 @@ fn parse_lvl_body(
     max_depth: usize,
 ) -> Option<(usize, Option<(i64, LevelDef)>)> {
     let bytes = source.as_bytes();
-    let ilvl = ilvl_span.and_then(|(s, e)| parse_ascii_i64(source.at(s..e)));
+    let ilvl = ilvl_span.and_then(|(s, e)| source.at(s..e).parse::<i64>().ok());
     let mut start: Option<i64> = None;
     let mut num_fmt: Option<Text> = None;
     let mut lvl_text: Option<&str> = None;
@@ -267,7 +267,7 @@ fn parse_lvl_body(
             match tag_name {
                 b"w:start" if start.is_none() => {
                     let (next, val) = scan_val_and_skip(bytes, after_name, tag_name, max_depth)?;
-                    start = val.and_then(|(s, e)| parse_ascii_i64(source.at(s..e)));
+                    start = val.and_then(|(s, e)| source.at(s..e).parse::<i64>().ok());
                     pos = next;
                 }
                 b"w:numFmt" if num_fmt.is_none() => {
@@ -386,7 +386,7 @@ fn parse_ppr_indent(
                         true
                     })?;
                 if let Some((s, e)) = slots.into_iter().flatten().next() {
-                    *indent_out = parse_ascii_i64(source.at(s..e));
+                    *indent_out = source.at(s..e).parse::<i64>().ok();
                 }
                 pos = if is_empty {
                     after_open
@@ -422,7 +422,7 @@ pub(super) fn parse_overrides_slice(slice: &str) -> ParsedOverrides {
                 break;
             };
             pos = after_open;
-            let ilvl = ilvl_span.and_then(|(s, e)| parse_ascii_i64(slice.at(s..e)));
+            let ilvl = ilvl_span.and_then(|(s, e)| slice.at(s..e).parse::<i64>().ok());
             let mut start_override: Option<i64> = None;
             let mut lvl_override: Option<LevelDef> = None;
 
@@ -450,7 +450,7 @@ pub(super) fn parse_overrides_slice(slice: &str) -> ParsedOverrides {
                         else {
                             return out;
                         };
-                        start_override = val.and_then(|(s, e)| parse_ascii_i64(slice.at(s..e)));
+                        start_override = val.and_then(|(s, e)| slice.at(s..e).parse::<i64>().ok());
                         pos = next;
                     } else if child_name == b"w:lvl" && lvl_override.is_none() {
                         let Some((c_after_open, c_empty, c_ilvl)) =

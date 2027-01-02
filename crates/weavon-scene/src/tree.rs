@@ -455,17 +455,7 @@ fn push_children<'a>(node: NodeRef<'a>, me: u32, role: Role, out: &mut Vec<Pendi
 
 /// The rows of a table in the order of [`Slot::Cell`].
 pub fn table_rows(table: &Table) -> impl Iterator<Item = &Row> {
-    table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(body.body.iter())),
-        )
-        .chain(table.foot.rows.iter())
+    table.rows()
 }
 
 /// The number of cells of each row of a table, in the order of

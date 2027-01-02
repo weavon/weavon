@@ -270,13 +270,9 @@ impl Renderer<'_> {
         ];
         let limit = self.context.limits.max_resource_size;
         let request = ProcessRequest {
-            program: "rsvg-convert",
-            arguments: &arguments,
-            input: svg,
-            working_directory: None,
-            environment: &[],
             max_stdout_bytes: Some(limit),
             max_stderr_bytes: Some(limit),
+            ..ProcessRequest::new("rsvg-convert", &arguments, svg)
         };
         let detail = match self.context.host().run_process_with(&request) {
             Ok(output) => {

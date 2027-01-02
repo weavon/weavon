@@ -639,18 +639,7 @@ fn scan_blocks(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
             Block::Figure(b) => scan_blocks(&b.2, next, out),
             Block::Div(b) => scan_blocks(&b.1, next, out),
             Block::Table(table) => {
-                let rows = table
-                    .head
-                    .rows
-                    .iter()
-                    .chain(
-                        table
-                            .bodies
-                            .iter()
-                            .flat_map(|body| body.head.iter().chain(&body.body)),
-                    )
-                    .chain(&table.foot.rows);
-                for row in rows {
+                for row in table.rows() {
                     row.cells
                         .iter()
                         .for_each(|cell| scan_blocks(&cell.content, next, out));

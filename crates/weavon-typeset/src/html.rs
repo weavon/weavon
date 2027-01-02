@@ -734,17 +734,7 @@ impl<'c> Converter<'c> {
             }
             Block::Table(table) => {
                 self.block_list(&mut table.caption.long, &at.child(0), 0, depth + 1)?;
-                let rows = table
-                    .head
-                    .rows
-                    .iter_mut()
-                    .chain(
-                        table
-                            .bodies
-                            .iter_mut()
-                            .flat_map(|body| body.head.iter_mut().chain(body.body.iter_mut())),
-                    )
-                    .chain(table.foot.rows.iter_mut());
+                let rows = table.rows_mut();
                 let cells = rows.flat_map(|row| row.cells.iter_mut());
                 for (i, cell) in (1u32..).zip(cells) {
                     self.block_list(&mut cell.content, &at.child(i), 0, depth + 1)?;

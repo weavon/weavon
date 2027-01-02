@@ -1,111 +1,38 @@
-use crate::shared::text_from;
+use std::hash::BuildHasherDefault;
+
 use weavon_ast::{Inline, Text};
 
-use super::fx_hash::FastHashMap;
+use super::fx_hash::FxHasher;
+use super::identifiers::UsedIds;
 use super::text::is_html_break;
 use crate::{Extension, Extensions};
 
-/// The identifiers of one document with the Pandoc rules.
+/// An [`IdentifierSet`](super::IdentifierSet) with [`FxHasher`].
 #[derive(Default)]
 pub struct FastIdentifierSet {
-    used: FastHashMap<Text, usize>,
+    ids: UsedIds<BuildHasherDefault<FxHasher>>,
 }
 
 impl FastIdentifierSet {
     /// Tells whether the set holds no identifier.
-    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.used.is_empty()
+        self.ids.used.is_empty()
     }
 
     /// Reserves space for `additional` more identifiers.
-    #[inline]
     pub fn reserve(&mut self, additional: usize) {
-        self.used.reserve(additional);
+        self.ids.used.reserve(additional);
     }
 
-    /// Records an explicit identifier, in document order. Returns `false` when
-    /// the document already uses the identifier.
-    #[inline]
+    /// See [`IdentifierSet::register`](super::IdentifierSet::register).
     pub fn register(&mut self, id: &str) -> bool {
-        if self.used.contains_key(id) {
-            return false;
-        }
-        self.used.insert(text_from(id), 1);
-        true
+        self.ids.register(id)
     }
 
-    /// Returns a unique identifier for `base` and records it.
-    ///
-    /// An empty `base` becomes `section`. When `base` is in use, the result is
-    /// the first of `base-1`, `base-2` and so on that is not in use.
-    #[inline]
+    /// See [`IdentifierSet::unique`](super::IdentifierSet::unique).
     pub fn unique(&mut self, base: &str) -> Text {
-        let base = if base.is_empty() { "section" } else { base };
-        if let Some(next_slot) = self.used.get_mut(base) {
-            let initial_next = *next_slot;
-            *next_slot = initial_next + 1;
-            return self.unique_collision(base, initial_next);
-        }
-        let text = text_from(base);
-        self.used.insert(text.clone(), 1);
-        text
+        self.ids.unique(base)
     }
-
-    #[inline(never)]
-    fn unique_collision(&mut self, base: &str, initial_next: usize) -> Text {
-        let mut next = initial_next;
-        let mut stack = [0u8; 64];
-        let mut heap = String::new();
-        let prefix_len = base.len() + 1;
-        let use_stack = base.len() <= 40;
-        if use_stack {
-            stack[..base.len()].copy_from_slice(base.as_bytes());
-            stack[base.len()] = b'-';
-        } else {
-            heap.reserve(prefix_len + 12);
-            heap.push_str(base);
-            heap.push('-');
-        }
-        loop {
-            let candidate = if use_stack {
-                let len = prefix_len + write_usize_ascii(&mut stack[prefix_len..], next);
-                std::str::from_utf8(&stack[..len]).unwrap_or("")
-            } else {
-                heap.truncate(prefix_len);
-                super::identifiers::push_usize(&mut heap, next);
-                heap.as_str()
-            };
-            next += 1;
-            if !self.used.contains_key(candidate) {
-                if next != initial_next + 1
-                    && let Some(counter) = self.used.get_mut(base)
-                {
-                    *counter = next;
-                }
-                let text = text_from(candidate);
-                self.used.insert(text.clone(), 1);
-                return text;
-            }
-        }
-    }
-}
-
-#[inline(always)]
-fn write_usize_ascii(dst: &mut [u8], mut n: usize) -> usize {
-    let mut digits = [0u8; 20];
-    let mut at = digits.len();
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    let len = digits.len() - at;
-    dst[..len].copy_from_slice(&digits[at..]);
-    len
 }
 
 struct AsciiId<'a> {

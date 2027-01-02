@@ -367,8 +367,10 @@ impl MatchSet {
     }
 
     fn from_vec(mut items: Vec<Match>) -> MatchSet {
-        weavon_ast::SortCold::sort_cold(items.as_mut_slice());
-        items.dedup();
+        if !items.is_sorted_by(|a, b| a < b) {
+            weavon_ast::SortCold::sort_cold(items.as_mut_slice());
+            items.dedup();
+        }
         MatchSet(items)
     }
 

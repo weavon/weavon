@@ -50,7 +50,6 @@ impl Html<'_> {
         }
         Ok(())
     }
-
     pub(crate) fn inlines_from(
         &mut self,
         inlines: &[Inline],

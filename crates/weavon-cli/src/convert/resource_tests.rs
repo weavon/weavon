@@ -1156,13 +1156,9 @@ fn the_sandbox_host_runs_a_filter_with_output_limits() {
     let arguments = ["-c".into(), "printf abc".into()];
     let output = host
         .run_process_with(&weavon::ProcessRequest {
-            program: "sh",
-            arguments: &arguments,
-            input: b"",
-            working_directory: None,
-            environment: &[],
             max_stdout_bytes: Some(16),
             max_stderr_bytes: Some(16),
+            ..weavon::ProcessRequest::new("sh", &arguments, b"")
         })
         .unwrap();
     assert_eq!(output.exit_code, 0);
@@ -1264,13 +1260,9 @@ fn sandbox_host_forwards_run_process_until_cancellation() {
     let err = host
         .run_process_until(
             &weavon::ProcessRequest {
-                program: "sh",
-                arguments: &arguments,
-                input: b"",
-                working_directory: None,
-                environment: &[],
                 max_stdout_bytes: Some(16),
                 max_stderr_bytes: Some(16),
+                ..weavon::ProcessRequest::new("sh", &arguments, b"")
             },
             None,
             Some(&cancel),

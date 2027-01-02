@@ -581,7 +581,6 @@ fn words(text: &str) -> Vec<Inline> {
     }
     out
 }
-
 fn bracket_label(s: &str) -> Option<(&str, &str)> {
     let inner = s.strip_prefix('[')?;
     let bytes = inner.as_bytes();

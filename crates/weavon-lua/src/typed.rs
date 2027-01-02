@@ -149,7 +149,6 @@ fn slot<'a>(lua: &'a Lua, value: &'a Value) -> Option<&'a Slot> {
         }
     })
 }
-
 fn with_payload(lua: &Lua, value: &Value, read: &mut dyn FnMut(&Payload)) {
     if let Some(slot) = slot(lua, value)
         && let Ok(payload) = slot.try_borrow()

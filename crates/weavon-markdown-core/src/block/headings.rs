@@ -301,7 +301,6 @@ impl Parser {
             }
         }
     }
-
     fn assign_header_ids_inner(&mut self, blocks: &mut [Block]) {
         for block in blocks.iter_mut() {
             match block {

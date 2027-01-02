@@ -2,39 +2,12 @@ use super::*;
 
 #[inline]
 pub(in super::super) fn is_latex_block_only(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    let Some(&b0) = bytes.first() else {
-        return false;
-    };
-    if !matches!(
-        b0,
-        b'a' | b'b'
-            | b'c'
-            | b'd'
-            | b'e'
-            | b'f'
-            | b'g'
-            | b'i'
-            | b'l'
-            | b'm'
-            | b'n'
-            | b'p'
-            | b'r'
-            | b's'
-            | b't'
-            | b'u'
-            | b'D'
-            | b'E'
-    ) || bytes.last() == Some(&b'k')
-        || (b0 == b't' && bytes.get(1) == Some(&b'e'))
-    {
-        return false;
-    }
-    is_block_only(name)
-        || weavon_ast::is_name!(
-            name,
-            "minisec" | "endinput" | "subfile" | "epigraph" | "and"
-        )
+    can_be_latex_block_only(name)
+        && (is_block_only(name)
+            || weavon_ast::is_name!(
+                name,
+                "minisec" | "endinput" | "subfile" | "epigraph" | "and"
+            ))
 }
 
 pub(in super::super) fn is_latex_unknown_command(name: &str, native: bool) -> bool {

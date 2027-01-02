@@ -680,7 +680,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.line_continuation = s.line_continuation;
         self.captures = s.captures;
     }
-
     pub fn scan_line(
         &mut self,
         line: &'l str,

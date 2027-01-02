@@ -141,7 +141,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Ok(block)
     }
-
     fn tabular_inner(&mut self, name: &str, is_longtable: bool) -> R<Block> {
         self.skip_options()?;
         let spec = self.argument_tokens().unwrap_or_default();

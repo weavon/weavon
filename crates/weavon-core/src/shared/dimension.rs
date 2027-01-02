@@ -34,25 +34,7 @@ impl Dimension {
     /// A number too large for an `f64` gives an infinite length, as in
     /// Pandoc; [`Dimension::parse_finite`] rejects it.
     pub fn parse(text: &str) -> Option<Dimension> {
-        let integer_end = text
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len());
-        if integer_end == 0 {
-            return None;
-        }
-        let (integer, rest) = text.split_at(integer_end);
-        let (fraction, rest) = match rest.strip_prefix('.') {
-            Some(after) => {
-                let end = after
-                    .find(|c: char| !c.is_ascii_digit())
-                    .unwrap_or(after.len());
-                if end == 0 {
-                    return None;
-                }
-                after.split_at(end)
-            }
-            None => ("", rest),
-        };
+        let (integer, fraction, rest) = split_dimension(text)?;
         let unit = weavon_ast::match_name! { rest.trim_start_matches(char::is_whitespace),
             "" | "px" => {
                 let digits = integer.trim_start_matches('0');
@@ -106,6 +88,22 @@ impl Dimension {
             }
         }
     }
+}
+
+/// Splits a length into the digits before the decimal point, the digits after
+/// it and the rest. Returns `None` when the digits before the point or after
+/// it are missing.
+pub fn split_dimension(text: &str) -> Option<(&str, &str, &str)> {
+    let digits = |text: &str| {
+        let end = text.find(|c: char| !c.is_ascii_digit());
+        Some(end.unwrap_or(text.len())).filter(|&end| end > 0)
+    };
+    let (integer, rest) = text.split_at(digits(text)?);
+    let (fraction, rest) = match rest.strip_prefix('.') {
+        Some(after) => after.split_at(digits(after)?),
+        None => ("", rest),
+    };
+    Some((integer, fraction, rest))
 }
 
 /// Formats a number as the Haskell `show` function formats a `Double`:

@@ -740,7 +740,6 @@ impl Parser {
         self.stopped_at = 0;
         self.top_blocks.clear();
     }
-
     fn read_section(
         &mut self,
         text: &str,

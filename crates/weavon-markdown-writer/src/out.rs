@@ -157,7 +157,6 @@ impl Out {
         self.work_left = self.work_left.saturating_sub(bytes);
         self.room = self.room.saturating_sub(bytes);
     }
-
     fn release(&mut self) {
         match self.held.as_slice() {
             [] if self.opens.is_empty() => {}

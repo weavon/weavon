@@ -217,7 +217,6 @@ impl<'a> Tokenizer<'a, '_> {
     fn spaces_end(&mut self, pos: usize) -> usize {
         self.run_end(pos, |bytes, at| matches!(bytes[at], b' ' | b'\t'))
     }
-
     pub(super) fn run(&mut self) -> R<()> {
         let bytes = self.bytes;
         let len = bytes.len();

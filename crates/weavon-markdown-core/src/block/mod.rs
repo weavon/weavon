@@ -737,7 +737,6 @@ impl Parser {
     pub fn take_ln_buf(&mut self) -> Vec<Ln> {
         self.ln_buffers.pop().unwrap_or_default()
     }
-
     pub fn put_ln_buf(&mut self, mut buf: Vec<Ln>) {
         buf.clear();
         self.ln_buffers.push(buf);
@@ -776,7 +775,6 @@ impl Parser {
         self.no_final_newline = saved_no_nl;
         result
     }
-
     pub fn blocks_limited_inner(&mut self, lines: &[Ln]) -> Result<Vec<Block>> {
         // Only this loop gobbles: a container inside it starts at zero again.
         let gobble = std::mem::take(&mut self.gobble);

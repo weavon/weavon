@@ -22,8 +22,30 @@
 //! [`normalize_line_endings`] and [`parse_a1_range`].
 
 use super::emoji::replace_emoji_with_aliases;
+use super::is_haskell_space;
 use crate::FormatId;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue, QuoteType, Row, Text};
+
+/// Splits an integer that Haskell can `read` into its sign, its base and its
+/// digits. Spaces and parentheses can be around it, spaces can follow the `-`,
+/// and `0x` and `0o` start other bases. `None` means that it is no integer.
+pub fn haskell_integer(text: &str) -> Option<(bool, u32, &str)> {
+    let mut text = text.trim_matches(is_haskell_space);
+    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        text = inner.trim_matches(is_haskell_space);
+    }
+    let (negative, literal) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest.trim_start_matches(is_haskell_space)),
+        None => (false, text),
+    };
+    let (radix, digits) = match literal.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, literal.get(2..)?),
+        [b'0', b'o' | b'O', ..] => (8, literal.get(2..)?),
+        _ => (10, literal),
+    };
+    let valid = !digits.is_empty() && digits.chars().all(|c| c.is_digit(radix));
+    valid.then_some((negative, radix, digits))
+}
 
 /// Returns the value of a Roman numeral in one case, or `None` when `s` does
 /// not match `M* CM? D? CD? C* XC? L? XL? X* IX? V? IV? I*` (oracle probes:

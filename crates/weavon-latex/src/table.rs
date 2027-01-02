@@ -271,7 +271,6 @@ impl LatexWriter<'_> {
         }
         Ok(())
     }
-
     fn write_rows(&mut self, rows: &[Row], columns: &[Column], header: bool) -> Result<()> {
         let any_sized = columns
             .iter()

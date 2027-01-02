@@ -673,17 +673,7 @@ fn push_caption(caption: &Caption, out: &mut String) {
 }
 
 fn push_table(table: &Table, out: &mut String) {
-    let rows = table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(&body.body)),
-        )
-        .chain(&table.foot.rows);
+    let rows = table.rows();
     let mut width = 0;
     for row in rows {
         width = width.max(row.cells.len());

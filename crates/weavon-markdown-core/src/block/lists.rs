@@ -291,7 +291,6 @@ impl Parser {
         let kind = style_of(style);
         Some((kind, start, label, width))
     }
-
     pub fn list(
         &mut self,
         lines: &[Ln],
@@ -746,7 +745,6 @@ impl Parser {
         }
         *xs = inlines;
     }
-
     pub fn def_marker<'a>(&self, s: &'a str) -> Option<Cow<'a, str>> {
         let ind = indent(s);
         if ind > 3 {

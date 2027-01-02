@@ -33,7 +33,6 @@ impl<'a> Parser<'a> {
             Ok(content)
         })
     }
-
     pub(super) fn inline(&mut self, out: &mut Inlines) -> Parse<()> {
         self.step()?;
         let Some(&mark) = self.marks.get(self.pos) else {
@@ -111,7 +110,6 @@ impl<'a> Parser<'a> {
             _ => false,
         }
     }
-
     fn inline_element(&mut self, tag: Tag, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         if let Some(wrap) = wrapper(tag) {
             let content = self.inlines_in()?;

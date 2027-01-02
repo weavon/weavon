@@ -575,7 +575,6 @@ impl Engine {
         }
         !self.exceeded
     }
-
     fn emit(&mut self, text: &str) {
         if self.exceeded {
             return;
@@ -591,7 +590,6 @@ impl Engine {
             self.out.push_str(text);
         }
     }
-
     pub(super) fn newline(&mut self) {
         if self.column == 0 && self.use_prefix && !self.prefix.is_empty() {
             let len = self.prefix.trim_end_matches(is_space).len();
