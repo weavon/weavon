@@ -132,11 +132,18 @@ shell completions for bash, zsh and fish.
 brew install weavon/tap/weavon
 ```
 
-Scoop installs from the Weavon bucket on Windows.
+Scoop installs Weavon on Windows.
 
 ```powershell
 scoop bucket add weavon https://github.com/weavon/scoop-bucket
 scoop install weavon/weavon
+```
+
+Arch Linux users can install the prebuilt Linux binary and shell completions
+from the AUR.
+
+```sh
+yay -S weavon-bin
 ```
 
 On macOS, Linux and Windows, mise installs the prebuilt program from the
@@ -240,12 +247,13 @@ cd weavon
 cargo build --release -p weavon-cli
 ```
 
-Weavon writes completion scripts for zsh, bash, fish and PowerShell.
+Weavon writes completion scripts for zsh, bash, fish and PowerShell. For zsh,
+add `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`.
 
 ```sh
-weavon completions zsh > "${fpath[1]}/_weavon"
-weavon completions bash > ~/.local/share/bash-completion/completions/weavon
-weavon completions fish > ~/.config/fish/completions/weavon.fish
+mkdir -p ~/.zfunc && weavon completions zsh > ~/.zfunc/_weavon
+mkdir -p ~/.local/share/bash-completion/completions && weavon completions bash > ~/.local/share/bash-completion/completions/weavon
+mkdir -p ~/.config/fish/completions && weavon completions fish > ~/.config/fish/completions/weavon.fish
 weavon completions powershell >> $PROFILE
 ```
 
@@ -601,10 +609,10 @@ gives the design.
   omit speaker notes and hidden slides. Use `-f pptx+x_notes` or
   `-f pptx+x_hidden` to include either one. A PPTX round trip keeps both.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
-  source ranges, `weavon preview` shows a live preview that scrolls together
+  source ranges, `weavon serve FILE` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context
   Protocol.
-- **Native server.** `weavon server` and `weavon-server` add native routes on
+- **Native server.** `weavon serve` and `weavon-server` add native routes on
   the same address and port. `GET /healthz` gives the health state, and
   `GET /metrics` gives Prometheus counters. `POST /v1/convert`, `/v1/chunk`,
   and `/v1/lint` take raw input bytes and return raw output bytes, with no
@@ -650,7 +658,7 @@ weavon watch notes.md -o notes.html
 
 # Turn a web page into clean Markdown, then into chunks for a vector store.
 weavon page.html --main-content -t llm-markdown -o page.md
-weavon chunk page.md --max-tokens 512 -o chunks.jsonl
+weavon extract chunks page.md --max-tokens 512 -o chunks.jsonl
 
 # Write a Word document with tracked changes between two versions.
 weavon diff contract-v1.docx contract-v2.docx --author "Legal" -o redline.docx
@@ -660,7 +668,7 @@ weavon paper.md -o paper.pdf
 weavon diff old.md new.md -o redline.pdf
 
 # Start the HTTP server in one terminal.
-weavon server --port 3030
+weavon serve --port 3030
 
 # In a second terminal, send a Markdown file and save the PDF.
 curl --data-binary @paper.md "http://localhost:3030/v1/convert?to=pdf" -o paper.pdf
@@ -670,8 +678,8 @@ weavon -f markdown+x_diagrams+x_crossref paper.md --citeproc \
   --resolve-citations=lockfile -o paper.html
 
 # Check documents in CI without changing the input files.
-weavon lint docs/*.md --diagnostics=sarif > lint.sarif
-weavon audit paper.md --to docx --format sarif --fail-on degraded > loss.sarif
+weavon check lint paper.md --format sarif > lint.sarif
+weavon check audit paper.md --to docx --format sarif --fail-on degraded > loss.sarif
 weavon fmt --check docs/*.md
 ```
 

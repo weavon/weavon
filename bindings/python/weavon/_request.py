@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
@@ -28,9 +29,12 @@ class ConvertOptions(TypedDict, total=False):
 
     mode: CompatMode
     compat: Union[str, int]
+    compat_mode: Union[str, int]
     standalone: bool
     math: str
+    html_math_method: str
     toc: bool
+    table_of_contents: bool
     main_content: bool
     clean: bool
     base_url: str
@@ -38,6 +42,8 @@ class ConvertOptions(TypedDict, total=False):
     cancel_token: Any
     progress: Callable[[Dict[str, Any]], None]
 
+    max_input_bytes: int
+    max_output_bytes: int
     read_file: Callable[[str], Union[bytes, str, None]]
     fetch: Callable[[str], Union[bytes, str, Tuple[bytes, str], Mapping[str, Any]]]
     files: Mapping[str, Union[bytes, str]]
@@ -66,6 +72,7 @@ class ConvertOptions(TypedDict, total=False):
     top_level_division: str
     section_divs: bool
     id_prefix: str
+    identifier_prefix: str
     source_date_epoch: int
 
     tab_stop: int
@@ -80,6 +87,7 @@ class ConvertOptions(TypedDict, total=False):
     ascii: bool
     dpi: int
     highlight_style: str
+    syntax_highlighting: str
     listings: bool
     email_obfuscation: str
     reference_links: bool
@@ -107,7 +115,9 @@ def check_not_cancelled(cancel_token: Any) -> None:
 def given_options(function: str, options: Mapping[str, Any]) -> Dict[str, Any]:
     for name in options:
         if name not in _OPTION_NAMES:
-            raise TypeError(f"{function}() got an unexpected keyword argument {name!r}")
+            matches = difflib.get_close_matches(name, sorted(_OPTION_NAMES), n=3, cutoff=0.6)
+            hint = f". Did you mean {', '.join(repr(match) for match in matches)}?" if matches else ""
+            raise TypeError(f"{function}() got an unexpected keyword argument {name!r}{hint}")
     return {name: value for name, value in options.items() if value is not None}
 
 

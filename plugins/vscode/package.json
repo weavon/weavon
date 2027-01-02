@@ -25,7 +25,11 @@
     "onLanguage:restructuredtext",
     "onLanguage:org",
     "onLanguage:latex",
-    "onLanguage:html"
+    "onLanguage:html",
+    "onLanguage:typst",
+    "onLanguage:asciidoc",
+    "onLanguage:djot",
+    "onLanguage:bibtex"
   ],
   "contributes": {
     "commands": [
@@ -97,6 +101,30 @@
         { "command": "weavon.preview", "when": "editorIsOpen" }
       ]
     },
+    "semanticTokenTypes": [
+      { "id": "heading", "description": "Document headings" },
+      { "id": "emphasis", "description": "Emphasized text" },
+      { "id": "strong", "description": "Strongly emphasized text" },
+      { "id": "code", "description": "Inline code spans" },
+      { "id": "link", "description": "Document links" },
+      { "id": "citation", "description": "Bibliography citations" },
+      { "id": "math", "description": "Inline and display math" },
+      { "id": "footnote", "description": "Footnote references and notes" }
+    ],
+    "semanticTokenScopes": [
+      {
+        "scopes": {
+          "heading": ["markup.heading"],
+          "emphasis": ["markup.italic"],
+          "strong": ["markup.bold"],
+          "code": ["markup.inline.raw"],
+          "link": ["markup.underline.link"],
+          "citation": ["constant.other.reference.link", "variable.other.constant"],
+          "math": ["string.other.math", "constant.numeric"],
+          "footnote": ["markup.other.footnote", "support.constant"]
+        }
+      }
+    ],
     "configuration": {
       "title": "Weavon",
       "properties": {
@@ -114,7 +142,7 @@
         "weavon.lsp.enable": {
           "type": "boolean",
           "default": false,
-          "description": "Start the built-in weavon lsp language server for diagnostics, hover, completion, definitions, references and outline."
+          "description": "Start the built-in weavon lsp language server for diagnostics, hover, completion, definitions, references, outline, workspace symbols, rename, code actions, folding, inlay hints, semantic tokens, and formatting."
         },
         "weavon.preview.format": {
           "type": "string",

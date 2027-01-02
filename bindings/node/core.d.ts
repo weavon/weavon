@@ -99,12 +99,19 @@ export interface HostOptions extends CallOptions {
 /** A value, or a promise of it for a method whose name ends in Async. */
 export type MaybePromise<T> = T | PromiseLike<T>;
 
+/** A Pandoc JSON AST document shape accepted by filters. */
+export interface FilterDocument {
+  "pandoc-api-version": number[];
+  meta: Record<string, unknown>;
+  blocks: unknown[];
+}
+
 /**
  * Changes a document. `document` is the Pandoc JSON document. The function
  * changes it in place or returns a new one.
  */
-export type FilterFunction = (
-  document: any,
+export type FilterFunction<TDocument extends FilterDocument = FilterDocument> = (
+  document: TDocument,
   scope: { index: number; to: string },
 ) => MaybePromise<object | null | undefined | void>;
 
@@ -113,8 +120,8 @@ export type FilterFunction = (
  * and writes Pandoc JSON, or the text of a Lua filter. Lua filters need the
  * native addon.
  */
-export type Filter =
-  | FilterFunction
+export type Filter<TDocument extends FilterDocument = FilterDocument> =
+  | FilterFunction<TDocument>
   | "citeproc"
   | { wasm: BinaryInput; name?: string }
   | { lua: string; name?: string };
@@ -191,6 +198,7 @@ export type BinaryOutputFormat =
   | "pdf"
   | "docx"
   | "odt"
+  | "ods"
   | "epub"
   | "epub2"
   | "epub3"
@@ -256,6 +264,9 @@ export interface ConversionDiagnostic {
   secondary: { location: DiagnosticLocation | null; label: string }[];
   help: string | null;
   suggestion: string | null;
+  schema_version?: number;
+  address?: string | null;
+  fix?: string | { text: string; kind?: "edit" | "argument"; replace?: string; from?: string; to?: string } | null;
 }
 
 /** Result of `convertWithLog` / `convertBytesWithLog`. */
@@ -269,7 +280,7 @@ export interface ConvertWithLogResult<TOutput = string | Uint8Array> {
 }
 
 /** The options of `WeavonWasm.convert`, `convertBytes`, `convertWithLog`, and `convertBytesWithLog`. */
-export interface ConvertOptions extends HostOptions {
+export interface ConvertOptions<TDocument extends FilterDocument = FilterDocument> extends HostOptions {
   /** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */
   maxInputBytes?: number;
   /** Output budget in bytes for this call. WebAssembly defaults to 32 MiB and accepts up to 64 MiB. */
@@ -405,7 +416,7 @@ export interface ConvertOptions extends HostOptions {
    */
   files?: Record<string, string | BinaryInput>;
   /** The filters, in the order in which they run. */
-  filters?: Filter | Filter[];
+  filters?: Filter<TDocument> | Filter<TDocument>[];
   /** Runs the citation step after `filters`. */
   citeproc?: boolean;
   /** The paths of the bibliography files. */
@@ -514,6 +525,9 @@ export interface LintFinding {
   secondary: Array<{ location: LintLocation | null; label: string }>;
   help: string | null;
   suggestion: string | null;
+  schema_version?: number;
+  address?: string | null;
+  fix?: string | { text: string; kind?: "edit" | "argument"; replace?: string; from?: string; to?: string } | null;
 }
 
 /** The options of `WeavonWasm.inspect` and `WeavonWasm.check`. */
@@ -589,6 +603,8 @@ export interface ExtractResult {
   truncated: boolean;
   /** The address of the text, or the source name for the whole document. */
   address?: string;
+  /** Warnings emitted when source text was cut while reading. */
+  warnings?: Array<{ code: string; message: string }>;
 }
 
 /** One finding of `WeavonWasm.check`. Lines and columns start at 1. */
@@ -663,11 +679,11 @@ export interface EditResult<TOutput = string | Uint8Array> {
 }
 
 /** The methods whose name ends in Async. Each one takes the options of the method without Async. */
-export interface AsyncMethods {
-  convertAsync(options: ConvertOptions): Promise<string>;
-  convertBytesAsync(options: ConvertOptions): Promise<Uint8Array>;
-  convertWithLogAsync(options: ConvertOptions): Promise<ConvertWithLogResult>;
-  convertBytesWithLogAsync(options: ConvertOptions): Promise<ConvertWithLogResult<Uint8Array>>;
+export interface AsyncMethods<TDocument extends FilterDocument = FilterDocument> {
+  convertAsync(options: ConvertOptions<TDocument>): Promise<string>;
+  convertBytesAsync(options: ConvertOptions<TDocument>): Promise<Uint8Array>;
+  convertWithLogAsync(options: ConvertOptions<TDocument>): Promise<ConvertWithLogResult>;
+  convertBytesWithLogAsync(options: ConvertOptions<TDocument>): Promise<ConvertWithLogResult<Uint8Array>>;
   diffAsync(options: DiffOptions & { to: "pdf" | "docx" }): Promise<Uint8Array>;
   diffAsync(options: DiffOptions): Promise<string>;
   chunkAsync(options: ChunkOptions): Promise<WeavonChunk[]>;
