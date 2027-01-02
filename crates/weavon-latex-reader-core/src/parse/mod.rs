@@ -796,6 +796,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
         let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
         while inlines.0.last().is_some_and(is_space) {
@@ -941,6 +942,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn word_bytes_cannot_expand(&self, bytes: &[u8]) -> bool {
         if !self.flags.is_empty() {
             return false;

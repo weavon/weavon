@@ -566,6 +566,7 @@ impl Parser {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn can_read(&mut self) -> bool {
         if self.read_error.is_some() {
             return false;
@@ -620,6 +621,7 @@ impl Parser {
 
     /// Reads the top-level blocks of `text`, which starts on line `first`
     /// of the document and ends with it when `to_end` is set.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn read_lines(&mut self, text: &str, first: u32, to_end: bool) -> Result<Vec<Block>> {
         self.check_now()?;
         let tab_stop = self.tab_stop;
@@ -737,6 +739,8 @@ impl Parser {
     pub fn take_ln_buf(&mut self) -> Vec<Ln> {
         self.ln_buffers.pop().unwrap_or_default()
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn put_ln_buf(&mut self, mut buf: Vec<Ln>) {
         buf.clear();
         self.ln_buffers.push(buf);
@@ -749,6 +753,7 @@ impl Parser {
 
     /// Parses lines into blocks. With `end_blank`, the end of the lines
     /// counts as a blank line, so a last paragraph is a `Para`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn blocks_open(&mut self, lines: &[Ln], end_blank: bool) -> Result<Vec<Block>> {
         let saved = std::mem::replace(&mut self.end_blank, end_blank);
         let result = self.blocks_limited(lines);
@@ -775,6 +780,8 @@ impl Parser {
         self.no_final_newline = saved_no_nl;
         result
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn blocks_limited_inner(&mut self, lines: &[Ln]) -> Result<Vec<Block>> {
         // Only this loop gobbles: a container inside it starts at zero again.
         let gobble = std::mem::take(&mut self.gobble);

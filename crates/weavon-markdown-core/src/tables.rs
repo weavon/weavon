@@ -539,6 +539,8 @@ pub fn pipe_separator<P: CellParser>(
     }
     Some(out)
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
     if inlines.is_empty() {
         Vec::new()
@@ -548,6 +550,7 @@ pub fn plain_cell(inlines: Vec<Inline>) -> Vec<Block> {
 }
 
 /// Makes a pipe table row with exactly `count` cells: missing cells are empty and extra cells are dropped.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn pipe_row<P: CellParser>(
     line: &str,
     cells: &[(usize, usize)],
@@ -582,6 +585,7 @@ fn pipe_row<P: CellParser>(
 }
 
 /// Parses a pipe table.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn pipe_table<L: AsRef<str>, P: CellParser>(
     lines: &[L],
     options: &TableOptions,
@@ -688,6 +692,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
 }
 
 impl Parser {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn table(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> Option<usize> {
         let first = lines.first()?;
         let b0 = first
@@ -768,6 +773,8 @@ impl CellParser for Parser {
     fn has_block_tag(&mut self, text: &str) -> bool {
         (self.cold.inline_block_tag)(self, text, 0).is_some()
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn plain_trimmed_inlines(&mut self, trimmed: &str, no_backslash: bool) -> Vec<Inline> {
         let eager = self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths);
         if eager {

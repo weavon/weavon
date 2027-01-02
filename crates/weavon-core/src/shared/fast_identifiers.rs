@@ -61,6 +61,7 @@ impl AsciiId<'_> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn start_word(&mut self) {
         if !self.in_word {
             if self.pending_dash && self.seen_letter {
@@ -72,6 +73,7 @@ impl AsciiId<'_> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn push_str(&mut self, s: &str) -> bool {
         let bytes = s.as_bytes();
         if self.gfm {
@@ -117,6 +119,7 @@ impl AsciiId<'_> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn feed(&mut self, inlines: &[Inline], depth: usize) -> bool {
         if depth >= 16 {
             return false;

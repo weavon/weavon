@@ -103,6 +103,7 @@ pub const fn pack<const N: usize>(text: &str) -> [u8; N] {
 
 /// Unpacks `text` with the next value in place of each NUL. A NUL after the
 /// last value is a character of the text.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn join_packed(text: &[u8], values: &[Arguments<'_>]) -> String {
     use crate::pairs::PAIRS;
     use std::fmt::Write as _;
@@ -125,6 +126,7 @@ fn join_packed(text: &[u8], values: &[Arguments<'_>]) -> String {
 }
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn join_packed_one_args(text: &[u8], value: Arguments<'_>) -> String {
     join_packed(text, &[value])
 }

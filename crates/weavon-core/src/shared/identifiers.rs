@@ -338,6 +338,7 @@ impl PandocSink {
 }
 
 impl IdSink for PandocSink {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn push_str(&mut self, text: &str) {
         if text.is_ascii() {
             for &b in text.as_bytes() {
@@ -410,6 +411,7 @@ impl GfmSink {
 }
 
 impl IdSink for GfmSink {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn push_str(&mut self, text: &str) {
         if text.is_ascii() {
             for &b in text.as_bytes() {
@@ -786,6 +788,8 @@ impl<S: BuildHasher> UsedIds<S> {
         place.insert(1);
         true
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
         let Some(counter) = self.used.get_mut(base) else {

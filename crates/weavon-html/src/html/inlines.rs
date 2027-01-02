@@ -50,6 +50,8 @@ impl Html<'_> {
         }
         Ok(())
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn inlines_from(
         &mut self,
         inlines: &[Inline],

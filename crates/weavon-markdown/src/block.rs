@@ -482,6 +482,7 @@ fn hook_join_pipe_pi<'a>(
 ) -> crate::tables::PipePiJoin {
     crate::tables::join_pipe_pi(line, next_line, scanned_pi_end, p)
 }
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn hook_inline_angle(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
     crate::inline::ColdInl(inl).angle(out)
 }

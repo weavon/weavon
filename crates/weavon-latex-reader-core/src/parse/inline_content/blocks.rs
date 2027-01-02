@@ -33,6 +33,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// The blocks up to `end`. On an error, `blocks` holds the blocks before it.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn blocks_into(&mut self, blocks: &mut Vec<Block>, end: End) -> R<()> {
         let mut rounds = Rounds::default();
         let mut span_round = None;

@@ -187,6 +187,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             self.captures.clear();
         }
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn try_rules_indexed(
         &mut self,
         rules: &'s [Rule],
@@ -515,6 +517,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     fn try_rule(&mut self, rule: &'s Rule) -> Attempt<Option<Piece>> {
         self.try_rule_with(rule, false)
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn try_rule_with(&mut self, rule: &'s Rule, indexed: bool) -> Attempt<Option<Piece>> {
         self.attempts += 1;
         self.charge(1);

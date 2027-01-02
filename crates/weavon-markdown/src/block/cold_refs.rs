@@ -581,6 +581,8 @@ fn words(text: &str) -> Vec<Inline> {
     }
     out
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn bracket_label(s: &str) -> Option<(&str, &str)> {
     let inner = s.strip_prefix('[')?;
     let bytes = inner.as_bytes();

@@ -46,6 +46,7 @@ impl Html<'_> {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn render_flat_para_fast(&mut self, inlines: &[Inline], para_depth: usize) -> Result<()> {
         let cfg = self.inline_config(para_depth);
         if let Some(next_i) = weavon_html_core::render_simple_para_fast(&mut self.out, inlines, cfg)
@@ -62,6 +63,8 @@ impl Html<'_> {
     pub(super) fn render_flat_sections(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
         self.render_flat_sections_with_open(blocks, depth, [0i64; 8], 0)
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn render_flat_sections_with_open(
         &mut self,
         blocks: &[Block],

@@ -283,6 +283,8 @@ impl<'p> Ahead<'p, '_, '_> {
 
 impl<'p> Iterator for Ahead<'p, '_, '_> {
     type Item = &'p Tok;
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn next(&mut self) -> Option<&'p Tok> {
         let tok = self.peek()?;
         if self.parser.count_scan() {

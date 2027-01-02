@@ -139,6 +139,7 @@ pub(crate) fn longest_run(text: &str, c: char) -> usize {
 
 /// Returns `true` when the exclamation mark at the end of `text` would make
 /// an image of the bracket that `next` starts with.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn would_make_image(text: &str, next: Option<&Inline>) -> bool {
     text.ends_with('!') && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
 }

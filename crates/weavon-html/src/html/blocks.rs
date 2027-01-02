@@ -199,6 +199,7 @@ impl Html<'_> {
     /// Writes a block of a list of blocks. `extra` are attributes after the
     /// own attributes of its outer element; a block without an element drops
     /// them.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn block_with(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         let depth = self.enter(depth)?;
         self.with_level(!is_section_div(block), |w| {

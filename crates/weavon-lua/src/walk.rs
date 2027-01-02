@@ -223,6 +223,7 @@ fn check_items_at(cx: &Cx, items: &[Node], level: usize) -> Peek<()> {
 /// Calls one filter function with one argument. Returns the first result
 /// and whether the walk enters the result: a second result `false` stops
 /// it.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn call(cx: &Cx, function: &Function, argument: Value) -> Peek<(Value, bool)> {
     let mut results = crate::bridge::pcall_traced(
         cx.lua,

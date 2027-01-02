@@ -285,6 +285,8 @@ fn space_inline(run: &[u8]) -> Inline {
         Inline::Space
     }
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn push_words(text: &str, mut index: usize, out: &mut Vec<Inline>) {
     let bytes = text.as_bytes();
     loop {
@@ -327,6 +329,8 @@ fn push_preserved(text: &str, out: &mut Inlines) {
         }
     }
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn plain_words_trimmed_edges(
     text: &str,
     mode: TextMode,

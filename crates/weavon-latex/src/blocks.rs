@@ -160,6 +160,8 @@ impl LatexWriter<'_> {
         self.leave();
         result
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn write_block_with_notes(&mut self, block: &Block) -> Result<()> {
         self.empty_line = true;
         let mark = self.out.mark();

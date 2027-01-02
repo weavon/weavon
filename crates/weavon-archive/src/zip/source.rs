@@ -29,6 +29,7 @@ impl<'a> SourceArchive<'a> {
 
     /// Opens an indexed ZIP. When a dialect needs the legacy archive parser
     /// the caller receives `None` and can preserve its compatibility diagnostics.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn open(
         source: &'a KernelSource<'_>,
         context: &Context,

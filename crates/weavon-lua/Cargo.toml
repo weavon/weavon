@@ -43,6 +43,7 @@ cc = { workspace = true }
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(weavon_dist)"] }
 
 [lints.clippy]
 allow_attributes_without_reason = "deny"

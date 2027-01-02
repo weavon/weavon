@@ -147,6 +147,7 @@ pub(super) struct ReadJob<'a> {
 }
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn run_read_loop(worker: &mut Parser, job: &ReadJob<'_>) {
     loop {
         let mut spans = lock(&job.spans);

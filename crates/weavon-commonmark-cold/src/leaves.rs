@@ -314,6 +314,8 @@ pub fn parse_cells(line: &str, sourcepos: bool) -> Option<Vec<ParsedCell>> {
     }
     Some(cells)
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn make_cell(text: &str, offset: usize, mut escapes: Vec<usize>) -> ParsedCell {
     let body = text.trim_start_matches([' ', '\t']);
     let leading = text.len() - body.len();

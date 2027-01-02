@@ -20,6 +20,7 @@ impl FxHasher {
 
 impl Hasher for FxHasher {
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn write(&mut self, mut bytes: &[u8]) {
         while let Some((chunk, rest)) = bytes.split_first_chunk::<8>() {
             self.add(u64::from_ne_bytes(*chunk));

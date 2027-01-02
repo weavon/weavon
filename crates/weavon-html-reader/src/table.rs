@@ -95,6 +95,7 @@ impl Section {
 }
 
 /// Reads the `table` element at the current token.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> {
     let attr = open_attr(parser);
     parser.nested(|parser| {
@@ -318,6 +319,7 @@ fn column(parser: &mut Parser<'_>, widths: &mut Vec<Width>) {
 }
 
 /// Reads `thead`, `tbody` or `tfoot`: the attributes and the rows.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn section(parser: &mut Parser<'_>) -> Parse<Section> {
     let mut section = Section {
         attr: open_attr(parser),
@@ -339,6 +341,8 @@ fn section(parser: &mut Parser<'_>) -> Parse<Section> {
         }
     })
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn row(parser: &mut Parser<'_>, section: &mut Section) -> Parse<()> {
     let attr = open_attr(parser);
     let element = parser.element();

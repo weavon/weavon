@@ -99,6 +99,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.quote_kinds.truncate(saved_quotes);
         self.restore_numbers(numbers);
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn run_fast_list_group(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
         let saved_pos = self.position;
         let saved_bumps = self.bumps;
@@ -481,6 +483,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Ok(FastStep::Fallback)
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn finish_fast_item(&mut self, name: &str) -> R<Vec<Block>> {
         let mut inlines = self.take_inlines();
         let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);

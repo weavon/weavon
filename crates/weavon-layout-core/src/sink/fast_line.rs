@@ -191,6 +191,7 @@ impl FastLine<'_> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn write_word_space_slow(&mut self, word: &str, w: isize) -> bool {
         let len = word.len();
         if let Some((space_pos, following)) = self.in_place {
@@ -261,12 +262,14 @@ impl FastLine<'_> {
     /// Writes a non-empty printable ASCII word (`width == word.len()`) without
     /// a following breakable space, resolving or opening an in-place wrap slot
     /// as needed. Returns `false` without modifying state if a limit would be exceeded.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn write_word_no_space(&mut self, word: &str) -> bool {
         self.write_payload_no_space(SingleText(word))
     }
 
     /// Writes printable ASCII parts (`width == total_len`) without a following
     /// breakable space. Returns `false` without modifying state if a limit would be exceeded.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn write_parts_no_space(&mut self, parts: &[&str], total_len: usize) -> bool {
         self.write_payload_no_space(MultiText(parts, total_len))
     }

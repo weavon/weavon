@@ -120,6 +120,7 @@ pub fn read_as_int(text: &str) -> Option<i64> {
 
 /// Returns `true` when `text` contains the ASCII character `byte`. On a long
 /// text, `memchr` is faster than `str::contains`.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn has_byte(text: &str, byte: u8) -> bool {
     memchr::memchr(byte, text.as_bytes()).is_some()
 }

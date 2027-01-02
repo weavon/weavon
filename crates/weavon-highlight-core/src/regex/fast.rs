@@ -62,6 +62,7 @@ impl Pred {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn run_end(
         &self,
         input: &str,

@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->73 of 75<!-- /fact -->).
+The <!-- fact:crates -->76<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` and `weavon-testkit` to crates.io (<!-- fact:crates_published_of -->74 of 76<!-- /fact -->).
 
 ### Core and library
 
@@ -97,10 +97,11 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 
 ### Hot and cold crates
 
-These 10 crates hold code that moved out of a parent crate, so that the code
+These crates hold code that moved out of a parent crate, so that the code
 can compile at a different optimization level. The API of `weavon-ast-core` is stable.
 The other split crates are internal. Each split crate has one parent, except
 `weavon-layout-core`, which both `weavon-layout` and `weavon-latex-core` use.
+`weavon-ast-cold` names the types of `weavon-ast-core`.
 [ADR 36](ADR.md#adr-36-hot-and-cold-split-crates) explains why they exist.
 
 | Crate | Parent | Role |
@@ -113,6 +114,7 @@ The other split crates are internal. Each split crate has one parent, except
 | [`weavon-latex-reader-core`](../crates/weavon-latex-reader-core/Cargo.toml) | `weavon-latex-reader` | Hot LaTeX tokenizer, token stream, and inline parser. |
 | [`weavon-markdown-core`](../crates/weavon-markdown-core/Cargo.toml) | `weavon-markdown` | Hot Pandoc Markdown block, pipe table, and inline parser. |
 | [`weavon-tagsoup-core`](../crates/weavon-tagsoup-core/Cargo.toml) | `weavon-tagsoup` | Hot HTML tag lexer. |
+| [`weavon-ast-cold`](../crates/weavon-ast-cold/Cargo.toml) | `weavon-ast` | Drop code of the document types, which the released program contains once. |
 | [`weavon-commonmark-cold`](../crates/weavon-commonmark-cold/Cargo.toml) | `weavon-commonmark` | Cold metadata, attribute, path, and source position code. |
 | [`weavon-html-reader-cold`](../crates/weavon-html-reader-cold/Cargo.toml) | `weavon-html-reader` | Cold Google Docs cleanup, main content extraction, URI resolution, and table grid code. |
 
@@ -568,6 +570,13 @@ loads fewer pages.
 records this decision. The step also leaves out the unwind tables, as
 [ADR 50](ADR.md#adr-50-the-program-for-apple-silicon-has-no-unwind-tables-2027-01-01)
 records.
+
+For Apple silicon and x86-64 Linux, the recipe sets the level of each hot
+function instead of each hot crate. The attribute
+`#[cfg_attr(weavon_dist, optimize(speed))]` marks these functions, and a plain
+build ignores it.
+[ADR 51](ADR.md#adr-51-the-program-for-apple-silicon-and-x86-64-linux-has-a-level-for-each-hot-function-2027-01-02)
+records this decision.
 
 ## Licence boundary
 

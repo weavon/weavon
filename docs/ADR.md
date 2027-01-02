@@ -1920,8 +1920,38 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   linker then also removes the cleanup code that only the tables name. The
   recipe step `no-landing-pads` removes the landing pads, which are the code
   for an exception in the functions that call Lua, with the LLVM pass
-  `lower-invoke`.
+  `lower-invoke`. The compiler skips such a pass in the last step of LTO, so
+  each crate gets it, and the program for x86-64 Linux gets it too.
 - **Consequences.** The program has less code and data. A debugger and a crash
   report follow the frame pointers, which each function of the platform keeps.
   A build with `CARGO_PROFILE_DIST_DEBUG=true` keeps its tables, because its
   debug information names the object files.
+
+## ADR 51: The program for Apple silicon and x86-64 Linux has a level for each hot function (2027-01-02)
+
+- **Context.** The hot crates of [ADR 36](#adr-36-hot-and-cold-split-crates)
+  compile at `opt-level = "s"`, but a conversion spends most of its time in a
+  small part of their functions. The other functions need only the `"z"` level.
+  Each optimized crate also compiles its own copy of the drop code of the
+  document types. The program had 40 copies of the drop code of `Block`.
+- **Decision.** The size recipe builds most hot crates at `"z"`. The attribute
+  `#[cfg_attr(weavon_dist, optimize(speed))]` marks the functions that the speed
+  suite and the walk of a Lua filter need. Only the recipe sets `weavon_dist`, so
+  a build with stable Rust ignores the marks. The crates `weavon-ast-core`,
+  `weavon-commonmark`, `weavon-html-core`, and `weavon-tagsoup-core` keep the
+  `"s"` level, because marks saved only a few KB there and cost time.
+- **Drop code.** rustc shares a copy of a generic function between crates only
+  when it compiles the crate with the copy at level 0. So the recipe compiles the
+  small crate `weavon-ast-cold` at level 0 and then lets LLVM optimize it for
+  size. This crate names the drop code of the document types, and all crates
+  above `weavon-ast` link to its copies.
+- **Alternatives.** `-Cincremental` also shares drop code, but it stops
+  `sccache`. Level 0 for each cold crate added 500 KB. With string functions in
+  `weavon-ast-cold`, a conversion from LaTeX needed 3% more instructions. A limit
+  of 5 on the inline cost in LTO saved 25 KB more and made the Markdown reader 3%
+  slower.
+- **Consequences.** Find the functions to mark again after a large change of the
+  hot code, with a profile of the speed suite. A function without its mark makes
+  a conversion slower, but it does not change an output. When Rust stabilizes
+  `#[optimize]`, each mark loses its condition, and the plan of ADR 36 to join
+  the split crates applies.

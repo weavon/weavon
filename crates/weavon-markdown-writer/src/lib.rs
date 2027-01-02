@@ -562,6 +562,8 @@ impl<'a> W<'a> {
         let text = text.ok_or_else(output_limit_error)?;
         Ok(text.into_text())
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn tape(&mut self, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<Tape> {
         let outer = self.out.begin();
         let result = write(self);
@@ -1037,6 +1039,7 @@ pub(crate) fn table_size_error() -> Error {
 }
 
 /// Writes a URL for a link destination.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn url_text(url: &str) -> std::borrow::Cow<'_, str> {
     if url.contains(weavon_core::shared::is_haskell_space) {
         weavon_ast::join_text!("<", url, ">").into()

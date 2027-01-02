@@ -39,6 +39,8 @@ pub(super) fn css_colors() -> &'static [u8] {
 pub(super) fn names(list: usize) -> &'static str {
     bundle().lists.get(list).copied().unwrap_or_default()
 }
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn has_name(list: usize, name: &str) -> bool {
     let mut lines = names(list).as_bytes();
     while !lines.is_empty() {

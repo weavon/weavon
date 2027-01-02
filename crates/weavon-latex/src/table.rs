@@ -271,6 +271,8 @@ impl LatexWriter<'_> {
         }
         Ok(())
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn write_rows(&mut self, rows: &[Row], columns: &[Column], header: bool) -> Result<()> {
         let any_sized = columns
             .iter()

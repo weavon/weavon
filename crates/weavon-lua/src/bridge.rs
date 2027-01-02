@@ -593,6 +593,7 @@ pub(crate) fn changed_objects(lua: &Lua, cache: &Table, max_depth: usize) -> Pee
     unsafe_code,
     reason = "calls the raw Lua C API, `lua_pcall` among others, on the Lua state"
 )]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn pcall_traced(
     lua: &Lua,
     func: Value,

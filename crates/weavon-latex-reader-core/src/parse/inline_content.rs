@@ -50,6 +50,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn inlines_into_trimmed(&mut self, out: &mut Inlines, until: Until) -> R<()> {
         self.inlines_into_inner(out, until, true)
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn inlines_into_inner(&mut self, out: &mut Inlines, until: Until, trim_leading: bool) -> R<()> {
         let mut open_quotes: Vec<(QuoteType, Inlines, usize)> = Vec::new();
         let mut result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);

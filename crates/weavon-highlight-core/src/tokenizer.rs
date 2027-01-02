@@ -245,6 +245,7 @@ impl<'s> SliceSessionCore<'s> {
 
     /// Calls `emit` with the zero-based line index, token type, and a slice of
     /// `text`, optionally checking `deadline`, and returns the total line count.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn tokenize_slices_counted<'text>(
         &mut self,
         syntax: &'s Syntax,
@@ -680,6 +681,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.line_continuation = s.line_continuation;
         self.captures = s.captures;
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn scan_line(
         &mut self,
         line: &'l str,
@@ -793,6 +796,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// The context of a target name. The cache key is the address of the
     /// name, which lives as long as the registry.
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn target(&mut self, target: &'s ContextName) -> Option<&'s Context> {
         let key = std::ptr::from_ref(target);
         if let Some(&(k, context)) = self.targets.first()

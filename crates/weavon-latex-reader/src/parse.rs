@@ -310,6 +310,8 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     substantive_skipped_latex: skipped_prose::substantive_skipped_latex,
     emit_substantive_skipped_latex: skipped_prose::emit_substantive_skipped_latex,
 };
+
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn new_parser<'a, 'c>(
     input: &'a str,
     extensions: Extensions,

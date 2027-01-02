@@ -44,6 +44,8 @@ impl<'s> Inl<'_, 's> {
         }
         None
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn bracket(&mut self, image: bool, out: &mut Vec<Inline>) -> bool {
         let open = if image { self.i + 1 } else { self.i };
         let close = if !self.ix.tables.borrow().brackets_ready

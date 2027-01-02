@@ -508,6 +508,8 @@ impl W<'_> {
         self.out.blankline();
         Ok(())
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn cell_tape(&mut self, cell: &Cell) -> Result<Tape> {
         self.in_table = true;
         let tape = self.tape(&mut |w| w.write_blocks(&cell.content));

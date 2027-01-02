@@ -19,6 +19,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the inline content of an element whose open tag is the current token.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn inlines_in(&mut self) -> Parse<Inlines> {
         let element = self.element();
         self.nested(|parser| {
@@ -33,6 +34,8 @@ impl<'a> Parser<'a> {
             Ok(content)
         })
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn inline(&mut self, out: &mut Inlines) -> Parse<()> {
         self.step()?;
         let Some(&mark) = self.marks.get(self.pos) else {
@@ -110,6 +113,8 @@ impl<'a> Parser<'a> {
             _ => false,
         }
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn inline_element(&mut self, tag: Tag, attr_range: AttrRange, out: &mut Inlines) -> Parse<()> {
         if let Some(wrap) = wrapper(tag) {
             let content = self.inlines_in()?;

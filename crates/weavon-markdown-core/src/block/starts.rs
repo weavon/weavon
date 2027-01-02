@@ -1,6 +1,7 @@
 use super::*;
 
 impl Parser {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn block_at(
         &mut self,
         lines: &[Ln],

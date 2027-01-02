@@ -206,6 +206,7 @@ impl Parser {
 
     /// After the threads exceed the limit on expansions, each thread only
     /// collects the other placeholders of its part.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(in crate::block) fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
         let expansions = self.expansions.as_mut().filter(|_| !self.in_note);
         let can_expand = expansions.map(|all| all.add_placeholder(idx, self.depth));

@@ -249,6 +249,7 @@ pub(super) fn tokenize_text_preserving_edges(text: &str) -> Vec<Inline> {
 
 /// Returns `true` if at least one non-whitespace `Inline::Str` token was emitted.
 #[inline]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn push_text_tokens(text: &str, out: &mut Vec<Inline>, floor: usize) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() == 1 && bytes[0] == b' ' {

@@ -197,6 +197,7 @@ impl Parser {
     /// Unified eager/deferred inline decision for both paragraphs and cells.
     /// When `shared` is `Some((src, start, end))` covering `text`, deferral
     /// borrows `src` directly with zero copy.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn resolve_or_defer_text(
         &mut self,
         text: &str,

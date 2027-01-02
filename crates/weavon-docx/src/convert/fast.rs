@@ -2,6 +2,7 @@ use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'b> Converter<'a, 'b> {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn render_fast_runs<'s>(
         &mut self,
         runs: &[FastRun],

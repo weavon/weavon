@@ -21,6 +21,7 @@ impl Iterator for Spans<'_> {
 
     /// A section ends before a line that starts with `#`. A long section with
     /// no such line ends before a line that starts with an ASCII letter.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn next(&mut self) -> Option<Span> {
         let Span { start, line, .. } = self.next;
         let (mut at, mut n) = (start, line);

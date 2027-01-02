@@ -48,6 +48,7 @@ impl Recorders {
     /// tokens, a space comes between a control word and a letter after it.
     /// A recording that holds no token yet ends with its prefix, so it gets
     /// the space from its prefix and not from the log.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn push_token(&mut self, text: &str) {
         if self.open.is_empty() {
             return;

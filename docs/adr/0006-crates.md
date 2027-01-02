@@ -55,6 +55,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | --- | --- | --- |
 | `weavon-alloc` | 0 |  |
 | `weavon-ast` | 0 |  |
+| `weavon-ast-cold` | 0 |  |
 | `weavon-ast-core` | 0 |  |
 | `weavon-base` | 0 |  |
 | `weavon-buildutil` | 0 |  |
@@ -133,6 +134,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 
 | From | To | Reason |
 | --- | --- | --- |
+| `weavon-ast-cold` | `weavon-ast-core` | Both are split crates of `weavon-ast`. The cold one names the types of the core one. |
 | `weavon-latex-core` | `weavon-layout-core` | The hot LaTeX writer loops use the hot layout sink directly. [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md#hot-and-cold-crates) names this one exception to the parent rule of split crates. |
 | `weavon-lua` | `weavon` | Temporary. A dev dependency only. It goes away when the replay test and the example program of `weavon-lua` move to `weavon-cli`, and the unit tests use a reader list of their own. |
 | `weavon-docx` | `weavon-markdown` | Temporary. A dev dependency only. It goes away when the style hierarchy test and the CriticMarkup round trip move to the tests of `weavon`. |

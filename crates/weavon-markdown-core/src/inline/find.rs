@@ -216,6 +216,7 @@ impl<'s> Inl<'_, 's> {
     }
 
     /// Returns the first byte index at or after `from` where the literal `pat` starts.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn find_pattern(&mut self, pat: &str, from: usize) -> Option<usize> {
         let end = self.s.hi.checked_sub(pat.len())?;
         self.widened(|inl| inl.find_pattern_in_buffer(pat, from))

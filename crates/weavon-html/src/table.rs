@@ -411,6 +411,8 @@ impl Html<'_> {
         self.report_later(later);
         Ok(())
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn rows_raw(
         &mut self,
         tags: Tags<'_>,

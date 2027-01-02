@@ -624,6 +624,7 @@ impl Parser {
 
     /// Adds what a thread read after the text of this parser. The blocks of
     /// the thread come after `blocks` other blocks.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn absorb(&mut self, mut part: Part, blocks: usize) {
         let mut log = part.log.into_iter();
         let mut done = 0;
@@ -740,6 +741,8 @@ impl Parser {
         self.stopped_at = 0;
         self.top_blocks.clear();
     }
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn read_section(
         &mut self,
         text: &str,

@@ -76,6 +76,7 @@ impl CellText {
 /// Adds the cells of a row to `row`, each aligned in its column with `pad`
 /// spaces on each side, or returns `None` when a cell is not one line. The
 /// result is the number of spaces to add when text follows the last cell.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn join_cells(
     g: &Grid<'_>,
     widths: Option<&[usize]>,
