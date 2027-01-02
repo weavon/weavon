@@ -83,6 +83,7 @@ pub(crate) fn candidates(path: &str, data_dir: &str, path_variable: &str) -> Vec
     candidates_with_extra(path, data_dir, &[], path_variable)
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn candidates_with_extra(
     path: &str,
@@ -90,8 +91,27 @@ pub(crate) fn candidates_with_extra(
     extra_data_dirs: &[String],
     path_variable: &str,
 ) -> Vec<String> {
-    let mut out = script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs);
-    if !path.contains(['/', '\\']) {
+    candidates_with_extra_for_mode(path, data_dir, extra_data_dirs, path_variable, true)
+}
+
+#[inline(never)]
+pub(crate) fn candidates_with_extra_for_mode(
+    path: &str,
+    data_dir: &str,
+    extra_data_dirs: &[String],
+    path_variable: &str,
+    include_cwd_bare: bool,
+) -> Vec<String> {
+    let has_sep = path.contains(['/', '\\']);
+    let mut out = if has_sep || include_cwd_bare {
+        script_candidates(ScriptKind::JsonFilter, path, data_dir, extra_data_dirs)
+    } else {
+        std::iter::once(data_dir)
+            .chain(extra_data_dirs.iter().map(String::as_str))
+            .map(|dir| data_file(dir, "filters", path))
+            .collect()
+    };
+    if !has_sep {
         out.push_all(
             path_folders(path_variable, Platform::current())
                 .map(|dir| weavon::ast::join_text!(dir, "/", path)),
@@ -155,6 +175,22 @@ struct Found {
 }
 
 #[inline(never)]
+fn is_path_executable(path: &str, host: &mut dyn weavon::Host) -> bool {
+    if !host.file_exists(path) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(real) = host.canonical_path(path) {
+            return std::fs::metadata(real.as_str())
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        }
+    }
+    true
+}
+
+#[inline(never)]
 fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
     let path_variable = context
         .host()
@@ -166,14 +202,20 @@ fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
         .iter()
         .map(|d| d.as_str().to_owned())
         .collect();
-    let list = candidates_with_extra(path, data_dir, &extra, &path_variable);
-    let index = list
-        .iter()
-        .position(|candidate| context.host().file_exists(candidate))?;
+    let has_sep = path.contains(['/', '\\']);
+    let include_cwd_bare = context.compat_mode().is_compat() || is_wasm(path) || has_sep;
+    let list =
+        candidates_with_extra_for_mode(path, data_dir, &extra, &path_variable, include_cwd_bare);
+    let local_count = usize::from(include_cwd_bare) + 1 + extra.len();
+    let index = list.iter().enumerate().position(|(i, candidate)| {
+        if i < local_count {
+            context.host().file_exists(candidate)
+        } else {
+            is_path_executable(candidate, context.host())
+        }
+    })?;
     let candidate = list.get(index)?.clone();
-    Some(if index < 2 + extra.len() {
-        // A relative file path starts with `./` (or `.\` on Windows), so that
-        // the system does not search the `PATH` for it.
+    Some(if index < local_count {
         let program =
             if candidate.starts_with('/') || std::path::Path::new(&candidate).is_absolute() {
                 candidate.clone()
@@ -212,11 +254,11 @@ fn find_in<'a>(
 ) -> Option<String> {
     folders.find_map(|dir| {
         let file = weavon::ast::join_text!(dir, "/", name);
-        if host.file_exists(&file) {
+        if is_path_executable(&file, host) {
             return Some(file);
         }
         let exe = weavon::ast::join_text!(file, ".exe");
-        (cfg!(windows) && host.file_exists(&exe)).then_some(exe)
+        (cfg!(windows) && is_path_executable(&exe, host)).then_some(exe)
     })
 }
 
@@ -228,6 +270,19 @@ fn on_path(name: &str, context: &mut Context) -> bool {
 /// The error status of a filter: the error of the system for a program that
 /// cannot start, which `ENOEXEC` (8) marks for a file without a `#!` line.
 const NOT_EXECUTABLE_FORMAT: i32 = 8;
+
+#[cold]
+#[inline(never)]
+pub(crate) fn sandbox_external_filter_error(path: &str) -> weavon::error::BoxError {
+    failure(
+        path,
+        cold!(
+            "external native filters are disabled in --sandbox mode; \
+             use a .wasm filter, a --lua-filter, or --compat=pandoc"
+        )
+        .to_owned(),
+    )
+}
 
 /// Runs the JSON filter `path` on the document with the given arguments.
 #[expect(
@@ -244,6 +299,9 @@ pub(crate) fn run(
     depfile: Option<&crate::convert::Depfile>,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    if context.is_sandboxed() && context.compat_mode().is_native() && !is_wasm(path) {
+        return Err(sandbox_external_filter_error(path));
+    }
     let Some(found) = find(path, data_dir, context) else {
         report_progress(context, LogMessage::RunningFilter(path.into_text()));
         return Err(failure(path, say!("Could not find executable {}", path)));
@@ -446,6 +504,73 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
     }
 }
 
+const MAX_FILTER_STDERR: u64 = 1 << 20;
+
+#[cold]
+#[inline(never)]
+pub(crate) fn matches_env_list(name: &str, list: &str) -> bool {
+    let lc = cold!(
+        "LC_ALL LC_COLLATE LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC \
+         LC_TIME LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT \
+         LC_IDENTIFICATION"
+    );
+    for group in [lc, list] {
+        for key in group.split(' ') {
+            if if cfg!(windows) {
+                name.eq_ignore_ascii_case(key)
+            } else {
+                name == key
+            } {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[inline(never)]
+fn keep_native_child_var(name: &str) -> bool {
+    matches_env_list(
+        name,
+        cold!(
+            "PATH HOME TMPDIR TEMP TMP USER LOGNAME LANG TZ TERM \
+             NO_COLOR COLORTERM SSL_CERT_FILE SSL_CERT_DIR PYTHONUTF8 \
+             XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR \
+             SYSTEMROOT WINDIR COMSPEC PATHEXT APPDATA LOCALAPPDATA \
+             USERPROFILE PROGRAMFILES PROGRAMFILES(X86) SYSTEMDRIVE"
+        ),
+    )
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn clean_child_environment(
+    host: &mut dyn weavon::Host,
+    keep: fn(&str) -> bool,
+    extra: &[(&str, String)],
+) -> Vec<(Text, Option<Text>)> {
+    let mut env = vec![(Text::default(), None)];
+    if let Ok(vars) = host.environment() {
+        for (name, value) in vars {
+            if keep(name.as_str()) {
+                env.push((name, Some(value)));
+            }
+        }
+    } else {
+        for key in cold!("PATH HOME TMPDIR TEMP TMP LANG SYSTEMROOT WINDIR").split(' ') {
+            if keep(key)
+                && let Some(value) = host.environment_variable(key)
+            {
+                env.push((text_from(key), Some(value)));
+            }
+        }
+    }
+    for (name, value) in extra {
+        env.push((text_from(name), Some(text_from(value.as_str()))));
+    }
+    env
+}
+
 /// Starts the filter program with the filter variables in its environment.
 #[inline(never)]
 fn start_with_variables(
@@ -455,6 +580,10 @@ fn start_with_variables(
     variables: &[(&str, String)],
     context: &mut Context,
 ) -> Result<weavon::ProcessOutput> {
+    if context.compat_mode().is_native() {
+        let environment = clean_child_environment(context.host(), keep_native_child_var, variables);
+        return start(found, args, input, &environment, context);
+    }
     let label = found.label.as_str();
     let saved: Vec<(&str, Option<weavon::ast::Text>)> = variables
         .iter()
@@ -464,7 +593,7 @@ fn start_with_variables(
         .iter()
         .try_for_each(|(name, value)| context.host().set_environment_variable(name, Some(value)))
         .map_err(|error| failure(label, error.to_string()))
-        .and_then(|()| start(found, args, input, context));
+        .and_then(|()| start(found, args, input, &[], context));
     for (name, value) in saved {
         let _ = context
             .host()
@@ -475,7 +604,7 @@ fn start_with_variables(
 
 /// Returns true for a WebAssembly filter: a path that ends with `.wasm`
 /// in any letter case.
-fn is_wasm(path: &str) -> bool {
+pub(crate) fn is_wasm(path: &str) -> bool {
     path.len() >= 5
         && path
             .get(path.len() - 5..)
@@ -489,7 +618,9 @@ pub(crate) const WINDOWS_BASE_ENV: [&str; 4] = ["SYSTEMROOT", "WINDIR", "TEMP", 
 mod wasm {
     use std::time::{Duration, Instant};
 
-    use crate::lists::{CollectVec as _, PushAll as _};
+    #[cfg(test)]
+    use crate::lists::CollectVec as _;
+    use crate::lists::PushAll as _;
 
     use super::{Found, failure, on_path};
     use crate::Result;
@@ -525,6 +656,7 @@ mod wasm {
     /// Runs the filter in the interpreter. A module that uses a proposal
     /// that the interpreter does not support runs in `wasmtime` when it is
     /// on the `PATH`, with no preopened directory.
+    #[inline(never)]
     pub(super) fn run(
         found: &Found,
         args: &[Text],
@@ -534,7 +666,10 @@ mod wasm {
     ) -> Result<ProcessOutput> {
         let label = found.label.as_str();
         let limits = WasmFilterLimits::default();
-        let bytes = context.read_file_limited(&found.file, limits.max_module_bytes)?;
+        let bytes = context
+            .host()
+            .read_regular_file(&found.file, Some(limits.max_module_bytes))
+            .map_err(|error| weavon::error::io_error(&found.file, "withBinaryFile", &error))?;
         context
             .check_contents(&found.program, &bytes)
             .map_err(|error| failure(label, error.to_string()))?;
@@ -550,8 +685,17 @@ mod wasm {
                 )
             })
             .collect();
+        let applied_deadline = context.is_sandboxed()
+            && context.compat_mode().is_native()
+            && context.deadline().is_none();
+        if applied_deadline {
+            context.set_deadline(Instant::now().checked_add(MAX_TIMEOUT));
+        }
         let output =
             weavon_wasm_filter::run_module(&bytes, input, &wasi_args, &env, &limits, context);
+        if applied_deadline {
+            context.set_deadline(None);
+        }
         match output.status {
             Ok(exit_code) => Ok(ProcessOutput {
                 exit_code,
@@ -559,7 +703,16 @@ mod wasm {
                 stderr: output.stderr,
             }),
             Err(WasmError::UnsupportedFeature(feature)) => {
-                if on_path(RUNTIME, context) {
+                if context.is_sandboxed() && context.compat_mode().is_native() {
+                    Err(failure(
+                        label,
+                        say!(
+                            "unsupported WebAssembly feature: {}. \
+                             External runtime fallback is disabled in --sandbox mode.",
+                            feature
+                        ),
+                    ))
+                } else if on_path(RUNTIME, context) {
                     fallback(found, args, input, variables, &limits, context)
                 } else {
                     Err(failure(
@@ -623,8 +776,7 @@ mod wasm {
         arguments
     }
 
-    /// The environment changes of the runtime process: each host variable
-    /// that is not in [`keep_variable`] is removed.
+    #[cfg(test)]
     pub(super) fn environment(host: &[(Text, Text)]) -> Vec<(Text, Option<Text>)> {
         host.iter()
             .filter(|(name, _)| !keep_variable(name))
@@ -638,9 +790,7 @@ mod wasm {
             .collect_vec()
     }
 
-    /// Runs the filter in `wasmtime`. The guest gets no directory and only
-    /// the filter variables as its environment. The runtime process gets a
-    /// minimal environment, and hard memory, stack and time limits.
+    #[inline(never)]
     fn fallback(
         found: &Found,
         args: &[Text],
@@ -662,8 +812,7 @@ mod wasm {
             limits.max_table_elements,
             timeout,
         );
-        let host = context.host().environment().unwrap_or_default();
-        let environment = environment(&host);
+        let environment = super::clean_child_environment(context.host(), keep_variable, &[]);
         let max_stdout = limits.max_output_bytes.min(context.limits.max_output_size);
         let request = ProcessRequest {
             program: RUNTIME,
@@ -681,22 +830,60 @@ mod wasm {
     }
 }
 
+#[cfg(unix)]
+#[cold]
+#[inline(never)]
+fn reject_shebangless_script(path: &str, label: &str) -> Result<()> {
+    use std::io::Read as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Ok(());
+    };
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Ok(());
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Ok(());
+    };
+    let mut header = [0u8; 4];
+    let n = file.read(&mut header).unwrap_or(0);
+    let magic = u32::from_be_bytes(header);
+    let is_bin = n == 4
+        && (magic == 0x7f45_4c46
+            || matches!(magic & !1, 0xfeed_face | 0xcafe_babe)
+            || matches!(magic, 0xcefa_edfe | 0xcffa_edfe | 0xbeba_feca | 0xbfba_feca));
+    if (n >= 2 && header[..2] == *b"#!") || is_bin {
+        return Ok(());
+    }
+    Err(failure(
+        label,
+        cold!("executable format error (missing #! shebang)").to_owned(),
+    ))
+}
+
 /// Starts the filter program or its interpreter.
 #[inline(never)]
 fn start(
     found: &Found,
     args: &[Text],
     input: &[u8],
+    environment: &[(Text, Option<Text>)],
     context: &mut Context,
 ) -> Result<weavon::ProcessOutput> {
     let label = found.label.as_str();
-    match run_program(context, &found.program, args, input) {
-        // The system does not run a file that is not executable; Pandoc
-        // then starts the interpreter of its extension.
+    #[cfg(unix)]
+    if context.compat_mode().is_native() {
+        context
+            .check_program(&found.program)
+            .map_err(|error| failure(label, error.to_string()))?;
+        reject_shebangless_script(&found.file, label)?;
+    }
+    match run_program(context, &found.program, args, input, environment) {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
             match interpreter(&found.program) {
                 Some(interpreter) if on_path(interpreter, context) => {
-                    start_script(found, interpreter, args, input, context)
+                    start_script(found, interpreter, args, input, environment, context)
                 }
                 Some(interpreter) => {
                     return Err(failure(
@@ -707,9 +894,11 @@ fn start(
                 None => Err(error),
             }
         }
-        // A file without a `#!` line runs in the shell, as `execvp` does.
-        Err(error) if error.raw_os_error() == Some(NOT_EXECUTABLE_FORMAT) => {
-            start_script(found, "/bin/sh", args, input, context)
+        Err(error)
+            if error.raw_os_error() == Some(NOT_EXECUTABLE_FORMAT)
+                && context.compat_mode().is_compat() =>
+        {
+            start_script(found, "/bin/sh", args, input, environment, context)
         }
         other => other,
     }
@@ -722,13 +911,14 @@ fn start_script(
     program: &str,
     args: &[Text],
     input: &[u8],
+    environment: &[(Text, Option<Text>)],
     context: &mut Context,
 ) -> std::io::Result<weavon::ProcessOutput> {
     context.check_program(&found.program)?;
     let arguments: Vec<Text> = std::iter::once(text_from(found.program.as_str()))
         .chain(args.iter().cloned())
         .collect_vec();
-    run_program(context, program, &arguments, input)
+    run_program(context, program, &arguments, input, environment)
 }
 
 #[inline(never)]
@@ -737,21 +927,21 @@ fn run_program(
     program: &str,
     arguments: &[Text],
     input: &[u8],
+    environment: &[(Text, Option<Text>)],
 ) -> std::io::Result<weavon::ProcessOutput> {
     let deadline = context.deadline();
     let cancel = context.cancel_token().cloned();
-    if cancel.is_none() && deadline.is_none() {
-        return context.host().run_process(program, arguments, input);
-    }
+    let native = context.compat_mode().is_native();
     let request = weavon::ProcessRequest {
         program,
         arguments,
         input,
         working_directory: None,
-        environment: &[],
-        max_stdout_bytes: None,
-        max_stderr_bytes: None,
+        environment,
+        max_stdout_bytes: Some(context.limits.max_output_size),
+        max_stderr_bytes: native.then_some(MAX_FILTER_STDERR),
     };
+    let _truncate = native.then(weavon::host::truncate_stderr_guard);
     context
         .host()
         .run_process_until(&request, deadline, cancel.as_ref())
@@ -896,7 +1086,7 @@ mod tests {
                 program: program.to_owned(),
                 file: program.to_owned(),
             };
-            let error = start(&found, &[], b"", &mut context).unwrap_err();
+            let error = start(&found, &[], b"", &[], &mut context).unwrap_err();
             assert!(error.to_string().contains("changed"), "{program}: {error}");
             assert!(started.lock().unwrap().is_empty(), "{program}");
         }
@@ -1093,5 +1283,116 @@ mod tests {
             reader_options_json(&options, &pairs)
                 .ends_with("\"typst-inputs\":[[\"b\",\"3\"],[\"a\",\"2\"],[\"b\",\"1\"]]}")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wasm_fallback_clears_host_env_even_when_host_cannot_list_environment() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct PatchedPathHost {
+            path: String,
+        }
+
+        impl weavon::Host for PatchedPathHost {
+            fn environment_variable(&mut self, name: &str) -> Option<Text> {
+                if name == "PATH" {
+                    Some(self.path.as_str().into())
+                } else {
+                    weavon::NativeHost.environment_variable(name)
+                }
+            }
+
+            fn file_exists(&mut self, path: &str) -> bool {
+                weavon::NativeHost.file_exists(path)
+            }
+
+            fn read_file_limited(
+                &mut self,
+                path: &str,
+                max_bytes: usize,
+            ) -> std::io::Result<Vec<u8>> {
+                weavon::NativeHost.read_file_limited(path, max_bytes)
+            }
+
+            fn run_process_until(
+                &mut self,
+                request: &weavon::ProcessRequest<'_>,
+                deadline: Option<std::time::Instant>,
+                cancel: Option<&weavon::CancelToken>,
+            ) -> std::io::Result<weavon::ProcessOutput> {
+                let mut env_entries = request.environment.to_vec();
+                env_entries.push(("PATH".into(), Some(self.path.as_str().into())));
+                let patched = weavon::ProcessRequest {
+                    program: request.program,
+                    arguments: request.arguments,
+                    input: request.input,
+                    working_directory: request.working_directory,
+                    environment: &env_entries,
+                    max_stdout_bytes: request.max_stdout_bytes,
+                    max_stderr_bytes: request.max_stderr_bytes,
+                };
+                weavon::NativeHost.run_process_until(&patched, deadline, cancel)
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "weavon-wasm-env-clear-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let wasm_file = dir.join("component.wasm");
+        std::fs::write(&wasm_file, b"\0asm\x0d\0\x01\0").unwrap();
+        let env_out = dir.join("wasmtime.env");
+        let wasmtime = bin.join("wasmtime");
+        std::fs::write(
+            &wasmtime,
+            format!("#!/bin/sh\nenv > '{}'\ncat\n", env_out.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wasmtime, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let saved_path = std::env::var_os("PATH");
+        let path_val = format!(
+            "{}:{}",
+            bin.display(),
+            saved_path.as_deref().and_then(|v| v.to_str()).unwrap_or("")
+        );
+        let mut ctx = Context::new(Box::new(PatchedPathHost { path: path_val }))
+            .with_compat(weavon::CompatMode::Native);
+        let found = Found {
+            label: "component.wasm".to_owned(),
+            program: wasm_file.to_string_lossy().into_owned(),
+            file: wasm_file.to_string_lossy().into_owned(),
+        };
+        let out = wasm::run(&found, &[], b"{}", &[], &mut ctx).unwrap();
+        assert_eq!(out.exit_code, 0);
+        let dumped = std::fs::read_to_string(&env_out).unwrap();
+        let kept = [
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "SYSTEMROOT",
+            "WINDIR",
+            "_",
+            "PWD",
+            "SHLVL",
+        ];
+        for key in std::env::vars().map(|(k, _)| k) {
+            if !kept.iter().any(|allowed| key.eq_ignore_ascii_case(allowed)) {
+                assert!(
+                    !dumped
+                        .lines()
+                        .any(|line| line.starts_with(&format!("{key}="))),
+                    "unlisted host variable leaked into wasmtime: {key}\n{dumped}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

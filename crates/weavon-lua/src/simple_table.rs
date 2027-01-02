@@ -124,8 +124,8 @@ fn show_list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
 
 fn show(table: &SimpleTable, depth: usize) -> String {
     let cells = |cells: &Cells| show_list(cells, |blocks| show_blocks(blocks, depth));
-    format!(
-        "SimpleTable {{simpleTableCaption = {}, simpleTableAlignments = {}, simpleTableColumnWidths = {}, simpleTableHeader = {}, simpleTableBody = {}}}",
+    say!(
+        "SimpleTable {simpleTableCaption = {}, simpleTableAlignments = {}, simpleTableColumnWidths = {}, simpleTableHeader = {}, simpleTableBody = {}}",
         show_inlines(&table.caption, depth),
         show_list(&table.aligns, |a| push::alignment_name(*a).into()),
         show_list(&table.widths, |width| weavon_ast::json::show_double(*width)),

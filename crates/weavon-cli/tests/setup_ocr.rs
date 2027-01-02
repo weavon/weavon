@@ -821,3 +821,24 @@ fn extract_json_gives_one_json_error_when_the_ocr_program_fails() {
     assert!(failed.stdout.is_empty());
     assert!(stderr(&failed).contains(error["message"].as_str().unwrap()));
 }
+
+#[cfg(unix)]
+#[test]
+fn installed_ocr_scrubs_host_secret_env_vars() {
+    let script = b"#!/bin/sh\nprintf 'secret=%s token=%s\\n' \"${AWS_SECRET_ACCESS_KEY:-none}\" \"${WEAVON_SECRET_TEST:-none}\"\n";
+    let (work, _, _) = installed("ocr-env-scrub", script);
+    let output = work
+        .command()
+        .args(["extract", "scan.pdf"])
+        .env("WEAVON_PACK_PATH", work.packs())
+        .env("WEAVON_PACK_ROOT_KEY", root().public_key().to_string())
+        .env("AWS_SECRET_ACCESS_KEY", "secret-aws-value")
+        .env("WEAVON_SECRET_TEST", "secret-token-value")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("secret=none token=none"), "{text}");
+    assert!(!text.contains("secret-aws-value"), "{text}");
+    assert!(!text.contains("secret-token-value"), "{text}");
+}

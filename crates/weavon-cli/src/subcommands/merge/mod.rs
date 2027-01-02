@@ -15,7 +15,6 @@ mod rows;
 mod template;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -281,7 +280,7 @@ fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<Str
                 }
                 None => "html".to_owned(),
             };
-            format!("row-{{{{@index}}}}.{ext}")
+            weavon_data::concat2("row-{{@index}}.", &ext)
         }
     })
 }

@@ -345,3 +345,20 @@ pub(super) fn read_file_bounded(path: &Path, max_bytes: Option<usize>) -> io::Re
     }
     read_bounded(file, path, max_bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{RefUnwindSafe, UnwindSafe};
+
+    use super::CachedHost;
+
+    fn assert_auto_traits<T: Send + Sync + UnwindSafe + RefUnwindSafe>() {}
+
+    #[test]
+    fn cached_host_preserves_send_sync_and_unwind_safety() {
+        fn check_generic<H: Send + Sync + UnwindSafe + RefUnwindSafe>() {
+            assert_auto_traits::<CachedHost<H>>();
+        }
+        check_generic::<weavon_core::PureHost>();
+    }
+}

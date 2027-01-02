@@ -317,7 +317,7 @@ impl Html<'_> {
         let mut attrs = vec![
             (
                 "href".to_owned(),
-                self.fragment_href(&format!("fnref{number}")),
+                self.fragment_href(&weavon_ast::join_text!("fnref", number)),
             ),
             ("class".to_owned(), "footnote-back".to_owned()),
         ];
@@ -402,13 +402,19 @@ impl Html<'_> {
             (
                 "href".to_owned(),
                 if self.revealjs() {
-                    format!("#/{}", self.prefixed(&format!("fn{number}")))
+                    weavon_data::concat2(
+                        "#/",
+                        &self.prefixed(&weavon_ast::join_text!("fn", number)),
+                    )
                 } else {
-                    self.fragment_href(&format!("fn{number}"))
+                    self.fragment_href(&weavon_ast::join_text!("fn", number))
                 },
             ),
             ("class".to_owned(), "footnote-ref".to_owned()),
-            ("id".to_owned(), self.prefixed(&format!("fnref{number}"))),
+            (
+                "id".to_owned(),
+                self.prefixed(&weavon_ast::join_text!("fnref", number)),
+            ),
         ];
         if self.version == Version::Epub3 {
             attrs.push(("epub:type".to_owned(), "noteref".to_owned()));

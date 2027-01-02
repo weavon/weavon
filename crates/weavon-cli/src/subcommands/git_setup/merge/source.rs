@@ -319,7 +319,7 @@ fn delete_elements(
         return paragraphs;
     };
     let xml = String::from_utf8_lossy(bytes).into_owned();
-    let start = format!("<{tag} ");
+    let start = weavon_data::concat3("<", tag, " ");
     let mut parts = xml.split(&start);
     let mut kept = parts.next().unwrap_or_default().to_owned();
     for part in parts {

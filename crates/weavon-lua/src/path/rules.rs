@@ -235,9 +235,13 @@ fn combine_always(platform: Platform, first: &str, second: &str) -> String {
     } else if second.is_empty() {
         first.to_string()
     } else if joins_without_separator(platform, first) {
-        format!("{first}{second}")
+        weavon_data::concat2(first, second)
     } else {
-        format!("{first}{}{second}", platform.path_separator())
+        let mut out = String::with_capacity(first.len() + 1 + second.len());
+        out.push_str(first);
+        out.push(platform.path_separator());
+        out.push_str(second);
+        out
     }
 }
 
@@ -299,9 +303,9 @@ fn normalise_drive(platform: Platform, drive: &str) -> String {
         Some((letter, _)) => {
             let initial = letter.chars().next().map_or(' ', upper);
             if letter.len() == initial.len_utf8() + 1 {
-                format!("{initial}:")
+                weavon_ast::join_text!(initial, ":")
             } else {
-                format!("{initial}:{separator}")
+                weavon_ast::join_text!(initial, ":", separator)
             }
         }
         None => replaced,
@@ -460,9 +464,9 @@ pub(super) fn add_extension(platform: Platform, file: &str, extension: &str) -> 
     }
     let (drive, rest) = split_drive(platform, file);
     let result = if extension.starts_with('.') {
-        format!("{rest}{extension}")
+        weavon_data::concat2(rest, extension)
     } else {
-        format!("{rest}.{extension}")
+        weavon_data::concat3(rest, ".", extension)
     };
     combine_always(platform, drive, &result)
 }

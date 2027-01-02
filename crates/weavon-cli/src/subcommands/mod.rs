@@ -66,7 +66,7 @@ pub fn run(command: Subcommand, arguments: &[String]) -> weavon::Result<i32> {
 fn excerpt(text: &str) -> String {
     let text = crate::terminal::line_text(text);
     match text.char_indices().nth(60) {
-        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        Some((end, _)) => weavon_data::concat2(text.get(..end).unwrap_or_default(), "..."),
         None => text,
     }
 }

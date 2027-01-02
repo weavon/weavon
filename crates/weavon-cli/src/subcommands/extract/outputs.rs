@@ -132,12 +132,12 @@ impl<'a> Overlay<'a> {
     pub(super) fn file(&self, number: PageNumber) -> PathBuf {
         let path = Path::new(self.path);
         if self.folder {
-            path.join(format!("page-{}.svg", number.get()))
+            path.join(say!("page-{}.svg", display: number.get()))
         } else if self.first == Some(number) {
             path.to_path_buf()
         } else {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            path.with_file_name(format!("{stem}-{}.svg", number.get()))
+            path.with_file_name(say!("{}-{}.svg", display: stem, number.get()))
         }
     }
 

@@ -145,7 +145,10 @@ impl FilterEnvironment {
             user_data_dir: None,
             request_headers: vec![(
                 tf("User-Agent"),
-                weavon_core::shared::text_owned(format!("pandoc/{}", weavon_core::PANDOC_VERSION)),
+                weavon_core::shared::text_owned(weavon_data::concat2(
+                    "pandoc/",
+                    weavon_core::PANDOC_VERSION,
+                )),
             )],
             trace: false,
             verbosity: tf("WARNING"),
@@ -725,19 +728,25 @@ pub(crate) fn caller_position(lua: &Lua) -> Option<SourcePos> {
 /// missing, that does not compile or that fails at run time gives
 /// [`Error::Filter`] with the text of Pandoc and the exit code 83; the
 /// filters after it do not run.
-///
 pub fn apply_filter_files(
     doc: &mut Pandoc,
     paths: &[&str],
     environment: &FilterEnvironment,
     context: &mut Context,
 ) -> Result<(), Error> {
+    const MAX_LUA_FILTER_BYTES: usize = 32 << 20;
+    let max_bytes = usize::try_from(context.limits.max_input_size)
+        .unwrap_or(MAX_LUA_FILTER_BYTES)
+        .min(MAX_LUA_FILTER_BYTES);
     for path in paths {
-        let source = weavon_core::read_real_file_limited(path, usize::MAX).map_err(|error| {
-            Error::Filter {
-                filter: weavon_core::shared::text_from(path),
-                message: weavon_core::shared::text_owned(open_error(path, &error)),
-            }
+        let read = if environment.mode == Mode::Full {
+            weavon_core::read_real_file_limited(path, max_bytes)
+        } else {
+            weavon_core::read_regular_nofollow_file(std::path::Path::new(path), Some(max_bytes))
+        };
+        let source = read.map_err(|error| Error::Filter {
+            filter: weavon_core::shared::text_from(path),
+            message: weavon_core::shared::text_owned(open_error(path, &error)),
         })?;
         let filter = LuaFilter {
             path,

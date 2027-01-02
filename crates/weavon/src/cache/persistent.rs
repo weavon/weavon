@@ -752,7 +752,11 @@ fn write_atomic_regular(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
     }
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("entry");
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{file_name}.{}-{seq}.tmp", std::process::id()));
+    let pid = weavon_data::u64_str(u64::from(std::process::id()));
+    let seq = weavon_data::u64_str(seq);
+    let tmp = parent.join(weavon_data::concat_slices(&[
+        ".", file_name, ".", &pid, "-", &seq, ".tmp",
+    ]));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

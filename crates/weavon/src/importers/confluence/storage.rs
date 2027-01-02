@@ -471,7 +471,7 @@ fn render_ac_link(el: &XmlElement, depth: usize, out: &mut String) {
             weavon_ast::match_name! { ch.name.local.as_str(),
                 "page" => {
                     if let Some(title) = xml_attr(ch, "content-title") {
-                        href = format!("{}.html", slugify(title));
+                        href = weavon_data::concat2(&slugify(title), ".html");
                         default_label = title.to_owned();
                     }
                 },

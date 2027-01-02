@@ -829,7 +829,7 @@ pub fn revision(source: &str, bytes: &[u8]) -> Revision {
 pub fn analysis_id(revision: &Revision) -> String {
     let version = &revision.analysis.segmentation_version;
     match revision.analysis.fingerprint {
-        Some(digest) => format!("{version}/{digest}"),
+        Some(digest) => say!("{}/{}", version, digest),
         None => version.clone(),
     }
 }

@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use weavon_core::revision::Sha256Digest;
 
 use super::{ShieldReport, ShieldVerdict};
@@ -133,23 +131,22 @@ impl UntrustedEnvelope {
 
 fn envelope_text(content: &str, meta: &EnvelopeMeta, token: &str) -> String {
     let mut text = String::with_capacity(content.len() + 256);
-    let _ = write!(text, "<<<{MARKER}{token}");
+    text.push_str(&say!("<<<{}{}", MARKER, token));
     if let Some(source) = &meta.source {
-        let _ = write!(text, " source=\"{}\"", quote_attribute(source));
+        text.push_str(&say!(" source=\"{}\"", quote_attribute(source)));
     }
-    let _ = writeln!(
-        text,
-        " sha256=\"{}\" verdict=\"{}\" complete={} findings={}>>>",
+    text.push_str(&say!(
+        " sha256=\"{}\" verdict=\"{}\" complete={} findings={}>>>\n",
         meta.source_sha256,
         meta.verdict.as_str(),
         meta.complete,
         meta.finding_count
-    );
+    ));
     text.push_str(content);
     if !content.is_empty() && !content.ends_with('\n') {
         text.push('\n');
     }
-    let _ = write!(text, "<<<END_{MARKER}{token}>>>");
+    text.push_str(&say!("<<<END_{}{}>>>", MARKER, token));
     text
 }
 
@@ -188,15 +185,35 @@ fn contains_ignore_case(content: &str, token: &str) -> bool {
             .any(|window| window.eq_ignore_ascii_case(token.as_bytes()))
 }
 
+fn push_unicode_escape(out: &mut String, c: char) {
+    out.push_str("\\u{");
+    let mut buf = [0u8; 8];
+    let mut n = u32::from(c);
+    let mut len = 0;
+    loop {
+        buf[len] = b"0123456789ABCDEF"[(n & 0xf) as usize];
+        len += 1;
+        n >>= 4;
+        if n == 0 {
+            break;
+        }
+    }
+    while len > 0 {
+        len -= 1;
+        out.push(char::from(buf[len]));
+    }
+    out.push('}');
+}
+
 fn quote_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
             '"' | '\\' | '<' | '>' | '\u{2028}' | '\u{2029}' | '\u{FFF9}'..='\u{FFFB}' => {
-                let _ = write!(out, "\\u{{{:X}}}", u32::from(c));
+                push_unicode_escape(&mut out, c);
             }
             c if c.is_control() || super::unicode::is_invisible(c) => {
-                let _ = write!(out, "\\u{{{:X}}}", u32::from(c));
+                push_unicode_escape(&mut out, c);
             }
             c => out.push(c),
         }
@@ -206,19 +223,19 @@ fn quote_attribute(value: &str) -> String {
 
 fn envelope_json(content: &str, meta: &EnvelopeMeta, token: &str) -> String {
     let mut out = String::with_capacity(content.len() + 256);
-    out.push_str("{\"trust\":\"untrusted\",\"source\":");
+    out.push_str(cold!("{\"trust\":\"untrusted\",\"source\":"));
     match &meta.source {
         Some(source) => push_json_str(&mut out, source),
         None => out.push_str("null"),
     }
-    let _ = write!(
-        out,
-        ",\"source_sha256\":\"{}\",\"verdict\":\"{}\",\"complete\":{},\"finding_count\":{},\"boundary_token\":\"{token}\",\"content\":",
+    out.push_str(&say!(
+        ",\"source_sha256\":\"{}\",\"verdict\":\"{}\",\"complete\":{},\"finding_count\":{},\"boundary_token\":\"{}\",\"content\":",
         meta.source_sha256,
         meta.verdict.as_str(),
         meta.complete,
-        meta.finding_count
-    );
+        meta.finding_count,
+        token
+    ));
     push_json_str(&mut out, content);
     out.push('}');
     out

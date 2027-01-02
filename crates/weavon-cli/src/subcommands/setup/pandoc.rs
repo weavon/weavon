@@ -3,7 +3,6 @@
 use crate::BoxError;
 use crate::Result;
 use std::ffi::OsStr;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use weavon::ast::slicing::SliceExt as _;
 
@@ -82,7 +81,8 @@ pub(super) fn undo(dir: Option<PathBuf>, spelling: Spelling) -> Result<String> {
             undo_in(&known_own_dir(&weavon_program(&path_var)?)?, spelling)?
         }
     };
-    let _ = writeln!(out, "{}", undo_note(&path_var));
+    out.push_str(&undo_note(&path_var));
+    out.push('\n');
     Ok(out)
 }
 
@@ -499,7 +499,8 @@ fn link(
             display: link.display()
         ));
     }
-    let _ = writeln!(out, "{}", path_note(dir, path_var));
+    out.push_str(&path_note(dir, path_var));
+    out.push('\n');
     out.push_str(cold!("PDF note: 'pandoc notes.md -o notes.pdf' keeps Pandoc's pdflatex default; run 'weavon notes.md -o notes.pdf' to use the built-in PDF engine with no TeX.\n"));
     out.push_str(&say!("To undo, run '{}'.\n", undo));
     Ok(out)
@@ -535,7 +536,14 @@ fn remove_link(link: &Path) -> std::io::Result<()> {
         return Err(error);
     }
     let free = (0..100)
-        .map(|n| link.with_file_name(format!("{}{}-{n}", aside_prefix(), std::process::id())))
+        .map(|n| {
+            link.with_file_name(say!(
+                "{}{}-{}",
+                display: aside_prefix(),
+                std::process::id(),
+                n
+            ))
+        })
         .find(|path| !exists(path));
     let Some(aside) = free else {
         return Err(error);

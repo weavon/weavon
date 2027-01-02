@@ -123,7 +123,7 @@ impl Bcp47Lang {
     pub fn fallback_tags(&self) -> Vec<String> {
         let mut tags = vec![self.canonical()];
         if let Some(script) = &self.script {
-            tags.push(format!("{}-{script}", self.language));
+            tags.push(weavon_data::concat3(&self.language, "-", script));
         }
         tags.push(self.language.clone());
         tags.dedup();

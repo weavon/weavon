@@ -305,7 +305,7 @@ pub fn resolve_url(base: &str, reference: &str) -> String {
     };
     if let Some(net) = reference.strip_prefix("//") {
         let scheme_name = scheme.trim_end_matches("//");
-        return format!("{scheme_name}//{net}");
+        return weavon_data::concat3(scheme_name, "//", net);
     }
     let (ref_path, suffix) = match reference.find(['?', '#']) {
         Some(at) => reference.split_at_checked(at).unwrap_or((reference, "")),
@@ -337,5 +337,5 @@ pub fn resolve_url(base: &str, reference: &str) -> String {
     if !scheme.is_empty() && !normalized.starts_with('/') {
         normalized.insert(0, '/');
     }
-    format!("{scheme}{authority}{normalized}{suffix}")
+    weavon_data::concat4(scheme, authority, &normalized, suffix)
 }

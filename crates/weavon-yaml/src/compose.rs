@@ -159,11 +159,11 @@ fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> String {
     }
     match resolve(text, style, tag) {
         Ok(Value::Null) => "null".to_string(),
-        Ok(Value::Bool(b)) => format!("b{b}"),
-        Ok(Value::Integer(i)) => format!("i{i}"),
+        Ok(Value::Bool(b)) => if b { "btrue" } else { "bfalse" }.to_string(),
+        Ok(Value::Integer(i)) => weavon_ast::join_text!("i", i),
         Ok(Value::Float(f)) if f == "0" && text.trim_start().starts_with('-') => "f-0".to_string(),
-        Ok(Value::Float(f)) => format!("f{f}"),
-        _ => format!("s{text}"),
+        Ok(Value::Float(f)) => weavon_ast::join_text!("f", f),
+        _ => weavon_ast::join_text!("s", text),
     }
 }
 
@@ -222,13 +222,13 @@ impl<'b> Composer<'_, 'b> {
             .and_then(|last| path.rendered_ends.get(last));
         match end.and_then(|end| path.rendered.get(..*end)) {
             None | Some("") => message.to_string(),
-            Some(text) => format!("{text}: {message}"),
+            Some(text) => weavon_ast::join_text!(text, ": ", message),
         }
     }
 
     fn write_part(&self, part: Segment, out: &mut String) {
         let key = match part {
-            Segment::Index(i) => return out.push_str(&format!("[{i}]")),
+            Segment::Index(i) => return out.push_str(&weavon_ast::join_text!("[", i, "]")),
             Segment::Key(key) => key,
         };
         if !out.is_empty() {
@@ -243,7 +243,7 @@ impl<'b> Composer<'_, 'b> {
 
     fn alias_name(&self, alias: NodeId) -> String {
         let name = self.lines.after(self.raw(alias).pos + 1);
-        format!("*{}", node_name(name))
+        weavon_ast::join_text!("*", node_name(name))
     }
 
     fn error(&mut self, id: NodeId, message: &str) -> Fault {
@@ -269,7 +269,10 @@ impl<'b> Composer<'_, 'b> {
                 RawKind::Alias(_) => ("alias", true),
             };
             if !allowed {
-                return Err(self.error(id, &format!("the tag {tag} cannot be used on a {what}")));
+                return Err(self.error(
+                    id,
+                    &weavon_ast::join_text!("the tag ", tag, " cannot be used on a ", what),
+                ));
             }
         }
         let mut built = Built { size: 1, height: 0 };
@@ -317,10 +320,14 @@ impl<'b> Composer<'_, 'b> {
     fn alias(&mut self, id: NodeId, target: Option<usize>, depth: usize) -> Result<Built> {
         let name = |composer: &Self| composer.alias_name(id);
         let Some(number) = target else {
-            return Err(self.error(id, &format!("undefined alias {}", name(self))));
+            return Err(self.error(id, &weavon_ast::join_text!("undefined alias ", name(self))));
         };
         let Some((target, built)) = self.anchors[number] else {
-            let message = format!("the alias {} refers to a node that contains it", name(self));
+            let message = weavon_ast::join_text!(
+                "the alias ",
+                name(self),
+                " refers to a node that contains it"
+            );
             return Err(self.error(id, &message));
         };
         if depth.saturating_add(built.height) > self.limits.max_depth {
@@ -331,9 +338,10 @@ impl<'b> Composer<'_, 'b> {
         }
         self.added = self.added.saturating_add(built.size);
         if self.added > self.budget {
-            let message = format!(
-                "the aliases add more than {} nodes and characters",
-                self.budget
+            let message = weavon_ast::join_text!(
+                "the aliases add more than ",
+                self.budget,
+                " nodes and characters"
             );
             return Err(self.error(id, &message));
         }
@@ -362,16 +370,19 @@ impl<'b> Composer<'_, 'b> {
             }
             RawKind::Mapping(entries) => {
                 for &(key, value) in entries {
-                    let pair = format!("p{},{}", self.identity(key), self.identity(value));
+                    let pair =
+                        weavon_ast::join_text!("p", self.identity(key), ",", self.identity(value));
                     parts.push(self.intern(pair));
                 }
                 sort_usize(&mut parts);
                 ('{', "")
             }
         };
-        let mut canonical = format!("{kind}{},{tag}{text}", tag.len());
+        let mut canonical = weavon_ast::join_text!(kind, "", tag.len(), ",");
+        canonical.push_str(tag);
+        canonical.push_str(text);
         for part in parts {
-            canonical.push_str(&format!("{part},"));
+            canonical.push_str(&weavon_ast::join_text!(part, ","));
         }
         self.number(id, canonical)
     }
@@ -403,7 +414,7 @@ impl<'b> Composer<'_, 'b> {
             } else if shown.is_empty() || first_shown.is_empty() || shown == first_shown {
                 named("duplicate key", &shown)
             } else {
-                format!("duplicate key {shown}, the same value as the first key")
+                weavon_ast::join_text!("duplicate key ", shown, ", the same value as the first key")
             };
             let mut path = std::mem::take(&mut self.path);
             let marks = [key, first].map(|key| self.info[key].mark);
@@ -523,7 +534,7 @@ impl<'b> Composer<'_, 'b> {
         };
         if !report.is_full() {
             let mark = alias.unwrap_or(self.info[key].mark);
-            let message = format!("expected a scalar key, but got a {kind}");
+            let message = weavon_ast::join_text!("expected a scalar key, but got a ", kind);
             let error = self.located(&mut report.path, mark, &message);
             report.add(error);
         }
@@ -545,8 +556,10 @@ impl<'b> Composer<'_, 'b> {
             return;
         };
         if !report.is_full() {
-            let message = named("duplicate key", &self.shown_scalar(key));
-            let message = format!("{message} after conversion");
+            let message = weavon_ast::join_text!(
+                named("duplicate key", &self.shown_scalar(key)),
+                " after conversion"
+            );
             let marks = [key, first].map(|key| alias.unwrap_or(self.info[key].mark));
             let first_shown = self.shown_scalar(first);
             for error in self.duplicate(&mut report.path, marks, &message, &first_shown) {
@@ -567,7 +580,7 @@ fn named(label: &str, shown: &str) -> String {
     if shown.is_empty() {
         label.to_string()
     } else {
-        format!("{label} {shown}")
+        weavon_ast::join_text!(label, " ", shown)
     }
 }
 

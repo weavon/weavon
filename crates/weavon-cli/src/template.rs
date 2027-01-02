@@ -62,17 +62,65 @@ impl<'a> TemplateFiles<'a> {
 
     /// Reads a template file or a partial.
     pub fn read(&self, path: &str, context: &mut Context) -> std::io::Result<Vec<u8>> {
+        let max_bytes = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
         if self.current_folder_only {
-            crate::convert::read_outside_as_missing(path, usize::MAX)
+            crate::convert::read_outside_as_missing(path, max_bytes)
         } else if self.native {
-            let bytes = weavon::Host::read_file(&mut weavon::NativeHost, path)?;
+            let bytes = if context.compat_mode().is_compat() {
+                weavon::Host::read_file_limited(&mut weavon::NativeHost, path, max_bytes)?
+            } else {
+                weavon::read_regular_nofollow_file(std::path::Path::new(path), Some(max_bytes))
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::PermissionDenied
+                            && error.raw_os_error().is_none()
+                        {
+                            std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+                        } else {
+                            error
+                        }
+                    })?
+            };
             if let Some(depfile) = self.depfile {
                 depfile.record(path);
             }
             Ok(bytes)
         } else {
-            context.host().read_file(path)
+            context.host().read_file_limited(path, max_bytes)
         }
+    }
+
+    #[inline(never)]
+    fn read_confined(
+        &self,
+        root_dir: &std::path::Path,
+        candidate: &str,
+        context: &mut Context,
+    ) -> std::io::Result<Vec<u8>> {
+        let max_bytes = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
+        if self.current_folder_only {
+            return crate::convert::read_outside_as_missing(candidate, max_bytes);
+        }
+        let root_str = root_dir.to_string_lossy();
+        let use_pinned = self.native || context.host().canonical_path(&root_str).is_ok();
+        if !use_pinned {
+            return context.host().read_file_limited(candidate, max_bytes);
+        }
+        let root = weavon::PinnedRoot::new(root_dir)?;
+        let path = std::path::Path::new(candidate);
+        let Some(name) = path.file_name() else {
+            return Err(std::io::ErrorKind::NotFound.into());
+        };
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => std::path::Path::new("."),
+        };
+        let canon_parent = std::fs::canonicalize(parent)?;
+        let folder = root.open_folder(&canon_parent)?;
+        let bytes = folder.read_file(name, max_bytes)?;
+        if let Some(depfile) = self.depfile {
+            depfile.record(candidate);
+        }
+        Ok(bytes)
     }
 }
 
@@ -141,7 +189,17 @@ pub fn default_template(
     let extra_dirs = context.state.data_dirs.clone();
     let mut text = None;
     for dir in template_dirs(files.data_dir, &extra_dirs) {
-        if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
+        let candidate = crate::convert::data_path(dir, &name);
+        let read = if files.native && context.compat_mode().is_native() {
+            files.read_confined(
+                &std::path::Path::new(dir).join("templates"),
+                &candidate,
+                context,
+            )
+        } else {
+            files.read(&candidate, context)
+        };
+        if let Ok(bytes) = read {
             crate::convert::check_utf8(&name, &bytes)?;
             text =
                 Some(String::from_utf8_lossy(&crate::convert::clean_template(bytes)).into_owned());
@@ -270,6 +328,123 @@ pub fn compile(
     Ok(compile_with_refs(template, files, context).map(|(compiled, _)| compiled)?)
 }
 
+#[inline(never)]
+fn try_read_partial(
+    path: &str,
+    candidate: &str,
+    root: Option<&std::path::Path>,
+    is_local: bool,
+    files: &TemplateFiles,
+    context: &mut Context,
+    refs: &mut TemplateRefs,
+) -> Result<Option<String>> {
+    let read = match root {
+        Some(root_dir) => files.read_confined(root_dir, candidate, context),
+        None => files.read(candidate, context),
+    };
+    match read {
+        Ok(bytes) => {
+            if is_local {
+                context.report(LogMessage::LoadedResource(
+                    path.into_text(),
+                    candidate.into_text(),
+                ));
+            }
+            crate::convert::check_utf8(path, &bytes)?;
+            let partial =
+                String::from_utf8_lossy(&crate::convert::clean_template(bytes)).into_owned();
+            scan_template_refs(&partial, refs);
+            Ok(Some(partial))
+        }
+        Err(error) if is_local => {
+            unreadable_absolute_path(path, candidate, &error)?;
+            Ok(None)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+#[inline(never)]
+fn load_partial_file(
+    path: &str,
+    template: &TemplateText,
+    files: &TemplateFiles,
+    context: &mut Context,
+    refs: &mut TemplateRefs,
+) -> Result<String> {
+    let is_native_mode = context.compat_mode().is_native();
+    let extra_dirs = context.state.data_dirs.clone();
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let data_path = weavon_data::concat2("templates/", file);
+    if template.is_file {
+        if is_native_mode {
+            let tpl = std::path::Path::new(&template.path);
+            let tpl_dir = tpl.parent().filter(|p| !p.as_os_str().is_empty());
+            if tpl.is_absolute() {
+                let root = tpl_dir.unwrap_or_else(|| std::path::Path::new("/"));
+                if let Some(partial) =
+                    try_read_partial(path, path, Some(root), true, files, context, refs)?
+                {
+                    return Ok(partial);
+                }
+            } else {
+                for rp in files.resource_path {
+                    let root_buf;
+                    let root = match (rp.as_str(), tpl_dir) {
+                        ("." | "", Some(dir)) => dir,
+                        ("." | "", None) => std::path::Path::new("."),
+                        (base, Some(dir)) => {
+                            root_buf = std::path::Path::new(base).join(dir);
+                            &root_buf
+                        }
+                        (base, None) => std::path::Path::new(base),
+                    };
+                    let candidate_buf;
+                    let candidate = if rp == "." || rp.is_empty() {
+                        path
+                    } else {
+                        candidate_buf = crate::convert::data_path(rp, path);
+                        &candidate_buf
+                    };
+                    if let Some(partial) =
+                        try_read_partial(path, candidate, Some(root), true, files, context, refs)?
+                    {
+                        return Ok(partial);
+                    }
+                }
+            }
+        } else {
+            for candidate in crate::convert::resource_candidates(path, files.resource_path) {
+                if let Some(partial) =
+                    try_read_partial(path, &candidate, None, true, files, context, refs)?
+                {
+                    return Ok(partial);
+                }
+            }
+        }
+    }
+    for dir in template_dirs(files.data_dir, &extra_dirs) {
+        let candidate = crate::convert::data_path(dir, &data_path);
+        let root_buf;
+        let root = if is_native_mode {
+            root_buf = std::path::Path::new(dir).join("templates");
+            Some(root_buf.as_path())
+        } else {
+            None
+        };
+        if let Some(partial) =
+            try_read_partial(path, &candidate, root, false, files, context, refs)?
+        {
+            return Ok(partial);
+        }
+    }
+    let partial = weavon_data::data_file(&data_path)
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .ok_or_else(|| Error::CouldNotFindDataFile(data_path.into_text()))?;
+    scan_template_refs(&partial, refs);
+    Ok(partial)
+}
+
 /// Compiles a template and collects static `lang` / `pagetitle` references
 /// across the template and its loaded partials.
 pub(crate) fn compile_with_refs(
@@ -278,57 +453,24 @@ pub(crate) fn compile_with_refs(
     context: &mut Context,
 ) -> Result<(Template, TemplateRefs)> {
     let max_depth = context.limits.max_nesting_depth;
+    let is_native_mode = context.compat_mode().is_native();
     let mut refs = TemplateRefs::default();
     scan_template_refs(&template.text, &mut refs);
-    let mut load = |path: &str| -> Result<String> {
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let data_path = weavon_data::concat2("templates/", file);
-        let mut candidates: Vec<(String, bool)> = if template.is_file {
-            crate::convert::resource_candidates(path, files.resource_path)
-                .into_iter()
-                .map(|candidate| (candidate, true))
-                .collect_vec()
-        } else {
-            Vec::new()
-        };
-        for dir in template_dirs(files.data_dir, &context.state.data_dirs) {
-            candidates.push((crate::convert::data_path(dir, &data_path), false));
+    let mut load = |path: &str| load_partial_file(path, template, files, context, &mut refs);
+    let compiled = if is_native_mode {
+        Template::compile(&template.path, &template.text, max_depth, &mut load)
+    } else {
+        Template::compile_compat(&template.path, &template.text, max_depth, &mut load)
+    }
+    .map_err(|error| match error {
+        CompileError::Syntax(text) => {
+            Error::Template(weavon_data::concat3("'", &text, "'").into_text())
         }
-        for (candidate, is_local) in candidates {
-            match files.read(&candidate, context) {
-                Ok(bytes) => {
-                    if is_local {
-                        context.report(LogMessage::LoadedResource(
-                            path.into_text(),
-                            candidate.into_text(),
-                        ));
-                    }
-                    crate::convert::check_utf8(path, &bytes)?;
-                    let partial = String::from_utf8_lossy(&crate::convert::clean_template(bytes))
-                        .into_owned();
-                    scan_template_refs(&partial, &mut refs);
-                    return Ok(partial);
-                }
-                Err(error) if is_local => unreadable_absolute_path(path, &candidate, &error)?,
-                Err(_) => {}
-            }
-        }
-        let partial = weavon_data::data_file(&data_path)
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-            .ok_or_else(|| Error::CouldNotFindDataFile(data_path.into_text()))?;
-        scan_template_refs(&partial, &mut refs);
-        Ok(partial)
-    };
-    let compiled = Template::compile(&template.path, &template.text, max_depth, &mut load)
-        .map_err(|error| match error {
-            CompileError::Syntax(text) => {
-                Error::Template(weavon_data::concat3("'", &text, "'").into_text())
-            }
-            CompileError::Partial(error) => error.into(),
-            CompileError::TooDeep => Error::Template(
-                say!("'{}': the template is nested too deeply", (template.path)).into_text(),
-            ),
-        })?;
+        CompileError::Partial(error) => error.into(),
+        CompileError::TooDeep => Error::Template(
+            say!("'{}': the template is nested too deeply", (template.path)).into_text(),
+        ),
+    })?;
     Ok((compiled, refs))
 }
 
@@ -779,7 +921,7 @@ fn compile_template_file(
 
 /// Returns the part of a path after the last `/`.
 fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Returns true when the file name of a path has an extension as Haskell

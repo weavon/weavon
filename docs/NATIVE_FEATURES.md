@@ -1216,6 +1216,14 @@ weavon lint paper.md --fail-on=error
 
 In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.15, which runs Lua filters outside the sandbox.
 
+Sandboxed Lua `io.open` refuses symbolic links.
+
+### Native filter and template boundaries
+
+Native `--sandbox` refuses external non-Wasm JSON filters and external `wasmtime` fallback, while in-process `.wasm` filters and sandboxed Lua filters remain available. Outside `--sandbox`, native external filters run with a scrubbed environment that keeps standard system variables, standard POSIX `LC_*` locale variables, and Pandoc filter variables (`PANDOC_VERSION`, `PANDOC_READER_OPTIONS`, and `PANDOC_API_VERSION`). Other host variables such as `PYTHONPATH` are cleared in native mode and preserved in `--compat=pandoc`. Native filters also reject executable scripts with no `#!` shebang instead of falling back to `/bin/sh`, do not prefer a bare file name in the current working directory ahead of `PATH`, and cap retained standard error at one mebibyte while draining excess output so chatty filters complete.
+
+Native template partials reject `..` traversal, absolute paths, and symbolic links outside the template directory. Compatibility mode (`--compat=pandoc`) matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> for filter execution, environment inheritance, unbounded filter standard error, and template partial resolution.
+
 ## Signed plugins and the OCR pack
 
 A WebAssembly plugin adds input formats to Weavon, for example `eml` or `pages`. [`plugins/packs/`](../plugins/packs/README.md) has the plugins of this repository. The OCR pack holds [`weavon-ocr`](../plugins/ocr/README.md) and its models. Each pack is a signed `.wvpk` file ([ADR 0013](adr/0013-pack-signatures.md)).

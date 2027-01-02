@@ -259,14 +259,41 @@ impl Template {
         max_depth: usize,
         load: &mut dyn FnMut(&str) -> Result<String, E>,
     ) -> Result<Template, CompileError<E>> {
+        Self::compile_inner(path, source, max_depth, false, load)
+    }
+
+    #[doc(hidden)]
+    pub fn compile_compat<E>(
+        path: &str,
+        source: &str,
+        max_depth: usize,
+        load: &mut dyn FnMut(&str) -> Result<String, E>,
+    ) -> Result<Template, CompileError<E>> {
+        Self::compile_inner(path, source, max_depth, true, load)
+    }
+
+    #[inline(never)]
+    fn compile_inner<E>(
+        path: &str,
+        source: &str,
+        max_depth: usize,
+        allow_unsafe_partial_paths: bool,
+        load: &mut dyn FnMut(&str) -> Result<String, E>,
+    ) -> Result<Template, CompileError<E>> {
         let mut load_error = None;
-        let result = parser::compile(path, source, max_depth, &mut |name| match load(name) {
-            Ok(source) => Some(source),
-            Err(error) => {
-                load_error = Some(error);
-                None
-            }
-        });
+        let result = parser::compile_with_mode(
+            path,
+            source,
+            max_depth,
+            allow_unsafe_partial_paths,
+            &mut |name| match load(name) {
+                Ok(source) => Some(source),
+                Err(error) => {
+                    load_error = Some(error);
+                    None
+                }
+            },
+        );
         match result {
             Ok(node) => Ok(Template(std::sync::Arc::new(CompiledTemplate {
                 source: source.to_owned(),

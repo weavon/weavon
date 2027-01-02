@@ -1,7 +1,8 @@
 const MAX_DEPTH: u32 = 128;
 
 pub(super) fn top_level_str(bytes: &[u8], key: &str) -> Result<String, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "The manifest is not UTF-8.".to_owned())?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| cold!("The manifest is not UTF-8.").to_owned())?;
     let mut scan = Scan { text, at: 0 };
     if !scan.eat(b'{') {
         return Err(cold!("The manifest is not a JSON object.").to_owned());
@@ -11,10 +12,10 @@ pub(super) fn top_level_str(bytes: &[u8], key: &str) -> Result<String, String> {
         loop {
             if scan.key_is(key)? {
                 if found.is_some() {
-                    return Err(format!("The manifest has the key {key:?} two times."));
+                    return Err(say!("The manifest has the key \"{}\" two times.", key));
                 }
                 if scan.peek() != Some(b'"') {
-                    return Err(format!("The value of the key {key:?} is not a string."));
+                    return Err(say!("The value of the key \"{}\" is not a string.", key));
                 }
                 let mut value = String::new();
                 scan.string(Some(&mut value))?;
@@ -31,7 +32,7 @@ pub(super) fn top_level_str(bytes: &[u8], key: &str) -> Result<String, String> {
     if scan.peek().is_some() {
         return Err(scan.error());
     }
-    found.ok_or_else(|| format!("The manifest has no key {key:?}."))
+    found.ok_or_else(|| say!("The manifest has no key \"{}\".", key))
 }
 
 struct Scan<'t> {
@@ -41,7 +42,7 @@ struct Scan<'t> {
 
 impl Scan<'_> {
     fn error(&self) -> String {
-        weavon_ast::join_text!("The manifest is not valid JSON at byte ", self.at, ".")
+        say!("The manifest is not valid JSON at byte {}.", display: self.at)
     }
 
     fn raw_peek(&self) -> Option<u8> {
@@ -189,10 +190,9 @@ impl Scan<'_> {
             match self.peek() {
                 Some(open @ (b'{' | b'[')) => {
                     if depth + 1 >= MAX_DEPTH {
-                        return Err(weavon_ast::join_text!(
-                            "The manifest nests more than ",
-                            MAX_DEPTH,
-                            " arrays and objects."
+                        return Err(say!(
+                            "The manifest nests more than {} arrays and objects.",
+                            display: MAX_DEPTH
                         ));
                     }
                     self.at += 1;

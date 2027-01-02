@@ -119,7 +119,11 @@ fn compile_fragment(
                 }
                 Err(error) => {
                     let error = error.to_string();
-                    reasons.push(format!("{program}: {}", error.trim_end_matches('.')));
+                    reasons.push(weavon_data::concat3(
+                        program,
+                        ": ",
+                        error.trim_end_matches('.'),
+                    ));
                 }
             }
         }

@@ -706,16 +706,21 @@ fn scientific_text(text: &str, shortest: bool) -> String {
     }
     if is_integer {
         let zeros = "0".repeat(usize::try_from(zeros).unwrap_or(0));
-        return format!("{sign}{digits}{zeros}");
+        return weavon_data::concat3(sign, digits, &zeros);
     }
     let body = if !(0..=7).contains(&point) {
         let (first, rest) = digits.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
-        format!("{}.{}e{}", first, rest, point - 1)
+        let exp = weavon_data::i64_str(point - 1);
+        weavon_data::concat5(first, ".", rest, "e", &exp)
     } else {
         let whole = usize::try_from(point).unwrap_or(0);
-        let digits = format!("{digits:0<whole$}");
-        let (whole, fraction) = digits.split_at(whole);
+        let mut padded = String::with_capacity(digits.len().max(whole));
+        padded.push_str(digits);
+        while padded.len() < whole {
+            padded.push('0');
+        }
+        let (whole, fraction) = padded.split_at(whole);
         let whole = if whole.is_empty() { "0" } else { whole };
         let fraction = if fraction.is_empty() { "0" } else { fraction };
         weavon_ast::join_text!(whole, ".", fraction)

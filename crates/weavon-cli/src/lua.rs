@@ -206,33 +206,48 @@ fn sandbox_basename(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+#[cfg(feature = "lua")]
+const MAX_SANDBOX_STD_STREAM_BYTES: usize = 16 << 20;
+
+#[cfg(feature = "lua")]
+#[inline]
+fn read_sandbox_regular(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
+    crate::convert::resources::sandbox_host::read_regular_file_nofollow(path, max_bytes)
+}
+
 /// Host used for Lua scripts in native `--sandbox` mode: exposes no host
 /// environment variables, no host working directory, no processes, and only
 /// regular files explicitly passed as document inputs (by sanitized basename).
 #[cfg(feature = "lua")]
 struct LuaSandboxHost {
-    inputs: std::collections::BTreeMap<String, String>,
+    inputs: Vec<(String, String)>,
+    std_stream_bytes: usize,
 }
 
 #[cfg(feature = "lua")]
 impl LuaSandboxHost {
     fn from_inputs(input_files: &[weavon::ast::Text]) -> Self {
-        let mut inputs = std::collections::BTreeMap::new();
+        let mut inputs: Vec<(String, String)> = Vec::new();
         for path in input_files {
             if path.is_empty() || path.as_str() == "-" {
                 continue;
             }
-            let name = sandbox_basename(path).to_owned();
-            inputs.entry(name).or_insert_with(|| path.to_string());
+            let name = sandbox_basename(path);
+            if !inputs.iter().any(|(known, _)| known == name) {
+                inputs.push((name.to_owned(), path.to_string()));
+            }
         }
-        Self { inputs }
+        Self {
+            inputs,
+            std_stream_bytes: 0,
+        }
     }
 
     fn resolve(&self, path: &str) -> std::io::Result<&str> {
         let trimmed = path.strip_prefix("./").unwrap_or(path);
         self.inputs
-            .get(trimmed)
-            .map(String::as_str)
+            .iter()
+            .find_map(|(name, real)| (name == trimmed).then_some(real.as_str()))
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
     }
 }
@@ -245,12 +260,12 @@ impl weavon::Host for LuaSandboxHost {
 
     fn read_file(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
         let real = self.resolve(path)?;
-        weavon::Host::read_regular_file(&mut NativeHost, real, None)
+        read_sandbox_regular(real, None)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         let real = self.resolve(path)?;
-        weavon::Host::read_regular_file(&mut NativeHost, real, Some(max_bytes))
+        read_sandbox_regular(real, Some(max_bytes))
     }
 
     fn read_regular_file(
@@ -259,17 +274,18 @@ impl weavon::Host for LuaSandboxHost {
         max_bytes: Option<usize>,
     ) -> std::io::Result<Vec<u8>> {
         let real = self.resolve(path)?;
-        weavon::Host::read_regular_file(&mut NativeHost, real, max_bytes)
+        read_sandbox_regular(real, max_bytes)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        self.resolve(path)
-            .is_ok_and(|real| std::path::Path::new(real).is_file())
+        self.resolve(path).is_ok_and(|real| {
+            std::fs::symlink_metadata(real).is_ok_and(|meta| meta.file_type().is_file())
+        })
     }
 
-    fn path_kind(&mut self, path: &str, follow_links: bool) -> std::io::Result<weavon::PathKind> {
+    fn path_kind(&mut self, path: &str, _follow_links: bool) -> std::io::Result<weavon::PathKind> {
         let real = self.resolve(path)?;
-        weavon::Host::path_kind(&mut NativeHost, real, follow_links)
+        weavon::Host::path_kind(&mut NativeHost, real, false)
     }
 
     fn show_log_message(&mut self, message: &LogMessage) {
@@ -281,7 +297,13 @@ impl weavon::Host for LuaSandboxHost {
     }
 
     fn write_standard_stream(&mut self, stream: weavon::StandardStream, bytes: &[u8]) {
-        weavon::Host::write_standard_stream(&mut NativeHost, stream, bytes);
+        let remaining = MAX_SANDBOX_STD_STREAM_BYTES.saturating_sub(self.std_stream_bytes);
+        let allowed = bytes.len().min(remaining);
+        if allowed == 0 {
+            return;
+        }
+        self.std_stream_bytes += allowed;
+        weavon::Host::write_standard_stream(&mut NativeHost, stream, &bytes[..allowed]);
     }
 
     fn processor_time(&mut self) -> std::io::Result<std::time::Duration> {
@@ -314,7 +336,33 @@ struct SandboxGuard<'a> {
 }
 
 #[cfg(feature = "lua")]
+impl<'a> SandboxGuard<'a> {
+    #[inline(never)]
+    fn enter(sandboxed: bool, context: &'a mut Context) -> Self {
+        if !sandboxed {
+            return Self {
+                context,
+                saved_host: None,
+                applied_deadline: false,
+            };
+        }
+        let applied_deadline = context.deadline().is_none();
+        if applied_deadline {
+            context.set_deadline(Some(std::time::Instant::now() + SANDBOX_LUA_TIMEOUT));
+        }
+        let sandbox_host = LuaSandboxHost::from_inputs(&context.state.input_files);
+        let saved_host = Some(context.replace_host(Box::new(sandbox_host)));
+        Self {
+            context,
+            saved_host,
+            applied_deadline,
+        }
+    }
+}
+
+#[cfg(feature = "lua")]
 impl Drop for SandboxGuard<'_> {
+    #[inline(never)]
     fn drop(&mut self) {
         if let Some(host) = self.saved_host.take() {
             let _ = self.context.replace_host(host);
@@ -326,25 +374,13 @@ impl Drop for SandboxGuard<'_> {
 }
 
 #[cfg(feature = "lua")]
+#[inline]
 fn with_sandbox_deadline<T>(
     sandboxed: bool,
     context: &mut Context,
     body: impl FnOnce(&mut Context) -> T,
 ) -> T {
-    if !sandboxed {
-        return body(context);
-    }
-    let applied_deadline = context.deadline().is_none();
-    if applied_deadline {
-        context.set_deadline(Some(std::time::Instant::now() + SANDBOX_LUA_TIMEOUT));
-    }
-    let sandbox_host = LuaSandboxHost::from_inputs(&context.state.input_files);
-    let saved_host = Some(context.replace_host(Box::new(sandbox_host)));
-    let guard = SandboxGuard {
-        context,
-        saved_host,
-        applied_deadline,
-    };
+    let guard = SandboxGuard::enter(sandboxed, context);
     body(guard.context)
 }
 
@@ -1122,5 +1158,48 @@ mod tests {
             text.join(";"),
             "A=1;B=2;user-agent=x;User-Agent=pandoc/3.15"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lua_sandbox_host_refuses_symlinks_and_caps_stream_output() {
+        let base = std::env::temp_dir().join(format!(
+            "weavon-lua-sandbox-host-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let secret = base.join("secret.md");
+        let link = base.join("input.md");
+        std::fs::write(&secret, b"TOP_SECRET").unwrap();
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+
+        let inputs = vec![weavon::ast::Text::from(link.to_str().unwrap())];
+        let mut host = LuaSandboxHost::from_inputs(&inputs);
+        assert!(!weavon::Host::file_exists(&mut host, "input.md"));
+        assert_eq!(
+            weavon::Host::path_kind(&mut host, "input.md", true).unwrap(),
+            weavon::PathKind::SymbolicLink
+        );
+        assert_eq!(
+            weavon::Host::read_file(&mut host, "input.md")
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            weavon::Host::read_file_limited(&mut host, "input.md", 64)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            weavon::Host::read_regular_file(&mut host, "input.md", Some(64))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

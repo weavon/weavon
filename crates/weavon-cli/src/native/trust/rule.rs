@@ -438,7 +438,10 @@ fn check_windows(
                 .last()
                 .and_then(|last| last.strip_prefix(entry_path.as_str()))
                 .unwrap_or_default();
-            path = style.absolute(&format!("{}{rest}", style.plain(target.as_str())), folder);
+            path = style.absolute(
+                &weavon_data::concat2(&style.plain(target.as_str()), rest),
+                folder,
+            );
             continue 'path;
         }
         return Ok(());

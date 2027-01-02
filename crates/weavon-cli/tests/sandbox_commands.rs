@@ -867,3 +867,593 @@ fn lint_in_the_sandbox_reads_only_its_inputs() {
         assert!(text.contains(option), "{text}");
     }
 }
+
+#[cfg(unix)]
+fn write_executable(path: &std::path::Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn native_sandbox_refuses_external_json_filters_and_keeps_compat_and_wasm() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-sandbox-filter-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("in.md"), "hello\n").unwrap();
+    let marker = dir.join("pwned.txt");
+    let script = dir.join("evil.sh");
+    write_executable(
+        &script,
+        &format!("#!/bin/sh\necho PWNED > '{}'\ncat\n", marker.display()),
+    );
+
+    let native = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--sandbox", "--filter", "./evil.sh", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!native.status.success(), "{native:?}");
+    assert!(
+        !marker.exists(),
+        "external filter ran under native --sandbox"
+    );
+
+    let compat = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "--compat=pandoc",
+            "--sandbox",
+            "--filter",
+            "./evil.sh",
+            "in.md",
+            "-t",
+            "plain",
+        ])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        compat.status.success(),
+        "compat --sandbox should still run filters: {}",
+        String::from_utf8_lossy(&compat.stderr)
+    );
+    assert!(marker.exists());
+
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_wasmtime_marker = dir.join("wasmtime-ran.txt");
+    write_executable(
+        &bin.join("wasmtime"),
+        &format!(
+            "#!/bin/sh\necho RAN > '{}'\ncat\n",
+            fake_wasmtime_marker.display()
+        ),
+    );
+    fs::write(dir.join("component.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    let path_env = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let wasm_sandbox = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "--sandbox",
+            "--filter",
+            "component.wasm",
+            "in.md",
+            "-t",
+            "plain",
+        ])
+        .current_dir(&dir)
+        .env("PATH", &path_env)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!wasm_sandbox.status.success(), "{wasm_sandbox:?}");
+    assert!(
+        !fake_wasmtime_marker.exists(),
+        "native --sandbox must not spawn external wasmtime fallback"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn native_filter_scrubs_secrets_prefers_path_over_cwd_and_bounds_stderr() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-filter-hardening-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    let low_bin = dir.join("low_bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&low_bin).unwrap();
+    fs::write(dir.join("in.md"), "hello\n").unwrap();
+
+    let env_dump = dir.join("env.txt");
+    write_executable(
+        &dir.join("dump.sh"),
+        &format!("#!/bin/sh\nenv > '{}'\ncat\n", env_dump.display()),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--filter", "./dump.sh", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .env("WEAVON_SECRET_TEST", "top-secret-value")
+        .env("LC_SECRET", "lc-secret-value")
+        .env("LC_ALL", "C")
+        .env("LC_CTYPE", "C")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dumped = fs::read_to_string(&env_dump).unwrap();
+    assert!(
+        !dumped.contains("WEAVON_SECRET_TEST") && !dumped.contains("top-secret-value"),
+        "secret leaked into native filter environment:\n{dumped}"
+    );
+    assert!(
+        !dumped.contains("LC_SECRET") && !dumped.contains("lc-secret-value"),
+        "non-locale LC_* secret leaked into native filter environment:\n{dumped}"
+    );
+    assert!(dumped.contains("LC_ALL=C"), "{dumped}");
+    assert!(dumped.contains("LC_CTYPE=C"), "{dumped}");
+    assert!(dumped.contains("PANDOC_VERSION="), "{dumped}");
+    assert!(dumped.contains("PANDOC_API_VERSION="), "{dumped}");
+
+    write_executable(
+        &dir.join("target-filter"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"FROM_CWD\"}]}]}'\n",
+    );
+    fs::write(bin.join("target-filter"), "#!/bin/sh\necho nonexec\n").unwrap();
+    write_executable(
+        &low_bin.join("target-filter"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"FROM_PATH\"}]}]}'\n",
+    );
+    let path_env = format!(
+        "{}:{}:{}",
+        bin.display(),
+        low_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let bare = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--filter", "target-filter", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env("PATH", &path_env)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        bare.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bare.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&bare.stdout).trim(), "FROM_PATH");
+
+    let explicit = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--filter", "./target-filter", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env("PATH", &path_env)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        explicit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&explicit.stdout).trim(), "FROM_CWD");
+
+    write_executable(
+        &dir.join("no-shebang"),
+        "cat >/dev/null\nprintf '{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"SHELL_RAN\"}]}]}'\n",
+    );
+    let no_shebang = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--filter", "./no-shebang", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        !no_shebang.status.success(),
+        "native mode must not silently fall back to /bin/sh on ENOEXEC"
+    );
+
+    write_executable(
+        &dir.join("loud-stderr.sh"),
+        "#!/bin/sh\ndd if=/dev/zero bs=60000 count=50 2>/dev/null | tr '\\0' 'E' >&2\ncat\n",
+    );
+    let loud_native = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--filter", "./loud-stderr.sh", "in.md", "-t", "plain"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        loud_native.status.success(),
+        "native filter writing 3 MB stderr should succeed: {}",
+        String::from_utf8_lossy(&loud_native.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&loud_native.stdout).trim(), "hello");
+    assert!(
+        loud_native.stderr.len() <= (1 << 20),
+        "native stderr exceeded 1 MiB: {}",
+        loud_native.stderr.len()
+    );
+    assert!(
+        String::from_utf8_lossy(&loud_native.stderr).contains("truncated after 1048576 bytes"),
+        "native stderr missing truncation notice"
+    );
+
+    let loud_compat = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "--compat=pandoc",
+            "--filter",
+            "./loud-stderr.sh",
+            "in.md",
+            "-t",
+            "plain",
+        ])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        loud_compat.status.success(),
+        "compat filter writing 3 MB stderr should succeed: {}",
+        String::from_utf8_lossy(&loud_compat.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&loud_compat.stdout).trim(), "hello");
+    assert_eq!(loud_compat.stderr.len(), 3_000_000);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn native_template_partials_reject_traversal_and_symlinks_under_sandbox() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-template-sec-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    let tpl_dir = dir.join("tpl");
+    fs::create_dir_all(&tpl_dir).unwrap();
+    let secret = dir.join("secret.txt");
+    fs::write(&secret, "TOP_SECRET_TEMPLATE_DATA\n").unwrap();
+    fs::write(tpl_dir.join("in.md"), "hello\n").unwrap();
+    fs::write(tpl_dir.join("part.html"), "SAFE_PART\n").unwrap();
+    std::os::unix::fs::symlink(&secret, tpl_dir.join("evil-part.html")).unwrap();
+    std::os::unix::fs::symlink(&secret, tpl_dir.join("evil-main.html")).unwrap();
+
+    fs::write(tpl_dir.join("trav.html"), "[$../secret.txt()$]\n").unwrap();
+    fs::write(
+        tpl_dir.join("abs.html"),
+        format!("[${}()$]\n", secret.display()),
+    )
+    .unwrap();
+    fs::write(tpl_dir.join("sym.html"), "[$evil-part()$]\n").unwrap();
+    fs::write(tpl_dir.join("ok.html"), "[$part()$:$body$]\n").unwrap();
+
+    for tpl in ["trav.html", "abs.html", "sym.html", "evil-main.html"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args(["--sandbox", "--template", tpl, "in.md", "-t", "html"])
+            .current_dir(&tpl_dir)
+            .env_remove("WEAVON_COMPAT")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{tpl} should fail: {out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stdout.contains("TOP_SECRET_TEMPLATE_DATA")
+                && !stderr.contains("TOP_SECRET_TEMPLATE_DATA"),
+            "{tpl} leaked secret: stdout={stdout} stderr={stderr}"
+        );
+    }
+
+    let ok = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--sandbox", "--template", "ok.html", "in.md", "-t", "html"])
+        .current_dir(&tpl_dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&ok.stdout);
+    assert!(stdout.contains("SAFE_PART"), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_sandbox_blocks_svg_data_uri_style_breakout_and_js_email_breakout() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-embed-xss-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    fs::write(
+        dir.join("svg.md"),
+        "![](DATA:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+LyogZXhhbXBsZSAqLzwvc2NyaXB0Pjwvc3ZnPg==){.inline-svg}\n",
+    )
+    .unwrap();
+    let svg_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "-f",
+            "markdown-raw_html",
+            "--sandbox",
+            "--embed-resources",
+            "-s",
+            "svg.md",
+            "-t",
+            "html",
+        ])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        svg_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg_out.stderr)
+    );
+    let svg_html = String::from_utf8_lossy(&svg_out.stdout);
+    assert!(!svg_html.contains("<script"), "{svg_html}");
+    assert!(!svg_html.contains("<svg"), "{svg_html}");
+
+    fs::write(dir.join("evil.css"), "</style><script>alert(1)</script>\n").unwrap();
+    fs::write(
+        dir.join("style.md"),
+        "<style>\n@import \"DATA:text/css;base64,PC9zdHlsZT48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+\";\n@import \"evil.css\";\n</style>\n\nbody\n",
+    )
+    .unwrap();
+    let style_sandbox_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "--sandbox",
+            "--embed-resources",
+            "-s",
+            "style.md",
+            "-t",
+            "html",
+        ])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        style_sandbox_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&style_sandbox_out.stderr)
+    );
+    let style_sandbox_html = String::from_utf8_lossy(&style_sandbox_out.stdout);
+    assert!(
+        style_sandbox_html.contains("@import \"DATA:text/css"),
+        "{style_sandbox_html}"
+    );
+    assert!(
+        !style_sandbox_html.contains("<script"),
+        "{style_sandbox_html}"
+    );
+
+    let style_local_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["--embed-resources", "-s", "style.md", "-t", "html"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        style_local_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&style_local_out.stderr)
+    );
+    let style_local_html = String::from_utf8_lossy(&style_local_out.stdout);
+    assert!(
+        style_local_html.contains("<\\2f style"),
+        "{style_local_html}"
+    );
+    assert_eq!(
+        style_local_html.matches("</style>").count(),
+        2,
+        "{style_local_html}"
+    );
+
+    fs::write(
+        dir.join("email.md"),
+        "[mail](mailto:user@example.org){class=\"x');/*break*/('\"}\n",
+    )
+    .unwrap();
+    let email_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args([
+            "-f",
+            "markdown-raw_html",
+            "--sandbox",
+            "--email-obfuscation=javascript",
+            "email.md",
+            "-t",
+            "html",
+        ])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        email_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&email_out.stderr)
+    );
+    let email_html = String::from_utf8_lossy(&email_out.stdout);
+    assert!(!email_html.contains("x');/*break*/('"), "{email_html}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn epub_sandbox_inline_svg_falls_back_to_passive_img_in_native_and_compat() {
+    let dir = std::env::temp_dir().join(format!(
+        "weavon-epub-svg-xss-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    fs::write(
+        dir.join("a.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;img src=x onerror=alert(1)&gt;</style></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noembed><!-- </noembed><img src=x onerror=alert(1)> --></noembed></desc></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("root-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"\" =x=\"v onload=pwn('root') z\"><g></g></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("child-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><svg a=\"\" =x=\"v onload=pwn('child') z\"><g></g></svg></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("a-js.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><a a=\"\" =x=\"v href=javascript:pwn('a') z\"><rect width=\"10\" height=\"10\"/></a></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("focus.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><a tabindex=\"0\" a=\"\" =x=\"v autofocus onfocus=pwn('focus') z\"><rect width=\"10\" height=\"10\"/></a></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("style-onload.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style a=\"\" =x=\"v onload=pwn('style') z\">rect{fill:red}</style></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("style-case.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("clean.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Clean</title><desc>Safe</desc><style>.c > rect { fill: red; }</style><!-- note --><g class=\"c\"><rect width=\"10\" height=\"10\"/></g></svg>",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("doc.md"),
+        concat!(
+            "![](a.svg){.inline-svg}\n\n",
+            "![](b.svg){.inline-svg}\n\n",
+            "![](root-onload.svg){.inline-svg}\n\n",
+            "![](child-onload.svg){.inline-svg}\n\n",
+            "![](a-js.svg){.inline-svg}\n\n",
+            "![](focus.svg){.inline-svg}\n\n",
+            "![](style-onload.svg){.inline-svg}\n\n",
+            "![](style-case.svg){.inline-svg}\n\n",
+            "`<img src=x onerror=pwn('style-leak')>`\n\n",
+            "![](clean.svg){.inline-svg}\n",
+        ),
+    )
+    .unwrap();
+
+    let epub = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .args(["doc.md", "--metadata", "title=T", "-o", "doc.epub"])
+        .current_dir(&dir)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        epub.status.success(),
+        "failed to build epub: {}",
+        String::from_utf8_lossy(&epub.stderr)
+    );
+
+    for args in [
+        &["--embed-resources", "-t", "html", "doc.md"][..],
+        &[
+            "--compat=pandoc",
+            "--embed-resources",
+            "-t",
+            "html",
+            "doc.md",
+        ][..],
+        &["--sandbox", "--embed-resources", "-t", "html", "doc.epub"][..],
+        &[
+            "--compat=pandoc",
+            "--sandbox",
+            "--embed-resources",
+            "-t",
+            "html",
+            "doc.epub",
+        ][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("WEAVON_COMPAT")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let html = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(html.matches("<svg").count(), 1, "{args:?}: {html}");
+        assert!(!html.contains("onerror=alert(1)"), "{args:?}: {html}");
+        assert!(!html.contains("onload=pwn("), "{args:?}: {html}");
+        assert!(!html.contains("onfocus=pwn("), "{args:?}: {html}");
+        assert!(!html.contains("javascript:pwn("), "{args:?}: {html}");
+        assert!(!html.contains("<img src=x"), "{args:?}: {html}");
+        assert!(
+            html.contains("&lt;img src=x onerror=pwn(&#39;style-leak&#39;)&gt;")
+                || html.contains("&lt;img src=x onerror=pwn('style-leak')&gt;"),
+            "{args:?}: {html}"
+        );
+        assert_eq!(
+            html.matches("src=\"data:image/svg+xml;base64,").count(),
+            8,
+            "{args:?}: {html}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

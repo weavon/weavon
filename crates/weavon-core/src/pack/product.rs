@@ -180,7 +180,15 @@ impl ProductPolicy {
     }
 
     pub(super) fn fields(&self, fields: &mut Vec<(&'static str, Json)>) {
-        let version = |[a, b, c]: [u32; 3]| Json::String(format!("{a}.{b}.{c}"));
+        let version = |[a, b, c]: [u32; 3]| {
+            Json::String(weavon_data::concat5(
+                &weavon_data::u64_str(u64::from(a)),
+                ".",
+                &weavon_data::u64_str(u64::from(b)),
+                ".",
+                &weavon_data::u64_str(u64::from(c)),
+            ))
+        };
         fields.push(("product", Json::string(self.product.as_str())));
         let mut range = vec![("min", version(self.min))];
         if let Some(max) = self.max {

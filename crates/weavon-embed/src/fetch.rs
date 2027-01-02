@@ -68,9 +68,13 @@ impl<'a> Fetcher<'a> {
         Ok(self.context.check_deadline()?)
     }
 
+    pub(crate) fn is_native(&self) -> bool {
+        self.context.compat_mode().is_native()
+    }
+
     pub(crate) fn fetch(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
         self.check_deadline()?;
-        if url.starts_with("data:") {
+        if url.starts_with("data:") || (self.is_native() && has_data_scheme(url)) {
             return Ok(Fetched::AlreadyData);
         }
         if url.starts_with('#') {
@@ -245,6 +249,11 @@ impl<'a> Fetcher<'a> {
         };
         let Some(bytes) = bytes else {
             return self.failed(url, SIZE_LIMIT);
+        };
+        let mime = if !mime.is_empty() && !crate::data_uri::is_safe_mime_header(mime) {
+            "application/octet-stream"
+        } else {
+            mime
         };
         Ok(Fetched::Item(Rc::new(Resource {
             mime: mime.into_text(),
@@ -476,6 +485,11 @@ fn take(remaining: &mut u64, bytes: u64) -> Result<()> {
 
 fn embed_size_error() -> BoxError {
     Error::App("The embedded resources exceed the size limit.".into_text()).into()
+}
+
+pub(crate) fn has_data_scheme(url: &str) -> bool {
+    url.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
 }
 
 pub(crate) fn scheme_parts(url: &str) -> Option<(&str, &str)> {

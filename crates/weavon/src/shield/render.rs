@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use weavon_core::SARIF_SCHEMA;
 
 use super::rules::ALL;
@@ -12,39 +10,38 @@ const JSON_VERSION: u32 = 1;
 pub(super) fn human(report: &ShieldReport) -> String {
     let mut out = String::new();
     let count = report.findings().len();
-    let _ = writeln!(
-        out,
-        "{} ({}) is {}, with {count} {} and {} scan.",
+    out.push_str(&say!(
+        "{} ({}) is {}, with {} {} and {} scan.\n",
         escape_text(report.source_name().unwrap_or("<stdin>")),
         report.format(),
         report.verdict().as_str(),
+        count,
         if count == 1 { "finding" } else { "findings" },
         if report.complete() {
             "a complete"
         } else {
             "an incomplete"
         },
-    );
-    let _ = writeln!(out, "sha256 {}", report.source_sha256());
+    ));
+    out.push_str(&say!("sha256 {}\n", report.source_sha256()));
     for finding in report.findings() {
-        let _ = write!(
-            out,
+        out.push_str(&say!(
             "\n{} {} {}",
             finding.severity.as_str(),
             finding.code,
             finding.rule_id
-        );
+        ));
         if let Some(place) = finding.locator.as_ref().or(finding.part.as_ref()) {
-            let _ = write!(out, " at {}", escape_text(place));
+            out.push_str(&say!(" at {}", escape_text(place)));
         }
         if let Some((start, end)) = finding.byte_span {
-            let _ = write!(out, " bytes {start}..{end}");
+            out.push_str(&say!(" bytes {}..{}", start, end));
         }
-        let _ = writeln!(out, "\n  {}", escape_text(&finding.message));
+        out.push_str(&say!("\n  {}\n", escape_text(&finding.message)));
         if !finding.snippet.is_empty() {
-            let _ = writeln!(out, "  snippet {}", escape_text(&finding.snippet));
+            out.push_str(&say!("  snippet {}\n", escape_text(&finding.snippet)));
         }
-        let _ = writeln!(out, "  fix {}", escape_text(&finding.fix));
+        out.push_str(&say!("  fix {}\n", escape_text(&finding.fix)));
     }
     out
 }
@@ -87,9 +84,7 @@ fn push_finding(out: &mut String, finding: &ShieldFinding) {
     out.push(',');
     push_key(out, "byte_span");
     match finding.byte_span {
-        Some((start, end)) => {
-            let _ = write!(out, "[{start},{end}]");
-        }
+        Some((start, end)) => out.push_str(&say!("[{},{}]", start, end)),
         None => out.push_str("null"),
     }
     for (key, value) in [
@@ -105,19 +100,17 @@ fn push_finding(out: &mut String, finding: &ShieldFinding) {
 }
 
 pub(super) fn json(report: &ShieldReport) -> String {
-    let mut out = String::new();
-    let _ = write!(out, "{{\"version\":{JSON_VERSION},");
+    let mut out = say!("{\"version\":{},", JSON_VERSION);
     push_key(&mut out, "source");
     push_optional(&mut out, report.source_name());
-    let _ = write!(
-        out,
+    out.push_str(&say!(
         ",\"format\":\"{}\",\"source_sha256\":\"{}\",\"verdict\":\"{}\",\"complete\":{},\"truncated\":{},\"findings\":[",
         report.format(),
         report.source_sha256(),
         report.verdict().as_str(),
         report.complete(),
         report.truncated()
-    );
+    ));
     for (index, finding) in report.findings().iter().enumerate() {
         if index > 0 {
             out.push(',');
@@ -157,25 +150,23 @@ pub(super) fn sarif(report: &ShieldReport) -> String {
     }
     out.push_str("]}},\"artifacts\":[{\"location\":{\"uri\":");
     push_json_str(&mut out, &uri);
-    let _ = write!(
-        out,
-        "}},\"hashes\":{{\"sha-256\":\"{}\"}}}}],\"results\":[",
+    out.push_str(&say!(
+        "},\"hashes\":{\"sha-256\":\"{}\"}}],\"results\":[",
         report.source_sha256()
-    );
+    ));
     for (index, finding) in report.findings().iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
         sarif_result(&mut out, finding, &uri);
     }
-    let _ = writeln!(
-        out,
-        "],\"properties\":{{\"verdict\":\"{}\",\"complete\":{},\"truncated\":{},\"format\":\"{}\"}}}}]}}",
+    out.push_str(&say!(
+        "],\"properties\":{\"verdict\":\"{}\",\"complete\":{},\"truncated\":{},\"format\":\"{}\"}}]}\n",
         report.verdict().as_str(),
         report.complete(),
         report.truncated(),
         report.format()
-    );
+    ));
     out
 }
 
@@ -186,21 +177,21 @@ fn sarif_result(out: &mut String, finding: &ShieldFinding, uri: &str) {
         .unwrap_or_default();
     out.push_str("{\"ruleId\":");
     push_json_str(out, finding.rule_id);
-    let _ = write!(
-        out,
-        ",\"ruleIndex\":{rule_index},\"level\":\"{}\",\"message\":{{\"text\":",
+    out.push_str(&say!(
+        ",\"ruleIndex\":{},\"level\":\"{}\",\"message\":{\"text\":",
+        rule_index,
         finding.severity.sarif_level()
-    );
+    ));
     push_json_str(out, &finding.message);
     out.push_str("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":");
     push_json_str(out, uri);
     out.push_str(",\"index\":0}");
     if let Some((start, end)) = finding.byte_span {
-        let _ = write!(
-            out,
-            ",\"region\":{{\"byteOffset\":{start},\"byteLength\":{}}}",
+        out.push_str(&say!(
+            ",\"region\":{\"byteOffset\":{},\"byteLength\":{}}",
+            start,
             end.saturating_sub(start)
-        );
+        ));
     }
     out.push('}');
     if finding.part.is_some() || finding.locator.is_some() {

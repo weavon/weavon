@@ -358,7 +358,11 @@ pub(super) fn apply(
             let warning = if key == "profiles" {
                 at_line(path, node, "`profiles` has no effect inside a profile. Put it at the top level of weavon.yaml.")
             } else if keys.split(' ').any(|known| known == key) {
-                at_line(path, node, &format!("`{key}` has no effect in weavon.yaml. Use a defaults file with -d instead."))
+                at_line(
+                    path,
+                    node,
+                    &say!("`{}` has no effect in weavon.yaml. Use a defaults file with -d instead.", key),
+                )
             } else {
                 unknown_key(path, key, key, node, keys)
             };

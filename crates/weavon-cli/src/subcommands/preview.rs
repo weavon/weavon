@@ -108,7 +108,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let local_addr = listener
         .local_addr()
         .map_err(|error| app_err!("weavon preview: {}", display: error))?;
-    let url = format!("http://{local_addr}/");
+    let url = say!("http://{}/", display: local_addr);
     super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {
         let opener = if cfg!(target_os = "macos") {
@@ -447,14 +447,16 @@ fn write_http_response(
         503 => "Service Unavailable",
         _ => "Error",
     };
-    write!(out, "HTTP/1.1 {status} {reason}\r\n")?;
+    out.write_all(say!("HTTP/1.1 {} {}\r\n", display: status, reason).as_bytes())?;
     for (k, v) in headers {
-        write!(out, "{k}: {v}\r\n")?;
+        out.write_all(weavon_data::concat4(k, ": ", v, "\r\n").as_bytes())?;
     }
-    write!(
-        out,
-        "Content-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+    out.write_all(
+        say!(
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+            display: body.len()
+        )
+        .as_bytes(),
     )?;
     out.write_all(body)?;
     out.flush()

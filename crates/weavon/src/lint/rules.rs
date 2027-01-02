@@ -194,7 +194,7 @@ impl Linter<'_> {
         for (text, has_image, url, exact) in &facts.links {
             let trimmed = text.trim();
             if trimmed.is_empty() && !has_image {
-                let span = exact.or_else(|| self.find(&format!("]({url}")));
+                let span = exact.or_else(|| self.find(&weavon_data::concat2("](", url)));
                 let help = if self.is_html_context(span) {
                     cold!(
                         "write link text inside the anchor: <a href=\"guide.md\">Read the guide</a>"
@@ -208,7 +208,7 @@ impl Linter<'_> {
                 self.emit(diagnostic, span);
             } else if !has_image && is_generic_link_text(trimmed) {
                 let span = exact
-                    .or_else(|| self.find(&format!("[{trimmed}]({url}")))
+                    .or_else(|| self.find(&weavon_data::concat4("[", trimmed, "](", url)))
                     .or_else(|| self.find(trimmed));
                 let diagnostic = Diagnostic::warning(
                     "W003",
@@ -247,7 +247,7 @@ impl Linter<'_> {
                         ),
                     )
                     .with_help(cold!("give each element a unique identifier"));
-                    let span = exact.or_else(|| self.find(&format!("#{id}")));
+                    let span = exact.or_else(|| self.find(&weavon_data::concat2("#", id)));
                     self.emit(diagnostic, span);
                 }
                 None => {
@@ -288,7 +288,7 @@ impl Linter<'_> {
             // `[text](dest "title")` and `<a href="dest">`, the destination
             // is the first match after `(`, `<`, `{`, a quote or `=`. A match
             // in the text comes after `[` or a space, and the title is later.
-            let link = exact.or_else(|| self.find(&format!("]({url}")));
+            let link = exact.or_else(|| self.find(&weavon_data::concat2("](", url)));
             let target_span = link.map(|span| {
                 if let Some(text) = sources
                     .file_content(span.file)
@@ -304,7 +304,7 @@ impl Linter<'_> {
             let destination =
                 target_span.and_then(|link| self.part(sources, link, url, "(<{\"'=", " )>}\"'"));
             if let Some(near) = weavon_core::did_you_mean(&target, candidates.clone()) {
-                diagnostic = self.suggest(diagnostic, destination, format!("#{near}"));
+                diagnostic = self.suggest(diagnostic, destination, weavon_data::concat2("#", near));
             }
             self.emit(diagnostic, destination.or(link));
         }
@@ -465,11 +465,11 @@ impl Linter<'_> {
             .with_help(cold!("add the entry to the bibliography, or fix the key"));
             // A citation can be one of several in brackets, so the finding
             // has the span of its key.
-            let key = format!("@{id}");
+            let key = weavon_data::concat2("@", id);
             let cite = exact.or_else(|| self.find(&key));
             let key_span = cite.and_then(|cite| self.part(sources, cite, &key, " [;-", " ];,"));
             if let Some(near) = weavon_core::did_you_mean(id, known.iter().map(String::as_str)) {
-                diagnostic = self.suggest(diagnostic, key_span, format!("@{near}"));
+                diagnostic = self.suggest(diagnostic, key_span, weavon_data::concat2("@", near));
             }
             self.emit(diagnostic, key_span.or(cite));
         }
@@ -495,7 +495,7 @@ impl Linter<'_> {
                 "put the value in quotes to keep the text: \"{}\"",
                 value
             ))
-            .with_suggestion(format!("\"{value}\""));
+            .with_suggestion(weavon_data::concat3("\"", &value, "\""));
             let span = self.span(start, end);
             self.emit(diagnostic, span);
         }

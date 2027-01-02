@@ -411,7 +411,7 @@ fn read_paths(host: &Host, call: &Call) -> Peek<Value> {
                     let joined = if path == "/" || path == "\\" {
                         weavon_ast::join_text!(path, child)
                     } else {
-                        format!("{}{sep}{child}", path.trim_end_matches(['/', '\\']))
+                        weavon_data::concat3(path.trim_end_matches(['/', '\\']), sep, &child)
                     };
                     text_from(&joined)
                 }));
@@ -469,12 +469,13 @@ fn show_entry(file: &FileEntry) -> Peek<()> {
     } else {
         "stored"
     };
-    writeln!(
-        std::io::stdout().lock(),
-        "  adding: {} ({method} {percent}%)",
-        file.path
-    )
-    .map_err(thrown)
+    let pct = weavon_data::u64_str(percent);
+    let line =
+        weavon_data::concat_slices(&["  adding: ", &file.path, " (", method, " ", &pct, "%)\n"]);
+    std::io::stdout()
+        .lock()
+        .write_all(line.as_bytes())
+        .map_err(thrown)
 }
 
 fn property(call: &Call) -> Peek<Vec<Value>> {
@@ -504,7 +505,7 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
             let name = if archive { ARCHIVE } else { ENTRY };
             push::one(push::text(
                 call.cx.lua,
-                &format!("{name}: {:p}", value.to_pointer()),
+                &push::pointer_label(name, value.to_pointer()),
             )?)
         }
     }

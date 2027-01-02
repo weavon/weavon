@@ -442,7 +442,7 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
         if weavon_ast::is_name!(server, "" | "." | "?") || share.is_empty() {
             return None;
         }
-        (format!(r"\\{unc}"), unc)
+        (weavon_data::concat2(r"\\", unc), unc)
     } else {
         let bytes = rest.as_bytes();
         let has_drive = bytes.len() >= 3

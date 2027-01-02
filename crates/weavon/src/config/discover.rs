@@ -35,7 +35,7 @@ pub fn discover_config(start_dir: &str, host: &mut dyn Host) -> Discovery {
             if base.is_empty() && (dir.is_empty() || dir == ".") {
                 name.to_owned()
             } else {
-                format!("{base}{sep}{name}")
+                weavon_data::concat3(base, sep, name)
             }
         };
         for name in CONFIG_FILE_NAMES {

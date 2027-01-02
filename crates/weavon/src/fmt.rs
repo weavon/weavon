@@ -289,7 +289,7 @@ fn fence_plain_code_blocks(doc: &mut Pandoc) {
         let fenced = if body.is_empty() {
             weavon_ast::join_text!(fence, "\n", fence)
         } else {
-            format!("{fence}\n{body}\n{fence}")
+            weavon_data::concat5(&fence, "\n", body, "\n", &fence)
         };
         *block = Block::raw_block(Format::new("markdown"), fenced.into_text());
     });
@@ -558,7 +558,9 @@ fn fence_raw_blocks(
                     ticks = ticks.max(run + 1);
                 }
                 let fence = "`".repeat(ticks);
-                let fenced = format!("{fence}{{={format}}}\n{text}\n{fence}");
+                let fenced = weavon_data::concat_slices(&[
+                    &fence, "{=", &format, "}\n", &text, "\n", &fence,
+                ]);
                 *block = Block::raw_block(Format::new("markdown"), fenced.into_text());
             }
             Err(error) => *failure = Some(error),

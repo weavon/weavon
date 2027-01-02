@@ -571,15 +571,7 @@ fn launch(request: &ProcessRequest<'_>, _own_group: bool) -> io::Result<std::pro
     if let Some(directory) = request.working_directory {
         command.current_dir(directory);
     }
-    for (name, value) in environment_changes()
-        .iter()
-        .chain(request.environment.iter())
-    {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
+    apply_environment(&mut command, &environment_changes(), request.environment);
     let mut child = command.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         let input = request.input.to_vec();
@@ -588,6 +580,34 @@ fn launch(request: &ProcessRequest<'_>, _own_group: bool) -> io::Result<std::pro
         });
     }
     Ok(child)
+}
+
+fn apply_env_slice(command: &mut std::process::Command, pairs: &[(Text, Option<Text>)]) {
+    for (name, value) in pairs {
+        if !name.is_empty() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
+}
+
+#[inline(never)]
+pub(super) fn apply_environment(
+    command: &mut std::process::Command,
+    base: &[(Text, Option<Text>)],
+    request: &[(Text, Option<Text>)],
+) {
+    if request
+        .iter()
+        .any(|(name, value)| name.is_empty() && value.is_none())
+    {
+        command.env_clear();
+    } else {
+        apply_env_slice(command, base);
+    }
+    apply_env_slice(command, request);
 }
 
 fn run_process_inner(
@@ -631,16 +651,21 @@ fn run_process_inner(
         Ok(())
     };
     check_abort(false)?;
-    let own_group = cancel.is_some() || deadline.is_some();
+    let own_group = cancel.is_some()
+        || deadline.is_some()
+        || idle_timeout.is_some()
+        || request.max_stdout_bytes.is_some()
+        || request.max_stderr_bytes.is_some();
     let mut child = launch(request, own_group)?;
     let collector = PipeCollector::new(2);
+    let truncate_stderr = crate::host::is_stderr_truncated();
     spawn_pipe_reader(
         0,
         child
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stdout_bytes,
+        PipeLimit::fail(request.max_stdout_bytes),
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
         collector.clone(),
@@ -651,7 +676,11 @@ fn run_process_inner(
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
-        request.max_stderr_bytes,
+        if truncate_stderr {
+            PipeLimit::truncate(request.max_stderr_bytes)
+        } else {
+            PipeLimit::fail(request.max_stderr_bytes)
+        },
         "Standard error",
         None,
         collector.clone(),
@@ -732,7 +761,7 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 pub(super) use super::native_pipe::{
-    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
+    PipeCollector, PipeLimit, PipeRecv, read_process_pipe, spawn_pipe_reader,
 };
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.

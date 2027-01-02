@@ -21,8 +21,27 @@ pub(crate) fn to_text(bytes: &[u8]) -> Result<Cow<'_, str>> {
     })
 }
 
+#[inline(never)]
+pub(crate) fn is_safe_mime_header(mime: &str) -> bool {
+    !mime.is_empty()
+        && mime.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'/' | b'-' | b'.' | b'+' | b';' | b'=' | b'_' | b' ')
+        })
+}
+
 pub(crate) fn data_uri(mime: &str, bytes: &[u8]) -> Result<String> {
+    data_uri_checked(mime, bytes, true)
+}
+
+#[inline(never)]
+pub(crate) fn data_uri_checked(mime: &str, bytes: &[u8], strict_mime: bool) -> Result<String> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mime = if strict_mime && !mime.is_empty() && !is_safe_mime_header(mime) {
+        "application/octet-stream"
+    } else {
+        mime
+    };
     let is_text = mime.starts_with("text/");
     let capacity = mime.len() + 32 + bytes.len() + bytes.len() / 2;
     let mut uri = Vec::with_capacity(capacity);

@@ -474,9 +474,11 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
                 if let Ok(Object::Str(raw)) = doc.lookup(dict, "Contents") {
                     let text = text_string(&raw);
                     if !text.is_empty() {
-                        surface
-                            .link_uris
-                            .push((format!("{page_prefix}:annot-{}:Contents", aidx + 1), text));
+                        let num = weavon_data::usize_str(aidx + 1);
+                        surface.link_uris.push((
+                            weavon_data::concat4(&page_prefix, ":annot-", &num, ":Contents"),
+                            text,
+                        ));
                     }
                 }
                 if let Ok(act_obj) = doc.lookup(dict, "A")
@@ -485,9 +487,11 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
                 {
                     let uri = text_string(&raw);
                     if !uri.is_empty() {
-                        surface
-                            .link_uris
-                            .push((format!("{page_prefix}:annot-{}:URI", aidx + 1), uri));
+                        let num = weavon_data::usize_str(aidx + 1);
+                        surface.link_uris.push((
+                            weavon_data::concat4(&page_prefix, ":annot-", &num, ":URI"),
+                            uri,
+                        ));
                     }
                 }
             }

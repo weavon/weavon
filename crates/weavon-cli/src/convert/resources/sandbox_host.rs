@@ -35,6 +35,8 @@ pub struct SandboxHost {
     font_packs: HashSet<String>,
     extract_media: Option<String>,
     current_folder_only: bool,
+    allow_external_filters: bool,
+    has_wasm_filter: bool,
 }
 
 pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
@@ -110,20 +112,20 @@ impl SandboxHost {
     /// this host (`TemplateFiles`).
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
         let mode = settings.native.mode;
-        let input_paths = inputs
-            .iter()
-            .map(|input| input_path(input, mode).into_owned());
-        let mut permitted: HashSet<String> = settings
-            .metadata_files
-            .iter()
-            .chain(&settings.css)
-            .chain(&settings.syntax_definitions)
-            .chain(settings.abbreviations.iter())
-            .chain(settings.epub_metadata.iter())
-            .cloned()
-            .chain(sandbox_named_files(settings))
-            .chain(input_paths)
-            .collect();
+        let mut permitted = HashSet::new();
+        permitted.extend(settings.metadata_files.iter().cloned());
+        permitted.extend(settings.css.iter().cloned());
+        permitted.extend(settings.syntax_definitions.iter().cloned());
+        if let Some(path) = &settings.abbreviations {
+            permitted.insert(path.clone());
+        }
+        if let Some(path) = &settings.epub_metadata {
+            permitted.insert(path.clone());
+        }
+        permitted.extend(sandbox_named_files(settings));
+        for input in inputs {
+            permitted.insert(input_path(input, mode).into_owned());
+        }
         for include in settings
             .include_in_header
             .iter()
@@ -165,16 +167,24 @@ impl SandboxHost {
                     .unwrap_or_else(|| weavon::citations_lock::DEFAULT_LOCKFILE.to_owned()),
             );
         }
-        // `--sandbox` does not limit filters: each place of the filter search is permitted.
+        let allow_external_filters = mode.is_compat();
+        let mut has_wasm_filter = false;
         let path_variable = std::env::var("PATH").unwrap_or_default();
         for filter in &settings.filters {
             if let Filter::Json(path) = filter {
-                permitted.extend(crate::filter::candidates_with_extra(
-                    path,
-                    data_dir,
-                    &extra_data_dirs,
-                    &path_variable,
-                ));
+                let wasm = crate::filter::is_wasm(path);
+                if wasm {
+                    has_wasm_filter = true;
+                }
+                if allow_external_filters || wasm {
+                    permitted.extend(crate::filter::candidates_with_extra_for_mode(
+                        path,
+                        data_dir,
+                        &extra_data_dirs,
+                        &path_variable,
+                        allow_external_filters || wasm,
+                    ));
+                }
             }
         }
         let permitted_urls: HashSet<String> = inputs
@@ -193,6 +203,8 @@ impl SandboxHost {
                 .collect(),
             extract_media: settings.extract_media.clone(),
             current_folder_only: settings.native.current_folder_only,
+            allow_external_filters,
+            has_wasm_filter,
         }
     }
 
@@ -379,7 +391,9 @@ impl weavon::Host for SandboxHost {
     /// readers and writers see no environment (oracle: `SOURCE_DATE_EPOCH`
     /// gives no `pdf-trailer-id`).
     fn environment_variable(&mut self, name: &str) -> Option<weavon::Text> {
-        if crate::filter::ENVIRONMENT_VARIABLES.contains(&name) {
+        if self.allow_external_filters && crate::filter::ENVIRONMENT_VARIABLES.contains(&name)
+            || self.has_wasm_filter && name == "PATH"
+        {
             weavon::Host::environment_variable(&mut self.filter_host, name)
         } else {
             None
@@ -394,6 +408,12 @@ impl weavon::Host for SandboxHost {
 
     /// Sets a variable of the environment of a filter.
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> std::io::Result<()> {
+        if !self.allow_external_filters {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                cold!("environment changes are not permitted in sandbox mode"),
+            ));
+        }
         weavon::Host::set_environment_variable(&mut self.filter_host, name, value)
     }
 
@@ -404,6 +424,7 @@ impl weavon::Host for SandboxHost {
         arguments: &[weavon::Text],
         input: &[u8],
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process(&mut self.filter_host, program, arguments, input)
     }
 
@@ -413,6 +434,7 @@ impl weavon::Host for SandboxHost {
         &mut self,
         request: &weavon::ProcessRequest<'_>,
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process_with(&mut self.filter_host, request)
     }
 
@@ -424,7 +446,23 @@ impl weavon::Host for SandboxHost {
         deadline: Option<std::time::Instant>,
         cancel: Option<&weavon::CancelToken>,
     ) -> std::io::Result<weavon::ProcessOutput> {
+        self.check_external_filters()?;
         weavon::Host::run_process_until(&mut self.filter_host, request, deadline, cancel)
+    }
+}
+
+impl SandboxHost {
+    #[cold]
+    #[inline(never)]
+    fn check_external_filters(&self) -> std::io::Result<()> {
+        if self.allow_external_filters {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                cold!("external processes are not permitted in sandbox mode"),
+            ))
+        }
     }
 }
 
@@ -517,108 +555,27 @@ fn is_macos_system_alias(_path: &Path) -> bool {
 
 /// Reads `path` strictly as a regular non-symlink file (`O_NOFOLLOW | O_NONBLOCK`
 /// on Unix), bounded by `max_bytes` when given.
-fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-
-    #[cfg(unix)]
-    let mut file = {
-        use nix::fcntl::OFlag;
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        let open_nb = || {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC).bits())
-                .open(path)
-        };
-        #[cfg(target_os = "macos")]
-        let opened = {
-            let mut opened = open_nb();
-            if matches!(&opened, Err(err) if err.raw_os_error() == Some(93)) {
-                // Keep O_NONBLOCK on retry so a FIFO swapped in before open can never block.
-                for _ in 0..2 {
-                    opened = open_nb();
-                    if !matches!(&opened, Err(err) if err.raw_os_error() == Some(93)) {
-                        break;
-                    }
-                }
-            }
-            opened
-        };
-        #[cfg(not(target_os = "macos"))]
-        let opened = open_nb();
-        match opened {
-            Ok(file) => file,
-            Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    say!("{}: symbolic links are not permitted", path),
-                ));
-            }
-            Err(err) => return Err(err),
-        }
-    };
-
-    #[cfg(not(unix))]
-    let mut file = {
-        let lmeta = std::fs::symlink_metadata(path)?;
-        if lmeta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
+#[cold]
+#[inline(never)]
+pub(crate) fn read_regular_file_nofollow(
+    path: &str,
+    max_bytes: Option<usize>,
+) -> std::io::Result<Vec<u8>> {
+    let target = Path::new(path);
+    weavon::read_regular_nofollow_file(target, max_bytes).map_err(|error| {
+        if std::fs::symlink_metadata(target).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 say!("{}: symbolic links are not permitted", path),
-            ));
+            )
+        } else if error.kind() == std::io::ErrorKind::InvalidInput
+            && std::fs::symlink_metadata(target).is_ok_and(|meta| !meta.is_dir() && !meta.is_file())
+        {
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, error)
+        } else {
+            error
         }
-        if lmeta.is_dir() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::IsADirectory,
-                say!("{}: is a directory", path),
-            ));
-        }
-        if !lmeta.file_type().is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                say!("{}: not a regular file", path),
-            ));
-        }
-        std::fs::File::open(path)?
-    };
-
-    let meta = file.metadata()?;
-    if meta.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::IsADirectory,
-            say!("{}: is a directory", path),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            say!("{}: not a regular file", path),
-        ));
-    }
-    let mut bytes = Vec::new();
-    match max_bytes {
-        Some(max) => {
-            if meta.len() > max as u64 {
-                let mut msg = say!("{}: file is larger than ", path);
-                weavon_data::push_usize(&mut msg, max);
-                msg.push_str(" bytes");
-                return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
-            }
-            let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            crate::read_at_most(&mut file, limit, &mut bytes)?;
-            if bytes.len() > max {
-                let mut msg = say!("{}: file is larger than ", path);
-                weavon_data::push_usize(&mut msg, max);
-                msg.push_str(" bytes");
-                return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
-            }
-        }
-        None => {
-            file.read_to_end(&mut bytes)?;
-        }
-    }
-    Ok(bytes)
+    })
 }
 
 #[cfg(test)]
@@ -714,5 +671,40 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn native_sandbox_host_refuses_external_filter_processes() {
+        let mut settings = Settings::default();
+        settings.native.mode = weavon::CompatMode::Native;
+        settings.sandbox = true;
+        settings
+            .filters
+            .push(crate::settings::Filter::Json("./evil.sh".to_owned()));
+        let mut host = SandboxHost::new(&settings, &[], "");
+        assert!(!host.is_permitted("./evil.sh"));
+        let err = weavon::Host::run_process(&mut host, "/bin/sh", &[], b"").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        let req = weavon::ProcessRequest {
+            program: "/bin/sh",
+            arguments: &[],
+            input: b"",
+            working_directory: None,
+            environment: &[],
+            max_stdout_bytes: None,
+            max_stderr_bytes: None,
+        };
+        assert_eq!(
+            weavon::Host::run_process_with(&mut host, &req)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            weavon::Host::run_process_until(&mut host, &req, None, None)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
     }
 }

@@ -179,7 +179,7 @@ impl OmittedParts {
                 Some(_) => ", ",
                 None => " and ",
             };
-            let _ = write!(list, "{separator}{count} {name}(s)");
+            list.push_str(&say!("{}{} {}(s)", display: separator, count, name));
         }
         if !list.is_empty() {
             note(&say!(

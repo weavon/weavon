@@ -1058,19 +1058,287 @@ fn malformed_references_stay_as_text_and_values_stay_escaped() -> Result<()> {
 }
 
 #[test]
-fn an_inline_svg_shares_the_raw_text_state_of_the_document() -> Result<()> {
-    let mut ctx = files(&[("a.svg", b"<svg>&lt;<style></STYLE>&lt;</svg>")]);
-    let image = "<img class=inline-svg id=i src=a.svg>";
+fn inline_svg_mismatched_style_case_cannot_leak_raw_text_state() -> Result<()> {
+    let mut ctx = files(&[
+        ("a.svg", b"<svg>&lt;<style></STYLE></svg>"),
+        ("ok.svg", b"<svg>&lt;<g></g>&lt;</svg>"),
+    ]);
+    let leaked = embed_resources(
+        "<img class=inline-svg id=i src=a.svg><p>&lt;img src=x onerror=pwn(1)&gt;</p>",
+        &mut ctx,
+    )?;
+    assert!(!leaked.contains("<svg"), "{leaked}");
+    assert!(
+        leaked.contains("<p>&lt;img src=x onerror=pwn(1)&gt;</p>"),
+        "{leaked}"
+    );
+    assert!(
+        leaked.contains("src=\"data:image/svg+xml;base64,"),
+        "{leaked}"
+    );
     assert_eq!(
         embed_resources(
-            &format!("<script></SCRIPT>&lt;{image}&lt;</script>&lt;"),
+            "<script></SCRIPT>&lt;<img class=inline-svg id=i src=ok.svg>&lt;</script>&lt;",
             &mut ctx
         )?,
-        "<script></SCRIPT><<svg id=\"i\" role=\"img\"><<style></STYLE><</svg><</script>&lt;"
+        "<script></SCRIPT><<svg id=\"i\" role=\"img\"><<g></g><</svg><</script>&lt;"
     );
-    assert_eq!(
-        embed_resources(&format!("{image}&lt;</style>&lt;"), &mut ctx)?,
-        "<svg id=\"i\" role=\"img\">&lt;<style></STYLE><</svg><</style>&lt;"
+    Ok(())
+}
+
+#[test]
+fn inline_svg_rejects_uppercase_data_uri_and_active_svg_markup() -> Result<()> {
+    let payload = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3NjcmlwdD48L3N2Zz4=";
+    let upper = format!(r#"<img class="inline-svg" src="DATA:image/svg+xml;base64,{payload}">"#);
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+        let out = embed_resources(&upper, &mut ctx)?;
+        assert!(!out.contains("<script"), "{mode:?}: {out}");
+        assert!(!out.contains("<svg"), "{mode:?}: {out}");
+        assert!(out.contains("<img"), "{mode:?}: {out}");
+    }
+
+    let active_svgs = [
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject><body onload=\"alert(1)\"/></foreignObject></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"javascript:alert(1)\"><rect/></a></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><animate attributeName=\"href\" values=\"javascript:alert(1)\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;img src=x onerror=alert(1)&gt;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&#60;img src=x onerror=alert(1)&#62;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&#x3c;img src=x onerror=alert(1)&#x3e;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style><![CDATA[<img src=x onerror=alert(1)>]]></style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&lt;svg onload=alert(1)&gt;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><STYLE>&lt;img src=x onerror=alert(1)&gt;</STYLE></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE>&lt;img src=x onerror=alert(1)&gt;</svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style><!-- </style><img src=x onerror=alert(1)> --></style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><xmp><!-- </xmp><img src=x onerror=alert(1)> --></xmp></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noembed><!-- </noembed><img src=x onerror=alert(1)> --></noembed></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noframes><!-- </noframes><img src=x onerror=alert(1)> --></noframes></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><noscript><!-- </noscript><img src=x onerror=alert(1)> --></noscript></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><textarea><!-- </textarea><img src=x onerror=alert(1)> --></textarea></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><desc><title><!-- </title><img src=x onerror=alert(1)> --></title></desc></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><title><style><!-- </style><img src=x onerror=alert(1)> --></style></title></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- <img src=x onerror=alert(1)> --><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><feImage href=\"https://example.test/x.svg\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"https://example.test/x.svg#id\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><use xlink:href=\"https://example.test/x.svg#id\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><use x:href=\"https://example.test/x.svg#id\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><pattern href=\"https://example.test/x.svg#id\"/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><Style></style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"\" =x=\"v onload=pwn('root') z\"><g></g></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><svg a=\"\" =x=\"v onload=pwn('child') z\"><g></g></svg></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a a=\"\" =x=\"v href=javascript:pwn('a') z\"><rect width=\"10\" height=\"10\"/></a></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a tabindex=\"0\" a=\"\" =x=\"v autofocus onfocus=pwn('focus') z\"><rect width=\"10\" height=\"10\"/></a></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style a=\"\" =x=\"v onload=pwn('style') z\">rect{fill:red}</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" \"onload=\"pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" 'onload=\"pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" <x=\"1\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" /onload=\"pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" =\"onload=pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"1\" b=\"2\"=x=\"v onload=pwn() z\"><rect/></svg>".as_slice(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" ö=\"1\"><rect/></svg>".as_bytes(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" :href=\"javascript:pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" x:=\"1\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" a:b:c=\"1\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" xml:onload=\"pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" xlink:onload=\"pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><a x:href=\"javascript:pwn()\"><rect/></a></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" srcdoc=\"&lt;script&gt;pwn()&lt;/script&gt;\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" formaction=\"javascript:pwn()\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><?xml-stylesheet type=\"text/xsl\" href=\"evil.xsl\"?><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!DOCTYPE svg><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!ENTITY x \"y\"><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!--><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!---><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-----><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- a -- b --><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- a --!><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- a ---><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></ x><rect/></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>&amp;lt;img src=x onerror=pwn(1)&amp;gt;</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>a--!>b</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>a]]>b</style></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></g></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><g></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><SVG></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><g></svg><script>pwn()</script></g></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><svg></svg><script>pwn()</script></svg>".as_slice(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><g><rect></g></rect></svg>".as_slice(),
+    ];
+    let mut non_sandbox_compat = files(&[(
+        "raw-style.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style></STYLE>&lt;img src=x onerror=pwn('raw')&gt;</svg>",
+    )]);
+    let raw_style_out = embed_resources(
+        r#"<img class="inline-svg" src="raw-style.svg">"#,
+        &mut non_sandbox_compat,
+    )?;
+    assert!(!raw_style_out.contains("<svg"), "{raw_style_out}");
+    assert!(
+        !raw_style_out.contains("onerror=pwn('raw')"),
+        "{raw_style_out}"
     );
+    assert!(
+        raw_style_out.contains("src=\"data:image/svg+xml;base64,"),
+        "{raw_style_out}"
+    );
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        for (idx, svg) in active_svgs.iter().enumerate() {
+            let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+            ctx.media.insert(
+                "evil.svg",
+                MediaItem {
+                    mime_type: "image/svg+xml".into(),
+                    contents: svg.to_vec(),
+                },
+            );
+            let out = embed_resources(r#"<img class="inline-svg" src="evil.svg">"#, &mut ctx)?;
+            assert!(!out.contains("<svg"), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("<script"), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("onload="), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("onerror="), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("onfocus="), "{mode:?} case {idx}: {out}");
+            assert!(!out.contains("javascript:"), "{mode:?} case {idx}: {out}");
+            assert!(
+                out.contains("src=\"data:image/svg+xml;base64,"),
+                "{mode:?} case {idx}: {out}"
+            );
+        }
+
+        let mut img_attr_ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+        img_attr_ctx.media.insert(
+            "ok.svg",
+            MediaItem {
+                mime_type: "image/svg+xml".into(),
+                contents: b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>".to_vec(),
+            },
+        );
+        for bad_img in [
+            r#"<img class="inline-svg" src="ok.svg" a="" =x="v onload=pwn('img') z">"#,
+            r#"<img class="inline-svg" src="ok.svg" onload="pwn('img')">"#,
+            r#"<img class="inline-svg" src="ok.svg" xml:onload="pwn('img')">"#,
+        ] {
+            let out = embed_resources(bad_img, &mut img_attr_ctx)?;
+            assert!(!out.contains("<svg"), "{mode:?} {bad_img}: {out}");
+            assert!(
+                out.contains("src=\"data:image/svg+xml;base64,"),
+                "{mode:?} {bad_img}: {out}"
+            );
+        }
+
+        let dup_dirty_first = concat!(
+            r#"<img class="inline-svg" src="ok.svg" a="" =x="v onload=pwn('dup') z">"#,
+            r#"<img class="inline-svg" src="ok.svg">"#,
+        );
+        let out = embed_resources(dup_dirty_first, &mut img_attr_ctx)?;
+        assert_eq!(out.matches("<svg").count(), 1, "{mode:?}: {out}");
+        assert_eq!(
+            out.matches("src=\"data:image/svg+xml;base64,").count(),
+            1,
+            "{mode:?}: {out}"
+        );
+
+        let dup_dirty_last = concat!(
+            r#"<img class="inline-svg" src="ok.svg">"#,
+            r#"<img class="inline-svg" src="ok.svg" a="" =x="v onload=pwn('dup') z">"#,
+        );
+        let out = embed_resources(dup_dirty_last, &mut img_attr_ctx)?;
+        assert!(!out.contains("<svg"), "{mode:?}: {out}");
+        assert!(!out.contains("<use"), "{mode:?}: {out}");
+        assert_eq!(
+            out.matches("src=\"data:image/svg+xml;base64,").count(),
+            2,
+            "{mode:?}: {out}"
+        );
+    }
+
+    let mut clean_ctx =
+        Context::new(Box::new(Sandbox)).with_compat(weavon_core::CompatMode::Native);
+    clean_ctx.media.insert(
+        "ok.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: concat!(
+                "<?xml version=\"1.0\"?>",
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"\" b=\"c\" xml:space=\"preserve\">",
+                "<title>Box</title><desc>A box</desc>",
+                "<style>.b > rect { fill: red; }</style>",
+                "<!-- safe note -->",
+                "<defs><linearGradient id=\"g\"><stop offset=\"0\"/></linearGradient>",
+                "<filter id=\"f\"><feGaussianBlur stdDeviation=\"1\"/></filter>",
+                "<path id=\"p\" d=\"M0 0\"/></defs>",
+                "<g class=\"b\"><rect width=\"10\" height=\"10\" fill=\"url(#g)\" style=\"fill:red\"/><use href=\"#p\"/></g>",
+                "</svg>"
+            )
+            .as_bytes()
+            .to_vec(),
+        },
+    );
+    let clean_out = embed_resources(r#"<img class="inline-svg" src="ok.svg">"#, &mut clean_ctx)?;
+    assert!(clean_out.contains("<svg"), "{clean_out}");
+    assert!(clean_out.contains("<feGaussianBlur"), "{clean_out}");
+    assert!(clean_out.contains(" a b=\"c\""), "{clean_out}");
+    assert!(clean_out.contains("<use href=\"#"), "{clean_out}");
+    Ok(())
+}
+
+#[test]
+fn style_embedding_blocks_import_breakout_uppercase_data_and_unsafe_mime() -> Result<()> {
+    for mode in [
+        weavon_core::CompatMode::Native,
+        weavon_core::CompatMode::Pandoc,
+    ] {
+        let mut ctx = Context::new(Box::new(Sandbox)).with_compat(mode);
+        let upper_import = r#"<style>@import "DATA:text/css;base64,PC9zdHlsZT48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+";</style>"#;
+        let out = embed_resources(upper_import, &mut ctx)?;
+        assert!(!out.contains("<script>"), "{mode:?}: {out}");
+        assert_eq!(out.matches("</style>").count(), 1, "{mode:?}: {out}");
+
+        ctx.media.insert(
+            "evil.css",
+            MediaItem {
+                mime_type: "text/css".into(),
+                contents: b"body{color:red}</style><script>alert(1)</script>".to_vec(),
+            },
+        );
+        let out = embed_resources(r#"<style>@import "evil.css";</style>"#, &mut ctx)?;
+        assert_eq!(
+            out.to_ascii_lowercase().matches("</style").count(),
+            1,
+            "{mode:?}: {out}"
+        );
+
+        ctx.media.insert(
+            "mime.css",
+            MediaItem {
+                mime_type: "text/css".into(),
+                contents: b"body{background:url(DATA:image/png;</style><script>x</script>,AA)}"
+                    .to_vec(),
+            },
+        );
+        let out = embed_resources(r#"<style>@import "mime.css";</style>"#, &mut ctx)?;
+        assert_eq!(
+            out.to_ascii_lowercase().matches("</style").count(),
+            1,
+            "{mode:?}: {out}"
+        );
+
+        let img_out = embed_resources(
+            r#"<img src="DATA:image/png;</style><script>,AA">"#,
+            &mut ctx,
+        )?;
+        assert!(
+            !img_out.contains("data:image/png;</style>"),
+            "{mode:?}: {img_out}"
+        );
+    }
     Ok(())
 }

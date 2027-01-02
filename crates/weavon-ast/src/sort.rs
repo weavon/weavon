@@ -72,9 +72,7 @@ pub fn sort_by_fn<T>(values: &mut [T], compare: fn(&T, &T) -> Ordering) {
         let (x, y) = pair(values, a, b);
         less = compare(x, y) == Ordering::Less;
     }
-    while let Some((a, b)) = state.next_swap() {
-        values.swap(a, b);
-    }
+    apply_swaps(values, &mut state);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,6 +233,12 @@ fn sort_slice<T>(values: &mut [T], compare: &mut dyn Cmp<T>) {
         let (x, y) = pair(values, a, b);
         less = compare.cmp(x, y) == Ordering::Less;
     }
+    apply_swaps(values, &mut state);
+}
+
+/// Item types of one size and alignment share one copy of this function.
+#[inline(never)]
+fn apply_swaps<T>(values: &mut [T], state: &mut MergeSort) {
     while let Some((a, b)) = state.next_swap() {
         values.swap(a, b);
     }

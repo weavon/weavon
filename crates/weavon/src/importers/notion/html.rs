@@ -175,10 +175,7 @@ fn rewrite_notion_html(input: &str) -> RewrittenNotionHtml {
                 // Notion callout: `<figure class="callout">` or `<aside>`.
                 if (lower == "figure" && has_class(class_attr, "callout")) || lower == "aside" {
                     let kind = peek_callout_kind(&tokens, i, &lower);
-                    let kind_str = kind.as_str();
-                    out.push_str(&format!(
-                        r#"<div class="callout callout-{kind_str}" kind="{kind_str}">"#
-                    ));
+                    push_callout_open(&mut out, kind.as_str());
                     if stack.len() < 512 {
                         stack.push(Frame::CloseWith {
                             source: lower,
@@ -192,13 +189,7 @@ fn rewrite_notion_html(input: &str) -> RewrittenNotionHtml {
                 // Notion `<details><summary>Title</summary>...</details>`.
                 if lower == "details" {
                     let summary = peek_details_summary(&tokens, i);
-                    let title_attr = summary
-                        .as_deref()
-                        .map(|s| format!(r#" title="{}""#, escape_html_attr(s)))
-                        .unwrap_or_default();
-                    out.push_str(&format!(
-                        r#"<div class="callout callout-note toggle" kind="note"{title_attr} collapse="closed">"#
-                    ));
+                    push_details_open(&mut out, summary.as_deref());
                     if stack.len() < 512 {
                         stack.push(Frame::CloseWith {
                             source: lower,
@@ -379,4 +370,25 @@ pub(super) fn cell_text(cell: &Cell) -> String {
         }
     }
     out.trim().to_owned()
+}
+
+fn push_callout_open(out: &mut String, kind: &str) {
+    weavon_data::push_slices(
+        out,
+        &[
+            r#"<div class="callout callout-"#,
+            kind,
+            r#"" kind=""#,
+            kind,
+            r#"">"#,
+        ],
+    );
+}
+
+fn push_details_open(out: &mut String, summary: Option<&str>) {
+    out.push_str(r#"<div class="callout callout-note toggle" kind="note""#);
+    if let Some(s) = summary {
+        weavon_data::push_slices(out, &[r#" title=""#, &escape_html_attr(s), r#"""#]);
+    }
+    out.push_str(r#" collapse="closed">"#);
 }

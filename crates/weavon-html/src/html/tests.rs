@@ -1117,3 +1117,81 @@ fn live_html_emission_matches_recorded_and_doc_layout() {
     });
     assert!(rec_err.is_err() && live_err.is_err());
 }
+
+#[test]
+fn image_element_matches_uppercase_data_scheme_case_insensitively() {
+    let doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![Block::Para(vec![
+            Inline::image(
+                Attr::new("", vec!["inline-svg".into()], vec![]),
+                vec![],
+                Target::new(
+                    "DATA:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==",
+                    "",
+                ),
+            ),
+            Inline::image(
+                Attr::default(),
+                vec![],
+                Target::new("DATA:video/mp4;base64,AAAA", ""),
+            ),
+        ])],
+    };
+    let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let out = write(&doc, &WriterOptions::default(), &mut ctx, Version::Html5).unwrap();
+    assert!(out.contains("<img"), "{out}");
+    assert!(out.contains("<video"), "{out}");
+    assert!(!out.contains("<embed"), "{out}");
+}
+
+#[test]
+fn javascript_email_obfuscation_escapes_script_and_string_breakouts() {
+    let doc = Pandoc {
+        meta: Default::default(),
+        blocks: vec![Block::Para(vec![Inline::link(
+            Attr::new(
+                "id'</script>",
+                vec![
+                    "x');/*break*/('".into(),
+                    "</script><img src=x>".into(),
+                    "line\u{2028}sep\u{2029}end".into(),
+                ],
+                vec![
+                    ("title".into(), "a'\\</script>\u{2028}\u{2029}b".into()),
+                    ("bad\"'><script".into(), "val".into()),
+                    ("a\nb'".into(), "val".into()),
+                ],
+            ),
+            vec![
+                Inline::Str("mail".into()),
+                Inline::raw_inline(
+                    weavon_ast::Format::new("html"),
+                    "<!-- <script></script></noscript><img src=x>".into(),
+                ),
+            ],
+            Target::new("mailto:user@example.org", ""),
+        )])],
+    };
+    let mut options = WriterOptions::default();
+    options.email_obfuscation = weavon_core::ObfuscationMethod::JavascriptObfuscation;
+    for mut ctx in [
+        Context::pure().with_compat(weavon_core::CompatMode::Native),
+        Context::new(Box::new(weavon_core::PureHost::sandboxed()))
+            .with_compat(weavon_core::CompatMode::Pandoc),
+    ] {
+        let out = write(&doc, &options, &mut ctx, Version::Html5).unwrap();
+        let lower = out.to_ascii_lowercase();
+        let (script_part, noscript_part) = lower.split_once("<noscript>").unwrap();
+        assert!(!out.contains("x');/*break*/('"), "{out}");
+        assert!(!out.contains("bad\"'>"), "{out}");
+        assert!(!out.contains("a\nb'"), "{out}");
+        assert!(
+            !out.contains('\u{2028}') && !out.contains('\u{2029}'),
+            "{out}"
+        );
+        assert_eq!(script_part.matches("</script").count(), 1, "{out}");
+        assert_eq!(script_part.matches("<script").count(), 1, "{out}");
+        assert_eq!(noscript_part.matches("</noscript").count(), 1, "{out}");
+    }
+}

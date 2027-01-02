@@ -1,4 +1,8 @@
+mod obfuscate;
+
 use super::*;
+pub(super) use obfuscate::obfuscate;
+use obfuscate::{escape_ascii_tag_prefix, escape_js_body, format_js_email_attrs, obfuscate_markup};
 use weavon_html_core::{FastInlineConfig, FillConfig, fast_plain_inlines_loop};
 
 impl Html<'_> {
@@ -346,7 +350,10 @@ impl Html<'_> {
             if c.is_whitespace() || !c.is_ascii() || "<>|\"{}[]^`".contains(c) {
                 let mut buffer = [0u8; 4];
                 for byte in c.encode_utf8(&mut buffer).bytes() {
-                    out.push_str(&format!("%{byte:02X}"));
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    out.push('%');
+                    out.push(char::from(HEX[usize::from(byte >> 4)]));
+                    out.push(char::from(HEX[usize::from(byte & 0x0f)]));
                 }
             } else {
                 out.push(c);
@@ -473,31 +480,10 @@ impl Html<'_> {
         depth: usize,
     ) -> Result<()> {
         let (local, domain) = address.split_once('@').unwrap_or((address, ""));
-        let address_text = format!("{local} at {}", domain.replace('.', " dot "));
-        // Pandoc writes the attributes in the script as they are. A name gets
-        // no `data-` prefix, a duplicate key stays, and a class gets no escape.
-        let class_suffix: String = attr
-            .classes
-            .iter()
-            .map(|class| weavon_ast::join_text!(" ", class))
-            .collect();
+        let address_text = weavon_data::concat3(local, " at ", &domain.replace('.', " dot "));
+        let harden = self.strict_html;
         let id = (!attr.id.is_empty()).then(|| self.prefixed(&attr.id));
-        let pairs = attr
-            .attributes
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()));
-        let attributes: String = id
-            .iter()
-            .map(|id| ("id", id.as_str()))
-            .chain(pairs)
-            .map(|(key, value)| {
-                let value = replace_each(
-                    escape_attribute(value, false),
-                    &[("\\", "&#92;"), ("\n", "&#10;"), ("\r", "&#13;")],
-                );
-                weavon_ast::join_text!(" ", key, "=\"", value, "\"")
-            })
-            .collect();
+        let (class_suffix, attributes) = format_js_email_attrs(attr, id.as_deref(), harden);
         let (body, fallback) = if matches!(content, [Inline::Str(text)] if text == address) {
             ("'+e+'".to_owned(), obfuscate(&address_text))
         } else {
@@ -507,21 +493,35 @@ impl Html<'_> {
             let label = label?;
             let text = label.render(None);
             self.out.recycle(label);
+            let js_body = escape_js_body(&text, harden);
+            let noscript_text = if harden {
+                escape_ascii_tag_prefix(&text, b"</noscript", "&lt;/noscript")
+            } else {
+                Cow::Borrowed(text.as_str())
+            };
             (
-                weavon_ast::join_text!("'+'", replace_each(text.clone(), JS_ESCAPES), "'+'"),
-                format!("{text}{}", obfuscate(&format!(" ({address_text})"))),
+                weavon_data::concat3("'+'", &js_body, "'+'"),
+                weavon_data::concat2(
+                    &noscript_text,
+                    &obfuscate(&weavon_data::concat3(" (", &address_text, ")")),
+                ),
             )
         };
-        let definitions = [("h", domain), ("a", "@"), ("n", local)]
-            .map(|(name, part)| format!("{name}='{}';", obfuscate(part)))
-            .concat();
-        let javascript_object = "document";
-        let javascript_method = "write";
-        let script = format!(
-            "\n<!--\n{definitions}e=n+a+h;\n\
-             {javascript_object}.{javascript_method}('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail{class_suffix}\"{attributes}>{body}<\\/'+'a'+'>');\n\
-             // -->\n</script>",
-        );
+        let mut script = String::from("\n<!--\n");
+        for (name, part) in [("h", domain), ("a", "@"), ("n", local)] {
+            script.push_str(name);
+            script.push_str("='");
+            script.push_str(&obfuscate(part));
+            script.push_str("';");
+        }
+        script.push_str("e=n+a+h;\ndocument");
+        script.push_str(".write('<a h'+'ref'+'=\"ma'+'ilto'+':'+e+'\" clas'+'s=\"em' + 'ail");
+        script.push_str(&class_suffix);
+        script.push('"');
+        script.push_str(&attributes);
+        script.push('>');
+        script.push_str(&body);
+        script.push_str("<\\/'+'a'+'>');\n// -->\n</script>");
         let trailing = std::mem::take(&mut self.trailing);
         if !trailing.is_empty() {
             let mut attrs = vec![("type".to_owned(), "text/javascript".to_owned())];
@@ -536,7 +536,9 @@ impl Html<'_> {
             self.close("noscript");
             return Ok(());
         }
-        let script = format!("{script}<noscript>{fallback}</noscript>");
+        script.push_str("<noscript>");
+        script.push_str(&fallback);
+        script.push_str("</noscript>");
         let attribute = "type=\"text/javascript\">";
         let continuation = script.lines().next_back().map_or(0, str::len);
         let wrap = self.options.wrap_text == WrapOption::WrapAuto
@@ -572,7 +574,7 @@ impl Html<'_> {
             let Some(value) = attr.get(key) else { continue };
             match Dimension::parse(value) {
                 Some(Dimension::Pixel(digits)) => sizes.push((key.to_owned(), digits)),
-                Some(length) => styles.push(format!("{key}:{}", length.css())),
+                Some(length) => styles.push(weavon_data::concat3(key, ":", &length.css())),
                 None => {}
             }
         }
@@ -663,9 +665,9 @@ impl Html<'_> {
                     ("style".to_owned(), "vertical-align:middle".to_owned()),
                     (
                         "src".to_owned(),
-                        format!(
-                            "{url}{}",
-                            crate::shared::url_encode(&format!("{style} {tex}"))
+                        weavon_data::concat2(
+                            url,
+                            &crate::shared::url_encode(&weavon_data::concat3(style, " ", tex)),
                         ),
                     ),
                     ("alt".to_owned(), tex.to_owned()),
@@ -725,25 +727,9 @@ impl Html<'_> {
             MathType::DisplayMath => "$$",
         };
         self.open_str("span", &[("class", class)]);
-        self.text(&format!("{delimiter}{tex}{delimiter}"));
+        self.text(&weavon_data::concat3(delimiter, tex, delimiter));
         self.close("span");
     }
-}
-
-/// The escapes of a text in a JavaScript string of a script element.
-const JS_ESCAPES: &[(&str, &str)] = &[
-    ("\\", "\\\\"),
-    ("'", "\\'"),
-    ("</", "<\\/"),
-    ("\n", "\\n"),
-    ("\r", "\\r"),
-];
-
-/// Replaces the first text of each pair with the second one, pair by pair.
-fn replace_each(text: String, pairs: &[(&str, &str)]) -> String {
-    pairs
-        .iter()
-        .fold(text, |text, (from, to)| text.replace(from, to))
 }
 
 /// Returns the native-mode tracked-change element of a span (`ins` or `del`).
@@ -807,17 +793,27 @@ pub(super) fn starts_math_environment(text: &str) -> bool {
         .is_some_and(|(name, _)| weavon_ast::is_name!(name, in MATH_ENVIRONMENTS))
 }
 
+#[cfg(test)]
 pub(super) const IMAGES_WITHOUT_TABLE_LOOKUP: [&str; 6] =
     ["png", "jpg", "jpeg", "gif", "svg", "webp"];
 
 /// Selects an HTML element for the type of media in an image target.
 fn image_element(url: &str) -> &'static str {
-    if let Some(data) = url.strip_prefix("data:") {
-        return match data.split([';', ',']).next().unwrap_or_default() {
-            mime if mime.starts_with("image/") => "img",
-            mime if mime.starts_with("video/") => "video",
-            mime if mime.starts_with("audio/") => "audio",
-            _ => "embed",
+    if let Some(data) = url
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        .and_then(|_| url.get(5..))
+    {
+        let mime = data.split([';', ',']).next().unwrap_or_default().trim();
+        let head = mime.as_bytes().get(..6);
+        return if head.is_some_and(|h| h.eq_ignore_ascii_case(b"image/")) {
+            "img"
+        } else if head.is_some_and(|h| h.eq_ignore_ascii_case(b"video/")) {
+            "video"
+        } else if head.is_some_and(|h| h.eq_ignore_ascii_case(b"audio/")) {
+            "audio"
+        } else {
+            "embed"
         };
     }
     let path = url.split(['?', '#']).next().unwrap_or_default();
@@ -833,7 +829,9 @@ fn image_element(url: &str) -> &'static str {
         .next()
         .and_then(|name| name.rsplit_once('.'))
         .map(|(_, extension)| extension);
-    if extension.is_some_and(|extension| IMAGES_WITHOUT_TABLE_LOOKUP.contains(&extension)) {
+    if extension.is_some_and(|ext| {
+        weavon_ast::is_name!(ext, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
+    }) {
         return "img";
     }
     match extension.and_then(weavon_archive::mime::by_extension) {
@@ -843,85 +841,4 @@ fn image_element(url: &str) -> &'static str {
         Some(_) => "embed",
         None => "img",
     }
-}
-
-/// Writes each character as a character reference: odd code points in
-/// hexadecimal, even code points in decimal, as Pandoc does.
-/// Obfuscates each text node of a MathML or SVG string, as Pandoc does in an
-/// e-mail link: the markup stays, and the text gets one character reference
-/// for each character of its decoded form.
-fn obfuscate_markup(xml: &str) -> String {
-    let mut out = String::with_capacity(xml.len() * 4);
-    let mut rest = xml;
-    while !rest.is_empty() {
-        let (part, after) = if rest.starts_with('<') {
-            let end = rest.find('>').map_or(rest.len(), |i| i + 1);
-            let (tag, after) = rest.split_at(end);
-            out.push_str(tag);
-            (None, after)
-        } else {
-            let end = rest.find('<').unwrap_or(rest.len());
-            let (text, after) = rest.split_at(end);
-            (Some(text), after)
-        };
-        if let Some(text) = part {
-            out.push_str(&obfuscate(&decode_references(text)));
-        }
-        rest = after;
-    }
-    out
-}
-
-/// Decodes the character references of XML text: the five named ones and
-/// the numeric ones. Other text stays.
-fn decode_references(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        let (before, reference) = rest.split_at(start);
-        out.push_str(before);
-        let decoded = reference.find(';').and_then(|end| {
-            let name = reference.get(1..end)?;
-            let c = weavon_ast::match_name! { name,
-                "lt" => '<',
-                "gt" => '>',
-                "amp" => '&',
-                "quot" => '"',
-                "apos" => '\'',
-                _ => {
-                    let code = match name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                        None => name.strip_prefix('#')?.parse().ok()?,
-                    };
-                    char::from_u32(code)?
-                }
-            };
-            Some((c, end + 1))
-        });
-        match decoded {
-            Some((c, length)) => {
-                out.push(c);
-                rest = reference.get(length..).unwrap_or_default();
-            }
-            None => {
-                out.push('&');
-                rest = reference.get(1..).unwrap_or_default();
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-pub(super) fn obfuscate(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let code = u32::from(c);
-            if code % 2 == 1 {
-                format!("&#x{code:x};")
-            } else {
-                weavon_ast::join_text!("&#", code, ";")
-            }
-        })
-        .collect()
 }

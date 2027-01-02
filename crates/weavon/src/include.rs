@@ -402,7 +402,7 @@ fn directive_text(inlines: &[Inline]) -> String {
 /// `C:\...`, `C:/...`, and POSIX paths.
 fn containment_key(path: &str) -> String {
     let (windows_like, stripped) = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        (true, format!("//{rest}"))
+        (true, weavon_data::concat2("//", rest))
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {
         (true, rest.to_owned())
     } else {

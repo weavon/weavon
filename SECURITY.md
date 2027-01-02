@@ -48,9 +48,28 @@ table size, input size and archive expansion, and the server uses
 `Limits::restricted()` for stricter limits on network input.
 
 The `--sandbox` option restricts file and network access during conversion.
-Filters and external PDF engines can run outside that boundary, so use only
-filters and engines that you trust. For a public service, also isolate
-Weavon at the operating system level, for example in a container.
+In native mode, `--sandbox` refuses external non-Wasm JSON filters and
+external `wasmtime` fallback while keeping in-process `.wasm` filters and
+sandboxed Lua filters available. In `--compat=pandoc`, filters run outside
+the sandbox to match Pandoc.
+External PDF engines and native external filters outside `--sandbox` still
+run external programs, so use only filters and engines that you trust. For a
+public service, also isolate Weavon at the operating system level, for
+example in a container.
+
+In native mode, external filters run with a scrubbed environment that keeps
+only standard system and POSIX locale variables (`LC_ALL`, `LC_CTYPE`, and
+other standard POSIX `LC_*` names). Variables such as `PYTHONPATH` are cleared
+in native mode and preserved in `--compat=pandoc`. Native filters also require
+a `#!` shebang on executable scripts, search `PATH` without checking a bare
+name in the current working directory first, and cap retained standard error
+at one mebibyte while draining excess output so chatty filters complete.
+Native template partials reject `..` traversal, absolute paths, and symbolic
+links outside the template directory. Inline SVG expansion (`.inline-svg`)
+falls back to a passive base64 `<img>` element whenever an SVG uses disallowed
+elements, malformed attribute names, event handlers, active URL schemes,
+unbalanced tags, declarations, processing instructions, unsafe `<style>` or
+comment content, or fails a post-render reparse check.
 
 Generated HTML can contain scripts, event attributes and active URLs from the
 input. Sanitize the HTML before you serve it to other users, or show it in an

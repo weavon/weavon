@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use weavon_ast::Text;
 
-use crate::context::native::{exit_code, read_process_pipe, start_process};
+use crate::context::native::{PipeLimit, exit_code, read_process_pipe, start_process};
 use crate::context::{
     FetchRequest, FetchResponse, Host, NativeHost, NetworkPolicy, ProcessRequest,
 };
@@ -71,8 +71,9 @@ pub(super) fn curl_arguments(
     }
     push_pair(
         "--write-out",
-        text_owned(format!(
-            "%{{stderr}}\n{MARK}%{{http_code}}\t%{{content_type}}\t%{{redirect_url}}\t%{{remote_ip}}\n"
+        text_owned(say!(
+            "%{stderr}\n{}%{http_code}\t%{content_type}\t%{redirect_url}\t%{remote_ip}\n",
+            MARK
         )),
     );
     push_pair("--url", text_from(request.url));
@@ -473,7 +474,7 @@ pub(crate) fn curl_stream_once(
         stderr: Some(std::thread::spawn(move || {
             read_process_pipe(
                 stderr.as_mut().map(|p| p as &mut dyn Read),
-                Some(MAX_STDERR_BYTES),
+                PipeLimit::FailAt(MAX_STDERR_BYTES),
                 "Standard error",
                 None,
             )

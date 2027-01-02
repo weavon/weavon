@@ -399,7 +399,12 @@ pub(super) fn write_private_temp(dir: &Path, name: &str, bytes: &[u8]) -> std::i
     const ATTEMPTS: usize = 64;
     for _ in 0..ATTEMPTS {
         let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(".{name}.part-{}-{count}", std::process::id()));
+        let path = dir.join(say!(
+            ".{}.part-{}-{}",
+            display: name,
+            std::process::id(),
+            count
+        ));
         let mut file = match create_private_file(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

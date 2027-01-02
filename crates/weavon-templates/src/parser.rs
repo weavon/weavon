@@ -25,14 +25,19 @@ const MAX_PARTIAL_LOADS: usize = 10_000;
 
 const MAX_OPEN_NESTS: usize = 1_000;
 
-const RESERVED: [&str; 8] = [
-    "if", "else", "endif", "elseif", "for", "endfor", "sep", "it",
-];
+fn is_reserved(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "if" | "else" | "endif" | "elseif" | "for" | "endfor" | "sep" | "it"
+    )
+}
 
 /// An error that stops the parse at once.
+#[derive(Clone, Copy)]
 enum Fatal {
     Load,
     TooDeep,
+    UnsafePartial,
 }
 
 #[derive(Clone, Copy)]
@@ -128,12 +133,29 @@ fn combine_always(dir: &str, file: &str) -> String {
 pub(crate) fn partial_path(template_path: &str, name: &str) -> String {
     let (dir, file) = split_file_name(template_path);
     if take_extension(name).is_empty() {
-        combine_always(dir, &format!("{name}{}", take_extension(file)))
+        combine_always(dir, &weavon_ast::join_text!(name, take_extension(file)))
     } else if name.starts_with('/') {
         name.to_owned()
     } else {
         combine_always(dir, name)
     }
+}
+
+#[inline(never)]
+pub(crate) fn safe_partial_path(template_path: &str, name: &str) -> Option<String> {
+    if name.is_empty()
+        || name.contains('\0')
+        || name.starts_with(['/', '\\'])
+        || name.as_bytes().get(1) == Some(&b':')
+    {
+        return None;
+    }
+    for segment in name.split(['/', '\\']) {
+        if segment == ".." || segment.is_empty() {
+            return None;
+        }
+    }
+    Some(partial_path(template_path, name))
 }
 
 /// A parser adds to the reply of the parsers before it, as Parsec's bind does,
@@ -145,6 +167,7 @@ struct Parser<'a> {
     reply: Reply,
     load: &'a mut dyn FnMut(&str) -> Option<String>,
     record_messages: bool,
+    allow_unsafe_partial_paths: bool,
     fatal: Option<Fatal>,
     depth: usize,
     pairs_depth: usize,
@@ -179,30 +202,53 @@ pub(crate) enum Error {
 
 /// Only a syntax error needs the messages, so a second parse makes them. It
 /// replays the partial texts, because a call of `load` can have effects.
+#[cfg(test)]
 pub(crate) fn compile(
     path: &str,
     source: &str,
     max_depth: usize,
     load: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Result<Node, Error> {
+    compile_with_mode(path, source, max_depth, false, load)
+}
+
+pub(crate) fn compile_with_mode(
+    path: &str,
+    source: &str,
+    max_depth: usize,
+    allow_unsafe_partial_paths: bool,
+    load: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<Node, Error> {
     let mut texts: Vec<String> = Vec::new();
     let mut loads = Vec::new();
-    let result = parse(path, source, max_depth, false, &mut |path| {
-        let text = load(path)?;
-        let known = texts.iter().position(|known| *known == text);
-        loads.push(known.unwrap_or(texts.len()));
-        if known.is_none() {
-            texts.push(text.clone());
-        }
-        Some(text)
-    });
+    let result = parse(
+        path,
+        source,
+        max_depth,
+        false,
+        allow_unsafe_partial_paths,
+        &mut |path| {
+            let text = load(path)?;
+            let known = texts.iter().position(|known| *known == text);
+            loads.push(known.unwrap_or(texts.len()));
+            if known.is_none() {
+                texts.push(text.clone());
+            }
+            Some(text)
+        },
+    );
     if !matches!(result, Err(Error::Syntax(_))) {
         return result;
     }
     let mut loads = loads.into_iter();
-    parse(path, source, max_depth, true, &mut |_| {
-        texts.get(loads.next()?).cloned()
-    })
+    parse(
+        path,
+        source,
+        max_depth,
+        true,
+        allow_unsafe_partial_paths,
+        &mut |_| texts.get(loads.next()?).cloned(),
+    )
 }
 
 fn parse(
@@ -210,6 +256,7 @@ fn parse(
     source: &str,
     max_depth: usize,
     record_messages: bool,
+    allow_unsafe_partial_paths: bool,
     load: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Result<Node, Error> {
     let pos = Pos::initial(0);
@@ -228,6 +275,7 @@ fn parse(
         reply: Reply::empty(pos),
         load,
         record_messages,
+        allow_unsafe_partial_paths,
         fatal: None,
         depth: 0,
         pairs_depth: 0,
@@ -241,6 +289,9 @@ fn parse(
     match (node, parser.fatal) {
         (_, Some(Fatal::Load)) => Err(Error::Load),
         (_, Some(Fatal::TooDeep)) => Err(Error::TooDeep),
+        (_, Some(Fatal::UnsafePartial)) => Err(Error::Syntax(
+            "unsafe partial path: path traversal and absolute paths are not permitted".to_owned(),
+        )),
         (Some(node), None) => Ok(node),
         (None, None) => Err(Error::Syntax(parser.reply.err.format(&parser.names))),
     }

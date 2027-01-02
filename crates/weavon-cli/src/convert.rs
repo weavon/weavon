@@ -21,7 +21,7 @@ mod plugin;
 mod read_policy;
 #[cfg(test)]
 mod resource_tests;
-mod resources;
+pub(crate) mod resources;
 mod targets;
 #[cfg(test)]
 mod tests;

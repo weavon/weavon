@@ -298,7 +298,7 @@ pub fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
                 } else {
                     Severity::Warning
                 },
-                format!("{} ({}): {}", standard.as_str(), check.id, check.message),
+                weavon_data::concat5(standard.as_str(), " (", &check.id, "): ", &check.message),
             ));
             if parse {
                 return findings;
