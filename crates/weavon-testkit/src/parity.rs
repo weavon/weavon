@@ -2,7 +2,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -43,6 +43,21 @@ pub fn oracle_command(args: &[&str], dir: &Path) -> Command {
     command
 }
 
+fn wait_with_limit(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        if started.elapsed() > limit {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Runs a command with `input` as its standard input, and stops it after `limit`.
 pub fn run_with_limit(command: &mut Command, input: impl AsRef<[u8]>, limit: Duration) -> Output {
     fn read_all(mut pipe: impl Read) -> Vec<u8> {
@@ -60,18 +75,8 @@ pub fn run_with_limit(command: &mut Command, input: impl AsRef<[u8]>, limit: Dur
         let send = scope.spawn(move || stdin.write_all(input));
         let stdout = scope.spawn(move || read_all(stdout));
         let stderr = scope.spawn(move || read_all(stderr));
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if started.elapsed() > limit {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("no result after {limit:?} from {command:?}");
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        };
+        let status = wait_with_limit(&mut child, limit)
+            .unwrap_or_else(|| panic!("no result after {limit:?} from {command:?}"));
         // A program that fails can stop before it reads its input.
         match send.join().unwrap() {
             Err(error) if status.success() || error.kind() != ErrorKind::BrokenPipe => {
@@ -490,7 +495,6 @@ mod tests {
     #[test]
     fn check_version_output_rejects_nonempty_stderr() {
         use std::os::unix::process::ExitStatusExt;
-        use std::process::ExitStatus;
 
         let declared = format!("pandoc {}\n", weavon_core::PANDOC_VERSION);
         let ok = Output {
@@ -520,7 +524,7 @@ mod tests {
     #[should_panic(expected = "no result after")]
     fn run_with_limit_enforces_short_deadline() {
         let mut command = Command::new("sleep");
-        command.arg("2");
+        command.arg("60");
         let _ = run_with_limit(&mut command, "", Duration::from_millis(50));
     }
 }
