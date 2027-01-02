@@ -121,9 +121,9 @@ The versions below come from [`Cargo.lock`](../Cargo.lock).
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 | Run time | `weavon-archive`, `weavon-embed`, `weavon-index`, `weavon-pdf`, and `weavon-vector` (ADR 9) |
 | `zlib-rs` | 0.6.8 | Zlib | Run time | Through `flate2` (ADR 9) |
 | `nix` | 0.31.3 | MIT | Run time and tests on Unix | `weavon-core` (features `fs`, `mount`, `signal`, `time` and `user`). Tests in `weavon-native`, `weavon-citeproc`, and `weavon-org`. |
-| `serde` | 1.0.230 | MIT OR Apache-2.0 | Run time and test tool | `weavon-cli`, `weavon-highlight`, `weavon-ipynb`, `weavon-server`, `weavon-harness`, and `weavon-testkit` |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | Run time, test tool, and tests | `weavon-cli`, `weavon-docx`, `weavon-highlight`, `weavon-ipynb`, `weavon-server`, `weavon-harness`, `weavon-testkit`, and tests in 32 crates |
-| `toml` | 1.2.1+spec-1.1.0 | MIT OR Apache-2.0 | Test tool and tests | `weavon-harness` and `weavon-testkit`. Tests in `weavon-commonmark`, `weavon-html-reader`, `weavon-latex`, `weavon-markdown`, `weavon-markdown-writer`, and `weavon-native`. |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | WebAssembly, test tools, and tests | `weavon-wasm`, `weavon-harness`, and `weavon-testkit`. Tests in `weavon-cli`, `weavon-highlight`, and `weavon-server`. |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | Build tool, WebAssembly, test tools, and tests | `weavon-buildutil`, `weavon-wasm`, `weavon-harness`, and `weavon-testkit`. Tests in 32 crates. |
+| `toml` | 1.2.1+spec-1.1.0 | MIT OR Apache-2.0 | Test tools and tests | `weavon-harness` and `weavon-testkit`. Tests in `weavon-commonmark`, `weavon-html-reader`, `weavon-latex`, `weavon-markdown`, `weavon-markdown-writer`, and `weavon-native`. |
 | `cc` | 1.11.1 | MIT OR Apache-2.0 | Build | `weavon-lua` builds Lua 5.4.8 and LPeg 1.1.0. |
 | `compact_str` | 0.10.0 | MIT | Run time | `weavon-ast-core` (`Text` small-string storage; ADR 35) |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | Tests | `weavon-font` (independent outline reader for the CFF subset tests; ADR 38) |

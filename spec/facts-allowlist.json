@@ -4406,7 +4406,7 @@
     },
     {
       "path": "docs/PRIOR_ART.md",
-      "text": "| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | Run time, test tool, and tests | `weavon-cli`, `weavon-docx`, `weavon-highlight`, `weavon-ipynb`, `weavon-server`, `weavon-harness`, `weavon-testkit`, and tests in 32 crates |",
+      "text": "| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | Build tool, WebAssembly, test tools, and tests | `weavon-buildutil`, `weavon-wasm`, `weavon-harness`, and `weavon-testkit`. Tests in 32 crates. |",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
     },
