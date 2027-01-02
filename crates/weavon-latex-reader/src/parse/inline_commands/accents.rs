@@ -9,27 +9,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
     }
     if !matches!(
         b0,
-        b'a' | b'A'
-            | b'b'
-            | b'c'
-            | b'd'
-            | b'e'
-            | b'f'
-            | b'g'
-            | b'h'
-            | b'i'
-            | b'j'
-            | b'l'
-            | b'L'
-            | b'o'
-            | b'O'
-            | b'p'
-            | b'P'
-            | b'q'
-            | b'r'
-            | b's'
-            | b'S'
-            | b't'
+        b'a'..=b'j' | b'l' | b'o'..=b't' | b'A' | b'L' | b'O' | b'P' | b'S'
     ) {
         return None;
     }

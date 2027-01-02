@@ -465,20 +465,27 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         if !self.rest().starts_with(s) {
             return None;
         }
-        let first = s.chars().next()?;
-        let last = s.chars().next_back()?;
+        self.take_word(delims, s)
+    }
+
+    /// Takes `word`, the next characters of the line in the case of the line,
+    /// when a word can start before it and end after it.
+    #[inline]
+    fn take_word(&mut self, delims: &CharSet, word: &str) -> Option<Span> {
+        let first = word.chars().next()?;
+        let last = word.chars().next_back()?;
         if !(delims.contains(self.cursor.prev_char) || delims.contains(first)) {
             return None;
         }
         let after = self
             .rest()
-            .get(s.len()..)
-            .and_then(|t| t.chars().next())
+            .get(word.len()..)
+            .and_then(|tail| tail.chars().next())
             .unwrap_or('\n');
         if !(delims.contains(after) || delims.contains(last)) {
             return None;
         }
-        self.take_bytes(s.len())
+        self.take_bytes(word.len())
     }
 
     #[cold]
@@ -489,20 +496,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         if fold_case(s) != fold_case(t) {
             return None;
         }
-        let first = t.chars().next()?;
-        let last = t.chars().next_back()?;
-        if !(delims.contains(self.cursor.prev_char) || delims.contains(first)) {
-            return None;
-        }
-        let after = self
-            .rest()
-            .get(t.len()..)
-            .and_then(|tail| tail.chars().next())
-            .unwrap_or('\n');
-        if !(delims.contains(after) || delims.contains(last)) {
-            return None;
-        }
-        self.take_bytes(t.len())
+        self.take_word(delims, t)
     }
 
     /// The fallthrough of a context without a matching rule: a run of

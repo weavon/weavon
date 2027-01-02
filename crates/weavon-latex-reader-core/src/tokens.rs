@@ -132,20 +132,9 @@ pub fn tokenize_into_arena(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
-    if context.check_deadline().is_err() {
-        return Err(Stop::Late);
-    }
-    if text.is_empty() {
-        return Ok(Vec::new());
-    }
     pool.check_additional(text.len())?;
-    let base = pool.arena.len();
-    let base_start = TextSpan::try_arena(base, text.len())?.start;
-    let capacity = (text.len() / 3 + 8).min(BYTES_PER_DEADLINE_CHECK);
-    let mut tokenizer = Tokenizer::new(text, pool, base_start, literate_haskell, context);
-    tokenizer.out.reserve_exact(capacity);
-    tokenizer.run()?;
-    let tokens = tokenizer.out;
+    let base = TextSpan::try_arena(pool.arena.len(), text.len())?;
+    let tokens = tokenize_part(text, pool, base, literate_haskell, context, false)?;
     pool.arena.push_str(text);
     Ok(tokens)
 }
@@ -159,17 +148,27 @@ pub fn tokenize_for_include(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
+    let base = TextSpan::try_source(0, text.len())?;
+    tokenize_part(text, pool, base, literate_haskell, context, true)
+}
+
+fn tokenize_part(
+    text: &str,
+    pool: &mut TextPool,
+    base: TextSpan,
+    literate_haskell: bool,
+    context: &Context,
+    stop_at_endinput: bool,
+) -> R<Vec<Tok>> {
     if context.check_deadline().is_err() {
         return Err(Stop::Late);
     }
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let base_start = TextSpan::try_source(0, text.len())?.start;
-    let capacity = (text.len() / 3).min(4096) + 8;
-    let mut tokenizer = Tokenizer::new(text, pool, base_start, literate_haskell, context);
-    tokenizer.out.reserve_exact(capacity);
-    tokenizer.stop_at_endinput = true;
+    let mut tokenizer = Tokenizer::new(text, pool, base.start, literate_haskell, context);
+    tokenizer.out.reserve_exact((text.len() / 3).min(4096) + 8);
+    tokenizer.stop_at_endinput = stop_at_endinput;
     tokenizer.run()?;
     Ok(tokenizer.out)
 }

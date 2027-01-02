@@ -411,45 +411,23 @@ fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) ->
 }
 
 fn format_family(name: &str) -> &str {
-    match FormatId::from_name(name) {
-        Some(
-            FormatId::Html
-            | FormatId::Html4
-            | FormatId::Html5
-            | FormatId::Chunkedhtml
-            | FormatId::Revealjs
-            | FormatId::S5
-            | FormatId::Slidy
-            | FormatId::Slideous
-            | FormatId::Dzslides,
-        ) => "html",
-        Some(
-            FormatId::Markdown
-            | FormatId::MarkdownStrict
-            | FormatId::MarkdownPhpextra
-            | FormatId::MarkdownGithub
-            | FormatId::MarkdownMmd
-            | FormatId::Gfm
-            | FormatId::Commonmark
-            | FormatId::CommonmarkX
-            | FormatId::LlmMarkdown
-            | FormatId::MkdocsMd
-            | FormatId::HugoMd
-            | FormatId::StarlightMd
-            | FormatId::MystMd
-            | FormatId::Markua,
-        ) => "markdown",
-        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3) => "epub",
-        Some(FormatId::Latex | FormatId::Beamer) => "latex",
-        Some(FormatId::Asciidoc | FormatId::Asciidoctor | FormatId::AsciidocLegacy) => "asciidoc",
-        Some(FormatId::Docbook | FormatId::Docbook4 | FormatId::Docbook5) => "docbook",
-        Some(
-            FormatId::Jats
-            | FormatId::JatsArchiving
-            | FormatId::JatsArticleauthoring
-            | FormatId::JatsPublishing,
-        ) => "jats",
-        _ => name,
+    let Some(format) = FormatId::from_name(name) else {
+        return name;
+    };
+    let extension = output_extension(name);
+    match format {
+        FormatId::Latex | FormatId::Beamer => "latex",
+        FormatId::Docbook | FormatId::Docbook4 | FormatId::Docbook5 => "docbook",
+        FormatId::Jats
+        | FormatId::JatsArchiving
+        | FormatId::JatsArticleauthoring
+        | FormatId::JatsPublishing => "jats",
+        _ => match (extension, FormatId::from_name(extension)) {
+            ("md", _) => "markdown",
+            ("adoc", _) => "asciidoc",
+            (_, Some(FormatId::Html | FormatId::Epub)) => extension,
+            _ => name,
+        },
     }
 }
 

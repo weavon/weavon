@@ -436,15 +436,7 @@ impl Host for NativeHost {
     }
 
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
-        check_environment_change(name, value)?;
-        let mut changes = environment_changes();
-        let val = value.map(crate::shared::text_from);
-        if let Some((_, slot)) = changes.iter_mut().find(|(k, _)| k == name) {
-            *slot = val;
-        } else {
-            changes.push((crate::shared::text_from(name), val));
-        }
-        Ok(())
+        change_environment(&mut environment_changes(), name, value)
     }
 
     fn run_process(
@@ -530,14 +522,23 @@ pub(super) fn success_body(url: &str, response: FetchResponse) -> Result<(Vec<u8
     }
 }
 
-/// Refuses an empty variable name, a name with `=` or NUL, and a value
-/// with NUL.
-pub(super) fn check_environment_change(name: &str, value: Option<&str>) -> io::Result<()> {
+/// Adds a changed variable to `changes`, and refuses an empty name, a name
+/// with `=` or NUL, and a value with NUL.
+pub(super) fn change_environment(
+    changes: &mut Vec<(Text, Option<Text>)>,
+    name: &str,
+    value: Option<&str>,
+) -> io::Result<()> {
     if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|v| v.contains('\0')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             weavon_ast::join_text!(name, ": not a valid environment variable"),
         ));
+    }
+    let value = value.map(crate::shared::text_from);
+    match changes.iter_mut().find(|(k, _)| k == name) {
+        Some((_, slot)) => *slot = value,
+        None => changes.push((crate::shared::text_from(name), value)),
     }
     Ok(())
 }
