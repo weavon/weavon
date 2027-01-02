@@ -246,6 +246,36 @@ pub fn numeric_entity(digits: &str, hex: bool) -> Option<char> {
     )
 }
 
+/// Replaces each code that starts with `mark` and ends with `;` by its
+/// character. A code that `decode` does not know stays in the text. A code has
+/// at most `longest` bytes, so a long run of `mark` takes linear time.
+///
+/// ```
+/// use weavon_core::shared::replace_codes;
+///
+/// let decode = |name: &str| (name == "lt").then_some('<');
+/// assert_eq!(replace_codes("&lt; &gt; &&lt", '&', 2, decode), "< &gt; &&lt");
+/// ```
+pub fn replace_codes(
+    text: &str,
+    mark: char,
+    longest: usize,
+    decode: fn(&str) -> Option<char>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(mark) {
+        out.push_str(before);
+        let end = after.bytes().take(longest + 1).position(|b| b == b';');
+        let code = end.and_then(|end| Some((decode(after.get(..end)?)?, after.get(end + 1..)?)));
+        let (c, tail) = code.unwrap_or((mark, after));
+        out.push(c);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 thread_local! {
     static TABLE_USES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

@@ -94,7 +94,7 @@ pub use digest::{Sha256Hasher, sha256, sha256_hex, sha256_parts};
 pub use dimension::split_dimension;
 pub use dimension::{Dimension, Unit, decimal_text, show_fixed};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
-pub use entities::{entity_name, named_entity, numeric_entity};
+pub use entities::{entity_name, named_entity, numeric_entity, replace_codes};
 pub use escape::{Quotes, escape_html, escape_html_into, has_image_extension, image_file_name};
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::{blocks_into_inlines, blocks_to_inlines};

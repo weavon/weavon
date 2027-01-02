@@ -6,6 +6,8 @@
 //! renderer asks for are read, and an unknown key is ignored, as Mermaid
 //! ignores it.
 
+use super::source::unquote;
+
 /// The largest nesting depth of a configuration value.
 const MAX_DEPTH: usize = 32;
 /// The largest number of entries in one mapping.
@@ -364,16 +366,6 @@ impl Flow<'_> {
         self.at += 4;
         u16::from_str_radix(hex, 16).ok()
     }
-}
-
-/// Removes the matching quotes around a scalar.
-fn unquote(text: &str) -> String {
-    for quote in ['"', '\''] {
-        if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
-            return inner.to_owned();
-        }
-    }
-    text.to_owned()
 }
 
 #[cfg(test)]

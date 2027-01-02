@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::lists::CollectVec as _;
-use weavon::shared::IntoText;
+use weavon::shared::{IntoText, replace_codes};
 
 /// Maximum JSON nesting depth when parsing `<script type="application/ld+json">`.
 const MAX_JSON_LD_DEPTH: usize = 64;
@@ -367,45 +367,22 @@ fn extract_json_ld_authors(
 }
 
 fn decode_html_entities(input: &str) -> String {
-    if !input.contains('&') {
-        return input.to_owned();
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(rest.at(..amp));
-        let after_amp = rest.at(amp + 1..);
-        let Some(semi) = after_amp.find(';').filter(|&idx| idx <= 12) else {
-            out.push('&');
-            rest = after_amp;
-            continue;
-        };
-        let entity = after_amp.at(..semi);
-        let decoded = weavon::ast::match_name! { entity,
+    replace_codes(input, '&', 12, |entity| {
+        weavon::ast::match_name! { entity,
             "amp" => Some('&'),
             "lt" => Some('<'),
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
             "nbsp" => Some('\u{00A0}'),
-            _ => entity.strip_prefix('#').and_then(|num| {
-                let code =
-                    if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
-                        u32::from_str_radix(hex, 16).ok()?
-                    } else {
-                        num.parse::<u32>().ok()?
-                    };
+            _ => {
+                let number = entity.strip_prefix('#')?;
+                let code = match number.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                    None => number.parse().ok()?,
+                };
                 char::from_u32(code)
-            }),
-        };
-        if let Some(ch) = decoded {
-            out.push(ch);
-            rest = after_amp.at(semi + 1..);
-        } else {
-            out.push('&');
-            rest = after_amp;
+            }
         }
-    }
-    out.push_str(rest);
-    out
+    })
 }
