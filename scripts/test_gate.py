@@ -411,7 +411,7 @@ class WorkflowAuditTests(GateTestCase):
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
         reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 45\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
-        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 20\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
 
     def test_planted_fault_gate_step_turned_off_by_if_fails(self) -> None:

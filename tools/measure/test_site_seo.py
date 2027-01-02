@@ -1735,6 +1735,14 @@ class SiteSeoTests(unittest.TestCase):
         self.assertIn("<code>foo_bar</code>", rendered)
         self.assertIn('"dateModified":"2027-02-02"', rendered)
 
+    def test_palette_pages_cover_palette_guides(self) -> None:
+        build_site = importlib.import_module("build_site")
+        app = (SITE / "app.js").read_text(encoding="utf-8")
+        block = app.split("const PALETTE_PAGES = [", 1)[1].split("];", 1)[0]
+        hrefs = set(re.findall(r'\["([^"]+)"', block))
+        missing = [href for href, _ in build_site.PALETTE_GUIDES if href not in hrefs]
+        self.assertEqual(missing, [], "PALETTE_PAGES in site/app.js must list every PALETTE_GUIDES page")
+
     def test_generator_output_is_in_sync(self) -> None:
         spec = importlib.util.spec_from_file_location("build_site", ROOT / "tools/site/build_site.py")
         module = importlib.util.module_from_spec(spec)

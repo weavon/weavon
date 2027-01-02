@@ -13,6 +13,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -246,7 +247,13 @@ class TestSingleSourceFacts(unittest.TestCase):
 
         self._mutate_file(
             "PRIVACY.md",
-            lambda text: text.replace("Last updated 1 January 2027.", "Last updated 2 January 2027.", 1),
+            lambda text: re.sub(
+                r"^Last updated \d{1,2} [A-Z][a-z]+ \d{4}\.$",
+                "Last updated 3 January 2027.",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            ),
         )
         _, findings = check_facts.check_repo(self.tmp_root)
         stale_paths = {f.path for f in findings if f.status == "stale" and f.fact == "site_generated"}

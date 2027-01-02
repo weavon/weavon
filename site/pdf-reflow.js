@@ -283,7 +283,7 @@ async function openFile(file) {
     loading = null;
     engine.write(packed);
     const view = engine.json(engine.run(OPEN));
-    doc = { name: file.name, packed, engine, edits: new Map(), drafts: new Map(), undo: [], redo: [], id: 0, cell: 0 };
+    doc = { name: file.name, packed, engine, edits: new Map(), originals: new Map(), drafts: new Map(), undo: [], redo: [], id: 0, cell: 0 };
     revision = 0;
     $("paper").dataset.revision = "0";
     delete state.edit;
@@ -355,9 +355,10 @@ async function restore() {
 
 /** Send the text of the selected block to the page, or keep it as a draft. */
 function put(text) {
-  const { id, cell, engine, drafts, edits } = doc;
+  const { id, cell, engine, drafts, edits, originals } = doc;
   const at = key(id, cell);
   const page = doc.view.page;
+  if (!originals.has(at)) originals.set(at, doc.text);
   doc.text = text;
   try {
     engine.type(text);
@@ -365,7 +366,8 @@ function put(text) {
     const result = engine.run(EDIT, id, cell);
     state.computeMs = String(performance.now() - start);
     drafts.delete(at);
-    edits.set(at, text);
+    if (text === originals.get(at)) edits.delete(at);
+    else edits.set(at, text);
     state.edit = "done";
     paint(engine.json(result));
     if (page !== doc.view.page) reveal();

@@ -11,6 +11,7 @@ on:
     paths:
       - "site/**"
       - "companions/**"
+      - "crates/weavon-alloc/**"
       - "crates/weavon-base/**"
       - "crates/weavon-data/data/fonts/arimo-*.ttf"
       - "crates/weavon-opc-kernel/**"
@@ -61,7 +62,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       pages: read
