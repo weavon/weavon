@@ -9,27 +9,19 @@
 )]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
 use std::time::Instant;
 
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+use weavon_testkit::folder::Folder;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-build-safety-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("build-safety-{label}")))
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -104,12 +96,6 @@ impl Work {
         walk(&root, &root, &mut found);
         found.sort_unstable();
         found
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

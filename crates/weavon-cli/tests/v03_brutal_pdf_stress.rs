@@ -15,27 +15,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct TempDir(PathBuf);
+struct TempDir(Folder);
 
 impl TempDir {
     fn new(label: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-v03-brutal-{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("v03-brutal-{label}")))
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -20,6 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use weavon_archive::zip::ArchiveWriter;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const RESULTS: &str = "tests/data/broken-archives.tsv";
@@ -704,23 +705,11 @@ fn line(name: &str, result: &Outcome) -> String {
     )
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-broken-archives-{label}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Work(dir)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        Work(Folder::new(&format!("broken-archives-{label}")))
     }
 }
 

@@ -11,15 +11,13 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 use weavon::{Context, ReaderOptions, SCANNED_PAGE_DIAGNOSTIC_CODE};
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const RECORD_DIR_VAR: &str = "WEAVON_TEST_OCR_RECORD";
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
 #[test]
 fn fake_ocr_command() {
     let Some(folder) = std::env::var_os(RECORD_DIR_VAR) else {
@@ -53,17 +51,11 @@ fn fake_ocr() -> String {
     )
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-ocr-bridge-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        fs::create_dir_all(root.join("record")).expect("make the test folder");
-        Self(root)
+        Self(Folder::new("ocr-bridge").with("record"))
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) {
@@ -104,12 +96,6 @@ impl Work {
             .collect();
         pages.sort();
         pages
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

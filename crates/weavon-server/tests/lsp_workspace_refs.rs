@@ -407,7 +407,7 @@ fn lsp_workspace_refs_stays_in_the_workspace_and_reads_only_regular_files() {
     outside.write("secret.md", "# Secret\n");
     outside.write("folder/also.md", link);
     let work = workspace("refs-inside");
-    let root = &work.folder.0;
+    let root = &*work.folder.0;
     symlink(outside.0.join("secret.md"), root.join("secret.md")).unwrap();
     symlink(outside.0.join("folder"), root.join("linked")).unwrap();
     symlink(root, root.join("loop")).unwrap();
@@ -501,7 +501,7 @@ fn lsp_workspace_refs_reads_a_folder_of_more_than_one_root_once() {
     }
     let link = "[a](../guide.md#set-up)\n";
     work.folder.write(".hidden/x.md", link);
-    let root = &work.folder.0;
+    let root = &*work.folder.0;
     let folder = |path: &std::path::Path| json!({"uri": uri(path), "name": "w"});
     let mut client = Client::start_with(json!({
         "capabilities": {},

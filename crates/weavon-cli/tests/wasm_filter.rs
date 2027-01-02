@@ -12,6 +12,8 @@ mod child_stdin;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 #[cfg(unix)]
 mod tool_path;
 
@@ -137,17 +139,11 @@ fn main() {
 
 /// A private work folder with a `.git` folder, so that the search for
 /// `weavon.yaml` stops in it. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-wasm-filter-{name}-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("the old work folder is removed");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("the work folder is made");
-        Work(dir)
+        Work(Folder::new(&format!("wasm-filter-{name}")).with(".git"))
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -222,12 +218,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

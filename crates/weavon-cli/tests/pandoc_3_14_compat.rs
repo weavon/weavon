@@ -10,21 +10,17 @@ mod child_stdin;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 mod eol;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-pandoc-3-14-{name}-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("remove old test directory");
-        }
-        std::fs::create_dir_all(&dir).expect("create test directory");
-        Self(dir)
+        Self(Folder::new(&format!("pandoc-3-14-{name}")))
     }
 
     fn write(&self, rel: &str, content: &str) -> PathBuf {
@@ -34,12 +30,6 @@ impl Work {
         }
         std::fs::write(&path, content).expect("write test file");
         path
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

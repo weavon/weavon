@@ -2,23 +2,21 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
 use std::process::Command;
 
 use flate2::read::ZlibDecoder;
 use serde_json::Value;
 use weavon_archive::zip::ArchiveWriter;
+use weavon_testkit::folder::Folder;
 use weavon_vector::Rgba8;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("preflight-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        Ok(Self(Folder::new(&format!("preflight-{name}"))))
     }
 
     fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
@@ -114,12 +112,6 @@ impl Work {
         Ok(serde_json::from_slice(&fs::read(
             self.0.join(format!("{name}.json")),
         )?)?)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

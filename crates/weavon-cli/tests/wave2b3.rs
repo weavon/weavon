@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use weavon_testkit::folder::Folder;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// Minimal valid 1x1 red RGBA PNG image (67 bytes).
@@ -24,20 +26,11 @@ const TINY_PNG: &[u8] = &[
     0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-wave2b3-{}-{}-{id}",
-            name,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".home")).expect("work dir created");
-        Work(dir)
+        Work(Folder::new(&format!("wave2b3-{name}")).with(".home"))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -102,12 +95,6 @@ impl Work {
 
     fn run_compat(&self, args: &[&str], stdin_text: &str) -> Run {
         self.run_env(args, stdin_text, &[("WEAVON_COMPAT", "pandoc-3.14")], None)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

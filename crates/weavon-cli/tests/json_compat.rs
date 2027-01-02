@@ -7,28 +7,20 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(tag: &str) -> Result<Self> {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-json-compat-{}-{}-{id}",
-            std::process::id(),
-            tag
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("docs"))?;
-        std::fs::create_dir_all(dir.join(".git"))?;
+        let dir = Folder::new(&format!("json-compat-{tag}"))
+            .with("docs")
+            .with(".git");
         std::fs::write(
             dir.join("notes.md"),
             "---\ntitle: Report\n---\n\n# 1 Intro\n\nContact ann@example.org about the plan.\n\n# 2 Details\n\nMore words for token truncation checks.\n",
@@ -137,12 +129,6 @@ impl Work {
         );
         std::fs::write(self.0.join(name), pdf)?;
         Ok(())
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

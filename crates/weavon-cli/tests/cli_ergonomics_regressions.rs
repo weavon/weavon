@@ -14,12 +14,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
+use weavon_testkit::folder::Folder;
 
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 // Minimal valid 1x1 red PNG.
 const TINY_PNG: &[u8] = &[
@@ -30,16 +29,11 @@ const TINY_PNG: &[u8] = &[
     0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("weavon-ergo-{label}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
+        Self(Folder::new(&format!("ergo-{label}")))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -60,12 +54,6 @@ impl Work {
             fs::create_dir_all(parent).expect("create parent");
         }
         fs::write(full, bytes).expect("write bytes");
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

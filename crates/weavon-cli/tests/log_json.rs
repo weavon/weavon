@@ -3,8 +3,10 @@
 
 #![allow(clippy::expect_used, reason = "test fixtures panic on broken setup")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -89,14 +91,11 @@ fn expected_pandoc_log(include_no_title: bool) -> String {
     )
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-log-json-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".home")).expect("work dir created");
+        let dir = Folder::new(&format!("log-json-{name}")).with(".home");
         std::fs::write(dir.join("in.md"), INPUT).expect("input written");
         std::fs::write(dir.join("i.png"), TINY_PNG).expect("image written");
         Work(dir)
@@ -133,12 +132,6 @@ impl Work {
         assert!(output.status.success(), "stderr={stderr}");
         let log = std::fs::read_to_string(self.path().join("log.json")).expect("log file");
         (log, stderr)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

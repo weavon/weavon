@@ -2,20 +2,17 @@
 
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
+use weavon_testkit::folder::Folder;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CLI: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("weavon-error-{name}-{}", std::process::id()));
-        fs::create_dir(&path)?;
-        fs::create_dir(path.join(".git"))?;
-        Ok(Self(path))
+        Ok(Self(Folder::new(&format!("error-{name}")).with(".git")))
     }
 
     fn run(&self, args: &[&str]) -> Result<Output> {
@@ -24,12 +21,6 @@ impl Work {
             .env_remove("WEAVON_COMPAT")
             .args(args)
             .output()?)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

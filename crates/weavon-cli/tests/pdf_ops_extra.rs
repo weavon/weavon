@@ -6,23 +6,19 @@
 mod fontless;
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use weavon::ast::json::{JsonKind, parse_value};
 use weavon::byte_source::SliceSource;
 use weavon::shared::sha256_hex;
 use weavon_cos::{CosDoc, CosLimits, Indirect, Object, Page};
+use weavon_testkit::folder::Folder;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-pdf-extra-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("pdf-extra-{name}")))
     }
 
     fn tagged(name: &str) -> Self {
@@ -95,12 +91,6 @@ impl Work {
                 .any(|n| n.ends_with(".tmp") || n.ends_with(".edited.pdf") || n == "out.pdf"),
             "{names:?}"
         );
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

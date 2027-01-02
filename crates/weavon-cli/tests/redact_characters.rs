@@ -4,28 +4,22 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use weavon::redact::{RedactOptions, RedactProfile};
 use weavon_archive::zip::ArchiveWriter;
 use weavon_cli::subcommands::redact::verify_redacted_output;
+use weavon_testkit::folder::Folder;
 
 const OUTPUTS: [&str; 7] = [
     "out.md", "out.html", "out.docx", "out.odt", "out.epub", "out.tex", "out.rtf",
 ];
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-redact-characters-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Work(dir)
+        Work(Folder::new(&format!("redact-characters-{name}")))
     }
 
     fn write(&self, name: &str, data: &[u8]) {
@@ -59,12 +53,6 @@ impl Work {
             fs::remove_file(self.0.join(output)).unwrap();
         }
         texts
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

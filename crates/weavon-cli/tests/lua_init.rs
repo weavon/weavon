@@ -8,6 +8,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 mod eol;
 
 const INIT: &str = "io.stderr:write('init\\n')\ngreeting = function() return 'from init.lua' end\n";
@@ -15,14 +17,11 @@ const FILTER: &str =
     "function Pandoc(doc) doc.blocks:insert(pandoc.Para(greeting())) return doc end\n";
 const HTML: &str = "<h1 id=\"hi\">Hi</h1>\n<p>from init.lua</p>\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-lua-init-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = Folder::new(&format!("lua-init-{name}")).with("home");
         let work = Work(dir);
         work.write("in.md", "# Hi\n");
         work.write("filter.lua", FILTER);
@@ -62,12 +61,6 @@ impl Work {
 
     fn compat(&self, args: &[&str]) -> Output {
         self.run("pandoc", args, &[])
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

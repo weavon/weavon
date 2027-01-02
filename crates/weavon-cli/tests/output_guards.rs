@@ -6,19 +6,15 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use weavon_testkit::folder::Folder;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Work {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-output-guard-{label}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the work folder is made");
-        Work(dir)
+        Work(Folder::new(&format!("output-guard-{label}")))
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -45,12 +41,6 @@ impl Work {
             .env_remove("WEAVON_CONFIG")
             .output()
             .expect("weavon runs")
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

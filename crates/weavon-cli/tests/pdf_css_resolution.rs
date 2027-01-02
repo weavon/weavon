@@ -8,22 +8,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use weavon_testkit::folder::Folder;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-pdf-css-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("clean old work dir");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("create work dir");
-        Work(dir)
+        Work(Folder::new(&format!("pdf-css-{name}")).with(".git"))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -36,12 +29,6 @@ impl Work {
             std::fs::create_dir_all(parent).expect("create parent dirs");
         }
         std::fs::write(&path, contents).expect("write fixture file");
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

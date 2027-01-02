@@ -19,6 +19,7 @@ use weavon::cache::BatchCache;
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::{CompatMode, Context, PureHost, ReaderOptions, default_extensions, formats};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+use weavon_testkit::folder::Folder;
 
 #[path = "wave5_books/citations.rs"]
 mod citations;
@@ -29,20 +30,11 @@ mod mobile_sidebar;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-wave5-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("clean old work dir");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("create work dir");
-        Work(dir)
+        Work(Folder::new(&format!("wave5-{name}")).with(".git"))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -56,12 +48,6 @@ impl Work {
         }
         std::fs::write(&path, contents).expect("write fixture file");
         path
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

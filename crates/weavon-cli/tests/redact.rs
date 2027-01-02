@@ -3,19 +3,17 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use weavon_archive::media::base64_encode;
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+use weavon_testkit::folder::Folder;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weavon-redact-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("sub")).unwrap();
+        let dir = Folder::new(&format!("redact-{name}")).with("sub");
         fs::write(dir.join("in.md"), SOURCE).unwrap();
         Work(dir)
     }
@@ -40,12 +38,6 @@ impl Work {
             "{args:?}"
         );
         assert_eq!(fs::read_to_string(self.0.join("in.md")).unwrap(), SOURCE);
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -4,20 +4,18 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 use weavon_archive::zip::ArchiveWriter;
+use weavon_testkit::folder::Folder;
 
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weavon-join-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        let dir = Folder::new(&format!("join-{name}"));
         let work = Self(dir);
         work.write("notes.md", "# Notes\n\nHello *there*.\n");
         work.write("data.csv", "City,People\nOslo,700\n");
@@ -82,12 +80,6 @@ impl Work {
         all.extend(args);
         all.extend(["-t", "html", "--wrap=none", "-o", "-"]);
         self.run(&all).replace("\r\n", "\n")
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

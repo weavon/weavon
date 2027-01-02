@@ -4,18 +4,18 @@
 
 #![allow(clippy::expect_used, reason = "a failed setup step stops the test")]
 
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+use weavon_testkit::folder::Folder;
 
 const COMPAT: &str = "--compat=pandoc";
 const MISSING: &str = "does not exist (No such file or directory)";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-3-15-files-{name}-{}", std::process::id()));
+        let dir = Folder::new(&format!("3-15-files-{name}"));
         for (path, text) in files {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().expect("a parent")).expect("make a folder");
@@ -58,12 +58,6 @@ impl Work {
     fn prints(&self, args: &[&str], text: &str) {
         let expected = (Some(0), text.to_owned(), String::new());
         assert_eq!(self.run(args), expected, "{args:?}");
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

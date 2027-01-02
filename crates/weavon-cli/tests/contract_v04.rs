@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
+use weavon_testkit::folder::Folder;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -62,12 +63,11 @@ fn broken(frozen: &str, live: &str) -> Option<String> {
     Some(diff)
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("weavon-contract-{}", std::process::id()));
-        std::fs::create_dir(&path)?;
+        let path = Folder::new("contract");
         let work = Self(path);
         std::fs::create_dir(work.0.join(".git"))?;
         std::fs::create_dir(work.0.join("docs"))?;
@@ -111,12 +111,6 @@ impl Work {
     fn json(&self, args: &str) -> Result<Value> {
         let out = self.run(args)?;
         Ok(serde_json::from_slice(&out.stdout).map_err(|e| format!("{args}: {e}: {out:?}"))?)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

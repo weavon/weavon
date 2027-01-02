@@ -12,20 +12,15 @@ use std::process::Command;
 
 use weavon::redact::{RedactOptions, RedactProfile};
 use weavon_cli::subcommands::redact::verify_redacted_output;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-pdf-redact-report-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("pdf-redact-report-{name}")))
     }
 
     fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
@@ -47,12 +42,6 @@ impl Work {
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

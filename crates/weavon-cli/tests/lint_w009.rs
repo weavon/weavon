@@ -12,22 +12,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 const BIB: &str = "@book{smith2020,\n  title = {A},\n  author = {Smith, Ann},\n  year = 2020\n}\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-lint-w009-{name}-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("clean old work dir");
-        }
-        std::fs::create_dir_all(dir.join("project/.git")).expect("create work dir");
-        Work(dir)
+        Work(Folder::new(&format!("lint-w009-{name}")).with("project/.git"))
     }
 
     fn project(&self) -> PathBuf {
@@ -102,12 +97,6 @@ impl Work {
             })
             .collect();
         (run.code, findings)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

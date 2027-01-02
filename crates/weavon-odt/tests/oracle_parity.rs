@@ -8,11 +8,12 @@
 )]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Pandoc, json};
 use weavon_core::{Context, Output, PureHost, WriterOptions};
+use weavon_testkit::folder::Folder;
 use weavon_testkit::parity::{
     archive_differences, oracle_command, run, success_bytes, text_difference,
 };
@@ -47,19 +48,11 @@ fn write(format: &str, doc: &Pandoc, options: &WriterOptions, context: &mut Cont
     }
 }
 
-struct Scratch(PathBuf);
+struct Scratch(Folder);
 
 impl Scratch {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("weavon-odt-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(Folder::new(&format!("odt-{label}")))
     }
 }
 

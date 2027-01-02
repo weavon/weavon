@@ -9,15 +9,12 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 const REPORT: &str =
     "---\ntitle: Quarterly report\n---\n# Summary\n\nSales rose in the third quarter.\n";
@@ -33,17 +30,11 @@ function Pandoc(doc)
 end
 ";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn report(label: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-build-report-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("build-report-{label}"));
         let work = Self(dir);
         work.write("report.md", REPORT);
         work.write("sales.csv", SALES);
@@ -114,12 +105,6 @@ impl Work {
             .map(str::to_owned)
             .unwrap_or_else(|| panic!("{archive} has no {suffix} entry"));
         zip.read(&name).unwrap().unwrap()
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

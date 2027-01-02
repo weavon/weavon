@@ -6,26 +6,17 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, from_slice};
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-merge-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        fs::create_dir(&root).expect("create test directory");
-        Self(root)
+        Self(Folder::new("merge"))
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) {
@@ -63,12 +54,6 @@ impl Work {
             String::from_utf8_lossy(&output.stderr),
         );
         output.stdout
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

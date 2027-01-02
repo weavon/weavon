@@ -1,18 +1,12 @@
-use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
-pub(super) struct TempDir(pub(super) PathBuf);
+use weavon_testkit::folder::Folder;
+
+pub(super) struct TempDir(pub(super) Folder);
 
 impl TempDir {
     pub(super) fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-check-fallback-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("pandoc")).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("check-fallback-{name}")).with("pandoc"))
     }
 
     pub(super) fn command(&self, args: &[&str]) -> Command {
@@ -37,11 +31,5 @@ impl TempDir {
             command.arg("--data-dir").arg(self.0.join("pandoc"));
         }
         command
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }

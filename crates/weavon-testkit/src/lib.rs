@@ -8,5 +8,6 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+pub mod folder;
 pub mod format_tests;
 pub mod parity;

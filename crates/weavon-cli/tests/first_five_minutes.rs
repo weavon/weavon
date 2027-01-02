@@ -14,26 +14,18 @@ mod child_stdin;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use weavon_testkit::folder::Folder;
 
 #[cfg(unix)]
 mod tool_path;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-first-5-min-{name}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
+        Self(Folder::new(&format!("first-5-min-{name}")))
     }
 
     fn write(&self, rel: &str, text: &str) {
@@ -77,12 +69,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

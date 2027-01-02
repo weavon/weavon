@@ -17,19 +17,15 @@ use std::process::{Command, Stdio};
 use weavon::redact::RedactOptions;
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_cli::subcommands::redact::verify_redacted_output;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weavon-feat7-{name}-{}", std::process::id()));
-        if dir.exists() {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("create work dir");
-        Self(dir)
+        Self(Folder::new(&format!("feat7-{name}")).with(".git"))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -65,12 +61,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

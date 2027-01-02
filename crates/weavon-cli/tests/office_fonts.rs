@@ -6,10 +6,11 @@
 mod child_stdin;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use weavon_archive::zip::ArchiveWriter;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -35,21 +36,11 @@ fn weavon() -> Command {
     command
 }
 
-struct TempDir(PathBuf);
+struct TempDir(Folder);
 
 impl TempDir {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-office-fonts-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("data/fonts")).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        Self(Folder::new(&format!("office-fonts-{name}")).with("data/fonts"))
     }
 }
 

@@ -16,6 +16,7 @@ use weavon_cos::{
     StandardClaims, parse_object, verify_redaction,
 };
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance, extract_pdf_audit_surface};
+use weavon_testkit::folder::Folder;
 
 #[path = "pdf_output_standards/false_claims.rs"]
 mod false_claims;
@@ -28,15 +29,11 @@ const DOCUMENT: &str = "---\ntitle: Contract\nlang: en\n---\n\n\
     | Item | Price |\n|:-----|------:|\n| Desk | 20 |\n\n\
     ## Delivery\n\nThe carrier brings each item in one week.\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-pdf-std-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("pdf-std-{name}")))
     }
 
     fn ok(&self, folder: &str, args: &[&str]) -> String {
@@ -50,12 +47,6 @@ impl Work {
         let messages = String::from_utf8_lossy(&result.stderr).into_owned();
         assert!(result.status.success(), "{args:?} {messages}");
         messages
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

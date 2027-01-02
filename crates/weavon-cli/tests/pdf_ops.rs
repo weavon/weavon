@@ -3,20 +3,19 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use weavon::byte_source::SliceSource;
 use weavon::shared::sha256_hex;
 use weavon_cos::{CosDoc, CosLimits, extract_pages, merge_documents};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+use weavon_testkit::folder::Folder;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weavon-pdf-{name}-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let dir = Folder::new(&format!("pdf-{name}"));
         let work = Self(dir);
         work.write("input.md", b"---\ntitle: Tagged pages\nlang: en\n---\n\n# Heading\n\nRead [the link](https://example.org/).\n");
         work.ok(&[
@@ -66,12 +65,6 @@ impl Work {
         String::from_utf8(result.stderr)
             .unwrap()
             .replace("\r\n", "\n")
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

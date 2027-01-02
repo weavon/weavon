@@ -16,6 +16,7 @@ use weavon_ast::{Block, Inline, Pandoc, json};
 use weavon_core::{
     Context, Extension, HighlightMethod, Host, NativeHost, Output, PureHost, WriterOptions,
 };
+use weavon_testkit::folder::Folder;
 use weavon_testkit::parity::{archive_differences, oracle_command, run, success_bytes};
 
 const EPOCH: &str = "1700000001";
@@ -325,19 +326,11 @@ fn diff(actual: &Element, expected: &Element, path: &str) -> Option<String> {
         })
 }
 
-struct Scratch(PathBuf);
+struct Scratch(Folder);
 
 impl Scratch {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("weavon-docx-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(Folder::new(&format!("docx-{label}")))
     }
 }
 
