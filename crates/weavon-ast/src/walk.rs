@@ -202,39 +202,29 @@ impl Walkable for MetaValue {
     }
 }
 
-impl Walkable for Vec<Block> {
-    #[inline(never)]
-    fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
-        for block in self.iter_mut() {
-            block.walk_mut(visitor);
-        }
-        visitor.blocks(self);
-    }
+macro_rules! walkable_list {
+    ($node:ident, $list:ident) => {
+        impl Walkable for Vec<$node> {
+            #[inline(never)]
+            fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
+                for node in self.iter_mut() {
+                    node.walk_mut(visitor);
+                }
+                visitor.$list(self);
+            }
 
-    #[inline(never)]
-    fn query(&self, visitor: &mut dyn Visitor) {
-        for block in self {
-            block.query(visitor);
+            #[inline(never)]
+            fn query(&self, visitor: &mut dyn Visitor) {
+                for node in self {
+                    node.query(visitor);
+                }
+            }
         }
-    }
+    };
 }
 
-impl Walkable for Vec<Inline> {
-    #[inline(never)]
-    fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {
-        for inline in self.iter_mut() {
-            inline.walk_mut(visitor);
-        }
-        visitor.inlines(self);
-    }
-
-    #[inline(never)]
-    fn query(&self, visitor: &mut dyn Visitor) {
-        for inline in self {
-            inline.query(visitor);
-        }
-    }
-}
+walkable_list!(Block, blocks);
+walkable_list!(Inline, inlines);
 
 impl Walkable for Caption {
     fn walk_mut(&mut self, visitor: &mut dyn VisitorMut) {

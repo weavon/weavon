@@ -4,11 +4,50 @@
 use std::borrow::Cow;
 
 use weavon_ast::SortColdFn as _;
-use weavon_ast::{Attr, Block, Inline, Target};
+use weavon_ast::{Attr, Block, Inline, Pandoc, Target};
 use weavon_core::shared::{IdentifierSet, auto_identifier, text_from, words_to_inlines};
-use weavon_core::{Context, Extensions, Result};
+use weavon_core::{Context, Extensions, Result, Source, Sources};
 
 use crate::lines::Lines;
+
+/// Declares the properties of a record in their output order. Each row gives
+/// the name of a property, its label and the kind of its value.
+macro_rules! record_fields {
+    ($($name:literal $label:literal $kind:ident),+ $(,)?) => {
+        const FIELD_NAMES: &str = concat!($($name, "\0", $label, "\0"),+);
+        const FIELD_KINDS: &[Kind] = &[$(Kind::$kind),+];
+    };
+}
+pub(crate) use record_fields;
+
+/// Returns the position, the label and the kind of the property `name`.
+pub(crate) fn field_of<K: Copy>(
+    names: &'static str,
+    kinds: &[K],
+    name: &str,
+) -> Option<(usize, &'static str, K)> {
+    let mut parts = names.split('\0');
+    kinds.iter().enumerate().find_map(|(order, &kind)| {
+        let (known, label) = (parts.next()?, parts.next()?);
+        known
+            .eq_ignore_ascii_case(name)
+            .then_some((order, label, kind))
+    })
+}
+
+/// Reads the records of each source into one document.
+pub(crate) fn read_all(
+    sources: &Sources,
+    context: &mut Context,
+    read: fn(&Source, &mut Context, &mut IdentifierSet, &mut Pandoc) -> Result<()>,
+) -> Result<Pandoc> {
+    let mut doc = Pandoc::default();
+    let mut ids = IdentifierSet::new();
+    for source in &sources.0 {
+        read(source, context, &mut ids, &mut doc)?;
+    }
+    Ok(doc)
+}
 
 /// Returns the next content line. A line that starts with a space or a tab
 /// continues the line before it. In a quoted-printable value of vCard 2.1, a

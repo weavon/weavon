@@ -8,8 +8,8 @@ use weavon_core::{Context, Error, Result, Source, Sources};
 
 use crate::lines::{Lines, Skipped, check_open};
 use crate::records::{
-    ContentLine, Field, Record, components, email_link, joined, lines_to_inlines, link, unescape,
-    unfolded,
+    ContentLine, Field, Record, components, email_link, field_of, joined, lines_to_inlines, link,
+    read_all, record_fields, unescape, unfolded,
 };
 
 #[derive(Clone, Copy)]
@@ -23,45 +23,25 @@ enum Kind {
     Date,
 }
 
-const FIELD_NAMES: &str = "NICKNAME\0Nickname\0\
-ORG\0Organization\0\
-TITLE\0Title\0\
-ROLE\0Role\0\
-EMAIL\0Email\0\
-TEL\0Phone\0\
-ADR\0Address\0\
-URL\0URL\0\
-IMPP\0Messaging\0\
-X-SOCIALPROFILE\0Profile\0\
-BDAY\0Birthday\0\
-ANNIVERSARY\0Anniversary\0\
-LANG\0Language\0\
-CATEGORIES\0Categories";
-
-const FIELD_KINDS: [Kind; 14] = [
-    Kind::List,
-    Kind::Parts,
-    Kind::Text,
-    Kind::Text,
-    Kind::Email,
-    Kind::Phone,
-    Kind::Parts,
-    Kind::Link,
-    Kind::Text,
-    Kind::Link,
-    Kind::Date,
-    Kind::Date,
-    Kind::Text,
-    Kind::List,
-];
+record_fields! {
+    "NICKNAME" "Nickname" List,
+    "ORG" "Organization" Parts,
+    "TITLE" "Title" Text,
+    "ROLE" "Role" Text,
+    "EMAIL" "Email" Email,
+    "TEL" "Phone" Phone,
+    "ADR" "Address" Parts,
+    "URL" "URL" Link,
+    "IMPP" "Messaging" Text,
+    "X-SOCIALPROFILE" "Profile" Link,
+    "BDAY" "Birthday" Date,
+    "ANNIVERSARY" "Anniversary" Date,
+    "LANG" "Language" Text,
+    "CATEGORIES" "Categories" List,
+}
 
 pub(crate) fn read(sources: &Sources, context: &mut Context) -> Result<Pandoc> {
-    let mut doc = Pandoc::default();
-    let mut ids = IdentifierSet::new();
-    for source in &sources.0 {
-        read_source(source, context, &mut ids, &mut doc)?;
-    }
-    Ok(doc)
+    read_all(sources, context, read_source)
 }
 
 fn read_source(
@@ -146,19 +126,12 @@ fn property(line: &ContentLine<'_>, value: &str, card: &mut Record) {
         weavon_data::push2(&mut card.text, &unescape(value), "\n\n");
         return;
     }
-    let mut parts = FIELD_NAMES.split('\0');
-    for (order, &kind) in FIELD_KINDS.iter().enumerate() {
-        let (Some(name), Some(label)) = (parts.next(), parts.next()) else {
-            break;
-        };
-        if is(name) {
-            card.fields.push(Field {
-                order,
-                label: weavon_data::concat2(label, &types(line)),
-                value: field_value(value, kind),
-            });
-            break;
-        }
+    if let Some((order, label, kind)) = field_of(FIELD_NAMES, FIELD_KINDS, line.name) {
+        card.fields.push(Field {
+            order,
+            label: weavon_data::concat2(label, &types(line)),
+            value: field_value(value, kind),
+        });
     }
 }
 

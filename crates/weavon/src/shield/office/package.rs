@@ -187,9 +187,23 @@ pub(super) fn union(parts: &mut Vec<String>, more: &[&str]) {
 }
 
 pub(super) struct PartKind {
-    pub(super) relationship: &'static str,
-    pub(super) prefix: &'static str,
-    pub(super) rule: Option<Rule>,
+    relationship: &'static str,
+    prefix: &'static str,
+    rule: Option<Rule>,
+}
+
+impl PartKind {
+    pub(super) const fn new(
+        relationship: &'static str,
+        prefix: &'static str,
+        rule: Option<Rule>,
+    ) -> Self {
+        PartKind {
+            relationship,
+            prefix,
+            rule,
+        }
+    }
 }
 
 pub(super) fn parts(

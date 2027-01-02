@@ -105,27 +105,6 @@ macro_rules! walks {
                 }
             }
 
-            /// Gives each part to `visit`.
-            pub fn $each_part<'a>(&'a $($change)? self, visit: &mut dyn FnMut($part<'a>)) {
-                self.$all_parts(&mut |part| {
-                    visit(part);
-                    true
-                });
-            }
-
-            /// Gives each part to `visit` until one returns an error.
-            pub fn $try_each_part<'a, E>(
-                &'a $($change)? self,
-                visit: &mut dyn FnMut($part<'a>) -> Result<(), E>,
-            ) -> Result<(), E> {
-                let mut result = Ok(());
-                self.$all_parts(&mut |part| {
-                    result = visit(part);
-                    result.is_ok()
-                });
-                result
-            }
-
             /// Returns the attributes of the block, or `None` for a block that
             /// has none.
             pub fn $attr(&$($change)? self) -> Option<&$($change)? Attr> {
@@ -148,6 +127,9 @@ macro_rules! walks {
                 }
             }
         }
+
+        walks!(@visits Block, [$($change)?], $part, $all_parts, $each_part, $try_each_part);
+        walks!(@visits Inline, [$($change)?], $part, $all_parts, $each_part, $try_each_part);
 
         impl Inline {
             /// Returns the inlines that this inline wraps, or `None` for an
@@ -193,6 +175,21 @@ macro_rules! walks {
                 }
             }
 
+            /// Returns the attributes of the inline, or `None` for an inline
+            /// that has none.
+            pub fn $attr(&$($change)? self) -> Option<&$($change)? Attr> {
+                Some(match self {
+                    Inline::Code(b) => &$($change)? b.0,
+                    Inline::Link(b) | Inline::Image(b) => &$($change)? b.0,
+                    Inline::Span(b) => &$($change)? b.0,
+                    _ => return None,
+                })
+            }
+        }
+    };
+    (@visits $node:ident, [$($change:tt)?], $part:ident, $all_parts:ident, $each_part:ident,
+     $try_each_part:ident) => {
+        impl $node {
             /// Gives each part to `visit`.
             pub fn $each_part<'a>(&'a $($change)? self, visit: &mut dyn FnMut($part<'a>)) {
                 self.$all_parts(&mut |part| {
@@ -212,17 +209,6 @@ macro_rules! walks {
                     result.is_ok()
                 });
                 result
-            }
-
-            /// Returns the attributes of the inline, or `None` for an inline
-            /// that has none.
-            pub fn $attr(&$($change)? self) -> Option<&$($change)? Attr> {
-                Some(match self {
-                    Inline::Code(b) => &$($change)? b.0,
-                    Inline::Link(b) | Inline::Image(b) => &$($change)? b.0,
-                    Inline::Span(b) => &$($change)? b.0,
-                    _ => return None,
-                })
             }
         }
     };

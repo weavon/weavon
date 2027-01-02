@@ -203,39 +203,32 @@ trait Node: Sized {
     ) -> Result<(), WalkError<V::Error>>;
 }
 
-impl Node for Block {
-    fn enter<V: TryVisitorMut + ?Sized>(&mut self, v: &mut V) -> Result<VisitAction, V::Error> {
-        v.enter_block(self)
-    }
+macro_rules! node {
+    ($node:ident, $enter:ident, $visit:ident) => {
+        impl Node for $node {
+            fn enter<V: TryVisitorMut + ?Sized>(
+                &mut self,
+                v: &mut V,
+            ) -> Result<VisitAction, V::Error> {
+                v.$enter(self)
+            }
 
-    fn visit<V: TryVisitorMut + ?Sized>(self, v: &mut V) -> Result<Vec<Self>, V::Error> {
-        v.visit_block(self)
-    }
+            fn visit<V: TryVisitorMut + ?Sized>(self, v: &mut V) -> Result<Vec<Self>, V::Error> {
+                v.$visit(self)
+            }
 
-    fn children<V: TryVisitorMut + ?Sized>(
-        &mut self,
-        walker: &mut Walker<'_, V>,
-    ) -> Result<(), WalkError<V::Error>> {
-        self.try_each_part_mut(&mut |part| walker.part(part))
-    }
+            fn children<V: TryVisitorMut + ?Sized>(
+                &mut self,
+                walker: &mut Walker<'_, V>,
+            ) -> Result<(), WalkError<V::Error>> {
+                self.try_each_part_mut(&mut |part| walker.part(part))
+            }
+        }
+    };
 }
 
-impl Node for Inline {
-    fn enter<V: TryVisitorMut + ?Sized>(&mut self, v: &mut V) -> Result<VisitAction, V::Error> {
-        v.enter_inline(self)
-    }
-
-    fn visit<V: TryVisitorMut + ?Sized>(self, v: &mut V) -> Result<Vec<Self>, V::Error> {
-        v.visit_inline(self)
-    }
-
-    fn children<V: TryVisitorMut + ?Sized>(
-        &mut self,
-        walker: &mut Walker<'_, V>,
-    ) -> Result<(), WalkError<V::Error>> {
-        self.try_each_part_mut(&mut |part| walker.part(part))
-    }
-}
+node!(Block, enter_block, visit_block);
+node!(Inline, enter_inline, visit_inline);
 
 impl<'v, V: TryVisitorMut + ?Sized> Walker<'v, V> {
     fn new(visitor: &'v mut V, config: WalkConfig) -> Self {

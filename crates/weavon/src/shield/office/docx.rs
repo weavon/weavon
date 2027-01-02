@@ -184,36 +184,16 @@ struct Walker<'s, 'o> {
 /// The text of a header or a footer is not in the converted document, so the
 /// scan checks it as a package part.
 const PARTS: [PartKind; 6] = [
-    PartKind {
-        relationship: "header",
-        prefix: "word/header",
-        rule: Some(rules::OFFICE_META),
-    },
-    PartKind {
-        relationship: "footer",
-        prefix: "word/footer",
-        rule: Some(rules::OFFICE_META),
-    },
-    PartKind {
-        relationship: "footnotes",
-        prefix: "word/footnotes",
-        rule: None,
-    },
-    PartKind {
-        relationship: "endnotes",
-        prefix: "word/endnotes",
-        rule: None,
-    },
-    PartKind {
-        relationship: "comments",
-        prefix: "word/comments",
-        rule: Some(rules::OFFICE_COMMENT),
-    },
-    PartKind {
-        relationship: "glossaryDocument",
-        prefix: "word/glossary/",
-        rule: Some(rules::OFFICE_HIDDEN),
-    },
+    PartKind::new("header", "word/header", Some(rules::OFFICE_META)),
+    PartKind::new("footer", "word/footer", Some(rules::OFFICE_META)),
+    PartKind::new("footnotes", "word/footnotes", None),
+    PartKind::new("endnotes", "word/endnotes", None),
+    PartKind::new("comments", "word/comments", Some(rules::OFFICE_COMMENT)),
+    PartKind::new(
+        "glossaryDocument",
+        "word/glossary/",
+        Some(rules::OFFICE_HIDDEN),
+    ),
 ];
 
 pub(super) fn scan(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str, root: &XmlElement) {
