@@ -159,7 +159,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         read: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> (R<Block>, bool),
     ) -> R<()> {
         let start = self.snapshot();
-        self.group(|parser| {
+        self.0.group(|parser| {
+            let parser = &mut Cold(parser);
             parser.bump();
             parser.skip_argument_tokens();
             match (read(parser), start) {
