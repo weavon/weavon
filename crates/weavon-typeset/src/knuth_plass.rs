@@ -39,7 +39,7 @@ use cjk_items::build_items_cjk;
 use cjk_lines::build_lines_cjk;
 use cjk_runs::{CjkRunBreak, cjk_latin_run_breaks, emit_cjk_transition, mono_edge_class};
 use items::{BuiltItems, build_items, peek_next_piece_char, push_space_glue, push_text_box};
-use lines::{build_lines, payload_to_seg_take};
+use lines::{LineFrame, build_lines, payload_to_seg_take, place_lines};
 use solve::{Solver, line_left_protrusion, line_right_protrusion};
 
 /// Penalty representing an impossible break (`+infinity`).
@@ -606,10 +606,12 @@ fn break_subparagraph(
     let prefix = &scratch.prefix;
     let lines = match breaks {
         None => wrap_with_soft_hyphens(pieces, config.width, allow_soft_hyphens, ts)?,
-        Some(breaks) if has_cjk_items => build_lines_cjk(
+        Some(breaks) if has_cjk_items => {
+            build_lines_cjk(&mut items, prefix, &breaks, &anchors, eff_config, ts)
+        }
+        Some(breaks) => build_lines(
             &mut items, prefix, &breaks, &anchors, eff_config, has_rtl, ts,
         ),
-        Some(breaks) => build_lines(&items, prefix, &breaks, &anchors, eff_config, has_rtl, ts),
     };
     items.clear();
     scratch.items = items;
