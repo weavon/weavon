@@ -38,423 +38,178 @@ impl MoveGroup {
     }
 }
 
-/// Identifier for all 63 approved Folio and Purl moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MoveId {
-    /// Single blink.
-    Blink,
-    /// Double blink.
-    BlinkTwice,
-    /// Looks left, down-left, right, up, and centre.
-    LookAround,
-    /// Flicks the right ear and glances over.
-    EarFlick,
-    /// Crosses eyes and wiggles nose.
-    Sniff,
-    /// Tilts head right then left.
-    Tilt,
-    /// Stretches upward and spreads paws.
-    Stretch,
-    /// Wide yawn.
-    Yawn,
-    /// Hums with swaying ears and alternating paws.
-    Hum,
-    /// Covers eyes with paws and pops out.
-    Peekaboo,
-    /// Ducks under the thread and pops up elsewhere.
-    Hide,
-    /// Winks right eye.
-    Wink,
-    /// Builds up and sneezes a bump along the thread.
-    Sneeze,
-    /// Circles eyes in dizziness.
-    Dizzy,
-    /// Short bouncy giggle.
-    Giggle,
-    /// Shy glances with folded ears.
-    Shy,
-    /// Heart eyes with gentle head tilt.
-    Love,
-    /// Happy three-nod yes.
-    Yes,
-    /// Side-to-side head shake no.
-    No,
+/// Declares [`MoveId`] from the moves of each group and their names in the
+/// reference prototype.
+macro_rules! moves {
+    ($($group:ident { $($(#[$doc:meta])* $id:ident $name:literal)+ })+) => {
+        /// Identifier for all 63 approved Folio and Purl moves.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum MoveId { $($($(#[$doc])* $id,)+)+ }
 
-    /// Plucks the thread and reacts to the returning bump.
-    Pluck,
-    /// Purl opens two loop eyes and Folio waves at them.
-    Purl,
-    /// Pulls bumps in along the thread.
-    Pull,
-    /// Slides across the thread and returns home.
-    Slide,
-    /// Chases a bump down the thread and hops back.
-    Chase,
-    /// Rides a bump passing underneath.
-    Ride,
+        impl MoveId {
+            /// Total number of moves (`63`).
+            pub const COUNT: usize = [$($($name),+),+].len();
 
-    /// Startup greeting: Purl's eyes open, then Folio rises and waves.
-    Hello,
-    /// Multi-file build progress with thread stitches.
-    Build,
-    /// Long single-file conversion pulling the thread.
-    Convert,
-    /// Thoughtful glances upward.
-    Think,
-    /// Impatient paw tapping while waiting.
-    Bored,
-    /// File-change bump alert in watch mode.
-    Change,
+            /// Ordered list of all 63 moves matching `MOVES` registration order.
+            pub const ALL: [Self; Self::COUNT] = [$($(Self::$id),+),+];
 
-    /// Standard completion with bow tie.
-    Success,
-    /// Sub-second completion with four rotating joys (calm after 12 wins).
-    Quick,
-    /// Third consecutive error: sad, deep breath, determined nods.
-    Courage,
-    /// Long (>30s) completion celebration.
-    Party,
-    /// Warning snag loop on the thread.
-    Warning,
-    /// First error: knot ties on the thread.
-    Error,
-    /// Second consecutive error: hides face behind paws.
-    Again,
-    /// First success after an error: knot unties and thread fills.
-    Relief,
-    /// Drifts off to sleep with a breathing loop bubble.
-    Sleep,
-    /// Wakes up with a bump and head shake.
-    Wake,
-    /// Farewell wave and dip below the thread.
-    Goodbye,
+            /// Canonical snake_case identifier matching the Python function name.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self { $($(Self::$id => $name,)+)+ }
+            }
 
-    /// Startled jump on first touch or double click.
-    Startle,
-    /// Nose wiggle reaction.
-    Boop,
-    /// Rubs poked eye.
-    PokeEye,
-    /// Covers both eyes and peeks with one.
-    Guard,
-    /// Flicks touched ear.
-    TouchEar,
-    /// Folds both ears down after repeated ear pokes.
-    FoldEars,
-    /// Enjoys a head pat.
-    Pat,
-    /// Laughs and wiggles when tickled.
-    Tickle,
-    /// Shows off the bow tie.
-    ShowBow,
-    /// Gives a high five with one paw.
-    HighFive,
-    /// Gives a high ten with both paws.
-    HighTen,
-    /// Springs upward after being held down.
-    Pop,
-    /// Quick nod during active work before returning to the thread.
-    Busy,
-    /// Comforted response after an error.
-    Comfort,
-    /// Sleepy smile when touched while tired.
-    Drowsy,
-    /// Big yawn when touched repeatedly while tired.
-    BigYawn,
-    /// Dizzy retreat after excessive touches.
-    Enough,
-    /// Flinches away from a fast incoming pointer.
-    Flinch,
-    /// Recovery after being dragged and dropped.
-    Drop,
-    /// Joyful welcome back after absence.
-    HelloAgain,
-    /// Loses balance on terminal resize.
-    Wobble,
+            /// Parses a snake_case move name into a [`MoveId`].
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|m| m.name() == name)
+            }
+
+            /// Category group of this move.
+            #[must_use]
+            pub const fn group(self) -> MoveGroup {
+                match self { $($(Self::$id)|+ => MoveGroup::$group,)+ }
+            }
+        }
+    };
 }
 
-impl MoveId {
-    /// Total number of moves (`63`).
-    pub const COUNT: usize = 63;
-
-    /// Ordered list of all 63 moves matching `MOVES` registration order.
-    pub const ALL: [Self; Self::COUNT] = [
-        Self::Blink,
-        Self::BlinkTwice,
-        Self::LookAround,
-        Self::EarFlick,
-        Self::Sniff,
-        Self::Tilt,
-        Self::Stretch,
-        Self::Yawn,
-        Self::Hum,
-        Self::Peekaboo,
-        Self::Hide,
-        Self::Wink,
-        Self::Sneeze,
-        Self::Dizzy,
-        Self::Giggle,
-        Self::Shy,
-        Self::Love,
-        Self::Yes,
-        Self::No,
-        Self::Pluck,
-        Self::Purl,
-        Self::Pull,
-        Self::Slide,
-        Self::Chase,
-        Self::Ride,
-        Self::Hello,
-        Self::Build,
-        Self::Convert,
-        Self::Think,
-        Self::Bored,
-        Self::Change,
-        Self::Success,
-        Self::Quick,
-        Self::Courage,
-        Self::Party,
-        Self::Warning,
-        Self::Error,
-        Self::Again,
-        Self::Relief,
-        Self::Sleep,
-        Self::Wake,
-        Self::Goodbye,
-        Self::Startle,
-        Self::Boop,
-        Self::PokeEye,
-        Self::Guard,
-        Self::TouchEar,
-        Self::FoldEars,
-        Self::Pat,
-        Self::Tickle,
-        Self::ShowBow,
-        Self::HighFive,
-        Self::HighTen,
-        Self::Pop,
-        Self::Busy,
-        Self::Comfort,
-        Self::Drowsy,
-        Self::BigYawn,
-        Self::Enough,
-        Self::Flinch,
-        Self::Drop,
-        Self::HelloAgain,
-        Self::Wobble,
-    ];
-
-    /// Canonical snake_case identifier matching the Python function name.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Blink => "blink",
-            Self::BlinkTwice => "blink_twice",
-            Self::LookAround => "look_around",
-            Self::EarFlick => "ear_flick",
-            Self::Sniff => "sniff",
-            Self::Tilt => "tilt",
-            Self::Stretch => "stretch",
-            Self::Yawn => "yawn",
-            Self::Hum => "hum",
-            Self::Peekaboo => "peekaboo",
-            Self::Hide => "hide",
-            Self::Wink => "wink",
-            Self::Sneeze => "sneeze",
-            Self::Dizzy => "dizzy",
-            Self::Giggle => "giggle",
-            Self::Shy => "shy",
-            Self::Love => "love",
-            Self::Yes => "yes",
-            Self::No => "no",
-            Self::Pluck => "pluck",
-            Self::Purl => "purl",
-            Self::Pull => "pull",
-            Self::Slide => "slide",
-            Self::Chase => "chase",
-            Self::Ride => "ride",
-            Self::Hello => "hello",
-            Self::Build => "build",
-            Self::Convert => "convert",
-            Self::Think => "think",
-            Self::Bored => "bored",
-            Self::Change => "change",
-            Self::Success => "success",
-            Self::Quick => "quick",
-            Self::Courage => "courage",
-            Self::Party => "party",
-            Self::Warning => "warning",
-            Self::Error => "error",
-            Self::Again => "again",
-            Self::Relief => "relief",
-            Self::Sleep => "sleep",
-            Self::Wake => "wake",
-            Self::Goodbye => "goodbye",
-            Self::Startle => "startle",
-            Self::Boop => "boop",
-            Self::PokeEye => "poke_eye",
-            Self::Guard => "guard",
-            Self::TouchEar => "touch_ear",
-            Self::FoldEars => "fold_ears",
-            Self::Pat => "pat",
-            Self::Tickle => "tickle",
-            Self::ShowBow => "show_bow",
-            Self::HighFive => "high_five",
-            Self::HighTen => "high_ten",
-            Self::Pop => "pop",
-            Self::Busy => "busy",
-            Self::Comfort => "comfort",
-            Self::Drowsy => "drowsy",
-            Self::BigYawn => "big_yawn",
-            Self::Enough => "enough",
-            Self::Flinch => "flinch",
-            Self::Drop => "drop",
-            Self::HelloAgain => "hello_again",
-            Self::Wobble => "wobble",
-        }
+moves! {
+    Alone {
+        /// Single blink.
+        Blink "blink"
+        /// Double blink.
+        BlinkTwice "blink_twice"
+        /// Looks left, down-left, right, up, and centre.
+        LookAround "look_around"
+        /// Flicks the right ear and glances over.
+        EarFlick "ear_flick"
+        /// Crosses eyes and wiggles nose.
+        Sniff "sniff"
+        /// Tilts head right then left.
+        Tilt "tilt"
+        /// Stretches upward and spreads paws.
+        Stretch "stretch"
+        /// Wide yawn.
+        Yawn "yawn"
+        /// Hums with swaying ears and alternating paws.
+        Hum "hum"
+        /// Covers eyes with paws and pops out.
+        Peekaboo "peekaboo"
+        /// Ducks under the thread and pops up elsewhere.
+        Hide "hide"
+        /// Winks right eye.
+        Wink "wink"
+        /// Builds up and sneezes a bump along the thread.
+        Sneeze "sneeze"
+        /// Circles eyes in dizziness.
+        Dizzy "dizzy"
+        /// Short bouncy giggle.
+        Giggle "giggle"
+        /// Shy glances with folded ears.
+        Shy "shy"
+        /// Heart eyes with gentle head tilt.
+        Love "love"
+        /// Happy three-nod yes.
+        Yes "yes"
+        /// Side-to-side head shake no.
+        No "no"
     }
-
-    /// Parses a snake_case move name into a [`MoveId`].
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.name() == name)
+    WithTheThread {
+        /// Plucks the thread and reacts to the returning bump.
+        Pluck "pluck"
+        /// Purl opens two loop eyes and Folio waves at them.
+        Purl "purl"
+        /// Pulls bumps in along the thread.
+        Pull "pull"
+        /// Slides across the thread and returns home.
+        Slide "slide"
+        /// Chases a bump down the thread and hops back.
+        Chase "chase"
+        /// Rides a bump passing underneath.
+        Ride "ride"
     }
-
-    /// Category group of this move.
-    #[must_use]
-    pub const fn group(self) -> MoveGroup {
-        match self {
-            Self::Blink
-            | Self::BlinkTwice
-            | Self::LookAround
-            | Self::EarFlick
-            | Self::Sniff
-            | Self::Tilt
-            | Self::Stretch
-            | Self::Yawn
-            | Self::Hum
-            | Self::Peekaboo
-            | Self::Hide
-            | Self::Wink
-            | Self::Sneeze
-            | Self::Dizzy
-            | Self::Giggle
-            | Self::Shy
-            | Self::Love
-            | Self::Yes
-            | Self::No => MoveGroup::Alone,
-            Self::Pluck | Self::Purl | Self::Pull | Self::Slide | Self::Chase | Self::Ride => {
-                MoveGroup::WithTheThread
-            }
-            Self::Hello
-            | Self::Build
-            | Self::Convert
-            | Self::Think
-            | Self::Bored
-            | Self::Change => MoveGroup::AtWork,
-            Self::Success
-            | Self::Quick
-            | Self::Courage
-            | Self::Party
-            | Self::Warning
-            | Self::Error
-            | Self::Again
-            | Self::Relief
-            | Self::Sleep
-            | Self::Wake
-            | Self::Goodbye => MoveGroup::HowItEnds,
-            Self::Startle
-            | Self::Boop
-            | Self::PokeEye
-            | Self::Guard
-            | Self::TouchEar
-            | Self::FoldEars
-            | Self::Pat
-            | Self::Tickle
-            | Self::ShowBow
-            | Self::HighFive
-            | Self::HighTen
-            | Self::Pop
-            | Self::Busy
-            | Self::Comfort
-            | Self::Drowsy
-            | Self::BigYawn
-            | Self::Enough
-            | Self::Flinch
-            | Self::Drop
-            | Self::HelloAgain
-            | Self::Wobble => MoveGroup::WithYou,
-        }
+    AtWork {
+        /// Startup greeting: Purl's eyes open, then Folio rises and waves.
+        Hello "hello"
+        /// Multi-file build progress with thread stitches.
+        Build "build"
+        /// Long single-file conversion pulling the thread.
+        Convert "convert"
+        /// Thoughtful glances upward.
+        Think "think"
+        /// Impatient paw tapping while waiting.
+        Bored "bored"
+        /// File-change bump alert in watch mode.
+        Change "change"
     }
-
-    /// Human-readable short caption matching the prototype metadata.
-    #[must_use]
-    pub const fn caption(self) -> &'static str {
-        match self {
-            Self::Blink => "Blinks",
-            Self::BlinkTwice => "Blinks two times",
-            Self::LookAround => "Looks around",
-            Self::EarFlick => "Flicks one ear",
-            Self::Sniff => "Sniffs",
-            Self::Tilt => "Tilts its head",
-            Self::Stretch => "Stretches",
-            Self::Yawn => "Yawns",
-            Self::Hum => "Hums a song",
-            Self::Peekaboo => "Plays peekaboo",
-            Self::Hide => "Hides, and comes up somewhere else",
-            Self::Wink => "Winks",
-            Self::Sneeze => "Sneezes",
-            Self::Dizzy => "Gets dizzy",
-            Self::Giggle => "Giggles",
-            Self::Shy => "Is shy",
-            Self::Love => "Loves you",
-            Self::Yes => "Says yes",
-            Self::No => "Says no",
-            Self::Pluck => "Plucks the thread, and the thread answers",
-            Self::Purl => "The thread looks back",
-            Self::Pull => "Pulls the thread in",
-            Self::Slide => "Slides along the thread",
-            Self::Chase => "Runs after a bump",
-            Self::Ride => "Rides a bump",
-            Self::Hello => "Says hello",
-            Self::Build => "Builds many files",
-            Self::Convert => "Converts one long file",
-            Self::Think => "Thinks",
-            Self::Bored => "Waits a long time",
-            Self::Change => "Sees a file change",
-            Self::Success => "Success",
-            Self::Quick => "Success after a short job",
-            Self::Courage => "The third error in a row",
-            Self::Party => "Success after a very long job",
-            Self::Warning => "Warning",
-            Self::Error => "Error",
-            Self::Again => "The same error again",
-            Self::Relief => "The error is gone",
-            Self::Sleep => "Falls asleep",
-            Self::Wake => "Wakes up",
-            Self::Goodbye => "Says goodbye",
-            Self::Startle => "The first touch",
-            Self::Boop => "You touch its nose",
-            Self::PokeEye => "You touch its eye",
-            Self::Guard => "You touch its eye again",
-            Self::TouchEar => "You touch its ear",
-            Self::FoldEars => "You touch its ear too many times",
-            Self::Pat => "You pat its head",
-            Self::Tickle => "You tickle it",
-            Self::ShowBow => "You touch its bow tie",
-            Self::HighFive => "You give it five",
-            Self::HighTen => "You give it ten",
-            Self::Pop => "You hold it down, and then you let go",
-            Self::Busy => "You touch it while it works",
-            Self::Comfort => "You touch it after an error",
-            Self::Drowsy => "You touch it when it is tired",
-            Self::BigYawn => "You touch it again when it is tired",
-            Self::Enough => "You touch it too much",
-            Self::Flinch => "The pointer comes fast",
-            Self::Drop => "You let it go",
-            Self::HelloAgain => "You come back",
-            Self::Wobble => "You change the size of the window",
-        }
+    HowItEnds {
+        /// Standard completion with bow tie.
+        Success "success"
+        /// Sub-second completion with four rotating joys (calm after 12 wins).
+        Quick "quick"
+        /// Third consecutive error: sad, deep breath, determined nods.
+        Courage "courage"
+        /// Long (>30s) completion celebration.
+        Party "party"
+        /// Warning snag loop on the thread.
+        Warning "warning"
+        /// First error: knot ties on the thread.
+        Error "error"
+        /// Second consecutive error: hides face behind paws.
+        Again "again"
+        /// First success after an error: knot unties and thread fills.
+        Relief "relief"
+        /// Drifts off to sleep with a breathing loop bubble.
+        Sleep "sleep"
+        /// Wakes up with a bump and head shake.
+        Wake "wake"
+        /// Farewell wave and dip below the thread.
+        Goodbye "goodbye"
+    }
+    WithYou {
+        /// Startled jump on first touch or double click.
+        Startle "startle"
+        /// Nose wiggle reaction.
+        Boop "boop"
+        /// Rubs poked eye.
+        PokeEye "poke_eye"
+        /// Covers both eyes and peeks with one.
+        Guard "guard"
+        /// Flicks touched ear.
+        TouchEar "touch_ear"
+        /// Folds both ears down after repeated ear pokes.
+        FoldEars "fold_ears"
+        /// Enjoys a head pat.
+        Pat "pat"
+        /// Laughs and wiggles when tickled.
+        Tickle "tickle"
+        /// Shows off the bow tie.
+        ShowBow "show_bow"
+        /// Gives a high five with one paw.
+        HighFive "high_five"
+        /// Gives a high ten with both paws.
+        HighTen "high_ten"
+        /// Springs upward after being held down.
+        Pop "pop"
+        /// Quick nod during active work before returning to the thread.
+        Busy "busy"
+        /// Comforted response after an error.
+        Comfort "comfort"
+        /// Sleepy smile when touched while tired.
+        Drowsy "drowsy"
+        /// Big yawn when touched repeatedly while tired.
+        BigYawn "big_yawn"
+        /// Dizzy retreat after excessive touches.
+        Enough "enough"
+        /// Flinches away from a fast incoming pointer.
+        Flinch "flinch"
+        /// Recovery after being dragged and dropped.
+        Drop "drop"
+        /// Joyful welcome back after absence.
+        HelloAgain "hello_again"
+        /// Loses balance on terminal resize.
+        Wobble "wobble"
     }
 }
 

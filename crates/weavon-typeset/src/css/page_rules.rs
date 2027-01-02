@@ -1,50 +1,33 @@
 use super::*;
 
-/// The sixteen CSS Paged Media margin-box positions. The six standard
-/// boxes keep the indices 0 to 5 so the boxes of existing rules stay in place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum MarginBoxPos {
-    TopLeft,
-    TopCenter,
-    TopRight,
-    BottomLeft,
-    BottomCenter,
-    BottomRight,
-    TopLeftCorner,
-    TopRightCorner,
-    BottomLeftCorner,
-    BottomRightCorner,
-    LeftTop,
-    LeftMiddle,
-    LeftBottom,
-    RightTop,
-    RightMiddle,
-    RightBottom,
+weavon_ast::listed_enum! {
+    /// The sixteen CSS Paged Media margin-box positions. The six standard
+    /// boxes keep the indices 0 to 5 so the boxes of existing rules stay in place.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(crate) enum MarginBoxPos {
+        TopLeft,
+        TopCenter,
+        TopRight,
+        BottomLeft,
+        BottomCenter,
+        BottomRight,
+        TopLeftCorner,
+        TopRightCorner,
+        BottomLeftCorner,
+        BottomRightCorner,
+        LeftTop,
+        LeftMiddle,
+        LeftBottom,
+        RightTop,
+        RightMiddle,
+        RightBottom,
+    }
 }
 
 /// The number of page-margin boxes.
-pub(crate) const MARGIN_BOX_COUNT: usize = 16;
+pub(crate) const MARGIN_BOX_COUNT: usize = MarginBoxPos::ALL.len();
 
 impl MarginBoxPos {
-    pub(crate) const ALL: [MarginBoxPos; MARGIN_BOX_COUNT] = [
-        MarginBoxPos::TopLeft,
-        MarginBoxPos::TopCenter,
-        MarginBoxPos::TopRight,
-        MarginBoxPos::BottomLeft,
-        MarginBoxPos::BottomCenter,
-        MarginBoxPos::BottomRight,
-        MarginBoxPos::TopLeftCorner,
-        MarginBoxPos::TopRightCorner,
-        MarginBoxPos::BottomLeftCorner,
-        MarginBoxPos::BottomRightCorner,
-        MarginBoxPos::LeftTop,
-        MarginBoxPos::LeftMiddle,
-        MarginBoxPos::LeftBottom,
-        MarginBoxPos::RightTop,
-        MarginBoxPos::RightMiddle,
-        MarginBoxPos::RightBottom,
-    ];
-
     pub(crate) fn index(self) -> usize {
         self as usize
     }
@@ -77,28 +60,23 @@ impl MarginVAlign {
     }
 }
 
-/// CSS `white-space` for a margin box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum WhiteSpace {
-    #[default]
-    Normal,
-    Nowrap,
-    Pre,
-    PreWrap,
-    PreLine,
+weavon_ast::listed_enum! {
+    /// CSS `white-space` for a margin box.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) enum WhiteSpace {
+        #[default]
+        Normal,
+        Nowrap,
+        Pre,
+        PreWrap,
+        PreLine,
+    }
 }
 
 impl WhiteSpace {
     pub(super) fn parse(value: &str) -> Option<Self> {
-        const ALL: [WhiteSpace; 5] = [
-            WhiteSpace::Normal,
-            WhiteSpace::Nowrap,
-            WhiteSpace::Pre,
-            WhiteSpace::PreWrap,
-            WhiteSpace::PreLine,
-        ];
         crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_WHITE_SPACE, value)
-            .and_then(|i| ALL.get(i).copied())
+            .and_then(|i| Self::ALL.get(i).copied())
     }
 
     /// `true` when runs of spaces are preserved.

@@ -137,9 +137,9 @@ pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, RecorderMark,
     SourceMap, SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
-#[doc(hidden)]
-pub use weavon_ast::SortColdFn;
 pub use weavon_ast::{SortCold, Text};
+#[doc(hidden)]
+pub use weavon_ast::{SortColdFn, variant_text};
 #[doc(hidden)]
 pub use weavon_data::{
     MessageId, MessageTable, format_template, inflate_text, lzma_decompress_prefix, message_id,
