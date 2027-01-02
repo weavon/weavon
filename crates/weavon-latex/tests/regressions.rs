@@ -32,12 +32,30 @@ fn render(input: &str, format: &str, set: impl FnOnce(&mut WriterOptions)) -> St
     text.into_string()
 }
 
+/// Each case is a test: the name, the format, the options, the document and the
+/// expected text.
+macro_rules! cases {
+    ($($name:ident: $format:literal { $($field:ident = $value:expr),* }
+        $input:literal => $expected:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            let set = |options: &mut WriterOptions| {
+                $(options.$field = $value;)*
+                let _ = options;
+            };
+            assert_eq!(render($input, $format, set), $expected);
+        }
+    )*};
+}
+
 #[path = "regressions/beamer.rs"]
 mod beamer;
 #[path = "regressions/bibliography.rs"]
 mod bibliography;
 #[path = "regressions/blocks_and_inlines.rs"]
 mod blocks_and_inlines;
+#[path = "regressions/by_hand.rs"]
+mod by_hand;
 #[path = "regressions/cells_and_figures.rs"]
 mod cells_and_figures;
 #[path = "regressions/data_uri_images.rs"]

@@ -18,11 +18,31 @@ fn check(doc: &str, options: &WriterOptions, version: Version, expected: &str, w
     assert_eq!(log, warnings);
 }
 
+/// Each case is a test: the name, the version, the options, the document, the
+/// expected text and the expected warnings.
+macro_rules! cases {
+    ($($name:ident: $version:ident { $($field:ident = $value:expr),* }
+        $doc:literal => $expected:literal, $warnings:tt;)*) => {$(
+        #[test]
+        fn $name() {
+            let set = |options: &mut WriterOptions| {
+                $(options.$field = $value;)*
+                let _ = options;
+            };
+            let mut options = WriterOptions::default();
+            set(&mut options);
+            check($doc, &options, Version::$version, $expected, &$warnings);
+        }
+    )*};
+}
+
 #[path = "option_tests/issue_tests.rs"]
 mod issue_tests;
 #[path = "option_tests/options_tests.rs"]
 mod options_tests;
 #[path = "option_tests/regression_tests.rs"]
 mod regression_tests;
+#[path = "option_tests/webtex_tests.rs"]
+mod webtex_tests;
 #[path = "option_tests/wrap_tests.rs"]
 mod wrap_tests;
