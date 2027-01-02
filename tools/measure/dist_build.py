@@ -101,8 +101,9 @@ LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
 LTO_INLINE_COST = ("-Cllvm-args=-inline-threshold=0", "-Cllvm-args=-inlinehint-threshold=20")
 SHORT_TAILS = ("-Cllvm-args=-tail-merge-size=1",)
 # The functions that call Lua have code for an exception that goes through them. An
-# error of Lua is a `longjmp`, so this code never runs. The compiler skips these passes
-# in LTO, so each crate has them.
+# error of Lua is a `longjmp`. On Windows, `longjmp` runs this code, which stops the
+# program. On the other systems this code never runs. The compiler skips these passes in
+# LTO, so each crate has them.
 NO_LANDING_PADS = ("-Cpasses=function(lower-invoke,simplifycfg)",)
 LTO_INLINE_STACK = ("-Cllvm-args=-inline-max-stacksize=512",)
 LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
@@ -110,33 +111,33 @@ LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}"
 EACH_TARGET = ("",)
 APPLE_SILICON = ("aarch64-apple-darwin",)
 ARM64 = ("aarch64-",)
+X86_64 = ("x86_64-",)
 X86_64_LINUX = ("x86_64-unknown-linux-",)
 LINUX = (*X86_64_LINUX, "aarch64-unknown-linux-")
-SMALL_TARGETS = (*APPLE_SILICON, *LINUX)
 # On arm64 Linux, the steps of this group slow down the HTML and CommonMark readers.
-EXCEPT_ARM64_LINUX = (*APPLE_SILICON, *X86_64_LINUX)
+EXCEPT_ARM64_LINUX = (*APPLE_SILICON, *X86_64)
 
 SIZE_STEPS = (
-    SizeStep("merge-functions", SMALL_TARGETS, MERGE_FUNCTIONS),
+    SizeStep("merge-functions", EACH_TARGET, MERGE_FUNCTIONS),
     SizeStep("apple-icf", ("aarch64-apple-darwin", "x86_64-apple-darwin"), apple_icf),
     SizeStep("block-layout", EACH_TARGET, BLOCK_LAYOUT),
     SizeStep("aarch64-outliner", ARM64, AARCH64_OUTLINER),
     SizeStep("share-generics", EXCEPT_ARM64_LINUX),
-    SizeStep("small-std", SMALL_TARGETS),
+    SizeStep("small-std", EACH_TARGET),
     SizeStep("apple-silicon-copies", APPLE_SILICON, ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", APPLE_SILICON, FUNCTION_ALIGNMENT),
-    SizeStep("loop-setup", SMALL_TARGETS, LOOP_SETUP),
+    SizeStep("loop-setup", EACH_TARGET, LOOP_SETUP),
     SizeStep("no-loop-reduction", ARM64, ("-Cllvm-args=-disable-lsr",)),
     SizeStep("lto-inline-hints", ARM64, LTO_INLINE_HINTS, lto_only=True),
-    SizeStep("lto-inline-cost", X86_64_LINUX, LTO_INLINE_COST, lto_only=True),
-    SizeStep("short-tails", SMALL_TARGETS, SHORT_TAILS, lto_only=True),
+    SizeStep("lto-inline-cost", X86_64, LTO_INLINE_COST, lto_only=True),
+    SizeStep("short-tails", EACH_TARGET, SHORT_TAILS, lto_only=True),
     SizeStep("lazy-imports", APPLE_SILICON, LAZY_IMPORTS),
-    SizeStep("no-landing-pads", SMALL_TARGETS, NO_LANDING_PADS),
-    SizeStep("lto-inline-stack", SMALL_TARGETS, LTO_INLINE_STACK, lto_only=True),
+    SizeStep("no-landing-pads", EACH_TARGET, NO_LANDING_PADS),
+    SizeStep("lto-inline-stack", EACH_TARGET, LTO_INLINE_STACK, lto_only=True),
     SizeStep("marked-functions", EXCEPT_ARM64_LINUX),
     SizeStep("shared-generics-crate", EXCEPT_ARM64_LINUX),
-    SizeStep("outlined-alloc", SMALL_TARGETS),
-    SizeStep("inlined-mlua", SMALL_TARGETS),
+    SizeStep("outlined-alloc", EACH_TARGET),
+    SizeStep("inlined-mlua", EACH_TARGET),
     SizeStep("no-cross-crate-copies", EXCEPT_ARM64_LINUX),
     SizeStep("linux-frame-pointers", X86_64_LINUX, ("-Cforce-frame-pointers=yes",)),
     SizeStep("x86-64-linux-outliner", X86_64_LINUX, ("-Cllvm-args=-enable-machine-outliner",)),

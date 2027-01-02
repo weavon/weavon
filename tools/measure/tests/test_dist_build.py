@@ -22,7 +22,6 @@ LEDGER = ROOT / "tools/measure/size_ledger.py"
 CALL = 'python -B tools/measure/dist_build.py build --target "$TARGET"'
 OUTLINER = "-Cllvm-args=-enable-machine-outliner"
 ARM64_LINUX = {"aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"}
-LARGE_TARGETS = {"x86_64-apple-darwin", "x86_64-pc-windows-msvc"}
 SIZE_FLAG = re.compile(r"-C(?:llvm-args|force-frame-pointers)=\S+")
 BUILD_STEPS = {
     ".github/workflows/release.yml": "Build the stripped binary",
@@ -252,14 +251,6 @@ class PublishedBuild(unittest.TestCase):
     def targets(self) -> list[str]:
         return build_step(".github/workflows/release.yml")[1]
 
-    def small_targets(self) -> list[str]:
-        return [target for target in self.targets() if target not in LARGE_TARGETS]
-
-    def test_windows_and_the_intel_mac_have_only_the_link_and_block_steps(self) -> None:
-        for target in LARGE_TARGETS:
-            with self.subTest(target=target):
-                self.assertLessEqual({step.name for step in dist_build.steps_for(target)}, {"apple-icf", "block-layout"})
-
     def published(self, run: str, target: str) -> Published:
         build = published(run, target)
         self.assertEqual(build.code, 0, build.stderr)
@@ -307,9 +298,9 @@ class PublishedBuild(unittest.TestCase):
                     expected = resign if target == "aarch64-apple-darwin" else ""
                     self.assertEqual(self.published(run, target).codesign, expected)
 
-    def test_small_targets_merge_functions_and_order_blocks_for_size(self) -> None:
+    def test_each_target_merges_functions_and_orders_blocks_for_size(self) -> None:
         steps = {"merge-functions": "-Cllvm-args=-enable-global-merge-func", "block-layout": "-Cllvm-args=-apply-ext-tsp-for-size"}
-        for target in self.small_targets():
+        for target in self.targets():
             for step, flag in steps.items():
                 with self.subTest(target=target, step=step):
                     self.assertIn(flag, measured_flags(target))
@@ -330,7 +321,7 @@ class PublishedBuild(unittest.TestCase):
             "-Cllvm-args=-split-spill-mode=size",
         }
         reduction = {"-Cllvm-args=-disable-lsr"}
-        for target in self.small_targets():
+        for target in self.targets():
             steps = {"loop-setup": loops}
             if target.startswith("aarch64-"):
                 steps["no-loop-reduction"] = reduction
@@ -344,7 +335,7 @@ class PublishedBuild(unittest.TestCase):
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
     def test_generic_sharing_and_standard_library_levels_by_target(self) -> None:
-        for target in self.small_targets():
+        for target in self.targets():
             shares = target not in ARM64_LINUX
             for without in (None, "share-generics", "small-std"):
                 with self.subTest(target=target, without=without):
@@ -359,7 +350,7 @@ class PublishedBuild(unittest.TestCase):
 
     def test_short_tails_merge_only_at_link_time(self) -> None:
         flag = "-tail-merge-size=1"
-        for target in self.small_targets():
+        for target in self.targets():
             with self.subTest(target=target):
                 self.assertIn(flag, " ".join(dist_build.cargo_command(target)))
                 self.assertNotIn(flag, " ".join(dist_build.rustflags(target)))
@@ -370,7 +361,7 @@ class PublishedBuild(unittest.TestCase):
         sources = (ROOT / "crates").glob("*/src/**/*.rs")
         marked = {path.relative_to(ROOT / "crates").parts[0] for path in sources if mark in path.read_text(encoding="utf-8")}
         self.assertEqual(marked, set(dist_build.MARK_FLAGS))
-        for target in self.small_targets():
+        for target in self.targets():
             for without in (None, "marked-functions"):
                 with self.subTest(target=target, without=without):
                     packages = package_settings(target, without)
@@ -379,7 +370,7 @@ class PublishedBuild(unittest.TestCase):
                     self.assertTrue(all(packages[crate]["opt-level"] == "z" for crate in on))
 
     def test_the_lua_binding_is_inlined(self) -> None:
-        for target in self.small_targets():
+        for target in self.targets():
             for without in (None, "inlined-mlua"):
                 with self.subTest(target=target, without=without):
                     given = package_settings(target, without).get("mlua")
@@ -387,7 +378,7 @@ class PublishedBuild(unittest.TestCase):
                     self.assertEqual(given, {"rustflags": flags} if flags else None)
 
     def test_one_crate_exports_the_drop_code(self) -> None:
-        for target in self.small_targets():
+        for target in self.targets():
             for without in (None, "shared-generics-crate"):
                 with self.subTest(target=target, without=without):
                     given = package_settings(target, without).get("weavon-ast-cold")
@@ -395,7 +386,7 @@ class PublishedBuild(unittest.TestCase):
                     self.assertEqual(given, shared if target not in ARM64_LINUX and without is None else None)
 
     def test_a_limit_on_copies_applies_to_crates_without_flags_of_their_own(self) -> None:
-        for target in self.small_targets():
+        for target in self.targets():
             for without in (None, "no-cross-crate-copies"):
                 with self.subTest(target=target, without=without):
                     command = dist_build.cargo_command(target, without=without)
@@ -406,7 +397,7 @@ class PublishedBuild(unittest.TestCase):
 
     def test_the_program_links_without_code_for_large_stack_frames(self) -> None:
         flag = dist_build.LTO_INLINE_STACK[0]
-        for target in self.small_targets():
+        for target in self.targets():
             with self.subTest(target=target):
                 given = [arg.split(".rustflags=")[0] for arg in dist_build.cargo_command(target) if flag in arg]
                 self.assertEqual(given, ["--config=profile.dist.package.weavon-cli"])
@@ -414,7 +405,7 @@ class PublishedBuild(unittest.TestCase):
     def test_only_the_program_crate_gets_the_inline_limits_of_its_processor(self) -> None:
         hints, cost = ["-inlinehint-threshold=50"], ["-inline-threshold=0", "-inlinehint-threshold=20"]
         limit = re.compile(r"-Cllvm-args=(-inline(?:hint)?-threshold=(?:0|20|50))")
-        for target in self.small_targets():
+        for target in self.targets():
             step, flags = ("lto-inline-hints", hints) if target.startswith("aarch64-") else ("lto-inline-cost", cost)
             for without in (None, step):
                 with self.subTest(target=target, without=without):
@@ -422,8 +413,8 @@ class PublishedBuild(unittest.TestCase):
                     self.assertEqual({crate: found for crate, found in given.items() if found}, {"weavon-cli": flags} if without is None else {})
                     self.assertEqual(limit.findall(" ".join(dist_build.rustflags(target))), [])
 
-    def test_small_targets_have_no_landing_pads(self) -> None:
-        for target in self.small_targets():
+    def test_no_target_has_landing_pads(self) -> None:
+        for target in self.targets():
             with self.subTest(target=target):
                 self.assertIn(dist_build.NO_LANDING_PADS[0], dist_build.rustflags(target))
                 self.assertNotIn(dist_build.NO_LANDING_PADS[0], dist_build.rustflags(target, without="no-landing-pads"))
