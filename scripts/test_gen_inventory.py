@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -91,9 +90,8 @@ class FakeOracle(unittest.TestCase):
         self.assertEqual(extensions["formats"]["man"], {"default": [], "supported": []})
         rust = self.rust.read_text(encoding="utf-8")
         self.assertIn(f"from Pandoc {VERSION}.", rust)
-        self.assertEqual(re.findall(r"FORMAT_EXTENSION_INDEX: \[FormatMaskEntry; (\d+)\]", rust), ["2"])
-        self.assertIn('"citationssmart",', rust)
-        self.assertIn("(Extension::Smart, (9, 14)),", rust)
+        self.assertIn('{\n        Citations "citations",\n        Smart "smart",\n    }', rust)
+        self.assertIn("{\n        Man [] [],\n        Org [Smart] [Citations Smart],\n    }", rust)
         self.run_tool("--check")
 
     def test_check_names_an_old_file_and_writes_nothing(self) -> None:
