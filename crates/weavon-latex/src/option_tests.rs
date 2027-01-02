@@ -13,6 +13,8 @@ use weavon_layout::{hang, literal};
 
 use crate::inlines_to_doc;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn options() -> WriterOptions {
     let mut options = WriterOptions::default();
     options.extensions = default_extensions("latex");
@@ -34,14 +36,14 @@ fn inline_layout_escapes_and_formats_text() {
         Inline::Space,
         text("_"),
         Inline::Space,
-        Inline::Emph(vec![text("It")]),
+        Inline::Emph(ast! { "It" }),
         Inline::Space,
         text("x"),
-        Inline::Superscript(vec![text("2")]),
+        Inline::Superscript(ast! { "2" }),
         Inline::Space,
         Inline::code(Attr::default(), "c".into()),
         Inline::Space,
-        Inline::SmallCaps(vec![text("sc")]),
+        Inline::SmallCaps(ast! { "sc" }),
     ];
     let doc = inlines_to_doc(&inlines, &options(), &mut Context::pure()).unwrap();
     assert_eq!(
@@ -53,9 +55,9 @@ fn inline_layout_escapes_and_formats_text() {
 #[test]
 fn inline_layout_formats_quotes_math_links_and_spans() {
     let inlines = [
-        Inline::Quoted(QuoteType::DoubleQuote, vec![text("hi")]),
+        Inline::Quoted(QuoteType::DoubleQuote, ast! { "hi" }),
         Inline::Space,
-        Inline::Quoted(QuoteType::SingleQuote, vec![text("ok")]),
+        Inline::Quoted(QuoteType::SingleQuote, ast! { "ok" }),
         Inline::Space,
         Inline::Math(MathType::InlineMath, "x^{2}".into()),
         Inline::Space,
@@ -63,22 +65,22 @@ fn inline_layout_formats_quotes_math_links_and_spans() {
         Inline::Space,
         Inline::link(
             Attr::default(),
-            vec![text("site")],
+            ast! { "site" },
             Target::new("https://example.org/a_b#c", ""),
         ),
         Inline::Space,
-        Inline::span(Attr::new("mark", vec![], vec![]), vec![text("span")]),
+        Inline::span(Attr::new("mark", vec![], vec![]), ast! { "span" }),
         Inline::Space,
-        Inline::span(Attr::default(), vec![text("simple")]),
+        Inline::span(Attr::default(), ast! { "simple" }),
         Inline::Space,
         Inline::span(
             Attr::new("", vec!["nocase".into()], vec![]),
-            vec![text("protected")],
+            ast! { "protected" },
         ),
         Inline::Space,
         Inline::span(
             Attr::new("", vec![], vec![("lang".into(), "de".into())]),
-            vec![text("wort")],
+            ast! { "wort" },
         ),
     ];
     let suffix = r"\(x^{2}\) \[y=0\] \href{https://example.org/a_b\#c}{site} \protect\phantomsection\label{mark}{span} {simple} {protected} \foreignlanguage{ngerman}{wort}";
@@ -100,7 +102,7 @@ fn inline_layout_wraps_in_a_bibliography_field() {
         Inline::Space,
         text("charlie"),
         Inline::Space,
-        Inline::Emph(vec![text("delta"), Inline::Space, text("echo")]),
+        Inline::Emph(ast! { "delta" _ "echo" }),
         Inline::SoftBreak,
         text("foxtrot"),
         Inline::Space,
@@ -115,14 +117,12 @@ fn inline_layout_wraps_in_a_bibliography_field() {
         "alpha bravo charlie \\emph{delta\necho} foxtrot golf hotel"
     );
     let field = hang(4, literal("  title = {"), doc + literal("},"));
-    assert_eq!(
-        field.render(Some(31)),
-        "  title = {alpha bravo charlie\n    \\emph{delta echo} foxtrot\n    golf hotel},"
-    );
-    assert_eq!(
-        field.render(None),
-        r"  title = {alpha bravo charlie \emph{delta echo} foxtrot golf hotel},"
-    );
+    assert_rows! {
+        field.render(Some(31))
+            => "  title = {alpha bravo charlie\n    \\emph{delta echo} foxtrot\n    golf hotel},";
+        field.render(None)
+            => r"  title = {alpha bravo charlie \emph{delta echo} foxtrot golf hotel},";
+    }
 
     options.wrap_text = WrapOption::WrapPreserve;
     let doc = inlines_to_doc(&inlines, &options, &mut Context::pure()).unwrap();
@@ -472,24 +472,17 @@ fn slide_level_skips_the_div_after_a_qualifying_heading() {
                     id: "a".into(),
                     ..Attr::default()
                 },
-                vec![text("A")],
+                ast! { "A" },
             ),
             Block::div(
                 Attr {
                     classes: vec!["d".into()],
                     ..Attr::default()
                 },
-                vec![
-                    Block::header(
-                        2,
-                        Attr {
-                            id: "b".into(),
-                            ..Attr::default()
-                        },
-                        vec![text("B")],
-                    ),
-                    Block::Para(vec![text("q")]),
-                ],
+                ast! {
+                    (Block::header(2, Attr { id: "b".into(), ..Attr::default() }, ast! { "B" }))
+                    Para["q"]
+                },
             ),
         ],
         ..Pandoc::default()
@@ -753,57 +746,26 @@ fn data_uri_image_before_line_break_emits_strut() {
             Target::new("data:image/png;base64,iVBORw0KGgo=", ""),
         )
     };
-    let cases: [(&str, weavon_ast::Block, &str); 6] = [
-        (
-            "leading data image + break",
-            weavon_ast::Block::Para(vec![data_img(vec![]), Inline::LineBreak, text("text")]),
-            "\\strut \\\\\ntext",
-        ),
-        (
-            "alt data image + break",
-            weavon_ast::Block::Para(vec![
-                data_img(vec![text("alt")]),
-                Inline::LineBreak,
-                text("text"),
-            ]),
-            "\\strut \\\\\ntext",
-        ),
-        (
-            "data image on second line + break",
-            weavon_ast::Block::Para(vec![
-                text("a"),
-                Inline::LineBreak,
-                data_img(vec![]),
-                Inline::LineBreak,
-                text("text"),
-            ]),
-            "a\\\\\n\\strut \\\\\ntext",
-        ),
-        (
-            "text before data image + break",
-            weavon_ast::Block::Para(vec![
-                text("foo"),
-                data_img(vec![]),
-                Inline::LineBreak,
-                text("text"),
-            ]),
-            "foo\\\\\ntext",
-        ),
-        (
-            "emphasized data image + break",
-            weavon_ast::Block::Para(vec![
-                Inline::Emph(vec![data_img(vec![])]),
-                Inline::LineBreak,
-                text("text"),
-            ]),
-            "\\emph{}\\strut \\\\\ntext",
-        ),
-        (
-            "line block starting with data image",
-            weavon_ast::Block::LineBlock(vec![vec![data_img(vec![])], vec![text("text")]]),
-            "\\strut \\\\\ntext",
-        ),
-    ];
+    let cases: [(&str, weavon_ast::Block, &str); 6] = rows! {
+        "leading data image + break", weavon_ast::Block::Para(ast! { data_img(vec![]) LineBreak
+            "text" })
+            => "\\strut \\\\\ntext";
+        "alt data image + break", weavon_ast::Block::Para(ast! { data_img(ast! { "alt" }) LineBreak
+            "text" })
+            => "\\strut \\\\\ntext";
+        "data image on second line + break", weavon_ast::Block::Para(ast! { "a" LineBreak
+            data_img(vec![]) LineBreak "text" })
+            => "a\\\\\n\\strut \\\\\ntext";
+        "text before data image + break", weavon_ast::Block::Para(ast! { "foo" data_img(vec![])
+            LineBreak "text" })
+            => "foo\\\\\ntext";
+        "emphasized data image + break", weavon_ast::Block::Para(ast! { Emph[data_img(vec![])]
+            LineBreak "text" })
+            => "\\emph{}\\strut \\\\\ntext";
+        "line block starting with data image", weavon_ast::Block::LineBlock(
+            vec![vec![data_img(vec![])], ast! { "text" }])
+            => "\\strut \\\\\ntext";
+    };
     let mut opts = options();
     opts.wrap_text = WrapOption::WrapNone;
     for (label, block, expected) in cases {
@@ -814,11 +776,7 @@ fn data_uri_image_before_line_break_emits_strut() {
         let rendered = crate::write_latex(&doc, &opts, &mut Context::pure()).unwrap();
         assert_eq!(rendered, expected, "{label}");
     }
-    let regular_img = weavon_ast::Block::Para(vec![
-        Inline::image(Attr::default(), vec![], Target::new("pic.png", "")),
-        Inline::LineBreak,
-        text("text"),
-    ]);
+    let regular_img = weavon_ast::Block::Para(ast! { Image[] -> "pic.png" LineBreak "text" });
     let doc = weavon_ast::Pandoc {
         meta: weavon_ast::Meta::default(),
         blocks: vec![regular_img],

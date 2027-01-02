@@ -23,6 +23,8 @@ use weavon_testkit::parity::{
     self, assert_version, oracle_command, success, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn run(args: &[&str], input: &[u8]) -> Output {
     let mut command = oracle_command(args, &suite_dir());
     command
@@ -405,92 +407,32 @@ fn file_cases(counts: &mut Counts) {
 }
 
 fn review_cases(counts: &mut Counts) {
-    for (name, from, to, standalone, input) in [
-        (
-            "Str content and literal whitespace",
-            "native",
-            "xml",
-            false,
-            r#"[Plain [Str "a b"],Plain [Str ""],Plain [Str "a\tb"],Plain [Str "a\160b"],Plain [Str "a\nb"]]"#,
-        ),
-        (
-            "adjacent strings",
-            "native",
-            "xml",
-            false,
-            r#"[Para [Str "a",Str "b",Str "c",Str "d"],Para [Str "a",Str "",Str "b",Space,Str "c",Str "d"],Para [Emph [Str "a",Str "b"],Str "c",Str "d'\"&",SoftBreak,Str "e",Str "f"]]"#,
-        ),
-        (
-            "link and image arguments",
-            "native",
-            "texinfo",
-            false,
-            r#"[Para [Image ("",[],[]) [Str "a,b",Code ("",[],[]) "c,d",Emph [Str "e,f"]] ("u.png",""),Link ("",[],[]) [Str "g,h",Code ("",[],[]) "i,j",Image ("",[],[]) [Str "k,l",Code ("",[],[]) "m,n"] ("v,w.png","")] ("x",""),Str "o,p",Image ("",[],[]) [] ("a\8217@{2}\8212\8230x.p@g","")]]"#,
-        ),
-        (
-            "attribute order",
-            "native",
-            "xml",
-            false,
-            r#"[Header 7 ("h",["c"],[("k","v")]) [],Plain [Link ("i",["c"],[("k","v")]) [Str "x"] ("u","t"),Image ("i",["c"],[("k","v")]) [] ("s","t")]]"#,
-        ),
-        (
-            "empty literals",
-            "native",
-            "xml",
-            true,
-            r#"Pandoc (Meta {unMeta = fromList [("x",MetaString "")]}) [CodeBlock ("i",["py"],[("k","v")]) "",RawBlock (Format "html") "",Plain [],Plain [Code ("",[],[]) "",Math InlineMath "",RawInline (Format "html") "",Note [],Span ("",[],[]) []],BulletList [[]],Figure ("",[],[]) (Caption Nothing []) []]"#,
-        ),
-        (
-            "URL escaping and labels",
-            "markdown",
-            "context",
-            false,
-            "[a](http://x.com/a%20b#frag) <http://y.com/a#b> <http://y.com/p%41#q>",
-        ),
-        (
-            "URL punctuation",
-            "native",
-            "context",
-            false,
-            r##"[Plain [Link ("",[],[]) [Str "x"] ("https://x/a%#&{}_~^$[]()|<>",""),Link ("",[],[]) [Str "x"] ("#a%20b","")]]"##,
-        ),
-        (
-            "inline code delimiters",
-            "native",
-            "context",
-            false,
-            r#"[Plain [Code ("",[],[]) "{x}",Space,Code ("",[],[]) "{\"x}",Space,Code ("",[],[]) "{x}\"'",Space,Code ("",[],[]) "{x}\"'`(",Space,Code ("",[],[]) "{x}\"'`()-%+=,.:;"]]"#,
-        ),
-        (
-            "image dimensions",
-            "markdown",
-            "context",
-            false,
-            "![x](a.png){width=50px} ![x](a.png){width=40px height=3in} ![x](a.png){width=33.3% height=39.123456%} ![x](a.png){width=1.234567cm}",
-        ),
-        (
-            "table column fractions",
-            "native",
-            "texinfo",
-            false,
-            r#"[Table ("",[],[]) (Caption Nothing []) [(AlignDefault,ColWidth 0.333),(AlignDefault,ColWidth 0.5)] (TableHead ("",[],[]) []) [TableBody ("",[],[]) (RowHeadColumns 0) [] [Row ("",[],[]) [Cell ("",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str "a"]], Cell ("",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str "b"]]]]] (TableFoot ("",[],[]) [])]"#,
-        ),
-        (
-            "deep headings",
-            "markdown",
-            "texinfo",
-            false,
-            "# C\n\n##### Deep\n\n# Deep\n\n[x](#deep) [y](#deep-1)\n",
-        ),
-        (
-            "Hubzilla definitions and quotes",
-            "markdown",
-            "bbcode_hubzilla",
-            false,
-            "Term\n\n:   def1\n\n    def1b\n\n:   def2\n\nSecond\n\n:   def3\n\n![Alt \"q\"](a.png \"T\")",
-        ),
-    ] {
+    for (name, from, to, standalone, input) in rows! {
+        "Str content and literal whitespace", "native", "xml", false
+            => r#"[Plain [Str "a b"],Plain [Str ""],Plain [Str "a\tb"],Plain [Str "a\160b"],Plain [Str "a\nb"]]"#;
+        "adjacent strings", "native", "xml", false
+            => r#"[Para [Str "a",Str "b",Str "c",Str "d"],Para [Str "a",Str "",Str "b",Space,Str "c",Str "d"],Para [Emph [Str "a",Str "b"],Str "c",Str "d'\"&",SoftBreak,Str "e",Str "f"]]"#;
+        "link and image arguments", "native", "texinfo", false
+            => r#"[Para [Image ("",[],[]) [Str "a,b",Code ("",[],[]) "c,d",Emph [Str "e,f"]] ("u.png",""),Link ("",[],[]) [Str "g,h",Code ("",[],[]) "i,j",Image ("",[],[]) [Str "k,l",Code ("",[],[]) "m,n"] ("v,w.png","")] ("x",""),Str "o,p",Image ("",[],[]) [] ("a\8217@{2}\8212\8230x.p@g","")]]"#;
+        "attribute order", "native", "xml", false
+            => r#"[Header 7 ("h",["c"],[("k","v")]) [],Plain [Link ("i",["c"],[("k","v")]) [Str "x"] ("u","t"),Image ("i",["c"],[("k","v")]) [] ("s","t")]]"#;
+        "empty literals", "native", "xml", true
+            => r#"Pandoc (Meta {unMeta = fromList [("x",MetaString "")]}) [CodeBlock ("i",["py"],[("k","v")]) "",RawBlock (Format "html") "",Plain [],Plain [Code ("",[],[]) "",Math InlineMath "",RawInline (Format "html") "",Note [],Span ("",[],[]) []],BulletList [[]],Figure ("",[],[]) (Caption Nothing []) []]"#;
+        "URL escaping and labels", "markdown", "context", false
+            => "[a](http://x.com/a%20b#frag) <http://y.com/a#b> <http://y.com/p%41#q>";
+        "URL punctuation", "native", "context", false
+            => r##"[Plain [Link ("",[],[]) [Str "x"] ("https://x/a%#&{}_~^$[]()|<>",""),Link ("",[],[]) [Str "x"] ("#a%20b","")]]"##;
+        "inline code delimiters", "native", "context", false
+            => r#"[Plain [Code ("",[],[]) "{x}",Space,Code ("",[],[]) "{\"x}",Space,Code ("",[],[]) "{x}\"'",Space,Code ("",[],[]) "{x}\"'`(",Space,Code ("",[],[]) "{x}\"'`()-%+=,.:;"]]"#;
+        "image dimensions", "markdown", "context", false
+            => "![x](a.png){width=50px} ![x](a.png){width=40px height=3in} ![x](a.png){width=33.3% height=39.123456%} ![x](a.png){width=1.234567cm}";
+        "table column fractions", "native", "texinfo", false
+            => r#"[Table ("",[],[]) (Caption Nothing []) [(AlignDefault,ColWidth 0.333),(AlignDefault,ColWidth 0.5)] (TableHead ("",[],[]) []) [TableBody ("",[],[]) (RowHeadColumns 0) [] [Row ("",[],[]) [Cell ("",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str "a"]], Cell ("",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Str "b"]]]]] (TableFoot ("",[],[]) [])]"#;
+        "deep headings", "markdown", "texinfo", false
+            => "# C\n\n##### Deep\n\n# Deep\n\n[x](#deep) [y](#deep-1)\n";
+        "Hubzilla definitions and quotes", "markdown", "bbcode_hubzilla", false
+            => "Term\n\n:   def1\n\n    def1b\n\n:   def2\n\nSecond\n\n:   def3\n\n![Alt \"q\"](a.png \"T\")";
+    } {
         let input = input.as_bytes();
         let doc = ast(from, input, standalone);
         let mut args = vec!["-f", from, "-t", to];
@@ -507,16 +449,11 @@ fn review_cases(counts: &mut Counts) {
     let Some(Reader::Text(xml)) = reader("xml") else {
         panic!("XML reader registration")
     };
-    for (name, input) in [
-        (
-            "explicit Str content",
-            "<Plain><Str content=\"a b\" />x<Str>y z</Str><Str/></Plain>",
-        ),
-        (
-            "Unicode spaces",
-            "<Plain>a&#160;b&#8195;c a&#9;b&#13;c&#10;d</Plain>&#160;<Plain>&#160;</Plain>",
-        ),
-    ] {
+    for (name, input) in rows! {
+        "explicit Str content" => "<Plain><Str content=\"a b\" />x<Str>y z</Str><Str/></Plain>";
+        "Unicode spaces"
+            => "<Plain>a&#160;b&#8195;c a&#9;b&#13;c&#10;d</Plain>&#160;<Plain>&#160;</Plain>";
+    } {
         let actual = xml
             .read(
                 &Sources::from_text(input),
@@ -566,49 +503,20 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
     assert_version();
     let mut counts = Counts::default();
     let input = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
-    for (name, metadata, variables, toc) in [
-        ("empty", &[][..], &[][..], false),
-        (
-            "title",
-            &[
-                "title=A Title",
-                "author=Ann Author",
-                "author=Bob Writer",
-                "date=2024-01-02",
-            ][..],
-            &[][..],
-            false,
-        ),
-        (
-            "many",
-            &[
-                "title=A Title",
-                "subtitle=Sub",
-                "author=Ann Author",
-                "date=2024-01-02",
-                "abstract=The abstract.",
-                "keywords=k1",
-                "keywords=k2",
-                "lang=en-US",
-                "institute=Inst",
-                "subject=Subj",
-                "description=Desc",
-            ][..],
-            &[
-                ("header-includes", "<!-- h1 -->"),
-                ("include-before", "Before."),
-                ("include-after", "After."),
-                ("css", "a.css"),
-                ("fontsize", "11pt"),
-                ("geometry", "margin=1in"),
-                ("classoption", "twocolumn"),
-                ("mainfont", "Serif"),
-                ("linkcolor", "blue"),
-                ("papersize", "a4"),
-            ][..],
-            true,
-        ),
-    ] {
+    for (name, metadata, variables, toc) in rows! {
+        "empty", &[][..], &[][..] => false;
+        "title", &["title=A Title", "author=Ann Author", "author=Bob Writer",
+            "date=2024-01-02"][..], &[][..]
+            => false;
+        "many", &["title=A Title", "subtitle=Sub", "author=Ann Author", "date=2024-01-02",
+            "abstract=The abstract.", "keywords=k1", "keywords=k2", "lang=en-US", "institute=Inst",
+            "subject=Subj", "description=Desc"][..],
+            &[("header-includes", "<!-- h1 -->"), ("include-before", "Before."),
+            ("include-after", "After."), ("css", "a.css"), ("fontsize", "11pt"),
+            ("geometry", "margin=1in"), ("classoption", "twocolumn"), ("mainfont", "Serif"),
+            ("linkcolor", "blue"), ("papersize", "a4")][..]
+            => true;
+    } {
         let mut args = vec!["-f", "json", "-t", "json", "-s"];
         for value in metadata {
             args.extend(["-M", value]);
@@ -637,15 +545,11 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
         compare_zip(&mut counts, name, run(&args, input), &doc, &options);
     }
 
-    for (name, source, toc) in [
-        ("body with TOC", b"Body.\n".as_slice(), true),
-        ("headings with TOC", b"# A\n\nBody.\n\n## B\n\n# C\n", true),
-        (
-            "headings without TOC",
-            b"# A\n\nBody.\n\n## B\n\n# C\n",
-            false,
-        ),
-    ] {
+    for (name, source, toc) in rows! {
+        "body with TOC", b"Body.\n".as_slice() => true;
+        "headings with TOC", b"# A\n\nBody.\n\n## B\n\n# C\n" => true;
+        "headings without TOC", b"# A\n\nBody.\n\n## B\n\n# C\n" => false;
+    } {
         let doc = ast("markdown", source, true);
         let mut args = vec!["-f", "markdown", "-t", "chunkedhtml"];
         if toc {
@@ -714,7 +618,7 @@ fn pandoc_parity() {
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn wave_10_tail_writer_regressions() {
     assert_version();
-    let cases = [
+    for (from, to, flag, input) in [
         ("markdown", "ansi", "-N", "# A\n\n## B\n\n# C {-}\n"),
         (
             "markdown",
@@ -733,8 +637,7 @@ fn wave_10_tail_writer_regressions() {
             ),
         ),
         ("markdown", "context", "-s", "~~~python\nprint(3)\n~~~"),
-    ];
-    for (from, to, flag, input) in cases {
+    ] {
         let ast = run(&["-f", from, "-t", "json"], input.as_bytes());
         assert!(ast.status.success());
         let doc = weavon_ast::json::from_json(std::str::from_utf8(&ast.stdout).unwrap()).unwrap();

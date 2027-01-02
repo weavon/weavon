@@ -25,31 +25,15 @@ fn ordered(blocks: Vec<Block>) -> Block {
 #[test]
 fn an_item_starts_its_first_block_on_the_marker_line_like_pandoc() -> TestResult {
     let lines = || Block::LineBlock(vec![line("a"), line("b")]);
-    let cases = [
-        (
-            bullet(vec![Block::header(1, Attr::default(), line("a"))]),
-            format!("• {HEADER_A}\n"),
-        ),
-        (
-            bullet(vec![bullet(vec![Block::Plain(line("b"))])]),
-            "• • b".to_owned(),
-        ),
-        (bullet(vec![lines()]), "• a\n  b".to_owned()),
-        (
-            bullet(vec![Block::Div(Box::new((
-                Attr::default(),
-                vec![Block::Para(line("a"))],
-            )))]),
-            "• a".to_owned(),
-        ),
-        (bullet(vec![]), "• ".to_owned()),
-        (ordered(vec![lines()]), "1. a\n   b\n".to_owned()),
-        (
-            ordered(vec![Block::header(1, Attr::default(), line("a"))]),
-            format!("1. {HEADER_A}\n"),
-        ),
-    ];
-    for (block, expected) in cases {
+    for (block, expected) in rows! {
+        bullet(vec![Block::header(1, Attr::default(), line("a"))]) => format!("• {HEADER_A}\n");
+        bullet(ast! { BulletList[[(Block::Plain(line("b")))]] }) => "• • b".to_owned();
+        bullet(vec![lines()]) => "• a\n  b".to_owned();
+        bullet(ast! { Div[(Block::Para(line("a")))] }) => "• a".to_owned();
+        bullet(vec![]) => "• ".to_owned();
+        ordered(vec![lines()]) => "1. a\n   b\n".to_owned();
+        ordered(vec![Block::header(1, Attr::default(), line("a"))]) => format!("1. {HEADER_A}\n");
+    } {
         assert_eq!(write("ansi", vec![block])?, format!("{expected}{END}"));
     }
     Ok(())
@@ -58,10 +42,7 @@ fn an_item_starts_its_first_block_on_the_marker_line_like_pandoc() -> TestResult
 #[test]
 fn an_item_starts_a_quote_on_the_next_line_like_pandoc() -> TestResult {
     let quote = Block::BlockQuote(vec![Block::Para(line("a"))]);
-    assert_eq!(
-        write("ansi", vec![bullet(vec![quote])])?,
-        format!("• \n  │ a\n{END}")
-    );
+    assert_rows! { write("ansi")?: ast! { BulletList[[quote]] } => format!("• \n  │ a\n{END}"); }
     Ok(())
 }
 
@@ -72,30 +53,17 @@ fn an_item_skips_empty_blocks_before_a_quote_or_a_rule_like_pandoc() -> TestResu
         Block::raw_block(Format("html".into()), "<!-- note -->".into()),
         Block::raw_block(Format("latex".into()), "\\relax".into()),
         div(vec![]),
-        div(vec![div(vec![])]),
+        div(ast! { Div[] }),
     ];
     let quote = Block::BlockQuote(vec![Block::Para(line("a"))]);
     let rule = "────────────────────";
     for lead in leads {
-        let cases = [
-            (
-                bullet(vec![lead.clone(), quote.clone()]),
-                "• \n  │ a\n".to_owned(),
-            ),
-            (
-                ordered(vec![lead.clone(), quote.clone()]),
-                "1. \n   │ a\n".to_owned(),
-            ),
-            (
-                bullet(vec![lead.clone(), Block::HorizontalRule]),
-                format!("• \n\n  {rule}\n"),
-            ),
-            (
-                ordered(vec![lead.clone(), Block::HorizontalRule]),
-                format!("1. \n\n   {rule}\n"),
-            ),
-        ];
-        for (block, expected) in cases {
+        for (block, expected) in rows! {
+            bullet(vec![lead.clone(), quote.clone()]) => "• \n  │ a\n".to_owned();
+            ordered(vec![lead.clone(), quote.clone()]) => "1. \n   │ a\n".to_owned();
+            bullet(ast! { (lead.clone()) HorizontalRule }) => format!("• \n\n  {rule}\n");
+            ordered(ast! { (lead.clone()) HorizontalRule }) => format!("1. \n\n   {rule}\n");
+        } {
             assert_eq!(write("ansi", vec![block])?, format!("{expected}{END}"));
         }
     }

@@ -11,6 +11,8 @@ use weavon_highlight::{
 };
 use weavon_testkit::parity::{oracle_text, root};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn run_oracle(args: &[&str], stdin: &str, files: &[&str]) -> String {
     let paths: Vec<std::path::PathBuf> = (0..files.len())
         .map(|i| {
@@ -43,65 +45,32 @@ const MACROS: &str = concat!(
     "#define S \"a//b\" 'x' \\\n  \"c\"\nint z;",
 );
 
-const RULE_CASES: &[(&str, &str, &[&str])] = &[
-    (
-        "c",
-        MACROS,
-        &[
-            r#"<span class="dv">2</span>"#,
-            r#"<span class="dt">int</span> x"#,
+const RULE_CASES: &[(&str, &str, &[&str])] = &rows! {
+    "c", MACROS
+        => &[r#"<span class="dv">2</span>"#, r#"<span class="dt">int</span> x"#,
             r#"<span class="pp">  </span><span class="fl">2.5</span>"#,
             r#"<span class="dt">int</span> y"#,
             r#"<span class="st">&quot;a//b&quot;</span><span class="pp"> </span><span class="ch">&#39;x&#39;</span><span class="pp"> </span><span class="op">\</span>"#,
-            r#"<span class="pp">  </span><span class="st">&quot;c&quot;</span>"#,
-        ],
-    ),
-    (
-        "perl",
-        "tr/a/b/; print 1;\ny!c!d!; print 2;",
-        &[
-            r#"<span class="ot">tr/a/b/</span>; <span class="fu">print</span>"#,
-            r#"<span class="ot">y!c!d!</span>; <span class="fu">print</span>"#,
-        ],
-    ),
-    (
-        "sqlpostgresql",
-        "/* outer /* inner */\nstill comment */ SELECT 1;",
-        &[r#"<span class="co">still comment */</span> <span class="kw">SELECT</span>"#],
-    ),
-    (
-        "go",
-        "var j = 2\ni := 4\n0x1.fp2 0X.8P-1 0x1p2i 0x_1p1_0 0x1.p1",
-        &[
-            r#">i <span class="op">:=</span>"#,
+            r#"<span class="pp">  </span><span class="st">&quot;c&quot;</span>"#];
+    "perl", "tr/a/b/; print 1;\ny!c!d!; print 2;"
+        => &[r#"<span class="ot">tr/a/b/</span>; <span class="fu">print</span>"#,
+            r#"<span class="ot">y!c!d!</span>; <span class="fu">print</span>"#];
+    "sqlpostgresql", "/* outer /* inner */\nstill comment */ SELECT 1;"
+        => &[r#"<span class="co">still comment */</span> <span class="kw">SELECT</span>"#];
+    "go", "var j = 2\ni := 4\n0x1.fp2 0X.8P-1 0x1p2i 0x_1p1_0 0x1.p1"
+        => &[r#">i <span class="op">:=</span>"#,
             r#"<span class="fl">0x1.fp2</span> <span class="fl">0X.8P-1</span>"#,
             r#"<span class="fl">0x1p2</span><span class="bu">i</span>"#,
-            r#"<span class="fl">0x_1p1_0</span> <span class="fl">0x1.p1</span>"#,
-        ],
-    ),
-    (
-        "html",
-        "<p title=a&lt;b data-x=a&b>",
-        &[
-            r#"<span class="st">a</span><span class="dv">&amp;lt;</span><span class="st">b</span>"#,
-            r#"<span class="st">a</span><span class="er">&amp;</span><span class="st">b</span>"#,
-        ],
-    ),
-    (
-        "yaml",
-        r#"{a: "b": "c", d: 'e': 1, f: http://a}"#,
-        &[
-            r#"<span class="fu"> &quot;b&quot;</span><span class="kw">:</span><span class="fu"> </span><span class="st">&quot;c&quot;</span>"#,
+            r#"<span class="fl">0x_1p1_0</span> <span class="fl">0x1.p1</span>"#];
+    "html", "<p title=a&lt;b data-x=a&b>"
+        => &[r#"<span class="st">a</span><span class="dv">&amp;lt;</span><span class="st">b</span>"#,
+            r#"<span class="st">a</span><span class="er">&amp;</span><span class="st">b</span>"#];
+    "yaml", r#"{a: "b": "c", d: 'e': 1, f: http://a}"#
+        => &[r#"<span class="fu"> &quot;b&quot;</span><span class="kw">:</span><span class="fu"> </span><span class="st">&quot;c&quot;</span>"#,
             r#"<span class="fu"> &#39;e&#39;</span><span class="kw">:</span><span class="fu"> </span><span class="dv">1</span>"#,
-            r#"<span class="at">http://a</span>"#,
-        ],
-    ),
-    (
-        "bash",
-        "for x\nin a b",
-        &[r#"<span class="er">in</span> <span class="ex">a</span> b"#],
-    ),
-];
+            r#"<span class="at">http://a</span>"#];
+    "bash", "for x\nin a b" => &[r#"<span class="er">in</span> <span class="ex">a</span> b"#];
+};
 
 fn render_code(language: &str, code: &str, max_depth: usize) -> Result<String, String> {
     let classes = [language.to_string()];

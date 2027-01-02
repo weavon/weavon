@@ -1,7 +1,7 @@
 //! Checks that the txt2tags writer indents a definition list inside a list
 //! item to the depth of the item, as Pandoc does.
 
-use weavon_ast::{Block, Inline, ListAttributes};
+use weavon_ast::{Block, Inline};
 
 use super::{TestResult, write};
 
@@ -26,54 +26,20 @@ fn definitions(items: &[(&str, &[&str])]) -> Block {
 #[test]
 fn t2t_writer_indents_definition_list_in_item_like_pandoc() -> TestResult {
     let td = || definitions(&[("t", &["d"])]);
-    let tl = |items| {
-        Block::DefinitionList(vec![(
-            vec![Inline::Str("t".into())],
-            vec![vec![Block::BulletList(items)]],
-        )])
-    };
-    let cases = [
-        (
-            Block::BulletList(vec![vec![plain("a"), td()]]),
-            "- a\n  : **t**\n    d\n",
-        ),
-        (Block::BulletList(vec![vec![td()]]), "-   : **t**\n    d\n"),
-        (
-            Block::BulletList(vec![vec![plain("a"), td()], vec![plain("b")]]),
-            "- a\n  : **t**\n    d\n- b\n",
-        ),
-        (
-            Block::BulletList(vec![vec![
-                plain("a"),
-                definitions(&[("t", &["d", "e"]), ("u", &["f"])]),
-            ]]),
-            "- a\n  : **t**\n    d\n    e\n  : **u**\n    f\n",
-        ),
-        (
-            Block::BulletList(vec![vec![Block::BulletList(vec![vec![plain("a"), td()]])]]),
-            "-   - a\n    : **t**\n      d\n",
-        ),
-        (
-            Block::ordered_list(ListAttributes::default(), vec![vec![td(), plain("z")]]),
-            "+   : **t**\n    d\nz\n",
-        ),
-        (
-            Block::BulletList(vec![vec![
-                plain("a"),
-                tl(vec![vec![plain("x")], vec![plain("y")]]),
-            ]]),
-            "- a\n  : **t**\n        - x\n    - y\n",
-        ),
-        (
-            Block::BulletList(vec![vec![Block::BulletList(vec![vec![
-                plain("a"),
-                tl(vec![vec![plain("x")]]),
-            ]])]]),
-            "-   - a\n    : **t**\n            - x\n",
-        ),
-    ];
-    for (block, expected) in cases {
-        assert_eq!(write("t2t", vec![block])?, expected);
+    let tl =
+        |items| Block::DefinitionList(vec![(ast! { "t" }, vec![vec![Block::BulletList(items)]])]);
+    assert_rows! { write("t2t")?:
+        ast! { BulletList[[Plain["a"] td()]] } => "- a\n  : **t**\n    d\n";
+        ast! { BulletList[[td()]] } => "-   : **t**\n    d\n";
+        ast! { BulletList[[Plain["a"] td()] [Plain["b"]]] } => "- a\n  : **t**\n    d\n- b\n";
+        ast! { BulletList[[Plain["a"] definitions(&[("t", &["d", "e"]), ("u", &["f"])])]] }
+            => "- a\n  : **t**\n    d\n    e\n  : **u**\n    f\n";
+        ast! { BulletList[[BulletList[[Plain["a"] td()]]]] } => "-   - a\n    : **t**\n      d\n";
+        ast! { OrderedList[[td() Plain["z"]]] } => "+   : **t**\n    d\nz\n";
+        ast! { BulletList[[Plain["a"] tl(vec![ast! { Plain["x"] }, ast! { Plain["y"] }])]] }
+            => "- a\n  : **t**\n        - x\n    - y\n";
+        ast! { BulletList[[BulletList[[Plain["a"] tl(vec![ast! { Plain["x"] }])]]]] }
+            => "-   - a\n    : **t**\n            - x\n";
     }
     Ok(())
 }

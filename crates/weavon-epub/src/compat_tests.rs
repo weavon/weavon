@@ -3,6 +3,8 @@ use weavon_core::{CompatMode, WriterOptions};
 
 use super::native_tests::{Book, heading, para, titled, write_with};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn text(value: &str) -> MetaValue {
     MetaValue::MetaString(value.into())
 }
@@ -50,36 +52,24 @@ fn metadata(package: &str) -> Vec<&str> {
 #[test]
 fn writes_the_package_metadata_in_the_order_of_pandoc() {
     let mut doc = titled("T", vec![para("Text.")]);
-    for (key, value) in [
-        (
-            "identifier",
-            list(&[
-                map(&[("scheme", "DOI"), ("text", "x")]),
-                map(&[("scheme", "Other"), ("text", "y")]),
-            ]),
-        ),
-        ("author", list(&[text("Ann"), map(&[("name", "Bob")])])),
-        (
-            "creator",
-            list(&[
-                map(&[("text", "C"), ("role", "Editor")]),
-                map(&[("text", "D"), ("role", "zz")]),
-                map(&[("text", "E"), ("role", "wit")]),
-            ]),
-        ),
-        (
-            "subject",
-            map(&[("text", "s"), ("authority", "LCSH"), ("term", "1")]),
-        ),
-        ("belongs-to-collection", text("Set")),
-        ("collection-type", text("set")),
-        ("group-position", text("2")),
-        ("ibooks", map(&[("version", "1")])),
-        ("accessModes", list(&[text("visual"), text("textual")])),
-        ("accessModeSufficient", text("visual")),
-        ("accessibilityFeatures", list(&[])),
-        ("accessibilitySummary", text("Good")),
-    ] {
+    for (key, value) in rows! {
+        "identifier"
+            => list(&[map(&[("scheme", "DOI"), ("text", "x")]),
+                map(&[("scheme", "Other"), ("text", "y")])]);
+        "author" => list(&[text("Ann"), map(&[("name", "Bob")])]);
+        "creator"
+            => list(&[map(&[("text", "C"), ("role", "Editor")]),
+                map(&[("text", "D"), ("role", "zz")]), map(&[("text", "E"), ("role", "wit")])]);
+        "subject" => map(&[("text", "s"), ("authority", "LCSH"), ("term", "1")]);
+        "belongs-to-collection" => text("Set");
+        "collection-type" => text("set");
+        "group-position" => text("2");
+        "ibooks" => map(&[("version", "1")]);
+        "accessModes" => list(&[text("visual"), text("textual")]);
+        "accessModeSufficient" => text("visual");
+        "accessibilityFeatures" => list(&[]);
+        "accessibilitySummary" => text("Good");
+    } {
         doc.meta.insert(key, value);
     }
     let modern = compat("epub3", WriterOptions::default(), &doc).part("content.opf");
@@ -179,18 +169,10 @@ fn numbers_the_title_page_notes_by_field_name() {
 
 #[test]
 fn links_to_identifiers_without_the_prefix() {
-    let link = Inline::link(
-        Attr::default(),
-        vec![Inline::Str("two".into())],
-        Target::new("#two", ""),
-    );
+    let link = Inline::link(Attr::default(), ast! { "two" }, Target::new("#two", ""));
     let doc = titled(
         "T",
-        vec![
-            heading("one", "One"),
-            Block::Para(vec![link]),
-            heading("two", "Two"),
-        ],
+        ast! { heading("one", "One") Para[link] heading("two", "Two") },
     );
     let options = prefix_options();
     let book = compat("epub3", options.clone(), &doc);
@@ -252,13 +234,7 @@ fn marks_math_on_the_title_page_and_keeps_a_heading_line_break() {
 
 #[test]
 fn names_only_media_types_and_gives_an_unmeasured_cover_no_size() {
-    let image = |url: &str| {
-        Block::Para(vec![Inline::image(
-            Attr::default(),
-            Vec::new(),
-            Target::new(url, ""),
-        )])
-    };
+    let image = |url: &str| Block::Para(ast! { Image[] -> (url, "") });
     let mut doc = titled(
         "T",
         vec![

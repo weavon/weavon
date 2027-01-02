@@ -4,230 +4,139 @@ use super::{Lang, M, Switch::*, common, opts};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-const CONTROL: &[&str] = &["else", "endif", "ifdef", "ifeq", "ifndef", "ifneq"];
-const FUNCTIONS: &[&str] = &[
-    "abspath",
-    "addprefix",
-    "addsuffix",
-    "and",
-    "basename",
-    "call",
-    "dir",
-    "error",
-    "eval",
-    "filter",
-    "filter-out",
-    "findstring",
-    "firstword",
-    "flavor",
-    "foreach",
-    "if",
-    "info",
-    "join",
-    "lastword",
-    "notdir",
-    "or",
-    "origin",
-    "patsubst",
-    "realpath",
-    "shell",
-    "sort",
-    "strip",
-    "subst",
-    "suffix",
-    "value",
-    "warning",
-    "wildcard",
-    "word",
-    "wordlist",
-    "words",
-];
-const SPECIAL_TARGETS: &[&str] = &[
-    ".DEFAULT",
-    ".DELETE_ON_ERROR",
-    ".EXPORT_ALL_VARIABLES",
-    ".IGNORE",
-    ".INTERMEDIATE",
-    ".LOW_RESOLUTION_TIME",
-    ".NOTPARALLEL",
-    ".ONESHELL",
-    ".PHONY",
-    ".POSIX",
-    ".PRECIOUS",
-    ".SECONDARY",
-    ".SECONDEXPANSION",
-    ".SILENT",
-    ".SUFFIXES",
-    ".WAIT",
-];
-const DIRECTIVES: &[&str] = &["include", "override", "private", "sinclude", "vpath"];
-
+const FUNCTIONS: &str = "
+    abspath addprefix addsuffix and basename call dir error eval filter filter-out findstring
+    firstword flavor foreach if info join lastword notdir or origin patsubst realpath shell sort
+    strip subst suffix value warning wildcard word wordlist words
+";
+const SPECIAL_TARGETS: &str = "
+    .DEFAULT .DELETE_ON_ERROR .EXPORT_ALL_VARIABLES .IGNORE .INTERMEDIATE .LOW_RESOLUTION_TIME
+    .NOTPARALLEL .ONESHELL .PHONY .POSIX .PRECIOUS .SECONDARY .SECONDEXPANSION .SILENT .SUFFIXES
+    .WAIT
+";
 const ASSIGNMENT: M = M::Re(r":::=|::=|[:+?!]?=");
 const END_MARKER: M = M::LineContinue('\\');
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
     let start = opts().first_non_space();
-    let lang = Lang::new(super::MAKEFILE)
+    let lang = contexts! { Lang::new(super::MAKEFILE)
         .weak_delims(".-")
-        .list("control", CONTROL)
+        .list("control", "else endif ifdef ifeq ifndef ifneq")
         .list("functions", FUNCTIONS)
         .list("special targets", SPECIAL_TARGETS)
-        .list("directives", DIRECTIVES)
-        .context("Normal", Normal, |c| {
-            common::hash_comment(c)
-                .rule(M::Re(r"^\t[ \t]*"), Normal, Push("Recipe Start"))
-                .rule_with(M::Word("define"), Keyword, Push("Define Header"), start)
-                .rule_with(
-                    M::Re(r"(?:un)?export\b|undefine\b"),
-                    Keyword,
-                    Push("Export"),
-                    start,
-                )
-                .rule_with(M::Word("-include"), Keyword, Push("Directive"), start)
-                .rule_with(M::Kw("directives"), Keyword, Push("Directive"), start)
-                .rule_with(M::Kw("control"), ControlFlow, Push("Conditional"), start)
-                .rule_with(
-                    M::Re(r"[^\s:#=+?!]+(?=[ \t]*(?::::?=|[:+?!]?=))"),
-                    DataType,
-                    Push("Assignment"),
-                    start,
-                )
-                .rule_with(
-                    M::Kw("special targets"),
-                    Other,
-                    Push("Special Target"),
-                    start,
-                )
-                .rule_with(
-                    M::Re(r"[^:#=]+?::?(?!=)"),
-                    DecVal,
-                    Push("Prerequisites"),
-                    start,
-                )
-                .include("Expansions")
-        })
-        .context("Directive", Normal, |c| {
-            common::hash_comment(c.include("Expansions")).line_end(Pop(1))
-        })
-        .context("Conditional", Normal, |c| {
-            common::hash_comment(c)
-                .rule(M::Kw("control"), ControlFlow, Stay)
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Assignment", Normal, |c| {
-            c.rule(ASSIGNMENT, Char, PopPush(1, "Value"))
-                .line_end(Pop(1))
-        })
-        .context("Export", DataType, |c| {
-            common::hash_comment(c)
-                .rule(ASSIGNMENT, Char, PopPush(1, "Value"))
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Value", String, |c| {
-            common::hash_comment(c)
-                .rule(END_MARKER, Char, Stay)
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Special Target", Other, |c| {
-            c.rule(M::Char(':'), Other, PopPush(1, "Prerequisites"))
-                .rule(M::Spaces, Normal, Stay)
-                .fallthrough(Pop(1))
-        })
-        .context("Prerequisites", DataType, |c| {
-            common::hash_comment(c)
-                .rule(M::Char(';'), Char, PopPush(1, "Recipe Start"))
-                .rule(ASSIGNMENT, Char, PopPush(1, "Value"))
-                .rule(END_MARKER, Char, Stay)
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Recipe Start", Normal, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::AnyOf("@-"), Char, PopPush(1, "Recipe"))
-                .fallthrough(PopPush(1, "Recipe Text"))
-                .line_end(Pop(1))
-        })
-        .context("Recipe Text", Normal, |c| {
-            common::hash_comment(c)
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Recipe", Function, |c| {
-            common::hash_comment(c)
-                .rule(END_MARKER, Char, Stay)
-                .rule(M::Char('"'), String, Push("Double Quote"))
-                .rule(M::Char('\''), String, Push("Single Quote"))
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Double Quote", String, |c| {
-            c.rule(M::Char('"'), String, Pop(1))
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Single Quote", String, |c| {
-            c.rule(M::Char('\''), String, Pop(1))
-                .include("Expansions")
-                .line_end(Pop(1))
-        })
-        .context("Define Header", Normal, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(ASSIGNMENT, Char, Stay)
-                .rule(M::Re(r"[^\s:=]+"), DataType, Stay)
-                .line_end(PopPush(1, "Define Body"))
-        })
-        .context("Define Body", String, |c| {
-            c.rule_with(M::Word("endef"), Keyword, Pop(1), start)
-                .rule_with(M::Word("define"), Keyword, Push("Define Header"), start)
-                .include("Expansions")
-        })
-        .context("Expansions", Normal, |c| {
-            c.rule(M::Str("$("), Char, Push("Paren Start"))
-                .rule(M::Str("${"), Char, Push("Brace Start"))
-                .rule(M::Re(r"\$[^\s]"), Char, Stay)
-        })
-        .context("Paren Start", DataType, |c| {
-            c.rule(M::Kw("functions"), Keyword, PopPush(1, "Function Args"))
-                .fallthrough(PopPush(1, "Paren Reference"))
-        })
-        .context("Brace Start", DataType, |c| {
-            c.rule(M::Kw("functions"), Keyword, PopPush(1, "Brace Args"))
-                .fallthrough(PopPush(1, "Brace Reference"))
-        })
-        .context("Paren Reference", DataType, |c| {
-            c.rule(M::Char(')'), Char, Pop(1))
-                .rule(M::Char(':'), Keyword, PopPush(1, "Paren Substitution"))
-                .rule(M::Spaces, Error, Stay)
-                .include("Expansions")
-        })
-        .context("Brace Reference", DataType, |c| {
-            c.rule(M::Char('}'), Char, Pop(1))
-                .rule(M::Char(':'), Keyword, PopPush(1, "Brace Substitution"))
-                .rule(M::Spaces, Error, Stay)
-                .include("Expansions")
-        })
-        .context("Paren Substitution", SpecialString, |c| {
-            c.rule(M::Char(')'), Char, Pop(1)).include("Substitution")
-        })
-        .context("Brace Substitution", SpecialString, |c| {
-            c.rule(M::Char('}'), Char, Pop(1)).include("Substitution")
-        })
-        .context("Substitution", SpecialString, |c| {
-            c.rule(M::Char('='), Keyword, Stay).include("Expansions")
-        })
-        .context("Function Args", String, |c| {
-            c.rule(M::Char(')'), Char, Pop(1))
-                .rule(M::Char(','), Keyword, Stay)
-                .include("Expansions")
-        })
-        .context("Brace Args", String, |c| {
-            c.rule(M::Char('}'), Char, Pop(1))
-                .rule(M::Char(','), Keyword, Stay)
-                .include("Expansions")
-        });
+        .list("directives", "include override private sinclude vpath");
+        "Normal", Normal {
+            use common::hash_comment;
+            Re(r"^\t[ \t]*") => Normal, Push("Recipe Start");
+            Word("define") => Keyword, Push("Define Header"), with start;
+            Re(r"(?:un)?export\b|undefine\b") => Keyword, Push("Export"), with start;
+            Word("-include") => Keyword, Push("Directive"), with start;
+            Kw("directives") => Keyword, Push("Directive"), with start;
+            Kw("control") => ControlFlow, Push("Conditional"), with start;
+            Re(r"[^\s:#=+?!]+(?=[ \t]*(?::::?=|[:+?!]?=))") => DataType, Push("Assignment"), with start;
+            Kw("special targets") => Other, Push("Special Target"), with start;
+            Re(r"[^:#=]+?::?(?!=)") => DecVal, Push("Prerequisites"), with start;
+            include "Expansions";
+        }
+        "Directive", Normal { include "Expansions"; use common::hash_comment; end Pop(1); }
+        "Conditional", Normal {
+            use common::hash_comment;
+            words "control" ControlFlow;
+            include "Expansions";
+            end Pop(1);
+        }
+        "Assignment", Normal { matcher ASSIGNMENT => Char, PopPush(1, "Value"); end Pop(1); }
+        "Export", DataType {
+            use common::hash_comment;
+            matcher ASSIGNMENT => Char, PopPush(1, "Value");
+            include "Expansions";
+            end Pop(1);
+        }
+        "Value", String {
+            use common::hash_comment;
+            matcher END_MARKER => Char;
+            include "Expansions";
+            end Pop(1);
+        }
+        "Special Target", Other {
+            Char(':') => Other, PopPush(1, "Prerequisites");
+            Spaces => Normal;
+            otherwise Pop(1);
+        }
+        "Prerequisites", DataType {
+            use common::hash_comment;
+            Char(';') => Char, PopPush(1, "Recipe Start");
+            matcher ASSIGNMENT => Char, PopPush(1, "Value");
+            matcher END_MARKER => Char;
+            include "Expansions";
+            end Pop(1);
+        }
+        "Recipe Start", Normal {
+            Spaces => Normal;
+            AnyOf("@-") => Char, PopPush(1, "Recipe");
+            otherwise PopPush(1, "Recipe Text");
+            end Pop(1);
+        }
+        "Recipe Text", Normal { use common::hash_comment; include "Expansions"; end Pop(1); }
+        "Recipe", Function {
+            use common::hash_comment;
+            matcher END_MARKER => Char;
+            Char('"') => String, Push("Double Quote");
+            Char('\'') => String, Push("Single Quote");
+            include "Expansions";
+            end Pop(1);
+        }
+        "Double Quote", String { Char('"') => String, Pop(1); include "Expansions"; end Pop(1); }
+        "Single Quote", String { Char('\'') => String, Pop(1); include "Expansions"; end Pop(1); }
+        "Define Header", Normal {
+            Spaces => Normal;
+            matcher ASSIGNMENT => Char;
+            Re(r"[^\s:=]+") => DataType;
+            end PopPush(1, "Define Body");
+        }
+        "Define Body", String {
+            Word("endef") => Keyword, Pop(1), with start;
+            Word("define") => Keyword, Push("Define Header"), with start;
+            include "Expansions";
+        }
+        "Expansions", Normal {
+            Str("$(") => Char, Push("Paren Start");
+            Str("${") => Char, Push("Brace Start");
+            Re(r"\$[^\s]") => Char;
+        }
+        "Paren Start", DataType {
+            Kw("functions") => Keyword, PopPush(1, "Function Args");
+            otherwise PopPush(1, "Paren Reference");
+        }
+        "Brace Start", DataType {
+            Kw("functions") => Keyword, PopPush(1, "Brace Args");
+            otherwise PopPush(1, "Brace Reference");
+        }
+        "Paren Reference", DataType {
+            Char(')') => Char, Pop(1);
+            Char(':') => Keyword, PopPush(1, "Paren Substitution");
+            Spaces => Error;
+            include "Expansions";
+        }
+        "Brace Reference", DataType {
+            Char('}') => Char, Pop(1);
+            Char(':') => Keyword, PopPush(1, "Brace Substitution");
+            Spaces => Error;
+            include "Expansions";
+        }
+        "Paren Substitution", SpecialString { Char(')') => Char, Pop(1); include "Substitution"; }
+        "Brace Substitution", SpecialString { Char('}') => Char, Pop(1); include "Substitution"; }
+        "Substitution", SpecialString { Char('=') => Keyword; include "Expansions"; }
+        "Function Args", String {
+            Char(')') => Char, Pop(1);
+            Char(',') => Keyword;
+            include "Expansions";
+        }
+        "Brace Args", String {
+            Char('}') => Char, Pop(1);
+            Char(',') => Keyword;
+            include "Expansions";
+        }
+    };
     common::hash_comment_context(lang).build()
 }

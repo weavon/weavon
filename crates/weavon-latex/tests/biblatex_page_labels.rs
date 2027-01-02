@@ -1,7 +1,9 @@
 //! Tests for page labels in BibLaTeX postnotes.
 
-use weavon_ast::{Block, Citation, CitationMode, Inline, MetaValue, Pandoc};
+use weavon_ast::{Citation, CitationMode, Inline, MetaValue, Pandoc};
 use weavon_core::{CiteMethod, Context, LogMessage, WrapOption, WriterOptions, default_extensions};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 #[test]
 fn page_labels_follow_the_document_language() {
@@ -38,17 +40,10 @@ fn page_labels_follow_the_document_language() {
             for part in suffix.split(' ') {
                 inlines.extend([Inline::Space, Inline::Str(part.into())]);
             }
-            doc.blocks = vec![Block::Para(vec![Inline::cite(
-                vec![Citation {
-                    id: "r".into(),
-                    prefix: vec![],
-                    suffix: inlines,
-                    mode: CitationMode::NormalCitation,
-                    note_num: 1,
-                    hash: 0,
-                }],
-                vec![],
-            )])];
+            doc.blocks = ast! {
+                Para[(Inline::cite(vec![Citation { id: "r".into(), prefix: vec![], suffix: inlines,
+                    mode: CitationMode::NormalCitation, note_num: 1, hash: 0, }], vec![]))]
+            };
             let note = if cell == b'1' {
                 "33".into()
             } else {

@@ -93,16 +93,7 @@ fn bare_links_respect_word_boundaries() {
     let uri = "ssh://host";
     check("(ssh://host)", "(", (uri, uri), ")");
     let doc = read("go. ssh://host", &mut Context::pure()).unwrap();
-    assert_eq!(
-        doc.blocks,
-        [Block::Para(vec![
-            Inline::Str("go.".into()),
-            Inline::Space,
-            Inline::link(
-                Attr::default(),
-                vec![Inline::Str(uri.into())],
-                Target::new(uri, "")
-            ),
-        ])]
-    );
+    assert_rows! {
+        doc.blocks => [Block::Para(ast! { "go." _ Link[(Inline::Str(uri.into()))] -> (uri, "") })];
+    }
 }

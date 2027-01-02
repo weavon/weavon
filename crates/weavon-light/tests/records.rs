@@ -9,6 +9,8 @@ use weavon_core::{
     WriterOptions, default_extensions,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const CALENDAR: &str = include_str!("fixtures/calendar.ics");
 const CONTACTS: &str = include_str!("fixtures/contacts.vcf");
 
@@ -279,22 +281,17 @@ fn a_card_in_a_card_does_not_change_the_outer_card() -> Result<()> {
 
 #[test]
 fn a_quoted_printable_value_keeps_its_text() -> Result<()> {
-    for (line, expected) in [
-        ("NOTE;QUOTED-PRINTABLE:hello =\r\n world", "hello world"),
-        ("NOTE;QUOTED-PRINTABLE:hello= \t\r\nworld", "helloworld"),
-        ("NOTE;QUOTED-PRINTABLE:a=\n=3D=\n=\nb", "a=b"),
-        ("NOTE;ENCODING=\n QUOTED-PRINTABLE:a=C3=\n=A9\n b", "aéb"),
-        (
-            "NOTE;QUOTED-PRINTABLE:100% = %41 =ZZ =4",
-            "100% = %41 =ZZ =4",
-        ),
-        ("NOTE;X=\"a:b=\n c\";QUOTED-PRINTABLE:d=\ne", "de"),
-        ("NOTE:a =\n b", "a =b"),
-        (
-            "URL;ENCODING=QUOTED-PRINTABLE:https://example.com/?a=1&b=2",
-            "URL\n: <https://example.com/?a=1&b=2>",
-        ),
-    ] {
+    for (line, expected) in rows! {
+        "NOTE;QUOTED-PRINTABLE:hello =\r\n world" => "hello world";
+        "NOTE;QUOTED-PRINTABLE:hello= \t\r\nworld" => "helloworld";
+        "NOTE;QUOTED-PRINTABLE:a=\n=3D=\n=\nb" => "a=b";
+        "NOTE;ENCODING=\n QUOTED-PRINTABLE:a=C3=\n=A9\n b" => "aéb";
+        "NOTE;QUOTED-PRINTABLE:100% = %41 =ZZ =4" => "100% = %41 =ZZ =4";
+        "NOTE;X=\"a:b=\n c\";QUOTED-PRINTABLE:d=\ne" => "de";
+        "NOTE:a =\n b" => "a =b";
+        "URL;ENCODING=QUOTED-PRINTABLE:https://example.com/?a=1&b=2"
+            => "URL\n: <https://example.com/?a=1&b=2>";
+    } {
         let text = card(&format!("FN:Ana\n{line}\nTITLE:Lead"))?;
         let text = text.replace('\\', "");
         assert!(text.contains("Title\n: Lead"), "{line} {text}");
@@ -305,19 +302,13 @@ fn a_quoted_printable_value_keeps_its_text() -> Result<()> {
 
 #[test]
 fn an_attached_file_shows_its_name_and_not_its_data() -> Result<()> {
-    for (line, expected) in [
-        ("ATTACH;ENCODING=BASE64;VALUE=BINARY:QUJD", "Embedded file"),
-        ("ATTACH;VALUE=BINARY;FMTTYPE=image/png:QUJD", "image/png"),
-        (
-            "ATTACH;FMTTYPE=image/png;encoding=base64;X-FILENAME=\"a b.png\":QUJD",
-            "a b.png",
-        ),
-        ("ATTACH;FILENAME=a.txt:data:text/plain;base64,QUJD", "a.txt"),
-        (
-            "ATTACH:https://example.org/QUJD",
-            "<https://example.org/QUJD>",
-        ),
-    ] {
+    for (line, expected) in rows! {
+        "ATTACH;ENCODING=BASE64;VALUE=BINARY:QUJD" => "Embedded file";
+        "ATTACH;VALUE=BINARY;FMTTYPE=image/png:QUJD" => "image/png";
+        "ATTACH;FMTTYPE=image/png;encoding=base64;X-FILENAME=\"a b.png\":QUJD" => "a b.png";
+        "ATTACH;FILENAME=a.txt:data:text/plain;base64,QUJD" => "a.txt";
+        "ATTACH:https://example.org/QUJD" => "<https://example.org/QUJD>";
+    } {
         let mut context = native();
         let input = format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\n{line}\n");
         let text = markdown(&read_in("ics", &input, &mut context)?)?;

@@ -14,6 +14,8 @@ use weavon_testkit::parity::{
     TestResult, document_difference, oracle_text, passes, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn oracle(args: &[&str], input: &str) -> TestResult<String> {
     oracle_text(args, input, Path::new("."))
 }
@@ -173,65 +175,32 @@ fn oracle_parity() -> TestResult {
 #[test]
 #[ignore = "Requires the sourced Weavon environment and the Pandoc 3.14 oracle."]
 fn review_reader_parity() -> TestResult {
-    let cases = [
-        (
-            "H1",
-            "#+LINK: a https://x/%h-%s-%s\n#+LINK: b https://x/%h-%h\n[[a:xyz][One]] [[b:a /é?][Two]]",
-        ),
-        ("H2", "x [cite: [cite: [cite: @]]] y"),
-        (
-            "H3",
-            "See [fn:x] twice [fn:x].\n\n[fn:x] Note.\n\n#+TITLE: Title\nSecond paragraph.\n\n\nOutside.",
-        ),
-        ("H3 unused", "[fn:x] Note.\n\n#+TITLE: Outside\n"),
-        (
-            "M1",
-            "See [fn:x] and [[hidden]].\n\n~[fn:x: literal]~ ~<<hidden>>~\n\n#+begin_src org\n* Fake :export:\n#+end_src\n* Real",
-        ),
-        (
-            "M1 multiline",
-            "See [fn:x] and [[hidden]].\n\nHere ~literal\n[fn:x: private] <<hidden>>~.",
-        ),
-        (
-            "M2 source",
-            "#+begin_src sh\n  echo hi\n  #+begin_src test\n#+end_src",
-        ),
-        (
-            "M2 quote",
-            "#+begin_quote\n#+begin_quote\nbody\n#+end_quote\n#+end_quote",
-        ),
-        (
-            "M3",
-            r"[[https://x][hello [world]]] [[https://x][]] [[https://x/a\[b\]][Label]]",
-        ),
-        (
-            "M4",
-            r"Text \alpha2 \alpha{}2 \sin2 \sin{}2 \implies \leq2 \therefore2 \cos2 \foo2 \frac12",
-        ),
-        (
-            "M5 missing",
-            "#+include: \"weavon-review-missing.org\" src sh\n#+include: \"weavon-review-missing.org\" example\n#+include: \"weavon-review-missing.org\" export html",
-        ),
-        ("M6", "| a |\n| b | c | d |"),
-        (
-            "M7",
-            "#+begin_src sh\n  before\n  ,#+end_src\n  ,,,* head\n#+end_src",
-        ),
-        (
-            "L1 late",
-            "Intro.\n\n:PROPERTIES:\n:FOO: bar\n:END:\n\n* :foo:\n* TODO :foo:",
-        ),
-        (
-            "L1 leading",
-            "# comment\n:PROPERTIES:\n:FOO: bar\n:END:\n\nIntro.",
-        ),
-        ("L2", "- term :: [X] done\n\n1. [X] done"),
-        (
-            "L3",
-            "#+begin_verse\n  First\n    Second\n\n  Third\n#+end_verse",
-        ),
-        ("L5", "| <r> | <20> |"),
-    ];
+    let cases = rows! {
+        "H1"
+            => "#+LINK: a https://x/%h-%s-%s\n#+LINK: b https://x/%h-%h\n[[a:xyz][One]] [[b:a /é?][Two]]";
+        "H2" => "x [cite: [cite: [cite: @]]] y";
+        "H3"
+            => "See [fn:x] twice [fn:x].\n\n[fn:x] Note.\n\n#+TITLE: Title\nSecond paragraph.\n\n\nOutside.";
+        "H3 unused" => "[fn:x] Note.\n\n#+TITLE: Outside\n";
+        "M1"
+            => "See [fn:x] and [[hidden]].\n\n~[fn:x: literal]~ ~<<hidden>>~\n\n#+begin_src org\n* Fake :export:\n#+end_src\n* Real";
+        "M1 multiline"
+            => "See [fn:x] and [[hidden]].\n\nHere ~literal\n[fn:x: private] <<hidden>>~.";
+        "M2 source" => "#+begin_src sh\n  echo hi\n  #+begin_src test\n#+end_src";
+        "M2 quote" => "#+begin_quote\n#+begin_quote\nbody\n#+end_quote\n#+end_quote";
+        "M3" => r"[[https://x][hello [world]]] [[https://x][]] [[https://x/a\[b\]][Label]]";
+        "M4"
+            => r"Text \alpha2 \alpha{}2 \sin2 \sin{}2 \implies \leq2 \therefore2 \cos2 \foo2 \frac12";
+        "M5 missing"
+            => "#+include: \"weavon-review-missing.org\" src sh\n#+include: \"weavon-review-missing.org\" example\n#+include: \"weavon-review-missing.org\" export html";
+        "M6" => "| a |\n| b | c | d |";
+        "M7" => "#+begin_src sh\n  before\n  ,#+end_src\n  ,,,* head\n#+end_src";
+        "L1 late" => "Intro.\n\n:PROPERTIES:\n:FOO: bar\n:END:\n\n* :foo:\n* TODO :foo:";
+        "L1 leading" => "# comment\n:PROPERTIES:\n:FOO: bar\n:END:\n\nIntro.";
+        "L2" => "- term :: [X] done\n\n1. [X] done";
+        "L3" => "#+begin_verse\n  First\n    Second\n\n  Third\n#+end_verse";
+        "L5" => "| <r> | <20> |";
+    };
     let mut failures = Vec::new();
     for (name, input) in cases {
         if !check_reader(name, input)?.0 {
@@ -251,14 +220,10 @@ fn review_reader_parity() -> TestResult {
 fn review_include_parity() -> TestResult {
     let temp = Path::new(&env::var("WEAVON_ENV")?).join("tmp");
     let file = temp.join(format!("org-review-include-{}", std::process::id()));
-    let cases: &[(&str, &[u8], &str)] = &[
-        (
-            "H4",
-            b"line one\nline two\nline three\n",
-            "src text :lines \"2-3\"",
-        ),
-        ("M5", b"a\xffb\n", "src sh"),
-    ];
+    let cases: &[(&str, &[u8], &str)] = &rows! {
+        "H4", b"line one\nline two\nline three\n" => "src text :lines \"2-3\"";
+        "M5", b"a\xffb\n" => "src sh";
+    };
     for (name, bytes, args) in cases {
         fs::write(&file, bytes)?;
         let input = format!("#+include: \"{}\" {args}", file.display());
@@ -287,14 +252,10 @@ fn review_writer_parity() -> TestResult {
         &read_org(table, false, &mut Context::pure())?,
         false
     )?);
-    let cases = [
-        (
-            "M7",
-            r#"[CodeBlock ("",["bash"],[]) "  * head\n  ,* escaped\n  ,,#+abc\n  #+mark"]"#,
-        ),
-        ("L3", r#"[LineBlock [[Str "First"],[Str "Second"],[]]]"#),
-    ];
-    for (name, input) in cases {
+    for (name, input) in rows! {
+        "M7" => r#"[CodeBlock ("",["bash"],[]) "  * head\n  ,* escaped\n  ,,#+abc\n  #+mark"]"#;
+        "L3" => r#"[LineBlock [[Str "First"],[Str "Second"],[]]]"#;
+    } {
         let expected = oracle(&["-f", "native", "-t", "org"], input)?;
         assert!(check_writer(name, &expected, &read_native(input)?, false)?);
     }
@@ -384,20 +345,16 @@ fn heading_edge_parity() -> TestResult {
 #[test]
 #[ignore = "Requires the Pandoc oracle."]
 fn longtail_reader_parity() -> TestResult {
-    for (name, input) in [
-        ("hard break", "one two \\\\\nthree"),
-        ("anchor spacing", "before <<target>> \tword\nnext"),
-        ("anchor before a line break", "<<target>>\nword"),
-        (
-            "definition marker in a bullet list",
-            "- [-] partial\n- Term ::\n  Description on next line.",
-        ),
-        ("standalone definition", "- Term ::\n  Description"),
-        (
-            "table attributes",
-            "#+ATTR_LATEX: :align lr\n#+CAPTION: Table\n| a | b |\n\n#+ATTR_LATEX: :foo x\n\nText",
-        ),
-    ] {
+    for (name, input) in rows! {
+        "hard break" => "one two \\\\\nthree";
+        "anchor spacing" => "before <<target>> \tword\nnext";
+        "anchor before a line break" => "<<target>>\nword";
+        "definition marker in a bullet list"
+            => "- [-] partial\n- Term ::\n  Description on next line.";
+        "standalone definition" => "- Term ::\n  Description";
+        "table attributes"
+            => "#+ATTR_LATEX: :align lr\n#+CAPTION: Table\n| a | b |\n\n#+ATTR_LATEX: :foo x\n\nText";
+    } {
         assert!(check_reader(name, input)?.0, "{name}");
     }
     let input = "<table><thead><tr><th>First</th></tr><tr><th>Second</th></tr></thead>\

@@ -2,7 +2,7 @@
 //! italics. The expected values are the output of
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
-use weavon_ast::{Attr, Block, Inline};
+use weavon_ast::{Attr, Block};
 
 use super::{TestResult, write};
 
@@ -15,7 +15,7 @@ const ITALIC: &str = "\u{1b}[22m\u{1b}[3m\u{1b}[39m\u{1b}[49m\u{1b}[24m\u{1b}[29
 const RESET: &str = "\u{1b}[0m";
 
 fn header(level: i64) -> Block {
-    Block::header(level, Attr::default(), vec![Inline::Str("a".into())])
+    Block::header(level, Attr::default(), ast! { "a" })
 }
 
 #[test]
@@ -31,17 +31,10 @@ fn a_header_below_level_one_is_italic_like_pandoc() -> TestResult {
 
 #[test]
 fn headers_of_level_one_and_up_keep_their_style() -> TestResult {
-    assert_eq!(
-        write("ansi", vec![header(1)])?,
-        format!("{BOLD}A{RESET}\n{END}")
-    );
-    assert_eq!(
-        write("ansi", vec![header(2)])?,
-        format!("{BOLD}a{RESET}\n{END}")
-    );
-    assert_eq!(
-        write("ansi", vec![header(3)])?,
-        format!("{ITALIC}a{RESET}\n{END}")
-    );
+    assert_rows! { write("ansi")?:
+        ast! { Header 1 ["a"] } => format!("{BOLD}A{RESET}\n{END}");
+        ast! { Header 2 ["a"] } => format!("{BOLD}a{RESET}\n{END}");
+        ast! { Header 3 ["a"] } => format!("{ITALIC}a{RESET}\n{END}");
+    }
     Ok(())
 }

@@ -4,6 +4,8 @@
 use weavon_ast::{Block, Format, Inline, Meta, Pandoc};
 use weavon_core::{CompatMode, Context, Output, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const END: &str = "\u{1b}[0m\u{1b}]8;;\u{1b}\\\n";
@@ -29,45 +31,24 @@ fn raw_block(text: &str) -> Block {
     Block::RawBlock(Box::new((Format("ansi".into()), text.into())))
 }
 
-fn raw_inline(text: &str) -> Inline {
-    Inline::RawInline(Box::new((Format("ansi".into()), text.into())))
-}
-
 #[test]
 fn compat_mode_leaves_out_raw_ansi_like_pandoc() -> TestResult {
     let compat = CompatMode::Pandoc;
-    assert_eq!(
-        write(vec![Block::Para(vec![str("a")]), raw_block("x")], compat)?,
-        format!("a{END}")
-    );
-    assert_eq!(
-        write(vec![raw_block("x"), Block::Para(vec![str("a")])], compat)?,
-        format!("a{END}")
-    );
-    assert_eq!(
-        write(
-            vec![Block::Para(vec![str("a"), raw_inline("X"), str("b")])],
-            compat
-        )?,
-        format!("ab{END}")
-    );
+    assert_rows! { write?:
+        ast! { Para["a"] RawBlock "ansi" "x" }, compat => format!("a{END}");
+        ast! { RawBlock "ansi" "x" Para["a"] }, compat => format!("a{END}");
+        ast! { Para["a" RawInline "ansi" "X" "b"] }, compat => format!("ab{END}");
+    }
     Ok(())
 }
 
 #[test]
 fn native_mode_writes_raw_ansi() -> TestResult {
     let native = CompatMode::Native;
-    assert_eq!(
-        write(vec![Block::Para(vec![str("a")]), raw_block("x")], native)?,
-        format!("a\n\nx{END}")
-    );
-    assert_eq!(
-        write(
-            vec![Block::Para(vec![str("a"), raw_inline("X"), str("b")])],
-            native
-        )?,
-        format!("aXb{END}")
-    );
+    assert_rows! { write?:
+        ast! { Para["a"] RawBlock "ansi" "x" }, native => format!("a\n\nx{END}");
+        ast! { Para["a" RawInline "ansi" "X" "b"] }, native => format!("aXb{END}");
+    }
     Ok(())
 }
 
@@ -82,14 +63,10 @@ fn native_text_code_and_link_targets_show_controls_as_pictures() -> TestResult {
         vec![str(input)],
         Target::new(input, ""),
     )));
-    let blocks = vec![
-        Block::Para(vec![
-            str(input),
-            link,
-            Inline::Code(Box::new((Attr::default(), input.into()))),
-        ]),
-        Block::CodeBlock(Box::new((Attr::default(), input.into()))),
-    ];
+    let blocks = ast! {
+        Para[str(input) (link) (Inline::Code(Box::new((Attr::default(), input.into()))))]
+        (Block::CodeBlock(Box::new((Attr::default(), input.into()))))
+    };
     let result = write(blocks.clone(), CompatMode::Native)?;
     assert_eq!(result.matches(safe).count(), 5, "{result:?}");
     assert!(result.contains(&format!("\x1b]8;;{safe}\x1b\\")));
@@ -106,18 +83,12 @@ fn only_complete_sgr_survives_raw_ansi_and_each_block_resets() -> TestResult {
             format!("\x1b[31mred{END}")
         );
     }
-    let blocks = vec![
-        Block::Para(vec![
-            raw_inline("\x1b[38;5;8m"),
-            str("a"),
-            raw_inline("\x1b[0m"),
-            str("b"),
-            raw_inline("\x1b[1m"),
-            str("c"),
-        ]),
-        raw_block("\x1b[38:5:8mred\x1b]0;pwn\x07\x1b[2J\u{9b}\u{2066}\x1b["),
-        Block::Para(vec![str("plain\x1b\x01\x0e\x02")]),
-    ];
+    let blocks = ast! {
+        Para[RawInline "ansi" "\x1b[38;5;8m" "a" RawInline "ansi" "\x1b[0m" "b"
+            RawInline "ansi" "\x1b[1m" "c"]
+        RawBlock "ansi" "\x1b[38:5:8mred\x1b]0;pwn\x07\x1b[2J\u{9b}\u{2066}\x1b["
+        Para["plain\x1b\x01\x0e\x02"]
+    };
     assert_eq!(
         write(blocks, CompatMode::Native)?,
         format!(
@@ -132,12 +103,9 @@ fn uppercasing_a_heading_keeps_sgr_terminators_lowercase() -> TestResult {
     let header = Block::Header(Box::new((
         1,
         Default::default(),
-        vec![raw_inline("\x1b[31mred")],
+        ast! { RawInline "ansi" "\x1b[31mred" },
     )));
-    let text = write(
-        vec![header, Block::Para(vec![str("plain")])],
-        CompatMode::Native,
-    )?;
+    let text = write(ast! { header Para["plain"] }, CompatMode::Native)?;
     assert!(text.contains("\x1b[31mRED\x1b[0m\n\nplain"), "{text:?}");
     Ok(())
 }

@@ -15,6 +15,8 @@ use weavon_testkit::parity::{
     suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn run(args: &[&str], input: &[u8]) -> Output {
     oracle(args, input, &suite_dir())
 }
@@ -299,28 +301,14 @@ fn testsuite() -> TestResult {
         report.record(id, result);
     }
 
-    for (format, files) in [
-        (
-            "docbook",
-            &[
-                "docbook-reader.docbook",
-                "docbook-chapter.docbook",
-                "docbook-xref.docbook",
-            ][..],
-        ),
-        ("jats", &["jats-reader.xml"][..]),
-        (
-            "fb2",
-            &[
-                "fb2/reader/emphasis.fb2",
-                "fb2/reader/epigraph.fb2",
-                "fb2/reader/meta.fb2",
-                "fb2/reader/notes.fb2",
-                "fb2/reader/poem.fb2",
-                "fb2/reader/titles.fb2",
-            ][..],
-        ),
-    ] {
+    for (format, files) in rows! {
+        "docbook"
+            => &["docbook-reader.docbook", "docbook-chapter.docbook", "docbook-xref.docbook"][..];
+        "jats" => &["jats-reader.xml"][..];
+        "fb2"
+            => &["fb2/reader/emphasis.fb2", "fb2/reader/epigraph.fb2", "fb2/reader/meta.fb2",
+                "fb2/reader/notes.fb2", "fb2/reader/poem.fb2", "fb2/reader/titles.fb2"][..];
+    } {
         for file in files {
             let input = fs::read_to_string(suite_dir().join(file))?;
             report.record(file, read_case(format, &input, false));
@@ -346,26 +334,16 @@ fn testsuite() -> TestResult {
         let input = fs::read(suite_dir().join(format!("tables/{file}.native")))?;
         report.record(file, write_case("native", "jats_archiving", &input, &[]));
     }
-    for (name, from, file, args) in [
-        (
-            "basic",
-            "markdown",
-            "fb2/basic.markdown",
-            &["--wrap=preserve"][..],
-        ),
-        ("images", "markdown", "fb2/images.markdown", &[][..]),
-        (
-            "images-embedded",
-            "html",
-            "fb2/images-embedded.html",
-            &[][..],
-        ),
-        ("math", "markdown", "fb2/math.markdown", &[][..]),
-        ("meta", "markdown", "fb2/meta.markdown", &[][..]),
-        ("tables", "native", "tables.native", &[][..]),
-        ("testsuite", "native", "writer.native", &[][..]),
-        ("titles", "markdown", "fb2/titles.markdown", &[][..]),
-    ] {
+    for (name, from, file, args) in rows! {
+        "basic", "markdown", "fb2/basic.markdown" => &["--wrap=preserve"][..];
+        "images", "markdown", "fb2/images.markdown" => &[][..];
+        "images-embedded", "html", "fb2/images-embedded.html" => &[][..];
+        "math", "markdown", "fb2/math.markdown" => &[][..];
+        "meta", "markdown", "fb2/meta.markdown" => &[][..];
+        "tables", "native", "tables.native" => &[][..];
+        "testsuite", "native", "writer.native" => &[][..];
+        "titles", "markdown", "fb2/titles.markdown" => &[][..];
+    } {
         let input = fs::read(suite_dir().join(file))?;
         report.record(
             &format!("fb2/{name}"),
@@ -461,32 +439,20 @@ fn docbook_review_cases() -> TestResult {
         let xml = format!("<para>a<{tag}><para>n</para></{tag}>b</para>");
         report.record(tag, read_case("docbook", &xml, false));
     }
-    for (id, xml) in [
-        (
-            "mediaobject image",
-            "<para>a<mediaobject><imageobject><imagedata fileref='image.png'/></imageobject></mediaobject>b</para>",
-        ),
-        (
-            "abstract metadata",
-            "<article><abstract><title>T</title><para>x</para></abstract></article>",
-        ),
-        (
-            "literal layout inline formatting",
-            "<literallayout> a  b\n\t c\n\n<emphasis> x </emphasis> y\n</literallayout>",
-        ),
-        (
-            "literal layout monospaced",
-            "<literallayout class='monospaced' id='code' language='rust'>\na\n  b\n</literallayout>",
-        ),
-        (
-            "question and answer",
-            "<qandaset><qandadiv><title>D</title><qandaentry><question><para>q</para><para>r</para></question><answer><para><emphasis>a</emphasis></para></answer></qandaentry></qandadiv></qandaset>",
-        ),
-        (
-            "author order",
-            "<info><authorgroup><author><firstname>J</firstname><surname>D</surname></author></authorgroup><author><personname><firstname>K</firstname><surname>B</surname></personname></author></info>",
-        ),
-    ] {
+    for (id, xml) in rows! {
+        "mediaobject image"
+            => "<para>a<mediaobject><imageobject><imagedata fileref='image.png'/></imageobject></mediaobject>b</para>";
+        "abstract metadata"
+            => "<article><abstract><title>T</title><para>x</para></abstract></article>";
+        "literal layout inline formatting"
+            => "<literallayout> a  b\n\t c\n\n<emphasis> x </emphasis> y\n</literallayout>";
+        "literal layout monospaced"
+            => "<literallayout class='monospaced' id='code' language='rust'>\na\n  b\n</literallayout>";
+        "question and answer"
+            => "<qandaset><qandadiv><title>D</title><qandaentry><question><para>q</para><para>r</para></question><answer><para><emphasis>a</emphasis></para></answer></qandaentry></qandadiv></qandaset>";
+        "author order"
+            => "<info><authorgroup><author><firstname>J</firstname><surname>D</surname></author></authorgroup><author><personname><firstname>K</firstname><surname>B</surname></personname></author></info>";
+    } {
         report.record(id, read_case("docbook", xml, false));
     }
     report.finish("DocBook review cases", 25);

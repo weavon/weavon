@@ -3,15 +3,11 @@
 //! expected values are the output of
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
-use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_ast::{Attr, Block, ListAttributes, ListNumberDelim, ListNumberStyle};
 
 use super::{TestResult, write};
 
 const END: &str = "\u{1b}[0m\u{1b}]8;;\u{1b}\\\n";
-
-fn plain(text: &str) -> Block {
-    Block::Plain(vec![Inline::Str(text.into())])
-}
 
 fn ordered(items: Vec<Vec<Block>>) -> Block {
     Block::ordered_list(ListAttributes::default(), items)
@@ -29,28 +25,15 @@ fn an_empty_ordered_item_has_no_space_after_its_number_like_pandoc() -> TestResu
         start: 9,
         ..ListAttributes::default()
     };
-    let cases = [
-        (ordered(vec![vec![]]), "1.\n".to_owned()),
-        (
-            ordered(vec![vec![], vec![plain("a")]]),
-            "1.\n\n2. a\n".to_owned(),
-        ),
-        (
-            ordered(vec![vec![plain("a")], vec![]]),
-            "1. a\n\n2.\n".to_owned(),
-        ),
-        (ordered(vec![vec![empty_div]]), "1.\n".to_owned()),
-        (Block::ordered_list(alpha, vec![vec![]]), "a)\n".to_owned()),
-        (
-            Block::ordered_list(start_nine, vec![vec![], vec![]]),
-            " 9.\n\n10.\n".to_owned(),
-        ),
-        (
-            Block::BulletList(vec![vec![ordered(vec![vec![]])]]),
-            "• 1.\n".to_owned(),
-        ),
-    ];
-    for (block, body) in cases {
+    for (block, body) in rows! {
+        ordered(vec![vec![]]) => "1.\n".to_owned();
+        ordered(vec![vec![], ast! { Plain["a"] }]) => "1.\n\n2. a\n".to_owned();
+        ordered(vec![ast! { Plain["a"] }, vec![]]) => "1. a\n\n2.\n".to_owned();
+        ordered(vec![vec![empty_div]]) => "1.\n".to_owned();
+        Block::ordered_list(alpha, vec![vec![]]) => "a)\n".to_owned();
+        Block::ordered_list(start_nine, vec![vec![], vec![]]) => " 9.\n\n10.\n".to_owned();
+        Block::BulletList(vec![ast! { OrderedList[[]] }]) => "• 1.\n".to_owned();
+    } {
         assert_eq!(write("ansi", vec![block])?, format!("{body}{END}"));
     }
     Ok(())
@@ -58,16 +41,9 @@ fn an_empty_ordered_item_has_no_space_after_its_number_like_pandoc() -> TestResu
 
 #[test]
 fn an_empty_bullet_item_keeps_the_space_after_its_bullet_like_pandoc() -> TestResult {
-    assert_eq!(
-        write("ansi", vec![Block::BulletList(vec![vec![]])])?,
-        format!("• {END}")
-    );
-    assert_eq!(
-        write(
-            "ansi",
-            vec![Block::BulletList(vec![vec![Block::Plain(Vec::new())]])]
-        )?,
-        format!("• {END}")
-    );
+    assert_rows! { write("ansi")?:
+        ast! { BulletList[[]] } => format!("• {END}");
+        ast! { BulletList[[Plain[]]] } => format!("• {END}");
+    }
     Ok(())
 }

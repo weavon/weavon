@@ -17,30 +17,22 @@ fn para(inlines: Vec<Inline>) -> Block {
 fn t2t_writer_quotes_raw_html_inline_like_pandoc() -> TestResult {
     let link = Inline::Link(Box::new((
         Default::default(),
-        vec![raw("html", "x")],
+        ast! { RawInline "html" "x" },
         Target {
             url: "u".into(),
             title: "".into(),
         },
     )));
-    let cases = [
-        (vec![raw("html", "x")], "\"\"x\"\""),
-        (vec![raw("html", "<b>x</b>")], "\"\"<b>x</b>\"\""),
-        (vec![raw("HTML", "x")], "\"\"x\"\""),
-        (vec![raw("html", "")], "\"\"\"\""),
-        (vec![raw("html", "a--b")], "\"\"a--b\"\""),
-        (
-            vec![
-                Inline::Str("a".into()),
-                raw("html", "x"),
-                Inline::Str("b".into()),
-            ],
-            "a\"\"x\"\"b",
-        ),
-        (vec![Inline::Emph(vec![raw("html", "x")])], "//\"\"x\"\"//"),
-        (vec![link], "[\"\"x\"\" u]"),
-    ];
-    for (inlines, expected) in cases {
+    for (inlines, expected) in rows! {
+        ast! { RawInline "html" "x" } => "\"\"x\"\"";
+        ast! { RawInline "html" "<b>x</b>" } => "\"\"<b>x</b>\"\"";
+        ast! { RawInline "HTML" "x" } => "\"\"x\"\"";
+        ast! { RawInline "html" "" } => "\"\"\"\"";
+        ast! { RawInline "html" "a--b" } => "\"\"a--b\"\"";
+        ast! { "a" RawInline "html" "x" "b" } => "a\"\"x\"\"b";
+        ast! { Emph[RawInline "html" "x"] } => "//\"\"x\"\"//";
+        vec![link] => "[\"\"x\"\" u]";
+    } {
         assert_eq!(write("t2t", vec![para(inlines)])?, format!("{expected}\n"));
     }
     Ok(())

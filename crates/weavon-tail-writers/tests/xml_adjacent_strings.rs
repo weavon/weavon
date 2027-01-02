@@ -4,6 +4,8 @@
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Output, Reader, ReaderOptions, Sources, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn string(text: &str) -> Inline {
@@ -23,41 +25,24 @@ fn the_second_of_two_adjacent_strings_is_an_element_like_pandoc() -> TestResult 
     let ab = strings(&["a", "b"]);
     let cd = strings(&["c", "d"]);
     let emph = || Inline::Emph(strings(&["e", "f"]));
-    let cases = [
-        (ab.clone(), r#"a<Str content="b" />"#),
-        (strings(&["a", "b", "c"]), r#"a<Str content="b" />c"#),
-        (
-            strings(&["a", "b", "c", "d"]),
-            r#"a<Str content="b" />c<Str content="d" />"#,
-        ),
-        (strings(&["a", "", "b"]), "a<Str />b"),
-        (strings(&["", "", "b"]), "<Str /><Str />b"),
-        (strings(&["a", "x y", "b"]), r#"a<Str content="x y" />b"#),
-        (
-            strings(&["a&<", "b\"'"]),
-            r#"a&amp;&lt;<Str content="b&quot;&#39;" />"#,
-        ),
-        (
-            joined(&[&ab, &[Inline::Space], &cd]),
-            r#"a<Str content="b" /> c<Str content="d" />"#,
-        ),
-        (
-            joined(&[&ab, &[Inline::Space, Inline::Space], &cd]),
-            r#"a<Str content="b" /><Space count="2" />c<Str content="d" />"#,
-        ),
-        (
-            joined(&[&ab, &[Inline::SoftBreak], &cd]),
-            "a<Str content=\"b\" />\nc<Str content=\"d\" />",
-        ),
-        (
-            joined(&[&ab, &[Inline::LineBreak], &cd]),
-            r#"a<Str content="b" /><LineBreak />c<Str content="d" />"#,
-        ),
-        (
-            joined(&[&[string("a"), emph()], &cd]),
-            r#"a<Emph>e<Str content="f" /></Emph>c<Str content="d" />"#,
-        ),
-    ];
+    let cases = rows! {
+        ab.clone() => r#"a<Str content="b" />"#;
+        strings(&["a", "b", "c"]) => r#"a<Str content="b" />c"#;
+        strings(&["a", "b", "c", "d"]) => r#"a<Str content="b" />c<Str content="d" />"#;
+        strings(&["a", "", "b"]) => "a<Str />b";
+        strings(&["", "", "b"]) => "<Str /><Str />b";
+        strings(&["a", "x y", "b"]) => r#"a<Str content="x y" />b"#;
+        strings(&["a&<", "b\"'"]) => r#"a&amp;&lt;<Str content="b&quot;&#39;" />"#;
+        joined(&[&ab, &[Inline::Space], &cd]) => r#"a<Str content="b" /> c<Str content="d" />"#;
+        joined(&[&ab, &[Inline::Space, Inline::Space], &cd])
+            => r#"a<Str content="b" /><Space count="2" />c<Str content="d" />"#;
+        joined(&[&ab, &[Inline::SoftBreak], &cd])
+            => "a<Str content=\"b\" />\nc<Str content=\"d\" />";
+        joined(&[&ab, &[Inline::LineBreak], &cd])
+            => r#"a<Str content="b" /><LineBreak />c<Str content="d" />"#;
+        joined(&[&[string("a"), emph()], &cd])
+            => r#"a<Emph>e<Str content="f" /></Emph>c<Str content="d" />"#;
+    };
     let writer = weavon_tail_writers::writer("xml").ok_or("Missing writer.")?;
     for (items, expected) in cases {
         let doc = Pandoc {

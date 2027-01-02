@@ -6,6 +6,8 @@ use weavon_ast::{
 };
 use weavon_core::{Context, FormatSpec, Output, WrapOption, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn render(format: &str, doc: Pandoc, mut options: WriterOptions) -> String {
     let spec = FormatSpec::parse(format);
     options.extensions = spec.extensions().unwrap();
@@ -85,7 +87,7 @@ fn citation(id: &str) -> Inline {
             note_num: 0,
             hash: 0,
         }],
-        vec![text("fallback")],
+        ast! { "fallback" },
     )
 }
 
@@ -119,36 +121,14 @@ fn autolinks() -> Vec<Block> {
             Target::new(url, ""),
         )
     };
-    vec![
-        Block::Para(vec![
-            link("uri", "https://example.test/a", "https://example.test/a"),
-            Inline::Space,
-            link(
-                "uri",
-                "https://example.test/a b",
-                "https://example.test/a%20b",
-            ),
-            Inline::Space,
-            link("", "mailto:x@y.z", "mailto:x@y.z"),
-            Inline::Space,
-            link("email", "x@y.z", "mailto:x@y.z"),
-        ]),
-        Block::Para(vec![
-            Inline::Strong(vec![link(
-                "uri",
-                "https://example.test/a",
-                "https://example.test/a",
-            )]),
-            Inline::Space,
-            Inline::SmallCaps(vec![link(
-                "uri",
-                "https://example.test/b",
-                "https://example.test/b",
-            )]),
-            Inline::Space,
-            Inline::Strong(vec![link("uri", "HTTPS://EX.TEST/", "HTTPS://EX.TEST/")]),
-        ]),
-    ]
+    ast! {
+        Para[link("uri", "https://example.test/a", "https://example.test/a") _
+            link("uri", "https://example.test/a b", "https://example.test/a%20b") _
+            link("", "mailto:x@y.z", "mailto:x@y.z") _ link("email", "x@y.z", "mailto:x@y.z")]
+        Para[Strong[link("uri", "https://example.test/a", "https://example.test/a")] _
+            SmallCaps[link("uri", "https://example.test/b", "https://example.test/b")] _
+            Strong[link("uri", "HTTPS://EX.TEST/", "HTTPS://EX.TEST/")]]
+    }
 }
 
 mod layout_tests;
@@ -188,14 +168,10 @@ fn tilde_escapes_with_subscript_or_strikeout() {
 #[test]
 fn commonmark_heading_line_breaks_use_spaces_at_level_three_and_above() {
     let ab = || vec![text("a"), Inline::LineBreak, text("b")];
-    assert_eq!(
-        write("commonmark", vec![Block::header(1, Attr::default(), ab())]),
-        "a\\\nb\n=="
-    );
-    assert_eq!(
-        write("commonmark", vec![Block::header(2, Attr::default(), ab())]),
-        "a\\\nb\n--"
-    );
+    assert_rows! { write("commonmark"):
+        vec![Block::header(1, Attr::default(), ab())] => "a\\\nb\n==";
+        vec![Block::header(2, Attr::default(), ab())] => "a\\\nb\n--";
+    }
     for format in [
         "commonmark",
         "gfm",
@@ -209,45 +185,32 @@ fn commonmark_heading_line_breaks_use_spaces_at_level_three_and_above() {
         );
     }
     let sub_lb = vec![Inline::Subscript(ab())];
-    assert_eq!(
-        write(
-            "commonmark_x",
-            vec![Block::header(3, Attr::default(), sub_lb.clone())]
-        ),
-        "### ~a b~"
-    );
-    assert_eq!(
-        write("markdown", vec![Block::header(3, Attr::default(), sub_lb)]),
-        "### ~a\\ b~"
-    );
+    assert_rows! { write:
+        "commonmark_x", vec![Block::header(3, Attr::default(), sub_lb.clone())] => "### ~a b~";
+        "markdown", vec![Block::header(3, Attr::default(), sub_lb)] => "### ~a\\ b~";
+    }
 }
 
 #[test]
 fn inline_math_ending_with_comment_adds_newline() {
     use weavon_ast::MathType::{DisplayMath, InlineMath};
     let m = |kind, s: &str| vec![Block::Para(vec![Inline::Math(kind, s.into())])];
-    for (format, input, expected) in [
-        ("markdown", (InlineMath, "x % c"), "$x % c\n$"),
-        ("markdown", (InlineMath, "% c"), "$% c\n$"),
-        ("markdown", (InlineMath, "x % c\n"), "$x % c\n$"),
-        ("markdown", (InlineMath, "x \\\\% c"), "$x \\\\% c\n$"),
-        ("markdown", (InlineMath, "x \\% c"), "$x \\% c$"),
-        ("markdown", (InlineMath, "x % c\ny"), "$x % c\ny$"),
-        ("markdown", (DisplayMath, "x % c"), "$$x % c$$"),
-        ("commonmark_x", (InlineMath, "x % c"), "$x % c\n$"),
-        ("gfm", (InlineMath, "x % c"), "$`x % c\n`$"),
-        (
-            "markdown-tex_math_dollars+tex_math_single_backslash",
-            (InlineMath, "x % c"),
-            "\\(x % c\n\\)",
-        ),
-        (
-            "markdown-tex_math_dollars+tex_math_double_backslash",
-            (InlineMath, "x % c"),
-            "\\\\(x % c\n\\\\)",
-        ),
-        ("markua", (InlineMath, "x % c"), "`x % c`$"),
-    ] {
+    for (format, input, expected) in rows! {
+        "markdown", (InlineMath, "x % c") => "$x % c\n$";
+        "markdown", (InlineMath, "% c") => "$% c\n$";
+        "markdown", (InlineMath, "x % c\n") => "$x % c\n$";
+        "markdown", (InlineMath, "x \\\\% c") => "$x \\\\% c\n$";
+        "markdown", (InlineMath, "x \\% c") => "$x \\% c$";
+        "markdown", (InlineMath, "x % c\ny") => "$x % c\ny$";
+        "markdown", (DisplayMath, "x % c") => "$$x % c$$";
+        "commonmark_x", (InlineMath, "x % c") => "$x % c\n$";
+        "gfm", (InlineMath, "x % c") => "$`x % c\n`$";
+        "markdown-tex_math_dollars+tex_math_single_backslash", (InlineMath, "x % c")
+            => "\\(x % c\n\\)";
+        "markdown-tex_math_dollars+tex_math_double_backslash", (InlineMath, "x % c")
+            => "\\\\(x % c\n\\\\)";
+        "markua", (InlineMath, "x % c") => "`x % c`$";
+    } {
         assert_eq!(
             write(format, m(input.0, input.1)),
             expected,
@@ -259,21 +222,13 @@ fn inline_math_ending_with_comment_adds_newline() {
 
 #[test]
 fn math_fallback_trims_outer_whitespace_for_texmath_only() {
-    use weavon_ast::MathType::DisplayMath;
-    for (format, want_nosuch, want_sqrt) in [
-        ("plain", "$$\n\\nosuch{y} $$", "$$ \\sqrt{ $$"),
-        (
-            "markdown-tex_math_dollars",
-            "$$\n\\\\nosuch{y} $$",
-            "$$ \\\\sqrt{ $$",
-        ),
-    ] {
+    for (format, want_nosuch, want_sqrt) in rows! {
+        "plain", "$$\n\\nosuch{y} $$" => "$$ \\sqrt{ $$";
+        "markdown-tex_math_dollars", "$$\n\\\\nosuch{y} $$" => "$$ \\\\sqrt{ $$";
+    } {
         let (out, logs) = render_with_logs(
             format,
-            document(vec![Block::Para(vec![Inline::Math(
-                DisplayMath,
-                "\n\\nosuch{y} ".into(),
-            )])]),
+            document(ast! { Para[Math DisplayMath "\n\\nosuch{y} "] }),
             WriterOptions::default(),
         );
         assert_eq!(out, want_nosuch, "{format}");
@@ -287,10 +242,7 @@ fn math_fallback_trims_outer_whitespace_for_texmath_only() {
 
         let (out2, logs2) = render_with_logs(
             format,
-            document(vec![Block::Para(vec![Inline::Math(
-                DisplayMath,
-                " \\sqrt{ ".into(),
-            )])]),
+            document(ast! { Para[Math DisplayMath " \\sqrt{ "] }),
             WriterOptions::default(),
         );
         assert_eq!(out2, want_sqrt, "{format}");
@@ -314,10 +266,7 @@ fn math_fallback_preserves_trailing_escaped_space_for_display_math() {
         ] {
             let (_out, logs) = render_with_logs(
                 format,
-                document(vec![Block::Para(vec![Inline::Math(
-                    DisplayMath,
-                    tex.into(),
-                )])]),
+                document(ast! { Para[(Inline::Math(DisplayMath, tex.into()))] }),
                 WriterOptions::default(),
             );
             assert_eq!(logs.len(), 1, "{format} {tex:?}");

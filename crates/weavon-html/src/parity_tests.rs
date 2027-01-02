@@ -8,6 +8,8 @@ use weavon_templates::{Template, Val};
 use crate::Version;
 use crate::html::write;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn render(doc: &str, options: &WriterOptions, version: Version, context: &mut Context) -> String {
     let doc: Pandoc = weavon_ast::json::from_json(doc).unwrap();
     (write(&doc, options, context, version).unwrap()).into_string()
@@ -19,26 +21,18 @@ const MATH_DOC: &str = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\
 
 #[test]
 fn raw_tex_math_environments_are_display_math() {
-    let cases = [
-        (
-            HtmlMathMethod::MathJax(weavon_ast::Text::default()),
-            "<p>a <span\nclass=\"math display\">\\[\\begin{equation}x=1\\end{equation}\\]</span></p>\n<span class=\"math display\">\\[\\begin{align*}y\\end{align*}\\]</span>\n<p>b</p>\n",
-        ),
-        (
-            HtmlMathMethod::KaTex(weavon_ast::Text::default()),
-            "<p>a <span\nclass=\"math display\">\\begin{equation}x=1\\end{equation}</span></p>\n<span class=\"math display\">\\begin{align*}y\\end{align*}</span>\n<p>b</p>\n",
-        ),
-        (
-            HtmlMathMethod::MathMl,
-            "<p>a\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding=\"application/x-tex\">\\begin{equation}x=1\\end{equation}</annotation></semantics></math></p>\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mtable displaystyle=\"true\"><mtr><mtd columnalign=\"right\" style=\"text-align: right\"><mi>y</mi></mtd></mtr></mtable><annotation encoding=\"application/x-tex\">\\begin{align*}y\\end{align*}</annotation></semantics></math>\n<p>b</p>\n",
-        ),
-        (
-            HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into()),
-            "<p>a <img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Cdisplaystyle%20%5Cbegin%7Bequation%7Dx%3D1%5Cend%7Bequation%7D\"\nalt=\"\\begin{equation}x=1\\end{equation}\"\ntitle=\"\\begin{equation}x=1\\end{equation}\" class=\"math display\" /></p>\n<img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Cdisplaystyle%20%5Cbegin%7Balign%2A%7Dy%5Cend%7Balign%2A%7D\"\nalt=\"\\begin{align*}y\\end{align*}\" title=\"\\begin{align*}y\\end{align*}\"\nclass=\"math display\" />\n<p>b</p>\n",
-        ),
-        (HtmlMathMethod::PlainMath, "<p>a </p>\n<p>b</p>\n"),
-        (HtmlMathMethod::GladTex, "<p>a </p>\n<p>b</p>\n"),
-    ];
+    let cases = rows! {
+        HtmlMathMethod::MathJax(weavon_ast::Text::default())
+            => "<p>a <span\nclass=\"math display\">\\[\\begin{equation}x=1\\end{equation}\\]</span></p>\n<span class=\"math display\">\\[\\begin{align*}y\\end{align*}\\]</span>\n<p>b</p>\n";
+        HtmlMathMethod::KaTex(weavon_ast::Text::default())
+            => "<p>a <span\nclass=\"math display\">\\begin{equation}x=1\\end{equation}</span></p>\n<span class=\"math display\">\\begin{align*}y\\end{align*}</span>\n<p>b</p>\n";
+        HtmlMathMethod::MathMl
+            => "<p>a\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding=\"application/x-tex\">\\begin{equation}x=1\\end{equation}</annotation></semantics></math></p>\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mtable displaystyle=\"true\"><mtr><mtd columnalign=\"right\" style=\"text-align: right\"><mi>y</mi></mtd></mtr></mtable><annotation encoding=\"application/x-tex\">\\begin{align*}y\\end{align*}</annotation></semantics></math>\n<p>b</p>\n";
+        HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into())
+            => "<p>a <img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Cdisplaystyle%20%5Cbegin%7Bequation%7Dx%3D1%5Cend%7Bequation%7D\"\nalt=\"\\begin{equation}x=1\\end{equation}\"\ntitle=\"\\begin{equation}x=1\\end{equation}\" class=\"math display\" /></p>\n<img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Cdisplaystyle%20%5Cbegin%7Balign%2A%7Dy%5Cend%7Balign%2A%7D\"\nalt=\"\\begin{align*}y\\end{align*}\" title=\"\\begin{align*}y\\end{align*}\"\nclass=\"math display\" />\n<p>b</p>\n";
+        HtmlMathMethod::PlainMath => "<p>a </p>\n<p>b</p>\n";
+        HtmlMathMethod::GladTex => "<p>a </p>\n<p>b</p>\n";
+    };
     let skipped = [
         LogMessage::InlineNotRendered(
             r#"RawInline (Format "tex") "\\begin{equation}x=1\\end{equation}""#.into(),

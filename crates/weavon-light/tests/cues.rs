@@ -8,6 +8,8 @@ use weavon_core::{
     WriterOptions, default_extensions,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const WEBVTT: &str = include_str!("fixtures/captions.vtt");
 const SUBRIP: &str = include_str!("fixtures/movie.srt");
 
@@ -146,11 +148,11 @@ fn paragraphs_become_cues_that_follow_each_other() -> Result<()> {
         .into_iter()
         .flat_map(|word| [word, Inline::Space])
         .collect();
-    let doc = paragraphs(vec![
-        Block::header(1, Attr::default(), vec![str("A&B")]),
-        Block::Para(words),
-        Block::BulletList(vec![vec![Block::Plain(vec![str("item")])]]),
-    ]);
+    let doc = paragraphs(ast! {
+        Header 1 ["A&B"]
+        (Block::Para(words))
+        BulletList[[Plain["item"]]]
+    });
     let line = ["word"; 15].join(" ");
     assert_eq!(
         write("webvtt", &doc)?,
@@ -167,14 +169,7 @@ fn paragraphs_become_cues_that_follow_each_other() -> Result<()> {
 #[test]
 fn text_cannot_end_a_cue_or_start_one() -> Result<()> {
     let time = "00:00:01.000 --> 00:00:02.000";
-    let text = |text: &str| {
-        Block::Para(vec![
-            str(text),
-            Inline::LineBreak,
-            Inline::LineBreak,
-            str("b"),
-        ])
-    };
+    let text = |text: &str| Block::Para(ast! { str(text) LineBreak LineBreak "b" });
     let attributes: Vec<(Text, Text)> = vec![
         ("start".into(), "00:00:00.000".into()),
         ("end".into(), "00:00:09.000".into()),
@@ -214,18 +209,18 @@ fn an_arrow_of_any_length_cannot_start_a_cue() -> Result<()> {
         let class = Attr::new("", vec!["a--".into()], vec![]);
         let mut doc = paragraphs(vec![cue(
             &[("cue-id", &time)],
-            vec![
-                str(&time),
-                Inline::LineBreak,
-                Inline::code(Attr::default(), time.as_str().into()),
-                Inline::LineBreak,
-                Inline::span(speaker, vec![str("b")]),
-                Inline::LineBreak,
-                Inline::span(class, vec![str("c")]),
-                Inline::LineBreak,
-                str("--"),
-                Inline::Strong(vec![str("d--")]),
-            ],
+            ast! {
+                str(&time)
+                LineBreak
+                (Inline::code(Attr::default(), time.as_str().into()))
+                LineBreak
+                (Inline::span(speaker, ast! { "b" }))
+                LineBreak
+                (Inline::span(class, ast! { "c" }))
+                LineBreak
+                "--"
+                Strong["d--"]
+            },
         )]);
         doc.meta
             .insert("title", MetaValue::MetaString(time.as_str().into()));
@@ -251,7 +246,7 @@ fn a_cue_identifier_cannot_name_another_block() -> Result<()> {
     ] {
         let output = write(
             "webvtt",
-            &paragraphs(vec![cue(&[("cue-id", id)], vec![str("a")])]),
+            &paragraphs(vec![cue(&[("cue-id", id)], ast! { "a" })]),
         )?;
         let line = output.lines().nth(2).unwrap_or_default();
         assert_eq!(line, format!("_{}", id.trim().replace("\r\n", " ")));
@@ -261,7 +256,7 @@ fn a_cue_identifier_cannot_name_another_block() -> Result<()> {
     }
     let output = write(
         "webvtt",
-        &paragraphs(vec![cue(&[("cue-id", "note 1")], vec![str("a")])]),
+        &paragraphs(vec![cue(&[("cue-id", "note 1")], ast! { "a" })]),
     )?;
     assert!(output.starts_with("WEBVTT\n\nnote 1\n00:"), "{output}");
     Ok(())
@@ -318,39 +313,18 @@ fn the_readers_stop_at_the_deadline_in_each_line() {
 
 #[test]
 fn readers_accept_common_deviations() -> Result<()> {
-    let cases = [
-        (
-            "srt",
-            "1\n00:00:01,0 --> 00:00:02,000\na\n2\n00:00:03.000 --> 00:00:04.000\nb\n\n\n00:00:05,000-->00:00:06,000 X1:10 X2:20\nc",
-            vec!["a", "b", "c"],
-        ),
-        (
-            "srt",
-            "1\n00:00:01,000 --> 00:00:02,000\na\n\nb\n\n",
-            vec!["ab"],
-        ),
-        (
-            "webvtt",
-            "WEBVTT\r\r00:01.000 --> 00:02.000\ra\r\r00:03.000 --> 00:04.000\rb",
-            vec!["a", "b"],
-        ),
-        (
-            "webvtt",
-            "WEBVTT\n00:01.000 --> 00:02.000\na\n00:03.000 --> 00:04.000\nb",
-            vec!["a", "b"],
-        ),
-        (
-            "srt",
-            "1\n00:00:01,000 --> 00:00:02,000\n<x> </b>a</i> <",
-            vec!["<x> a <"],
-        ),
-        (
-            "webvtt",
-            "WEBVTT\n\n00:01.000 --> 00:02.000\na &b; &#xZZ; <b>c < d",
-            vec!["a &b; &#xZZ; c < d"],
-        ),
-    ];
-    for (name, input, expected) in cases {
+    for (name, input, expected) in rows! {
+        "srt", "1\n00:00:01,0 --> 00:00:02,000\na\n2\n00:00:03.000 --> 00:00:04.000\nb\n\n\n00:00:05,000-->00:00:06,000 X1:10 X2:20\nc"
+            => vec!["a", "b", "c"];
+        "srt", "1\n00:00:01,000 --> 00:00:02,000\na\n\nb\n\n" => vec!["ab"];
+        "webvtt", "WEBVTT\r\r00:01.000 --> 00:02.000\ra\r\r00:03.000 --> 00:04.000\rb"
+            => vec!["a", "b"];
+        "webvtt", "WEBVTT\n00:01.000 --> 00:02.000\na\n00:03.000 --> 00:04.000\nb"
+            => vec!["a", "b"];
+        "srt", "1\n00:00:01,000 --> 00:00:02,000\n<x> </b>a</i> <" => vec!["<x> a <"];
+        "webvtt", "WEBVTT\n\n00:01.000 --> 00:02.000\na &b; &#xZZ; <b>c < d"
+            => vec!["a &b; &#xZZ; c < d"];
+    } {
         let doc = read(name, input)?;
         let texts: Vec<Text> = doc
             .blocks

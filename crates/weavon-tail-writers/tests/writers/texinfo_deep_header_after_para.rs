@@ -14,56 +14,21 @@ fn header(level: i64, text: &str) -> Block {
     Block::header(level, Attr::default(), items)
 }
 
-fn para(text: &str) -> Block {
-    Block::Para(vec![Inline::Str(text.into())])
-}
-
-fn div(blocks: Vec<Block>) -> Block {
-    Block::Div(Box::new((Attr::default(), blocks)))
-}
-
 #[test]
 fn texinfo_writer_starts_a_deep_header_on_the_next_line_like_pandoc() -> TestResult {
-    let cases = [
-        (vec![para("a"), header(5, "b")], "a\nb\n"),
-        (vec![para("a"), header(7, "b"), para("c")], "a\nb\nc\n"),
-        (vec![para("a"), header(5, "b"), header(5, "c")], "a\nb\nc\n"),
-        (
-            vec![
-                header(5, "b"),
-                para("c"),
-                header(6, "d"),
-                para("e"),
-                header(5, "f"),
-            ],
-            "b\nc\nd\ne\nf\n",
-        ),
-        (
-            vec![para("a"), header(7, "")],
-            "a\n@example\n@end example\n",
-        ),
-        (
-            vec![Block::BlockQuote(vec![para("a")]), header(5, "b")],
-            "@quotation\na\n@end quotation\nb\n",
-        ),
-        (vec![div(vec![para("a")]), header(5, "b")], "a\nb\n"),
-        (
-            vec![
-                para("a"),
-                header(5, "b"),
-                Block::CodeBlock(Box::new((Attr::default(), "x".into()))),
-            ],
-            "a\nb\n\n@verbatim\nx\n@end verbatim\n",
-        ),
-        (vec![para("a"), div(vec![header(5, "b")])], "a\n\nb\n"),
-        (vec![para("a"), para("b")], "a\n\nb\n"),
-        (
-            vec![para("a"), header(2, "b")],
-            "a\n\n@node b\n@section b\n",
-        ),
-    ];
-    for (blocks, expected) in cases {
-        assert_eq!(write_body("texinfo", blocks)?, expected);
+    assert_rows! { write_body("texinfo")?:
+        ast! { Para["a"] header(5, "b") } => "a\nb\n";
+        ast! { Para["a"] header(7, "b") Para["c"] } => "a\nb\nc\n";
+        ast! { Para["a"] header(5, "b") header(5, "c") } => "a\nb\nc\n";
+        ast! { header(5, "b") Para["c"] header(6, "d") Para["e"] header(5, "f") }
+            => "b\nc\nd\ne\nf\n";
+        ast! { Para["a"] header(7, "") } => "a\n@example\n@end example\n";
+        ast! { BlockQuote[Para["a"]] header(5, "b") } => "@quotation\na\n@end quotation\nb\n";
+        ast! { Div[Para["a"]] header(5, "b") } => "a\nb\n";
+        ast! { Para["a"] header(5, "b") CodeBlock "x" } => "a\nb\n\n@verbatim\nx\n@end verbatim\n";
+        ast! { Para["a"] Div[header(5, "b")] } => "a\n\nb\n";
+        ast! { Para["a"] Para["b"] } => "a\n\nb\n";
+        ast! { Para["a"] header(2, "b") } => "a\n\n@node b\n@section b\n";
     }
     Ok(())
 }

@@ -4,6 +4,8 @@
 use weavon_ast::{Attr, Block, ColSpec, Inline, Pandoc, Table, Target};
 use weavon_core::{Context, Output, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(format: &str, doc: &Pandoc, max_output_size: u64) -> TestResult<String> {
@@ -42,35 +44,15 @@ fn an_output_as_long_as_the_limit_passes() -> TestResult {
     let quotes = "’".repeat(300);
     let alt = "'".repeat(300);
     let ats = "@@".repeat(300);
-    let cases = [
-        (
-            "bbcode",
-            image(&quotes),
-            format!("[img alt=\"{alt}\"]u[/img]"),
-        ),
-        (
-            "bbcode_fluxbb",
-            image(&quotes),
-            format!("[img=i{alt}/i]u[/img]"),
-        ),
-        ("bbcode_phpbb", image(&quotes), "[img]u[/img]".to_owned()),
-        (
-            "texinfo",
-            Block::Para(vec![code(&"@".repeat(300))]),
-            format!("@example\n{ats}\n@end example"),
-        ),
-        (
-            "texinfo",
-            Block::Plain(vec![Inline::Str("a".into()), code(&"@".repeat(300))]),
-            format!("a@code{{{ats}}}"),
-        ),
-        (
-            "icml",
-            table(&"&".repeat(300)),
-            format!("TableStyle/{}\"", "&amp;".repeat(300)),
-        ),
-    ];
-    for (format, block, expected) in cases {
+    for (format, block, expected) in rows! {
+        "bbcode", image(&quotes) => format!("[img alt=\"{alt}\"]u[/img]");
+        "bbcode_fluxbb", image(&quotes) => format!("[img=i{alt}/i]u[/img]");
+        "bbcode_phpbb", image(&quotes) => "[img]u[/img]".to_owned();
+        "texinfo", Block::Para(vec![code(&"@".repeat(300))])
+            => format!("@example\n{ats}\n@end example");
+        "texinfo", Block::Plain(ast! { "a" code(&"@".repeat(300)) }) => format!("a@code{{{ats}}}");
+        "icml", table(&"&".repeat(300)) => format!("TableStyle/{}\"", "&amp;".repeat(300));
+    } {
         let doc = Pandoc {
             blocks: vec![block],
             ..Pandoc::default()

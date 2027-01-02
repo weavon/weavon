@@ -4,6 +4,8 @@
 use weavon_ast::{Attr, Block, Inline, Target};
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn read(format: &str, input: &str) -> TestResult<Vec<Block>> {
@@ -34,22 +36,13 @@ fn words(text: &str, line: &Inline) -> Vec<Inline> {
 
 #[test]
 fn text_without_markup_is_words() -> TestResult {
-    let cases = [
-        (
-            "textile",
-            "one\ttwo  \nthree_x_ four.",
-            "one two\nthree_x_ four.",
-        ),
-        ("textile", "say xABC(all b) now", "say xABC(all b) now"),
-        (
-            "muse",
-            "one#two\t three\nfour.five",
-            "one#two three\nfour.five",
-        ),
-        ("t2t", "one_two a-b\ntwo.", "one_two a-b\ntwo."),
-        ("haddock", "one#two a_b\nfive", "one#two a_b\nfive"),
-    ];
-    for (format, input, expected) in cases {
+    for (format, input, expected) in rows! {
+        "textile", "one\ttwo  \nthree_x_ four." => "one two\nthree_x_ four.";
+        "textile", "say xABC(all b) now" => "say xABC(all b) now";
+        "muse", "one#two\t three\nfour.five" => "one#two three\nfour.five";
+        "t2t", "one_two a-b\ntwo." => "one_two a-b\ntwo.";
+        "haddock", "one#two a_b\nfive" => "one#two a_b\nfive";
+    } {
         let line = if format == "textile" {
             Inline::LineBreak
         } else {
@@ -67,43 +60,13 @@ fn markup_ends_the_text_before_it() -> TestResult {
     let link = |label: &str, url: &str| {
         Inline::link(Attr::default(), vec![str(label)], Target::new(url, ""))
     };
-    let cases = [
-        (
-            "textile",
-            "say ABC(all b) now",
-            vec![
-                str("say"),
-                Inline::Space,
-                str("ABC (all b)"),
-                Inline::Space,
-                str("now"),
-            ],
-        ),
-        (
-            "haddock",
-            "three/four/ a",
-            vec![
-                str("three"),
-                Inline::Emph(vec![str("four")]),
-                Inline::Space,
-                str("a"),
-            ],
-        ),
-        (
-            "t2t",
-            "one www.a.org, x@y.org --c--",
-            vec![
-                str("one"),
-                Inline::Space,
-                link("www.a.org,", "www.a.org,"),
-                Inline::Space,
-                link("mailto:x@y.org", "x@y.org"),
-                Inline::Space,
-                Inline::Strikeout(vec![str("c")]),
-            ],
-        ),
-    ];
-    for (format, input, expected) in cases {
+    for (format, input, expected) in rows! {
+        "textile", "say ABC(all b) now" => ast! { "say" _ "ABC (all b)" _ "now" };
+        "haddock", "three/four/ a" => ast! { "three" Emph["four"] _ "a" };
+        "t2t", "one www.a.org, x@y.org --c--"
+            => ast! { "one" _ link("www.a.org,", "www.a.org,") _ link("mailto:x@y.org", "x@y.org") _
+                Strikeout["c"] };
+    } {
         assert_eq!(
             read(format, input)?,
             [Block::Para(expected)],

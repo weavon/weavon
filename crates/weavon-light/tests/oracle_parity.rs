@@ -17,6 +17,8 @@ use weavon_testkit::parity::{
     text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const ORACLE_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn oracle(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> Output {
@@ -226,22 +228,12 @@ fn commands(test: &Path, report: &mut Report) -> TestResult {
 }
 
 fn old(test: &Path, report: &mut Report) {
-    for (format, input, native, flags) in [
-        (
-            "textile",
-            "textile-reader.textile",
-            "textile-reader.native",
-            &[][..],
-        ),
-        ("t2t", "txt2tags.t2t", "txt2tags.native", &["-s"][..]),
-        (
-            "haddock",
-            "haddock-reader.haddock",
-            "haddock-reader.native",
-            &[][..],
-        ),
-        ("opml", "opml-reader.opml", "opml-reader.native", &[][..]),
-    ] {
+    for (format, input, native, flags) in rows! {
+        "textile", "textile-reader.textile", "textile-reader.native" => &[][..];
+        "t2t", "txt2tags.t2t", "txt2tags.native" => &["-s"][..];
+        "haddock", "haddock-reader.haddock", "haddock-reader.native" => &[][..];
+        "opml", "opml-reader.opml", "opml-reader.native" => &[][..];
+    } {
         let result = (|| {
             let source = fixture(test, input)?;
             let actual = read_parity(format, &source, flags, test)?;
@@ -365,36 +357,14 @@ fn corpus(corpus: &Path, report: &mut Report) -> TestResult {
 }
 
 fn review_probes(cwd: &Path, report: &mut Report) {
-    for (format, id, input, flags) in [
-        ("muse", "definition chain", " a :: b :: c\n", &[][..]),
-        (
-            "haddock",
-            "definition label",
-            "[a] [b] x\n  continuation\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "autolinks after parentheses",
-            "x (http://z.org) y (www.x.org) (me@x.org)\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "unclosed rows",
-            "|a\n|b\n\n|a|\n|b\n\ntext\n|a|\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "image link",
-            "[[img.png] http://u.org]\n\n[[a.png] [b.png]]\n",
-            &[][..],
-        ),
-        (
-            "opml",
-            "HTML attributes",
-            r#"<opml><body>
+    for (format, id, input, flags) in rows! {
+        "muse", "definition chain", " a :: b :: c\n" => &[][..];
+        "haddock", "definition label", "[a] [b] x\n  continuation\n" => &[][..];
+        "t2t", "autolinks after parentheses", "x (http://z.org) y (www.x.org) (me@x.org)\n"
+            => &[][..];
+        "textile", "unclosed rows", "|a\n|b\n\n|a|\n|b\n\ntext\n|a|\n" => &[][..];
+        "t2t", "image link", "[[img.png] http://u.org]\n\n[[a.png] [b.png]]\n" => &[][..];
+        "opml", "HTML attributes", r#"<opml><body>
 <outline text="&lt;a onclick=&quot;f()&quot;&gt;x&lt;/a&gt;"/>
 <outline text="&lt;a&gt;x&lt;/a&gt;"/>
 <outline text="&lt;a name=&quot;x&quot;&gt;y&lt;/a&gt;"/>
@@ -402,128 +372,40 @@ fn review_probes(cwd: &Path, report: &mut Report) {
 <outline text="&lt;img src=&quot;s&quot; name=&quot;n&quot;&gt;"/>
 <outline text="&lt;img src=&quot;s&quot; id=&quot;i&quot; name=&quot;n&quot;&gt;"/>
 <outline text="&lt;span&gt;x&lt;/span&gt;&lt;span&gt;&lt;/span&gt;"/>
-</body></opml>"#,
-            &[][..],
-        ),
-        (
-            "opml",
-            "HTML block separators",
-            r#"<opml><body>
+</body></opml>"# => &[][..];
+        "opml", "HTML block separators", r#"<opml><body>
 <outline text="&lt;p&gt;b&lt;/p&gt;c&lt;div&gt;d&lt;/div&gt;e"/>
 <outline text="&lt;li&gt;&lt;a onclick=&quot;f()&quot;&gt;x&lt;/a&gt;&lt;/li&gt;"/>
 <outline text="&lt;ul&gt;&lt;li&gt;a&lt;/li&gt;&lt;li&gt;b&lt;/li&gt;&lt;/ul&gt;"/>
-</body></opml>"#,
-            &[][..],
-        ),
-        (
-            "t2t",
-            "metadata types",
-            "T\nA and B, C\nD\n\n%!target: html\n%!include: missing.txt\n%!preproc: x y\n%!postproc: y x\nbody\n",
-            &["-s"][..],
-        ),
-        (
-            "t2t",
-            "empty metadata line",
-            "Title line\nAuthor\n\nbody\n",
-            &["-s"][..],
-        ),
-        (
-            "t2t",
-            "row alignment",
-            "|  b |\n|  x |\n\n|  b |\n| x |\n\n| b |\n|  x |\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "cell prefixes",
-            "|{color:red}. a|(class). b|\\1000000. c|/2. d|\n\n|\\2. a|b|\n|c|d|e|\n\n|^. a|~. b|\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "multiline cells",
-            "|a\nb|\n\n|* a\n** b\n*** c|\n",
-            &[][..],
-        ),
-        (
-            "haddock",
-            "math",
-            "math \\(x^2\\) and \\[y\\]\n\n\\(\\) \\[\\] \\( x \\)\n",
-            &[][..],
-        ),
-        (
-            "muse",
-            "explicit line breaks",
-            "a <br> b\n\na<br>b a<br/>b\n\na<br>\n\n<br>a\n",
-            &[][..],
-        ),
-        (
-            "muse",
-            "caption and footer",
-            "h1 || h2\na | b\nf1 ||| f2\n|+ cap +|\n\n|+ *cap* +|\nc | d\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "unclosed pre",
-            "<pre>\ncode\n\npara two\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "unclosed pre with text",
-            "<pre>same\nmore\n",
-            &[][..],
-        ),
-        (
-            "muse",
-            "indentation",
-            " one\n\n  two\n\n     five\n\n      six\n",
-            &[][..],
-        ),
-        (
-            "haddock",
-            "image title",
-            "<<img.png>> <<img.png Caption here>>\n",
-            &[][..],
-        ),
-        (
-            "haddock",
-            "module anchor",
-            "link \"Data.Map#v:foo\"\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "cell order",
-            "| a || b |\n\n| a || b |\n| c | d | e |\n\n|   r|\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "heading does not set table alignment",
-            "||  h |\n| b |\n\n|| orphan |\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "paths for standard streams",
-            "body %%infile %%outfile x\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "nested lists and comments",
-            "- a\n - b\n        - c\n% end list\n- - d\n- + e\n- : f\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "bracket link reference",
-            "x [\"a\":ref] y\n\n[ref]http://example.com/longer/path\n",
-            &[][..],
-        ),
-    ] {
+</body></opml>"# => &[][..];
+        "t2t", "metadata types", "T\nA and B, C\nD\n\n%!target: html\n%!include: missing.txt\n%!preproc: x y\n%!postproc: y x\nbody\n"
+            => &["-s"][..];
+        "t2t", "empty metadata line", "Title line\nAuthor\n\nbody\n" => &["-s"][..];
+        "t2t", "row alignment", "|  b |\n|  x |\n\n|  b |\n| x |\n\n| b |\n|  x |\n" => &[][..];
+        "textile", "cell prefixes",
+            "|{color:red}. a|(class). b|\\1000000. c|/2. d|\n\n|\\2. a|b|\n|c|d|e|\n\n|^. a|~. b|\n"
+            => &[][..];
+        "textile", "multiline cells", "|a\nb|\n\n|* a\n** b\n*** c|\n" => &[][..];
+        "haddock", "math", "math \\(x^2\\) and \\[y\\]\n\n\\(\\) \\[\\] \\( x \\)\n" => &[][..];
+        "muse", "explicit line breaks", "a <br> b\n\na<br>b a<br/>b\n\na<br>\n\n<br>a\n" => &[][..];
+        "muse", "caption and footer",
+            "h1 || h2\na | b\nf1 ||| f2\n|+ cap +|\n\n|+ *cap* +|\nc | d\n"
+            => &[][..];
+        "textile", "unclosed pre", "<pre>\ncode\n\npara two\n" => &[][..];
+        "textile", "unclosed pre with text", "<pre>same\nmore\n" => &[][..];
+        "muse", "indentation", " one\n\n  two\n\n     five\n\n      six\n" => &[][..];
+        "haddock", "image title", "<<img.png>> <<img.png Caption here>>\n" => &[][..];
+        "haddock", "module anchor", "link \"Data.Map#v:foo\"\n" => &[][..];
+        "t2t", "cell order", "| a || b |\n\n| a || b |\n| c | d | e |\n\n|   r|\n" => &[][..];
+        "t2t", "heading does not set table alignment", "||  h |\n| b |\n\n|| orphan |\n" => &[][..];
+        "t2t", "paths for standard streams", "body %%infile %%outfile x\n" => &[][..];
+        "t2t", "nested lists and comments",
+            "- a\n - b\n        - c\n% end list\n- - d\n- + e\n- : f\n"
+            => &[][..];
+        "textile", "bracket link reference",
+            "x [\"a\":ref] y\n\n[ref]http://example.com/longer/path\n"
+            => &[][..];
+    } {
         report.case(
             format,
             "review reader",
@@ -531,65 +413,25 @@ fn review_probes(cwd: &Path, report: &mut Report) {
             read_parity(format, input, flags, cwd).map(|_| ()),
         );
     }
-    for (format, id, source, input, flags) in [
-        (
-            "textile",
-            "escaping",
-            "commonmark",
-            "[ ] ! % ^ ~ ^a a~ a*b a+b a-b a@b a_b | & < >\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "curly quotes",
-            "commonmark",
-            "“q” ‘a’\n",
-            &[][..],
-        ),
-        ("vimdoc", "curly quotes", "commonmark", "“q” ‘a’\n", &[][..]),
-        (
-            "t2t",
-            "autolinks and slash",
-            "commonmark",
-            "<foo@bar.com> [foo@bar.com](mailto:foo@bar.com) <http://x.org> [x](//host)\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "figure before paragraph",
-            "markdown",
-            "![The *caption*](i.png)\n\npara\n",
-            &[][..],
-        ),
-        (
-            "t2t",
-            "figure at end",
-            "markdown",
-            "![The *caption*](i.png)\n",
-            &[][..],
-        ),
-        (
-            "textile",
-            "email links and code spacing",
-            "native",
-            r#"[Para [Link ("",["email"],[]) [Str "x@y.org"] ("mailto:x@y.org","")], CodeBlock ("",[],[]) "code", HorizontalRule]"#,
-            &[][..],
-        ),
-        (
-            "textile",
-            "note spacing",
-            "native",
-            r#"[Para [Str "x", Note [Plain [Str "a"]], Space, Str "y", Note [Para [Str "b"]]]]"#,
-            &[][..],
-        ),
-        (
-            "textile",
-            "preserve wrap",
-            "commonmark",
-            "a b\nc d\n",
-            &["--wrap=preserve"][..],
-        ),
-    ] {
+    for (format, id, source, input, flags) in rows! {
+        "textile", "escaping", "commonmark", "[ ] ! % ^ ~ ^a a~ a*b a+b a-b a@b a_b | & < >\n"
+            => &[][..];
+        "textile", "curly quotes", "commonmark", "“q” ‘a’\n" => &[][..];
+        "vimdoc", "curly quotes", "commonmark", "“q” ‘a’\n" => &[][..];
+        "t2t", "autolinks and slash", "commonmark",
+            "<foo@bar.com> [foo@bar.com](mailto:foo@bar.com) <http://x.org> [x](//host)\n"
+            => &[][..];
+        "t2t", "figure before paragraph", "markdown", "![The *caption*](i.png)\n\npara\n"
+            => &[][..];
+        "t2t", "figure at end", "markdown", "![The *caption*](i.png)\n" => &[][..];
+        "textile", "email links and code spacing", "native",
+            r#"[Para [Link ("",["email"],[]) [Str "x@y.org"] ("mailto:x@y.org","")], CodeBlock ("",[],[]) "code", HorizontalRule]"#
+            => &[][..];
+        "textile", "note spacing", "native",
+            r#"[Para [Str "x", Note [Plain [Str "a"]], Space, Str "y", Note [Para [Str "b"]]]]"#
+            => &[][..];
+        "textile", "preserve wrap", "commonmark", "a b\nc d\n" => &["--wrap=preserve"][..];
+    } {
         let result = (|| {
             let json = oracle_text(&["-f", source, "-t", "json"], input, cwd)?;
             let doc = json::from_json(&json)?;

@@ -39,13 +39,9 @@ fn vimdoc_writer_keeps_bare_url_with_known_scheme() -> TestResult {
     ] {
         assert_eq!(write("vimdoc", vec![link(url, url)])?, format!("{url}\n"));
     }
-    assert_eq!(
-        write("vimdoc", vec![link("a@b.c", "mailto:a@b.c")])?,
-        "a@b.c\n"
-    );
-    assert_eq!(
-        write("vimdoc", vec![link("x", "http://a.b")])?,
-        "x http://a.b\n"
-    );
+    assert_rows! { write("vimdoc")?:
+        vec![link("a@b.c", "mailto:a@b.c")] => "a@b.c\n";
+        vec![link("x", "http://a.b")] => "x http://a.b\n";
+    }
     Ok(())
 }

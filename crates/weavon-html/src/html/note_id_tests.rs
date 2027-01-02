@@ -1,6 +1,8 @@
 use super::*;
 use weavon_core::CompatMode;
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 fn html(blocks: Vec<Block>, native: bool, location: ReferenceLocation) -> String {
     let doc = Pandoc {
         meta: Default::default(),
@@ -26,37 +28,18 @@ fn ids(page: &str) -> Vec<&str> {
         .collect()
 }
 
-fn heading(id: &str, text: &str) -> Block {
-    Block::header(
-        1,
-        Attr::new(id, Vec::new(), Vec::new()),
-        vec![Inline::Str(text.into())],
-    )
-}
-
-fn noted(text: &str) -> Block {
-    Block::Para(vec![
-        Inline::Str(text.into()),
-        Inline::Note(vec![Block::Para(vec![Inline::Str("A note.".into())])]),
-    ])
-}
-
 fn link_to_footnotes() -> Block {
-    Block::Para(vec![Inline::link(
-        Attr::default(),
-        vec![Inline::Str("Notes".into())],
-        Target::new("#footnotes", ""),
-    )])
+    Block::Para(ast! { Link["Notes"] -> "#footnotes" })
 }
 
 #[test]
 fn native_notes_section_leaves_the_footnotes_identifier_to_the_heading() {
     let blocks = || {
-        vec![
-            heading("footnotes", "Footnotes"),
-            noted("Claim."),
-            link_to_footnotes(),
-        ]
+        ast! {
+            Header 1 {"footnotes"} ["Footnotes"]
+            Para["Claim." Note[Para["A note."]]]
+            link_to_footnotes()
+        }
     };
     let page = html(blocks(), true, ReferenceLocation::EndOfDocument);
     assert_eq!(
@@ -81,11 +64,11 @@ fn native_notes_section_leaves_the_footnotes_identifier_to_the_heading() {
 #[test]
 fn the_first_notes_section_reserves_identifiers_from_later_sections() {
     let page = html(
-        vec![
-            heading("intro", "Intro"),
-            noted("Claim."),
-            heading("footnotes", "Footnotes"),
-        ],
+        ast! {
+            Header 1 {"intro"} ["Intro"]
+            Para["Claim." Note[Para["A note."]]]
+            Header 1 {"footnotes"} ["Footnotes"]
+        },
         true,
         ReferenceLocation::EndOfSection,
     );
@@ -99,12 +82,12 @@ fn the_first_notes_section_reserves_identifiers_from_later_sections() {
 #[test]
 fn native_numbered_notes_sections_skip_taken_identifiers() {
     let blocks = || {
-        vec![
-            heading("a", "A"),
-            noted("First."),
-            heading("footnotes-2", "Footnotes 2"),
-            noted("Second."),
-        ]
+        ast! {
+            Header 1 {"a"} ["A"]
+            Para["First." Note[Para["A note."]]]
+            Header 1 {"footnotes-2"} ["Footnotes 2"]
+            Para["Second." Note[Para["A note."]]]
+        }
     };
     let page = html(blocks(), true, ReferenceLocation::EndOfSection);
     let found = ids(&page);
@@ -136,12 +119,12 @@ fn native_output_without_a_collision_matches_pandoc() {
         ReferenceLocation::EndOfBlock,
     ] {
         let blocks = || {
-            vec![
-                heading("one", "One"),
-                noted("First."),
-                heading("two", "Two"),
-                noted("Second."),
-            ]
+            ast! {
+                Header 1 {"one"} ["One"]
+                Para["First." Note[Para["A note."]]]
+                Header 1 {"two"} ["Two"]
+                Para["Second." Note[Para["A note."]]]
+            }
         };
         assert_eq!(
             html(blocks(), true, location),

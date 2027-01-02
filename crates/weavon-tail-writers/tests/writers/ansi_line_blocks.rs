@@ -18,32 +18,14 @@ fn para(text: &str) -> Block {
 #[test]
 fn an_empty_line_of_a_line_block_is_a_blank_line_like_pandoc() -> TestResult {
     let lines = Block::LineBlock;
-    let cases = [
-        (
-            vec![lines(vec![line("A"), vec![], line("B")]), para("P")],
-            "A\n\nB\n\nP",
-        ),
-        (
-            vec![lines(vec![line("A"), vec![], vec![], line("B")]), para("P")],
-            "A\n\nB\n\nP",
-        ),
-        (
-            vec![lines(vec![line("A"), vec![], line("B"), vec![]]), para("P")],
-            "A\n\nB\n\nP",
-        ),
-        (
-            vec![
-                Block::BlockQuote(vec![lines(vec![line("A"), vec![], line("B")])]),
-                para("P"),
-            ],
-            "│ A\n│\n│ B\n\nP",
-        ),
-        (
-            vec![lines(vec![line("A"), vec![Inline::Space], line("B")])],
-            "A\nB",
-        ),
-    ];
-    for (blocks, expected) in cases {
+    for (blocks, expected) in rows! {
+        vec![lines(vec![line("A"), vec![], line("B")]), para("P")] => "A\n\nB\n\nP";
+        vec![lines(vec![line("A"), vec![], vec![], line("B")]), para("P")] => "A\n\nB\n\nP";
+        vec![lines(vec![line("A"), vec![], line("B"), vec![]]), para("P")] => "A\n\nB\n\nP";
+        ast! { BlockQuote[lines(vec![line("A"), vec![], line("B")])] para("P") }
+            => "│ A\n│\n│ B\n\nP";
+        vec![lines(vec![line("A"), ast! { _ }, line("B")])] => "A\nB";
+    } {
         assert_eq!(write("ansi", blocks)?, format!("{expected}{END}"));
     }
     Ok(())
@@ -52,13 +34,12 @@ fn an_empty_line_of_a_line_block_is_a_blank_line_like_pandoc() -> TestResult {
 #[test]
 fn a_last_empty_line_ends_the_document_with_a_line_break_like_pandoc() -> TestResult {
     let lines = Block::LineBlock;
-    let cases = [
+    for (blocks, expected) in [
         (vec![lines(vec![line("A"), vec![]])], "A\n"),
         (vec![lines(vec![line("A"), vec![], vec![]])], "A\n"),
         (vec![para("P"), lines(vec![vec![]])], "P\n"),
         (vec![lines(vec![vec![]])], ""),
-    ];
-    for (blocks, expected) in cases {
+    ] {
         assert_eq!(write("ansi", blocks)?, format!("{expected}{END}"));
     }
     Ok(())

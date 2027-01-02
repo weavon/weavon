@@ -14,42 +14,23 @@ fn span(id: &str, classes: &[&str], inlines: Vec<Inline>) -> Inline {
     Inline::Span(Box::new((attr, inlines)))
 }
 
-fn str(text: &str) -> Inline {
-    Inline::Str(text.into())
-}
-
 #[test]
 fn vimdoc_writer_keeps_case_in_smallcaps_span_like_pandoc() -> TestResult {
-    let cases = [
-        span("", &["smallcaps"], vec![str("a")]),
-        span("", &["smallcaps", "x"], vec![str("a")]),
-        span("x", &["smallcaps"], vec![str("a")]),
-    ];
-    for inline in cases {
+    for inline in [
+        span("", &["smallcaps"], ast! { "a" }),
+        span("", &["smallcaps", "x"], ast! { "a" }),
+        span("x", &["smallcaps"], ast! { "a" }),
+    ] {
         assert_eq!(write("vimdoc", vec![Block::Para(vec![inline])])?, "a\n");
     }
-    assert_eq!(
-        write(
-            "vimdoc",
-            vec![Block::Para(vec![span(
-                "",
-                &["smallcaps"],
-                vec![Inline::Emph(vec![str("ab")])]
-            )])]
-        )?,
-        "ab\n"
-    );
+    assert_rows! { write("vimdoc")?:
+        ast! { Para[span("", &["smallcaps"], ast! { Emph["ab"] })] } => "ab\n";
+    }
     Ok(())
 }
 
 #[test]
 fn vimdoc_writer_keeps_small_caps_inline_text() -> TestResult {
-    assert_eq!(
-        write(
-            "vimdoc",
-            vec![Block::Para(vec![Inline::SmallCaps(vec![str("a")])])]
-        )?,
-        "a\n"
-    );
+    assert_rows! { write("vimdoc")?: ast! { Para[SmallCaps["a"]] } => "a\n"; }
     Ok(())
 }

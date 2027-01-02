@@ -1,20 +1,12 @@
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Output, WriterOptions, default_extensions};
 
-fn definition(term: &str, text: &str) -> Block {
-    Block::DefinitionList(vec![(
-        vec![Inline::Str(term.into())],
-        vec![vec![Block::Plain(vec![Inline::Str(text.into())])]],
-    )])
-}
+include!("../../../weavon-native/tests/shared/table.rs");
 
 #[test]
 fn adjacent_definition_lists_get_a_separator() {
     // `pandoc -f native -t markdown` gives this text for the two lists.
-    let doc = Pandoc {
-        meta: Default::default(),
-        blocks: vec![definition("a", "b"), definition("c", "d")],
-    };
+    let doc = doc! { DefinitionList[["a"] ([Plain["b"]])] DefinitionList[["c"] ([Plain["d"]])] };
     let mut options = WriterOptions::default();
     options.extensions = default_extensions("markdown");
     let writer = crate::writer("markdown");
@@ -52,14 +44,10 @@ fn a_table_with_no_form_keeps_its_caption() {
             [[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,
             [{"t":"BulletList","c":[[{"t":"Plain","c":[{"t":"Str","c":"x"}]}]]}]]]]]]],
             [["",[],[]],[]]]}]}"#;
-    assert_eq!(
-        write_with("commonmark-raw_html", input, false),
-        "[TABLE]\n\nc"
-    );
-    assert_eq!(
-        write_with("plain-grid_tables", input, false),
-        "[TABLE]\n\n: c"
-    );
+    assert_rows! { write_with:
+        "commonmark-raw_html", input, false => "[TABLE]\n\nc";
+        "plain-grid_tables", input, false => "[TABLE]\n\n: c";
+    }
 }
 
 #[test]
@@ -73,14 +61,10 @@ fn adjacent_reference_links_keep_their_text() {
         link("x", "u"),
         link("y", "v")
     );
-    assert_eq!(
-        write_with("markdown", &input, true),
-        "[x][][y]\n\n  [x]: u\n  [y]: v"
-    );
-    assert_eq!(
-        write_with("markdown-shortcut_reference_links", &input, true),
-        "[x][][y][]\n\n  [x]: u\n  [y]: v"
-    );
+    assert_rows! { write_with:
+        "markdown", &input, true => "[x][][y]\n\n  [x]: u\n  [y]: v";
+        "markdown-shortcut_reference_links", &input, true => "[x][][y][]\n\n  [x]: u\n  [y]: v";
+    }
 }
 
 #[test]
@@ -973,9 +957,9 @@ fn a_dropped_raw_block_shows_the_line_end_before_a_block() {
     for next in [
         para("b"),
         Block::HorizontalRule,
-        Block::BlockQuote(vec![para("b")]),
+        Block::BlockQuote(ast! { Para["b"] }),
         Block::code_block(Default::default(), "c".into()),
-        Block::BulletList(vec![vec![para("b")]]),
+        Block::BulletList(vec![ast! { Para["b"] }]),
     ] {
         for format in ["plain", "gfm", "commonmark", "markdown_strict"] {
             let log = dropped(format, vec![raw("rst", "<p>x</p>"), next.clone()]);
@@ -983,12 +967,12 @@ fn a_dropped_raw_block_shows_the_line_end_before_a_block() {
         }
     }
     for (blocks, text) in [
-        (vec![raw("html", "x"), Block::Plain(vec![])], "x"),
-        (vec![raw("html", "x"), raw("tex", "y")], "x"),
-        (vec![raw("html", ""), para("b")], ""),
-        (vec![raw("html", "x\n"), para("b")], r"x\n"),
-        (vec![para("b"), raw("html", "x")], "x"),
-        (vec![raw("html", " "), para("b")], r" \n"),
+        (ast! { RawBlock "html" "x" Plain[] }, "x"),
+        (ast! { RawBlock "html" "x" RawBlock "tex" "y" }, "x"),
+        (ast! { RawBlock "html" "" Para["b"] }, ""),
+        (ast! { RawBlock "html" "x\n" Para["b"] }, r"x\n"),
+        (ast! { Para["b"] RawBlock "html" "x" }, "x"),
+        (ast! { RawBlock "html" " " Para["b"] }, r" \n"),
     ] {
         let log = dropped("plain", blocks.clone());
         assert_eq!(log.first(), Some(&shown(text)), "{blocks:?}");
@@ -1008,10 +992,7 @@ fn a_dropped_raw_block_shows_the_line_end_before_a_block() {
 #[test]
 fn a_dropped_math_separator_is_reported() {
     let math = |kind| {
-        vec![Block::Para(vec![
-            Inline::Math(kind, "x".into()),
-            Inline::Str("5".into()),
-        ])]
+        ast! { Para[(Inline::Math(kind, "x".into())) "5"] }
     };
     let shown = r#"Not rendering RawInline (Format "html") "<!-- -->""#;
     for format in ["plain", "gfm-raw_html", "markdown-raw_html-raw_attribute"] {

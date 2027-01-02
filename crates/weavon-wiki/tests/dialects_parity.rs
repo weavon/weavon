@@ -14,6 +14,8 @@ use weavon_ast::{Pandoc, json};
 use weavon_core::{Context, FormatSpec, Reader, ReaderOptions, Sources, WriterOptions};
 use weavon_testkit::parity::{document_difference, oracle, success, suite_dir, text_difference};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const READERS: [&str; 3] = ["tikiwiki", "twiki", "vimwiki"];
 const WRITERS: [&str; 2] = ["xwiki", "zimwiki"];
 
@@ -231,49 +233,19 @@ fn writer_oracle() {
 
 #[test]
 fn zimwiki_truncates_fractional_image_dimensions() {
-    use weavon_ast::{Attr, Block, Inline, Meta, Target};
     use weavon_core::CompatMode;
 
-    let img_px = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![Inline::image(
-            Attr::new(
-                "",
-                vec![],
-                vec![
-                    ("width".into(), "150.5".into()),
-                    ("height".into(), "0.7".into()),
-                ],
-            ),
-            vec![Inline::Str("a".into())],
-            Target::new("i.png", ""),
-        )])],
-    };
-    let img_in = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![
-            Inline::Str("a".into()),
-            Inline::Space,
-            Inline::image(
-                Attr::new("", vec![], vec![("width".into(), "1.3in".into())]),
-                vec![Inline::Str("a".into())],
-                Target::new("i.png", ""),
-            ),
-            Inline::Space,
-            Inline::Str("b".into()),
-        ])],
-    };
+    let img_px = doc! { Para[Image {"", "width" = "150.5", "height" = "0.7"} ["a"] -> "i.png"] };
+    let img_in = doc! { Para["a" _ Image {"", "width" = "1.3in"} ["a"] -> "i.png" _ "b"] };
 
     for compat in [CompatMode::Pandoc, CompatMode::Native] {
         let mut context = Context::pure();
         context.set_compat_mode(compat);
-        assert_eq!(
-            write("zimwiki", &img_px, false, &mut context).expect("Write zimwiki px image"),
-            "{{i.png?150x0|a}}\n"
-        );
-        assert_eq!(
-            write("zimwiki", &img_in, false, &mut context).expect("Write zimwiki inch image"),
-            "a {{i.png?124|a}} b\n"
-        );
+        assert_rows! {
+            write("zimwiki", &img_px, false, &mut context).expect("Write zimwiki px image")
+                => "{{i.png?150x0|a}}\n";
+            write("zimwiki", &img_in, false, &mut context).expect("Write zimwiki inch image")
+                => "a {{i.png?124|a}} b\n";
+        }
     }
 }

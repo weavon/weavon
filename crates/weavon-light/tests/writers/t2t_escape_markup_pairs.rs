@@ -15,7 +15,7 @@ fn str(text: &str) -> Inline {
 
 #[test]
 fn t2t_writer_escapes_doubled_markup_pairs_like_pandoc() -> TestResult {
-    let cases = [
+    for (text, expected) in [
         ("--", "%%--%%"),
         ("---", "%%--%%-"),
         ("-----", "%%--%%%%--%%-"),
@@ -25,38 +25,26 @@ fn t2t_writer_escapes_doubled_markup_pairs_like_pandoc() -> TestResult {
         ("___", "%%__%%_"),
         ("a``b", "a%%``%%b"),
         ("%%--%%", "%%%%--%%%%"),
-    ];
-    for (text, expected) in cases {
-        assert_eq!(
-            write("t2t", vec![para(vec![str(text)])])?,
-            format!("{expected}\n")
-        );
+    ] {
+        assert_rows! { write("t2t")?: ast! { Para[str(text)] } => format!("{expected}\n"); }
     }
-    assert_eq!(
-        write("t2t", vec![para(vec![Inline::Emph(vec![str("--")])])])?,
-        "//%%--%%//\n"
-    );
-    assert_eq!(
-        write(
-            "t2t",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![str("--")])]])]
-        )?,
-        "- %%--%%\n"
-    );
+    assert_rows! { write("t2t")?:
+        ast! { Para[Emph["--"]] } => "//%%--%%//\n";
+        ast! { BulletList[[Plain["--"]]] } => "- %%--%%\n";
+    }
     Ok(())
 }
 
 #[test]
 fn t2t_writer_leaves_single_and_split_markup_characters_alone() -> TestResult {
-    let cases = [
-        (vec![str("-")], "-"),
-        (vec![str("a-b")], "a-b"),
-        (vec![str("-"), str("-")], "--"),
-        (vec![str("a/"), str("/b")], "a//b"),
-        (vec![str("==")], "=="),
-        (vec![str("a%%b")], "a%%b"),
-    ];
-    for (inlines, expected) in cases {
+    for (inlines, expected) in [
+        (ast! { "-" }, "-"),
+        (ast! { "a-b" }, "a-b"),
+        (ast! { "-" "-" }, "--"),
+        (ast! { "a/" "/b" }, "a//b"),
+        (ast! { "==" }, "=="),
+        (ast! { "a%%b" }, "a%%b"),
+    ] {
         assert_eq!(write("t2t", vec![para(inlines)])?, format!("{expected}\n"));
     }
     Ok(())

@@ -7,8 +7,10 @@
 
 use std::time::{Duration, Instant};
 
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::Inline;
 use weavon_core::{Context, WriterOptions, default_extensions};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 type Command = fn(Vec<Inline>) -> Inline;
 
@@ -25,10 +27,7 @@ fn word(text: &str) -> Inline {
 
 /// A note with two paragraphs, which splits each command around it.
 fn long_note() -> Inline {
-    Inline::Note(vec![
-        Block::Para(vec![word("one")]),
-        Block::Para(vec![word("two")]),
-    ])
+    Inline::Note(ast! { Para["one"] Para["two"] })
 }
 
 fn nested(command: Command, depth: usize, inner: Vec<Inline>) -> Inline {
@@ -39,10 +38,7 @@ fn write(inline: Inline) -> (String, Duration) {
     std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
-            let doc = Pandoc {
-                blocks: vec![Block::Para(vec![inline])],
-                ..Default::default()
-            };
+            let doc = doc! { Para[inline] };
             let mut options = WriterOptions::default();
             options.extensions = default_extensions("latex");
             let mut context = Context::pure();
@@ -85,7 +81,7 @@ fn nested_commands_take_linear_time() {
 fn nested_commands_around_a_long_note_take_linear_time() {
     for (command, name) in COMMANDS {
         assert_linear(name, 8_000, |depth| {
-            nested(command, depth, vec![word("x"), long_note(), word("y")])
+            nested(command, depth, ast! { "x" long_note() "y" })
         });
     }
 }
@@ -94,11 +90,7 @@ fn nested_commands_around_a_long_note_take_linear_time() {
 fn a_long_note_splits_each_command_at_each_depth() {
     for (command, start) in COMMANDS {
         for depth in [0, 1, 2, 7] {
-            let (output, _) = write(nested(
-                command,
-                depth,
-                vec![word("x"), long_note(), word("y")],
-            ));
+            let (output, _) = write(nested(command, depth, ast! { "x" long_note() "y" }));
             let open = start.repeat(depth + 1);
             let close = "}".repeat(depth + 1);
             assert_eq!(
@@ -114,13 +106,10 @@ fn a_long_note_splits_each_command_at_each_depth() {
 fn a_command_in_a_span_or_after_a_command_splits() {
     let inner = nested(Inline::Emph, 1, vec![word("x"), long_note(), word("y")]);
     let split = "\\emph{\\emph{x}}\\footnote{one\n\n  two}\\emph{\\emph{y}}";
-    let (output, _) = write(Inline::Strong(vec![Inline::span(
-        Default::default(),
-        vec![inner.clone()],
-    )]));
+    let (output, _) = write(Inline::Strong(ast! { Span[(inner.clone())] }));
     assert_eq!(output.trim_end(), format!("\\textbf{{{{{split}}}}}"));
     let (output, _) = write(Inline::Strong(vec![
-        nested(Inline::Emph, 1, vec![word("a")]),
+        nested(Inline::Emph, 1, ast! { "a" }),
         inner,
     ]));
     assert_eq!(

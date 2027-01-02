@@ -5,6 +5,8 @@ use weavon_core::{CompatMode, Context, Diagnostic, Severity, SourceMap, WriterOp
 use super::accessibility::{Finding, Rule, check};
 use super::native_tests::{heading, para, titled, write_with};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 #[cfg(test)]
 mod contrast;
 #[cfg(test)]
@@ -193,10 +195,7 @@ fn image(alt: &str, url: &str) -> Block {
         vec![Inline::Str(alt.into())]
     };
     let target = Target::new(url, "");
-    Block::Para(vec![
-        Inline::Str("See".into()),
-        Inline::image(Attr::default(), alt, target),
-    ])
+    Block::Para(ast! { "See" (Inline::image(Attr::default(), alt, target)) })
 }
 
 fn text(value: &str) -> MetaValue {
@@ -275,13 +274,10 @@ fn epub_a11y_accepts_native_books() {
         "T",
         vec![heading("one", "One"), para("Text."), image("A dot", DOT)],
     );
-    for (key, value) in [
-        (
-            "accessibilityConformsTo",
-            "EPUB Accessibility 1.1 - WCAG 2.2 Level AA",
-        ),
-        ("accessibilityCertifiedBy", "Ann"),
-    ] {
+    for (key, value) in rows! {
+        "accessibilityConformsTo" => "EPUB Accessibility 1.1 - WCAG 2.2 Level AA";
+        "accessibilityCertifiedBy" => "Ann";
+    } {
         doc.meta.insert(key, text(value));
     }
     for format in ["epub2", "epub3"] {
@@ -338,26 +334,15 @@ fn epub_a11y_finds_values_outside_the_vocabulary() {
 #[test]
 fn epub_a11y_finds_incorrect_conformance_claims() {
     let claim = "EPUB Accessibility 1.1 - WCAG 2.2 Level AA";
-    for (value, ids) in [
-        ("EPUB Accessibility 1.2 - WCAG 3.0 Level AAA", &[][..]),
-        (
-            "EPUB Accessibility 1.0 - WCAG 2.2 Level AA",
-            &["epub-a11y-conformance-claim"],
-        ),
-        (
-            "EPUB Accessibility 1.1 - WCAG 2.2 Level B",
-            &["epub-a11y-conformance-claim"],
-        ),
-        (
-            "epub accessibility 1.1 AA",
-            &["epub-a11y-conformance-claim"],
-        ),
-        ("none", &["epub-a11y-conforms-to"]),
-        (
-            "http://www.idpf.org/epub/a11y/accessibility-20170105.html#wcag-aa",
-            &["epub-a11y-conforms-to"],
-        ),
-    ] {
+    for (value, ids) in rows! {
+        "EPUB Accessibility 1.2 - WCAG 3.0 Level AAA" => &[][..];
+        "EPUB Accessibility 1.0 - WCAG 2.2 Level AA" => &["epub-a11y-conformance-claim"];
+        "EPUB Accessibility 1.1 - WCAG 2.2 Level B" => &["epub-a11y-conformance-claim"];
+        "epub accessibility 1.1 AA" => &["epub-a11y-conformance-claim"];
+        "none" => &["epub-a11y-conforms-to"];
+        "http://www.idpf.org/epub/a11y/accessibility-20170105.html#wcag-aa"
+            => &["epub-a11y-conforms-to"];
+    } {
         assert_eq!(epub3().edit(PACKAGE, claim, value).ids(), ids, "{value}");
     }
 }
@@ -440,11 +425,7 @@ fn epub_a11y_finds_languages_that_are_wrong_or_absent() {
 fn epub_a11y_reads_each_page_of_a_native_book() {
     let mut doc = titled(
         "T",
-        vec![
-            heading("one", "One"),
-            image("", DOT),
-            Block::header(3, Attr::default(), vec![Inline::Str("Deep".into())]),
-        ],
+        ast! { heading("one", "One") image("", DOT) Header 3 ["Deep"] },
     );
     doc.meta.insert("accessibilitySummary", text("Mine."));
     for format in ["epub2", "epub3"] {
@@ -627,16 +608,13 @@ fn epub_a11y_metadata_describes_the_content() {
         assert!(!lines.contains(absent), "{lines}");
     }
 
-    for (key, value) in [
-        ("accessModes", MetaValue::MetaList(vec![text("tactile")])),
-        ("accessibilityHazards", text("flashing")),
-        ("accessibilitySummary", text("Mine.")),
-        (
-            "accessibilityConformsTo",
-            text("EPUB Accessibility 1.1 - WCAG 2.2 Level AA"),
-        ),
-        ("accessibilityCertifiedBy", text("Ann")),
-    ] {
+    for (key, value) in rows! {
+        "accessModes" => MetaValue::MetaList(vec![text("tactile")]);
+        "accessibilityHazards" => text("flashing");
+        "accessibilitySummary" => text("Mine.");
+        "accessibilityConformsTo" => text("EPUB Accessibility 1.1 - WCAG 2.2 Level AA");
+        "accessibilityCertifiedBy" => text("Ann");
+    } {
         doc.meta.insert(key, value);
     }
     let lines = metadata("epub3", &doc).join("\n");
@@ -657,35 +635,21 @@ fn epub_a11y_reads_the_level_of_a_heading() {
     let skipped = |text: &str, level: u32, last: u32| {
         format!("The heading \"{text}\" has the level {level} after a heading of the level {last}.")
     };
-    for (html, messages) in [
-        (
-            "<div role=\"heading\" aria-level=\"4294967295\">Big</div><h2>Next</h2>",
-            vec![skipped("Big", u32::MAX, 1)],
-        ),
-        (
-            "<div role=\"heading\" aria-level=\"0\">Zero</div><h6>Six</h6>",
-            vec![skipped("Six", 6, 2)],
-        ),
-        (
-            "<h1 role=\"heading\">One</h1><h3>Three</h3>",
-            vec![skipped("Three", 3, 1)],
-        ),
-        (
-            "<h1 role=\"heading\" aria-level=\"0\">One</h1><h3>Three</h3>",
-            vec![skipped("Three", 3, 1)],
-        ),
-        (
-            "<h1 role=\"heading\" aria-level=\"+3\">One</h1><h3>Three</h3>",
-            vec![skipped("Three", 3, 1)],
-        ),
-        ("<h6 aria-level=\"2\">Two</h6><h3>Three</h3>", vec![]),
-        (
-            "<h6 role=\"heading\" aria-level=\"2\">Two</h6><h3>Three</h3>",
-            vec![],
-        ),
-        ("<h6 role=\"presentation\">x</h6><h2>Two</h2>", vec![]),
-        ("<div role=\"heading\">Two</div><h3>Three</h3>", vec![]),
-    ] {
+    for (html, messages) in rows! {
+        "<div role=\"heading\" aria-level=\"4294967295\">Big</div><h2>Next</h2>"
+            => vec![skipped("Big", u32::MAX, 1)];
+        "<div role=\"heading\" aria-level=\"0\">Zero</div><h6>Six</h6>"
+            => vec![skipped("Six", 6, 2)];
+        "<h1 role=\"heading\">One</h1><h3>Three</h3>" => vec![skipped("Three", 3, 1)];
+        "<h1 role=\"heading\" aria-level=\"0\">One</h1><h3>Three</h3>"
+            => vec![skipped("Three", 3, 1)];
+        "<h1 role=\"heading\" aria-level=\"+3\">One</h1><h3>Three</h3>"
+            => vec![skipped("Three", 3, 1)];
+        "<h6 aria-level=\"2\">Two</h6><h3>Three</h3>" => vec![];
+        "<h6 role=\"heading\" aria-level=\"2\">Two</h6><h3>Three</h3>" => vec![];
+        "<h6 role=\"presentation\">x</h6><h2>Two</h2>" => vec![];
+        "<div role=\"heading\">Two</div><h3>Three</h3>" => vec![];
+    } {
         assert_eq!(epub3().page(html).messages(), messages, "{html}");
     }
 }
@@ -699,29 +663,17 @@ fn epub_a11y_reads_the_name_of_a_drawing() {
     let empty = "The link to \"x.xhtml\" has no text.".to_owned();
     let generic = "The text of a link is only \"here\".".to_owned();
     let path = "<path d=\"M0 0\"/>";
-    for (html, messages) in [
-        (link(&svg("role=\"img\" aria-label=\"Home\"", path)), vec![]),
-        (link(&svg("aria-label=\"Home\"", path)), vec![]),
-        (link(&svg("role=\"img\"", "<title>Home</title>")), vec![]),
-        (link(&svg("", "<title>Home</title>")), vec![]),
-        (
-            format!(
-                "<h1>{}</h1>",
-                svg("role=\"img\" aria-label=\"Title\"", path)
-            ),
-            vec![],
-        ),
-        (link(&svg("", path)), vec![empty.clone()]),
-        (link(&svg("", "<desc>A house</desc>")), vec![empty]),
-        (
-            link(&svg("role=\"img\" aria-label=\"here\"", "<text>12</text>")),
-            vec![generic.clone()],
-        ),
-        (
-            link(&svg("role=\"img\"", "<title>here</title><text>12</text>")),
-            vec![generic],
-        ),
-    ] {
+    for (html, messages) in rows! {
+        link(&svg("role=\"img\" aria-label=\"Home\"", path)) => vec![];
+        link(&svg("aria-label=\"Home\"", path)) => vec![];
+        link(&svg("role=\"img\"", "<title>Home</title>")) => vec![];
+        link(&svg("", "<title>Home</title>")) => vec![];
+        format!("<h1>{}</h1>", svg("role=\"img\" aria-label=\"Title\"", path)) => vec![];
+        link(&svg("", path)) => vec![empty.clone()];
+        link(&svg("", "<desc>A house</desc>")) => vec![empty];
+        link(&svg("role=\"img\" aria-label=\"here\"", "<text>12</text>")) => vec![generic.clone()];
+        link(&svg("role=\"img\"", "<title>here</title><text>12</text>")) => vec![generic];
+    } {
         assert_eq!(epub3().page(&html).messages(), messages, "{html}");
     }
 }
@@ -747,24 +699,21 @@ fn epub_a11y_reads_the_text_that_a_label_names() {
         "The image \"a.png\" has no text alternative.",
         "The link to \"x.xhtml\" has no text.",
     ];
-    for (html, messages) in [
-        (image("here"), vec![]),
-        (image("pic"), vec![]),
-        (image("none here"), vec![]),
-        (image("own"), vec![]),
-        (image("d1"), vec![generic.clone()]),
-        (image("d2"), vec![generic.clone()]),
-        (image("d3"), vec![generic.clone()]),
-        (image("gone"), no_name.map(Into::into).to_vec()),
-        (image("none"), no_name.map(Into::into).to_vec()),
-        (link("aria-labelledby=\"here\"", "more"), vec![]),
-        (link("aria-labelledby=\"d1\"", "The guide"), vec![generic]),
-        (link("aria-labelledby=\"gone\"", "The guide"), vec![]),
-        (
-            link("aria-labelledby=\"d1 here\" aria-label=\"more\"", "x"),
-            vec![],
-        ),
-    ] {
+    for (html, messages) in rows! {
+        image("here") => vec![];
+        image("pic") => vec![];
+        image("none here") => vec![];
+        image("own") => vec![];
+        image("d1") => vec![generic.clone()];
+        image("d2") => vec![generic.clone()];
+        image("d3") => vec![generic.clone()];
+        image("gone") => no_name.map(Into::into).to_vec();
+        image("none") => no_name.map(Into::into).to_vec();
+        link("aria-labelledby=\"here\"", "more") => vec![];
+        link("aria-labelledby=\"d1\"", "The guide") => vec![generic];
+        link("aria-labelledby=\"gone\"", "The guide") => vec![];
+        link("aria-labelledby=\"d1 here\" aria-label=\"more\"", "x") => vec![];
+    } {
         assert_eq!(epub3().page(&html).messages(), messages, "{html}");
     }
 }
@@ -773,25 +722,19 @@ fn epub_a11y_reads_the_text_that_a_label_names() {
 fn epub_a11y_reads_the_words_of_a_label() {
     let click_here = ["The text of a link is only \"Click here\"."];
     let no_text = ["The link to \"x.xhtml\" has no text."];
-    for (label, messages) in [
-        ("<p>Click</p><p>here</p>", &click_here[..]),
-        ("Click<div>here</div>", &click_here),
-        ("<ul><li>Click</li><li>here</li></ul>", &click_here),
-        ("Click<br/>here", &click_here),
-        ("<h2>Click</h2>here", &click_here),
-        (
-            "<img src=\"1.png\" alt=\"Click\"/><img src=\"2.png\" alt=\"here\"/>",
-            &click_here,
-        ),
-        ("Cl<b>ick</b> he<i>re</i>", &click_here),
-        ("<style>p{color:red}</style><script>x=1</script>", &no_text),
-        ("<template><p>x</p></template>", &no_text),
-        (
-            "<b hidden=\"hidden\">x</b><b aria-hidden=\"true\">x</b>",
-            &no_text,
-        ),
-        ("<style>x</style>Click <script>x</script>here", &click_here),
-    ] {
+    for (label, messages) in rows! {
+        "<p>Click</p><p>here</p>" => &click_here[..];
+        "Click<div>here</div>" => &click_here;
+        "<ul><li>Click</li><li>here</li></ul>" => &click_here;
+        "Click<br/>here" => &click_here;
+        "<h2>Click</h2>here" => &click_here;
+        "<img src=\"1.png\" alt=\"Click\"/><img src=\"2.png\" alt=\"here\"/>" => &click_here;
+        "Cl<b>ick</b> he<i>re</i>" => &click_here;
+        "<style>p{color:red}</style><script>x=1</script>" => &no_text;
+        "<template><p>x</p></template>" => &no_text;
+        "<b hidden=\"hidden\">x</b><b aria-hidden=\"true\">x</b>" => &no_text;
+        "<style>x</style>Click <script>x</script>here" => &click_here;
+    } {
         let html = format!(
             "<div id=\"lbl\">{label}</div><p><a href=\"x.xhtml\" aria-labelledby=\"lbl\"></a></p>"
         );
@@ -835,23 +778,15 @@ fn epub_a11y_reads_navigation_inside_navigation() {
 
 #[test]
 fn epub_a11y_finds_metadata_values_with_an_unknown_detail() {
-    for (property, old, new) in [
-        ("accessMode", "textual", "textual/totally-invalid"),
-        ("accessModeSufficient", "textual", "textual/bogus"),
-        (
-            "accessibilityFeature",
-            "tableOfContents",
-            "tableOfContents/fake",
-        ),
-        (
-            "accessibilityFeature",
-            "tableOfContents",
-            "highContrastAudio/fake",
-        ),
-        ("accessibilityFeature", "tableOfContents", "largePrint/+18"),
-        ("accessibilityFeature", "tableOfContents", "braille/"),
-        ("accessibilityHazard", "none", "none/bogus"),
-    ] {
+    for (property, old, new) in rows! {
+        "accessMode", "textual" => "textual/totally-invalid";
+        "accessModeSufficient", "textual" => "textual/bogus";
+        "accessibilityFeature", "tableOfContents" => "tableOfContents/fake";
+        "accessibilityFeature", "tableOfContents" => "highContrastAudio/fake";
+        "accessibilityFeature", "tableOfContents" => "largePrint/+18";
+        "accessibilityFeature", "tableOfContents" => "braille/";
+        "accessibilityHazard", "none" => "none/bogus";
+    } {
         let start = format!("\"schema:{property}\">");
         let book = epub3().edit(PACKAGE, &(start.clone() + old), &(start + new));
         let message = format!("The `schema:{property}` has the unknown value \"{new}\".");

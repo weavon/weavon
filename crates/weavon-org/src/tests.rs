@@ -10,6 +10,8 @@ use weavon_templates::Template;
 
 use crate::{reader, writer};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod blocks;
 mod documents;
 mod includes;
@@ -102,32 +104,23 @@ fn assert_pandoc_blocks(cases: &[(&str, &str)]) -> Result<()> {
 
 #[test]
 fn reader_preserves_non_ascii_spaces() -> Result<()> {
-    assert_pandoc_blocks(&[
-        ("3\u{a0}kg\n", "[Para [Str \"3\\160kg\"]]"),
-        ("10\u{202f}000\n", "[Para [Str \"10\\8239\\&000\"]]"),
-        (
-            "\u{3000}見出し\u{3000}\n",
-            "[Para [Str \"\\12288見出し\\12288\"]]",
-        ),
-        ("*3\u{a0}kg*\n", "[Para [Strong [Str \"3\\160kg\"]]]"),
-        ("3  \tkg\n", "[Para [Str \"3\",Space,Str \"kg\"]]"),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "3\u{a0}kg\n" => "[Para [Str \"3\\160kg\"]]";
+        "10\u{202f}000\n" => "[Para [Str \"10\\8239\\&000\"]]";
+        "\u{3000}見出し\u{3000}\n" => "[Para [Str \"\\12288見出し\\12288\"]]";
+        "*3\u{a0}kg*\n" => "[Para [Strong [Str \"3\\160kg\"]]]";
+        "3  \tkg\n" => "[Para [Str \"3\",Space,Str \"kg\"]]";
+    })
 }
 
 #[test]
 fn a_token_inside_plain_text_starts_only_at_its_boundary() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "(http://a.b) x.http://c.d 9http://e.f\n",
-            "[Para [Str \"(\",Link (\"\",[],[]) [Str \"http://a.b\"] (\"http://a.b\",\"\"),Str \")\",Space,Str \"x.\",Link (\"\",[],[]) [Str \"http://c.d\"] (\"http://c.d\",\"\"),Space,Str \"9http://e.f\"]]",
-        ),
-        (
-            "a--b c...d e-f. g\n",
-            "[Para [Str \"a\\8211b\",Space,Str \"c\\8230d\",Space,Str \"e-f.\",Space,Str \"g\"]]",
-        ),
-        (
-            "(src_c{x}) dsrc_c{x} é*b* -*b* a.b/c/\n",
-            "[Para [Str \"(\",Code (\"\",[\"c\"],[]) \"x\",Str \")\",Space,Str \"dsrc\",Subscript [Str \"c\"],Str \"{x}\",Space,Str \"\\233*b*\",Space,Str \"-\",Strong [Str \"b\"],Space,Str \"a.b/c/\"]]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "(http://a.b) x.http://c.d 9http://e.f\n"
+            => "[Para [Str \"(\",Link (\"\",[],[]) [Str \"http://a.b\"] (\"http://a.b\",\"\"),Str \")\",Space,Str \"x.\",Link (\"\",[],[]) [Str \"http://c.d\"] (\"http://c.d\",\"\"),Space,Str \"9http://e.f\"]]";
+        "a--b c...d e-f. g\n"
+            => "[Para [Str \"a\\8211b\",Space,Str \"c\\8230d\",Space,Str \"e-f.\",Space,Str \"g\"]]";
+        "(src_c{x}) dsrc_c{x} é*b* -*b* a.b/c/\n"
+            => "[Para [Str \"(\",Code (\"\",[\"c\"],[]) \"x\",Str \")\",Space,Str \"dsrc\",Subscript [Str \"c\"],Str \"{x}\",Space,Str \"\\233*b*\",Space,Str \"-\",Strong [Str \"b\"],Space,Str \"a.b/c/\"]]";
+    })
 }

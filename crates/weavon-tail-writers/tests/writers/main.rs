@@ -3,6 +3,8 @@
 use weavon_ast::{Block, Meta, Pandoc};
 use weavon_core::{Context, WriterOptions};
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 mod ansi_code_block_document_end;
 mod ansi_code_block_empty_lines;
 mod ansi_display_math_inline;

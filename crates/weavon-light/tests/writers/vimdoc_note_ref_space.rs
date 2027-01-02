@@ -2,17 +2,9 @@
 //! reference, which merges with a space before it and goes away at the start
 //! of a line, as Pandoc does.
 
-use weavon_ast::{Block, Inline};
+use weavon_ast::Block;
 
 use super::{TestResult, write};
-
-fn str(text: &str) -> Inline {
-    Inline::Str(text.into())
-}
-
-fn note(text: &str) -> Inline {
-    Inline::Note(vec![Block::Para(vec![str(text)])])
-}
 
 fn first_line(blocks: Vec<Block>) -> TestResult<String> {
     let text = write("vimdoc", blocks)?;
@@ -21,40 +13,24 @@ fn first_line(blocks: Vec<Block>) -> TestResult<String> {
 
 #[test]
 fn vimdoc_writer_drops_or_merges_space_before_note_ref_like_pandoc() -> TestResult {
-    let cases = [
-        (vec![note("a")], "|footnote1|"),
-        (vec![str("x"), Inline::Space, note("a")], "x |footnote1|"),
-        (
-            vec![str("x"), Inline::SoftBreak, note("a")],
-            "x |footnote1|",
-        ),
-        (vec![Inline::Emph(vec![note("a")])], "|footnote1|"),
-        (vec![note("a"), note("b")], "|footnote1| |footnote2|"),
-    ];
-    for (inlines, expected) in cases {
-        assert_eq!(first_line(vec![Block::Para(inlines)])?, expected);
+    assert_rows! { first_line?:
+        ast! { Para[Note[Para["a"]]] } => "|footnote1|";
+        ast! { Para["x" _ Note[Para["a"]]] } => "x |footnote1|";
+        ast! { Para["x" SoftBreak Note[Para["a"]]] } => "x |footnote1|";
+        ast! { Para[Emph[Note[Para["a"]]]] } => "|footnote1|";
+        ast! { Para[Note[Para["a"]] Note[Para["b"]]] } => "|footnote1| |footnote2|";
+        ast! { Plain[Note[Para["a"]]] } => "|footnote1|";
     }
-    assert_eq!(
-        first_line(vec![Block::Plain(vec![note("a")])])?,
-        "|footnote1|"
-    );
-    let text = write(
-        "vimdoc",
-        vec![Block::Para(vec![str("x"), Inline::LineBreak, note("a")])],
-    )?;
+    let text = write("vimdoc", ast! { Para["x" LineBreak Note[Para["a"]]] })?;
     assert!(text.starts_with("x\n|footnote1|\n"), "{text:?}");
     Ok(())
 }
 
 #[test]
 fn vimdoc_writer_keeps_space_between_text_and_note_ref() -> TestResult {
-    assert_eq!(
-        first_line(vec![Block::Para(vec![str("x"), note("a")])])?,
-        "x |footnote1|"
-    );
-    assert_eq!(
-        first_line(vec![Block::Para(vec![str("("), note("a")])])?,
-        "( |footnote1|"
-    );
+    assert_rows! { first_line?:
+        ast! { Para["x" Note[Para["a"]]] } => "x |footnote1|";
+        ast! { Para["(" Note[Para["a"]]] } => "( |footnote1|";
+    }
     Ok(())
 }

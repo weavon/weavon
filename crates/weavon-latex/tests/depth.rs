@@ -8,11 +8,10 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use weavon_ast::{
-    Attr, Block, Caption, Cell, ColSpec, Inline, ListAttributes, Pandoc, Row, Table, TableBody,
-    Target, Text,
-};
+use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Pandoc, Target, Text};
 use weavon_core::{Context, Result, WriterOptions, default_extensions};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 /// The container kinds that can nest without a limit in the document tree.
 const KINDS: &[&str] = &[
@@ -44,55 +43,34 @@ fn nested_inlines(kind: &str, depth: usize) -> Inline {
             "emphasis" => Inline::Emph(vec![inline]),
             "span" => Inline::span(Attr::default(), vec![inline]),
             "link" => Inline::link(Attr::default(), vec![inline], Target::new("u", "")),
-            _ => Inline::Note(vec![Block::Para(vec![inline])]),
+            _ => Inline::Note(ast! { Para[inline] }),
         };
     }
     inline
 }
 
-fn image(depth: usize) -> Inline {
-    Inline::image(
-        Attr::default(),
-        vec![nested_inlines("emphasis", depth)],
-        Target::new("a.png", ""),
-    )
-}
-
 fn one_cell(content: Block) -> Block {
-    Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()].into(),
-        bodies: vec![TableBody {
-            body: vec![Row {
-                attr: Attr::default(),
-                cells: vec![Cell {
-                    content: vec![content],
-                    ..Default::default()
-                }],
-            }],
-            ..Default::default()
-        }],
-        ..Default::default()
-    }))
+    table! { [AlignDefault], body: vec![row![cell!(ast!(content))]] }
 }
 
 fn document(kind: &str, depth: usize) -> Pandoc {
     let blocks = match kind {
         "emphasis" | "span" | "link" | "note" => {
-            vec![Block::Para(vec![nested_inlines(kind, depth)])]
+            ast! { Para[nested_inlines(kind, depth)] }
         }
-        "image-description" => vec![Block::Para(vec![image(depth)])],
+        "image-description" => ast! { Para[Image[nested_inlines("emphasis", depth)] -> "a.png"] },
         "image-in-a-cell-heading" => vec![one_cell(Block::header(
             1,
             Attr::default(),
-            vec![Inline::LineBreak, image(depth)],
+            ast! { LineBreak Image[nested_inlines("emphasis", depth)] -> "a.png" },
         ))],
         "image-in-a-caption" => vec![Block::figure(
             Attr::default(),
             Caption {
                 short: None,
-                long: vec![Block::Plain(vec![image(depth)])],
+                long: ast! { Plain[Image[nested_inlines("emphasis", depth)] -> "a.png"] },
             },
-            vec![Block::Para(vec![text()])],
+            ast! { Para[text()] },
         )],
         "sections" => {
             let mut blocks: Vec<Block> = (1..=depth)

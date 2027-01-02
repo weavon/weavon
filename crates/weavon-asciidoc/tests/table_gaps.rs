@@ -1,12 +1,11 @@
 //! Regression tests for AsciiDoc table writer parity with Pandoc 3.14.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::check;
-use weavon_ast::{
-    Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Pandoc, Row, Table,
-    TableBody, TableFoot, TableHead,
-};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Pandoc, Row};
 use weavon_core::WrapOption;
 
 fn plain_cell(align: Alignment, row_span: i64, col_span: i64, words: &[&str]) -> Cell {
@@ -48,28 +47,7 @@ fn col_specs(aligns: &[Alignment]) -> Vec<ColSpec> {
 }
 
 fn doc_with_table(aligns: &[Alignment], head: Vec<Row>, body: Vec<Row>, foot: Vec<Row>) -> Pandoc {
-    Pandoc {
-        blocks: vec![Block::Table(Box::new(Table {
-            attr: Attr::default(),
-            caption: Caption::default(),
-            col_specs: col_specs(aligns).into(),
-            head: TableHead {
-                attr: Attr::default(),
-                rows: head,
-            },
-            bodies: vec![TableBody {
-                attr: Attr::default(),
-                row_head_columns: 0,
-                head: Vec::new(),
-                body,
-            }],
-            foot: TableFoot {
-                attr: Attr::default(),
-                rows: foot,
-            },
-        }))],
-        ..Pandoc::default()
-    }
+    doc! { table!(col_specs(aligns), head: head, body: body, foot: foot) }
 }
 
 #[test]

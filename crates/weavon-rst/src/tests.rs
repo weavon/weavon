@@ -1,3 +1,5 @@
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod bare_uris;
 mod code;
 mod date;
@@ -38,19 +40,12 @@ fn explicit_targets_and_section_links_use_their_own_identifiers() {
     let label = vec![text("Section"), Inline::Space, text("title")];
     let mut heading = label.clone();
     heading.push(Inline::span(Attr::new("first", vec![], vec![]), vec![]));
-    assert_eq!(
-        pandoc.blocks,
-        vec![
-            Block::header(1, Attr::new("second", vec![], vec![]), heading),
-            Block::Para(vec![
-                link(vec![text("first")], "#first"),
-                Inline::Space,
-                link(vec![text("second")], "#second"),
-                Inline::Space,
-                link(label, "#section-title"),
-            ]),
-        ]
-    );
+    assert_rows! {
+        pandoc.blocks
+            => ast! { (Block::header(1, Attr::new("second", vec![], vec![]), heading))
+                Para[link(ast! { "first" }, "#first") _ link(ast! { "second" }, "#second") _
+                link(label, "#section-title")] };
+    }
 }
 
 #[test]
@@ -58,7 +53,7 @@ fn standalone_metadata_and_controls_use_the_default_template() {
     let mut meta = Meta::default();
     meta.0.insert(
         "title".into(),
-        MetaValue::MetaInlines(vec![Inline::Strong(vec![Inline::Str("Title".into())])]),
+        MetaValue::MetaInlines(ast! { Strong["Title"] }),
     );
     meta.0
         .insert("subtitle".into(), MetaValue::MetaString("Sub".into()));
@@ -75,7 +70,7 @@ fn standalone_metadata_and_controls_use_the_default_template() {
     options.number_sections = true;
     let doc = Pandoc {
         meta,
-        blocks: vec![Block::Para(vec![Inline::Str("Body.".into())])],
+        blocks: ast! { Para["Body."] },
     };
     let result = super::writer::write(&doc, &options, &mut Context::pure()).expect("RST output");
     assert_eq!(
@@ -150,18 +145,16 @@ fn include_cycles_use_the_active_source() {
 fn nested_includes_use_the_directory_of_the_source_name() {
     let first = ".. include:: sub/second.rst\n\n.. include:: sibling.rst";
     let mut host = PureHost::default();
-    host.files.extend([
-        ("docs/first.rst".into(), first.as_bytes().to_vec()),
-        (
-            "docs/sub/second.rst".into(),
-            b".. include:: sibling.rst\n\n.. include:: fallback.rst".to_vec(),
-        ),
-        ("docs/sub/sibling.rst".into(), b"Inner".to_vec()),
-        ("sub/sibling.rst".into(), b"Wrong directory".to_vec()),
-        ("docs/sibling.rst".into(), b"Outer".to_vec()),
-        ("resources/sibling.rst".into(), b"Wrong directory".to_vec()),
-        ("resources/fallback.rst".into(), b"Fallback".to_vec()),
-    ]);
+    host.files.extend(rows! {
+        "docs/first.rst".into() => first.as_bytes().to_vec();
+        "docs/sub/second.rst".into()
+            => b".. include:: sibling.rst\n\n.. include:: fallback.rst".to_vec();
+        "docs/sub/sibling.rst".into() => b"Inner".to_vec();
+        "sub/sibling.rst".into() => b"Wrong directory".to_vec();
+        "docs/sibling.rst".into() => b"Outer".to_vec();
+        "resources/sibling.rst".into() => b"Wrong directory".to_vec();
+        "resources/fallback.rst".into() => b"Fallback".to_vec();
+    });
     let mut context = Context::new(Box::new(host));
     context.state.resource_path = vec!["resources".into(), ".".into()];
     for source in [
@@ -194,18 +187,15 @@ fn nested_includes_use_the_directory_of_the_source_name() {
 #[test]
 fn nested_relative_includes_resolve_two_folders_deep_and_parent_traversal() {
     let mut host = PureHost::default();
-    host.files.extend([
-        ("m.rst".into(), b".. include:: s/a.rst\n".to_vec()),
-        ("s/a.rst".into(), b"A\n\n.. include:: t/b.rst\n".to_vec()),
-        (
-            "s/t/b.rst".into(),
-            b"B\n\n.. include:: c.rst\n\n.. include:: ../sib.rst\n".to_vec(),
-        ),
-        ("s/t/c.rst".into(), b"C-deep\n".to_vec()),
-        ("s/sib.rst".into(), b"SIB\n".to_vec()),
-        ("c.rst".into(), b"C-top\n".to_vec()),
-        ("t/b.rst".into(), b"B-top\n".to_vec()),
-    ]);
+    host.files.extend(rows! {
+        "m.rst".into() => b".. include:: s/a.rst\n".to_vec();
+        "s/a.rst".into() => b"A\n\n.. include:: t/b.rst\n".to_vec();
+        "s/t/b.rst".into() => b"B\n\n.. include:: c.rst\n\n.. include:: ../sib.rst\n".to_vec();
+        "s/t/c.rst".into() => b"C-deep\n".to_vec();
+        "s/sib.rst".into() => b"SIB\n".to_vec();
+        "c.rst".into() => b"C-top\n".to_vec();
+        "t/b.rst".into() => b"B-top\n".to_vec();
+    });
     let mut context = Context::new(Box::new(host));
     let sources = Sources(vec![Source {
         name: "m.rst".into(),
@@ -220,17 +210,11 @@ fn nested_relative_includes_resolve_two_folders_deep_and_parent_traversal() {
     assert!(context.log().is_empty());
 
     let mut host = PureHost::default();
-    host.files.extend([
-        (
-            "x.rst".into(),
-            b"ROOT-X\n\n.. include:: sub/y.rst\n".to_vec(),
-        ),
-        (
-            "sub/y.rst".into(),
-            b"SUB-Y\n\n.. include:: x.rst\n".to_vec(),
-        ),
-        ("sub/x.rst".into(), b"SUB-X\n".to_vec()),
-    ]);
+    host.files.extend(rows! {
+        "x.rst".into() => b"ROOT-X\n\n.. include:: sub/y.rst\n".to_vec();
+        "sub/y.rst".into() => b"SUB-Y\n\n.. include:: x.rst\n".to_vec();
+        "sub/x.rst".into() => b"SUB-X\n".to_vec();
+    });
     let doc = read(".. include:: x.rst\n", &mut Context::new(Box::new(host)))
         .expect("same filename in nested dir");
     assert_eq!(doc.blocks, [para("ROOT-X"), para("SUB-Y"), para("SUB-X")]);
@@ -264,20 +248,9 @@ fn para(text: &str) -> Block {
 
 #[test]
 fn internal_targets_end_before_adjacent_name_separators() {
-    let target = Inline::span(
-        Attr::new("a", vec![], vec![]),
-        vec![Inline::Str("a".into())],
-    );
+    let target = Inline::span(Attr::new("a", vec![], vec![]), ast! { "a" });
     let doc = read("_a-_a-_-b", &mut Context::pure()).expect("internal targets");
-    assert_eq!(
-        doc.blocks,
-        [Block::Para(vec![
-            target.clone(),
-            Inline::Str("-".into()),
-            target,
-            Inline::Str("-_-b".into()),
-        ])]
-    );
+    assert_rows! { doc.blocks => [Block::Para(ast! { (target.clone()) "-" target "-_-b" })]; }
 }
 
 #[derive(Default)]
@@ -348,23 +321,14 @@ fn missing_includes_warn_even_if_the_path_mentions_a_limit() {
         &mut context,
     )
     .expect("missing include");
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::code_block(
-                Attr::new("", vec![], vec![("literal".into(), "".into())]),
-                "".into()
-            ),
-            para("After"),
-        ]
-    );
-    assert_eq!(
-        context.log(),
-        &[LogMessage::CouldNotLoadIncludeFile(
-            "exceeds.rst".into(),
-            weavon_core::SourcePos::new("", 4, 1)
-        )]
-    );
+    assert_rows! {
+        doc.blocks
+            => [Block::code_block(Attr::new("", vec![], vec![("literal".into(), "".into())]),
+                "".into()), para("After")];
+        context.log()
+            => &[LogMessage::CouldNotLoadIncludeFile("exceeds.rst".into(),
+                weavon_core::SourcePos::new("", 4, 1))];
+    }
 }
 
 #[test]
@@ -417,15 +381,11 @@ fn substitution_and_target_cycles_complete() {
     let mut context = Context::pure();
     let text = ".. |a| replace:: |b|\n\n.. |b| replace:: |a|\n\n|a|\n\n.. _a: b_\n.. _b: a_\n\na_";
     let document = read(text, &mut context).expect("bounded references");
-    assert_eq!(document.blocks.len(), 2);
-    assert_eq!(
-        context
-            .log()
-            .iter()
-            .filter(|log| matches!(log, LogMessage::CircularReference(..)))
-            .count(),
-        2
-    );
+    assert_rows! {
+        document.blocks.len() => 2;
+        context.log().iter().filter(|log| matches!(log, LogMessage::CircularReference(..))).count()
+            => 2;
+    }
 }
 
 #[test]
@@ -582,35 +542,22 @@ fn image_scale_formats_percent_and_drops_invalid_dimensions() {
         },
         _ => unreachable!("paragraph"),
     };
-    assert_eq!(sizes(&doc.blocks[0]), [("width".into(), "25.0%".into())]);
-    assert_eq!(
-        sizes(&doc.blocks[1]),
-        [
-            ("width".into(), "2px".into()),
-            ("height".into(), "0.61728in".into()),
-        ]
-    );
+    assert_rows! { sizes:
+        &doc.blocks[0] => [("width".into(), "25.0%".into())];
+        &doc.blocks[1] => [("width".into(), "2px".into()), ("height".into(), "0.61728in".into())];
+    }
 }
 
 #[test]
 fn table_widths_use_columns_and_zip_with_the_table() {
     let mut options = ReaderOptions::default();
     options.columns = 42;
-    for (widths, expected) in [
-        ("10", vec![ColWidth::ColWidth(10.0 / 42.0)]),
-        (
-            "10, 20 30",
-            vec![
-                ColWidth::ColWidth(10.0 / 42.0),
-                ColWidth::ColWidth(20.0 / 42.0),
-            ],
-        ),
-        (
-            "bad 0",
-            vec![ColWidth::ColWidthDefault, ColWidth::ColWidthDefault],
-        ),
-        ("auto", vec![]),
-    ] {
+    for (widths, expected) in rows! {
+        "10" => vec![ColWidth::ColWidth(10.0 / 42.0)];
+        "10, 20 30" => vec![ColWidth::ColWidth(10.0 / 42.0), ColWidth::ColWidth(20.0 / 42.0)];
+        "bad 0" => vec![ColWidth::ColWidthDefault, ColWidth::ColWidthDefault];
+        "auto" => vec![];
+    } {
         let input =
             format!(".. table::\n   :widths: {widths}\n\n   === ===\n   abc xyz\n   === ===");
         let doc = super::reader::read(&Sources::from_text(input), &options, &mut Context::pure())
@@ -653,11 +600,7 @@ fn an_image_in_a_figure_gives_the_fields_of_pandoc() {
         };
         let image = Inline::image(image, label(), Target::new("b.png", ""));
         write(
-            vec![Block::figure(
-                figure,
-                caption,
-                vec![Block::Plain(vec![image])],
-            )],
+            vec![Block::figure(figure, caption, ast! { Plain[image] })],
             &WriterOptions::default(),
         )
     };
@@ -708,51 +651,24 @@ fn the_text_ends_with_a_line_end_where_pandoc_ends_it_with_one() {
     let raw = |text: &str| Block::raw_block(weavon_ast::Format::new("rst"), text.into());
     let note = |blocks| Block::Para(vec![Inline::Str("x".into()), Inline::Note(blocks)]);
     let definition = "|image1|\n\n.. |image1| image:: p.png\n";
-    let cases = [
-        (
-            image("", "", vec![("width".into(), "50%".into())]),
-            format!("{definition}   :width: 50.0%"),
-        ),
-        (
-            image("", "c", vec![]),
-            format!("{definition}   :class: c\n"),
-        ),
-        (
-            image("i", "c", vec![]),
-            format!("{definition}   :class: c\n   :name: i"),
-        ),
-        (
-            image("i", "align-top", vec![]),
-            format!("{definition}   :align: top\n   :name: i"),
-        ),
-        (
-            image("", "align-top", vec![]),
-            format!("{definition}   :align: top\n"),
-        ),
-        (raw("abc"), "abc".to_owned()),
-        (
-            Block::div(Attr::default(), vec![raw("abc")]),
-            ".. container::\n\n   abc\n".to_owned(),
-        ),
-        (
-            note(vec![raw("abc")]),
-            "x [1]_\n\n.. [1]\n   abc".to_owned(),
-        ),
-        (
-            note(vec![Block::Para(vec![Inline::Str("n".into())])]),
-            "x [1]_\n\n.. [1]\n   n\n".to_owned(),
-        ),
-    ];
-    for (block, expected) in cases {
+    for (block, expected) in rows! {
+        image("", "", vec![("width".into(), "50%".into())])
+            => format!("{definition}   :width: 50.0%");
+        image("", "c", vec![]) => format!("{definition}   :class: c\n");
+        image("i", "c", vec![]) => format!("{definition}   :class: c\n   :name: i");
+        image("i", "align-top", vec![]) => format!("{definition}   :align: top\n   :name: i");
+        image("", "align-top", vec![]) => format!("{definition}   :align: top\n");
+        raw("abc") => "abc".to_owned();
+        Block::div(Attr::default(), ast! { RawBlock "rst" "abc" })
+            => ".. container::\n\n   abc\n".to_owned();
+        note(ast! { RawBlock "rst" "abc" }) => "x [1]_\n\n.. [1]\n   abc".to_owned();
+        note(ast! { Para["n"] }) => "x [1]_\n\n.. [1]\n   n\n".to_owned();
+    } {
         assert_eq!(write(vec![block], &WriterOptions::default()), expected);
     }
-    assert_eq!(
-        write(
-            vec![Block::Para(vec![Inline::Str("x".into())]), raw("abc\n")],
-            &WriterOptions::default()
-        ),
-        "x\n\nabc\n"
-    );
+    assert_rows! { write:
+        ast! { Para["x"] RawBlock "rst" "abc\n" }, &WriterOptions::default() => "x\n\nabc\n";
+    }
 }
 
 #[test]
@@ -768,13 +684,7 @@ fn image_number_counts_generated_names() {
         )
     };
     let doc = write(
-        vec![Block::Para(vec![
-            image("label", "one"),
-            Inline::Space,
-            image("", "two"),
-            Inline::Space,
-            image("label", "three"),
-        ])],
+        ast! { Para[image("label", "one") _ image("", "two") _ image("label", "three")] },
         &WriterOptions::default(),
     );
     assert_eq!(
@@ -791,24 +701,10 @@ fn substitution_and_note_loops_keep_the_placeholder() {
         &mut context,
     )
     .expect("circular references");
-    let expected_note = Inline::Note(vec![Block::Para(vec![
-        Inline::Str("note".into()),
-        Inline::link(
-            Attr::default(),
-            vec![Inline::Str("1".into())],
-            Target::new("##NOTE##1", ""),
-        ),
-    ])]);
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::Para(vec![Inline::span(
-                Attr::default(),
-                vec![Inline::Str("|a|".into())]
-            )]),
-            Block::Para(vec![expected_note]),
-        ]
-    );
+    let expected_note = Inline::Note(ast! { Para["note" Link["1"] -> "##NOTE##1"] });
+    assert_rows! {
+        doc.blocks => [Block::Para(ast! { Span["|a|"] }), Block::Para(vec![expected_note])];
+    }
     assert!(matches!(context.log(), [LogMessage::CircularReference(label, _)] if label == "a"));
 }
 
@@ -817,40 +713,24 @@ fn inline_substitutions_keep_nested_links_without_warnings() {
     let span = |text: &str, name: &str| {
         Inline::span(
             Attr::default(),
-            vec![
-                Inline::Str(text.into()),
-                Inline::Space,
-                Inline::link(
-                    Attr::default(),
-                    vec![Inline::Str(format!("|{name}|").into())],
-                    Target::new(format!("##SUBST##|{name}|"), ""),
-                ),
-            ],
+            ast! {
+                (Inline::Str(text.into()))
+                _
+                Link[(Inline::Str(format!("|{name}|").into()))] -> (format!("##SUBST##|{name}|"), "")
+            },
         )
     };
-    for (definitions, name, expected) in [
-        (
-            ".. |a| replace:: begin |a|",
-            "a",
-            [span("begin", "a"), span("begin", "a")],
-        ),
-        (
-            ".. |a| replace:: begin |b|\n\n.. |b| replace:: end |a|",
-            "b",
-            [span("begin", "b"), span("end", "a")],
-        ),
-    ] {
+    for (definitions, name, expected) in rows! {
+        ".. |a| replace:: begin |a|", "a" => [span("begin", "a"), span("begin", "a")];
+        ".. |a| replace:: begin |b|\n\n.. |b| replace:: end |a|", "b"
+            => [span("begin", "b"), span("end", "a")];
+    } {
         let input = format!("{definitions}\n\nText |a|.\n\nText |{name}|.");
         let mut context = Context::pure();
         let doc = read(&input, &mut context).expect("inline substitutions");
         assert_eq!(
             doc.blocks,
-            expected.map(|replacement| Block::Para(vec![
-                Inline::Str("Text".into()),
-                Inline::Space,
-                replacement,
-                Inline::Str(".".into()),
-            ]))
+            expected.map(|replacement| Block::Para(ast! { "Text" _ replacement "." }))
         );
         assert!(context.log().is_empty());
     }
@@ -875,25 +755,12 @@ fn bird_tracks_require_a_blank_line_before_prose() {
 
 #[test]
 fn a_role_and_literal_can_follow_a_backtick_delimiter() {
-    let code = |text: &str| Inline::code(Attr::default(), text.into());
     let input = "word``x``:doc:`a```, joined\n\nwith ``rest.";
-    assert_eq!(
-        read(input, &mut Context::pure()).unwrap().blocks,
-        vec![Block::Para(vec![
-            Inline::Str("word".into()),
-            code("x"),
-            Inline::code(
-                Attr::new(
-                    "",
-                    vec!["interpreted-text".into()],
-                    vec![("role".into(), "doc".into())]
-                ),
-                "a".into(),
-            ),
-            code(", joined  with"),
-            Inline::Str("rest.".into())
-        ])]
-    );
+    assert_rows! {
+        read(input, &mut Context::pure()).unwrap().blocks
+            => ast! { Para["word" Code "x" Code {"" "interpreted-text", "role" = "doc"} "a"
+                Code ", joined  with" "rest."] };
+    }
 }
 
 #[test]
@@ -901,20 +768,7 @@ fn a_single_backtick_can_close_before_a_symbol() {
     let input = "`with spaces `%s` and";
     assert_eq!(
         read(input, &mut Context::pure()).unwrap().blocks,
-        vec![Block::Para(vec![
-            Inline::span(
-                Attr::new("", vec!["title-ref".into()], vec![]),
-                vec![
-                    Inline::Str("with".into()),
-                    Inline::Space,
-                    Inline::Str("spaces".into()),
-                    Inline::Space
-                ],
-            ),
-            Inline::Str("%s`".into()),
-            Inline::Space,
-            Inline::Str("and".into())
-        ])]
+        ast! { Para[Span {"" "title-ref"} ["with" _ "spaces" _] "%s`" _ "and"] }
     );
 }
 
@@ -954,20 +808,7 @@ fn inset_overlined_title() {
 #[test]
 fn formatted_alt_uses_the_substitution_name() {
     let output = write(
-        vec![Block::Para(vec![
-            Inline::Str("See".into()),
-            Inline::Space,
-            Inline::image(
-                Attr::default(),
-                vec![
-                    Inline::Str("alt".into()),
-                    Inline::Space,
-                    Inline::Emph(vec![Inline::Str("text".into())]),
-                ],
-                Target::new("image.png", ""),
-            ),
-            Inline::Str(".".into()),
-        ])],
+        ast! { Para["See" _ Image["alt" _ Emph["text"]] -> "image.png" "."] },
         &WriterOptions::default(),
     );
     assert!(output.contains("See |alt text|."));
@@ -1046,48 +887,31 @@ fn sphinx_citation_roles() {
         panic!("Expected a citation");
     };
     let (citations, label) = &**b;
-    assert_eq!(citations[0].id, "smith");
-    assert_eq!(citations[0].mode, CitationMode::AuthorInText);
-    assert_eq!(citations[0].prefix, [Inline::Str("see".into())]);
-    assert_eq!(
-        citations[0].suffix,
-        [
-            Inline::Str("p.".into()),
-            Inline::Space,
-            Inline::Str("1".into())
-        ]
-    );
-    assert_eq!(citations[1].id, "jones");
-    assert_eq!(citations[1].mode, CitationMode::NormalCitation);
-    assert_eq!(label, &[Inline::Str("{see}smith{p. 1},jones".into())]);
+    assert_rows! {
+        citations[0].id => "smith";
+        citations[0].mode => CitationMode::AuthorInText;
+        citations[0].prefix => [Inline::Str("see".into())];
+        citations[0].suffix => [Inline::Str("p.".into()), Inline::Space, Inline::Str("1".into())];
+        citations[1].id => "jones";
+        citations[1].mode => CitationMode::NormalCitation;
+        label => &[Inline::Str("{see}smith{p. 1},jones".into())];
+    }
     assert!(matches!(&nodes[4], Inline::Cite(b)
         if (&b.0)[0].mode == CitationMode::NormalCitation));
 }
 
 #[test]
 fn rst_quote_boundaries_and_citation_styles() {
-    let cite = Inline::cite(
-        Vec::new(),
-        vec![Inline::Emph(vec![Inline::Str("book".into())])],
-    );
+    let cite = Inline::cite(Vec::new(), ast! { Emph["book"] });
     let link = Inline::link(
         Attr::default(),
-        vec![Inline::Str("title".into())],
+        ast! { "title" },
         Target::new("https://x.test", ""),
     );
-    assert_eq!(
-        write(
-            vec![Block::Para(vec![
-                Inline::Str("“".into()),
-                link,
-                Inline::Str("”".into()),
-                Inline::Space,
-                cite
-            ])],
-            &WriterOptions::default()
-        ),
-        "“\\ `title <https://x.test>`__\\ ” book\n",
-    );
+    assert_rows! { write:
+        ast! { Para["“" link "”" _ cite] }, &WriterOptions::default()
+            => "“\\ `title <https://x.test>`__\\ ” book\n";
+    }
 }
 
 #[test]
@@ -1129,33 +953,16 @@ fn wrapped_hard_break_paragraph_uses_hanging_continuation_indent() {
 #[test]
 fn consecutive_hard_breaks_do_not_emit_extra_empty_line_block_bar() {
     let consecutive = write(
-        vec![Block::Para(vec![
-            Inline::Str("A".into()),
-            Inline::LineBreak,
-            Inline::LineBreak,
-            Inline::Str("B".into()),
-        ])],
+        ast! { Para["A" LineBreak LineBreak "B"] },
         &WriterOptions::default(),
     );
     assert_eq!(consecutive, "| A\n| B\n");
 
-    let trailing = write(
-        vec![Block::Para(vec![
-            Inline::Str("A".into()),
-            Inline::LineBreak,
-        ])],
-        &WriterOptions::default(),
-    );
+    let trailing = write(ast! { Para["A" LineBreak] }, &WriterOptions::default());
     assert_eq!(trailing, "| A\n");
 
     let with_space = write(
-        vec![Block::Para(vec![
-            Inline::Str("A".into()),
-            Inline::LineBreak,
-            Inline::Space,
-            Inline::LineBreak,
-            Inline::Str("B".into()),
-        ])],
+        ast! { Para["A" LineBreak _ LineBreak "B"] },
         &WriterOptions::default(),
     );
     assert_eq!(with_space, "| A\n| \n| B\n");
@@ -1164,211 +971,53 @@ fn consecutive_hard_breaks_do_not_emit_extra_empty_line_block_bar() {
 #[test]
 fn nested_emphasis_and_strong_match_pandoc_rst() {
     let opts = WriterOptions::default();
-    let s = |t: &str| Inline::Str(t.into());
     let render = |inlines: Vec<Inline>| write(vec![Block::Para(inlines)], &opts);
 
     // `*a **b** c*` splits emphasis around strong.
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Strong(vec![s("b")]),
-            Inline::Space,
-            s("c"),
-        ])]),
-        "*a* **b** *c*\n"
-    );
-
-    // Adjacent `*a**b**c*` inserts escaped spaces matching Pandoc.
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Strong(vec![s("b")]),
-            s("c"),
-        ])]),
-        "*a\\ *\\ **b**\\ *\\ c*\n"
-    );
-
-    // `**a *b* c**` drops nested emphasis inside strong.
-    assert_eq!(
-        render(vec![Inline::Strong(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Emph(vec![s("b")]),
-            Inline::Space,
-            s("c"),
-        ])]),
-        "**a b c**\n"
-    );
-
-    // `*a **b *c* d** e*` splits around strong and flattens nested emph inside strong.
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Strong(vec![
-                s("b"),
-                Inline::Space,
-                Inline::Emph(vec![s("c")]),
-                Inline::Space,
-                s("d"),
-            ]),
-            Inline::Space,
-            s("e"),
-        ])]),
-        "*a* **b c d** *e*\n"
-    );
-
-    // `***a***` renders as strong only; `***a** b*` splits cleanly.
-    assert_eq!(
-        render(vec![Inline::Emph(vec![Inline::Strong(vec![s("a")])])]),
-        "**a**\n"
-    );
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            Inline::Strong(vec![s("a")]),
-            Inline::Space,
-            s("b"),
-        ])]),
-        "**a** *b*\n"
-    );
-
-    // Punctuation boundaries inside split emphasis.
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Space,
-            s("("),
-            Inline::Strong(vec![s("b")]),
-            s(")"),
-            Inline::Space,
-            s("c"),
-        ])]),
-        "*a (*\\ **b**\\ *) c*\n"
-    );
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Strong(vec![s("b")]),
-            s(","),
-            Inline::Space,
-            s("c"),
-        ])]),
-        "*a* **b**\\ *, c*\n"
-    );
-
-    // Underline flattens nested strong; nested sub/sup/strikeout drop inner markup.
-    assert_eq!(
-        render(vec![Inline::Underline(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Strong(vec![s("b")]),
-            Inline::Space,
-            s("c"),
-        ])]),
-        "*a b c*\n"
-    );
-    assert_eq!(
-        render(vec![Inline::Emph(vec![
-            s("a"),
-            Inline::Space,
-            Inline::Subscript(vec![s("2")]),
-            Inline::Space,
-            Inline::Strikeout(vec![s("x")]),
-        ])]),
-        "*a 2 x*\n"
-    );
-
-    // Empty or whitespace-only emphasis/strong renders empty.
-    assert_eq!(render(vec![Inline::Emph(vec![])]), "");
-    assert_eq!(render(vec![Inline::Strong(vec![])]), "");
-    assert_eq!(render(vec![Inline::Emph(vec![Inline::Space])]), "");
+    assert_rows! { render:
+        ast! { Emph["a" _ Strong["b"] _ "c"] } => "*a* **b** *c*\n";
+        // Adjacent `*a**b**c*` inserts escaped spaces matching Pandoc.
+        ast! { Emph["a" Strong["b"] "c"] } => "*a\\ *\\ **b**\\ *\\ c*\n";
+        // `**a *b* c**` drops nested emphasis inside strong.
+        ast! { Strong["a" _ Emph["b"] _ "c"] } => "**a b c**\n";
+        // `*a **b *c* d** e*` splits around strong and flattens nested emph inside strong.
+        ast! { Emph["a" _ Strong["b" _ Emph["c"] _ "d"] _ "e"] } => "*a* **b c d** *e*\n";
+        // `***a***` renders as strong only; `***a** b*` splits cleanly.
+        ast! { Emph[Strong["a"]] } => "**a**\n";
+        ast! { Emph[Strong["a"] _ "b"] } => "**a** *b*\n";
+        // Punctuation boundaries inside split emphasis.
+        ast! { Emph["a" _ "(" Strong["b"] ")" _ "c"] } => "*a (*\\ **b**\\ *) c*\n";
+        ast! { Emph["a" _ Strong["b"] "," _ "c"] } => "*a* **b**\\ *, c*\n";
+        // Underline flattens nested strong; nested sub/sup/strikeout drop inner markup.
+        ast! { Underline["a" _ Strong["b"] _ "c"] } => "*a b c*\n";
+        ast! { Emph["a" _ Subscript["2"] _ Strikeout["x"]] } => "*a 2 x*\n";
+        // Empty or whitespace-only emphasis/strong renders empty.
+        ast! { Emph[] } => "";
+        vec![Inline::Strong(vec![])] => "";
+        vec![Inline::Emph(vec![Inline::Space])] => "";
+    }
 }
 
 #[test]
 fn rst_writer_matches_pandoc_on_block_edge_spaces_and_breaks() {
-    assert_eq!(
-        write(
-            vec![Block::Plain(vec![
-                Inline::LineBreak,
-                Inline::Str("x".into()),
-            ])],
-            &WriterOptions::default(),
-        ),
-        "x"
-    );
-    assert_eq!(
-        write(
-            vec![Block::Para(vec![
-                Inline::LineBreak,
-                Inline::Str("x".into()),
-            ])],
-            &WriterOptions::default(),
-        ),
-        "| \n| x\n"
-    );
-    assert_eq!(
-        write(
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::Space, Inline::Str("x".into())],
-            )],
-            &WriterOptions::default(),
-        ),
-        ".. _h:\n\n x\n==\n"
-    );
-    assert_eq!(
-        write(
-            vec![Block::DefinitionList(vec![(
-                vec![Inline::Space, Inline::Str("x".into())],
-                vec![vec![Block::Plain(vec![Inline::Str("d".into())])]],
-            )])],
-            &WriterOptions::default(),
-        ),
-        " x\n   d\n"
-    );
+    assert_rows! { write:
+        ast! { Plain[LineBreak "x"] }, &WriterOptions::default() => "x";
+        ast! { Para[LineBreak "x"] }, &WriterOptions::default() => "| \n| x\n";
+        ast! { Header 1 {"h"} [_ "x"] }, &WriterOptions::default() => ".. _h:\n\n x\n==\n";
+        ast! { DefinitionList[[_ "x"] ([Plain["d"]])] }, &WriterOptions::default() => " x\n   d\n";
+    }
     let make_table = |head_inlines: Vec<Inline>| {
-        vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()].into(),
-            head: weavon_ast::TableHead {
-                rows: vec![weavon_ast::Row {
-                    cells: vec![weavon_ast::Cell {
-                        content: vec![Block::Plain(head_inlines)],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            bodies: vec![weavon_ast::TableBody {
-                body: vec![weavon_ast::Row {
-                    cells: vec![weavon_ast::Cell {
-                        content: vec![Block::Plain(vec![Inline::Str("b".into())])],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }))]
+        ast! {
+            table!([AlignDefault], head: vec![row![cell!(ast!((Block::Plain(head_inlines))))]],
+                body: vec![row![cell!(ast!(Plain["b"]))]])
+        }
     };
-    assert_eq!(
-        write(
-            make_table(vec![Inline::Str("x".into()), Inline::Space]),
-            &WriterOptions::default(),
-        ),
-        "+----+\n| x  |\n+====+\n| b  |\n+----+\n"
-    );
-    assert_eq!(
-        write(
-            make_table(vec![Inline::Str("x".into()), Inline::LineBreak]),
-            &WriterOptions::default(),
-        ),
-        "+---+\n| x |\n+===+\n| b |\n+---+\n"
-    );
+    assert_rows! { write:
+        make_table(ast! { "x" _ }), &WriterOptions::default()
+            => "+----+\n| x  |\n+====+\n| b  |\n+----+\n";
+        make_table(ast! { "x" LineBreak }), &WriterOptions::default()
+            => "+---+\n| x |\n+===+\n| b |\n+---+\n";
+    }
 }
 
 #[test]
@@ -1379,9 +1028,5 @@ fn math_directive_blocks_drop_the_indent_of_their_first_line() {
         &mut Context::pure(),
     )
     .unwrap();
-    let math = |text: &str| Inline::Math(weavon_ast::MathType::DisplayMath, text.into());
-    assert_eq!(
-        doc.blocks,
-        vec![Block::Para(vec![math("x"), math("a\n  b")])]
-    );
+    assert_rows! { doc.blocks => ast! { Para[Math DisplayMath "x" Math DisplayMath "a\n  b"] }; }
 }

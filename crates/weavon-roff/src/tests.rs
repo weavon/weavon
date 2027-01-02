@@ -1,12 +1,12 @@
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod limits;
 mod mdoc_functions;
 mod names;
 mod pandoc315;
 mod tables;
 
-use weavon_ast::{
-    Alignment, Attr, Block, ColSpec, Inline, MathType, Pandoc, Row, Table, TableBody,
-};
+use weavon_ast::{Alignment, Attr, Block, ColSpec, Inline, Pandoc, Row};
 use weavon_core::{
     CompatMode, Context, Error, Host, LogMessage, Output, PureHost, Reader, ReaderOptions, Source,
     Sources, WriterOptions, default_extensions,
@@ -56,21 +56,10 @@ fn man_preserves_previous_font_and_mdoc_discards_fonts() {
     let text = "\\fBbold \\fIitalic\\fP bold\\fR.";
     let man = parse("man", text);
     let mdoc = parse("mdoc", text);
-    assert_eq!(
-        man.blocks,
-        vec![Block::Para(vec![
-            Inline::Strong(vec![Inline::Str("bold".into())]),
-            Inline::Space,
-            Inline::Emph(vec![Inline::Str("italic".into())]),
-            Inline::Space,
-            Inline::Strong(vec![Inline::Str("bold".into())]),
-            Inline::Str(".".into()),
-        ])]
-    );
-    assert_eq!(
-        mdoc.blocks,
-        vec![Block::Para(super::escape::words("bold italic bold."))]
-    );
+    assert_rows! {
+        man.blocks => ast! { Para[Strong["bold"] _ Emph["italic"] _ Strong["bold"] "."] };
+        mdoc.blocks => vec![Block::Para(super::escape::words("bold italic bold."))];
+    }
 }
 
 #[test]
@@ -99,10 +88,7 @@ fn man_reports_a_missing_include_at_its_source() {
     }]);
     let mut ctx = Context::pure();
     let doc = read("man", &sources, &mut ctx).unwrap();
-    assert_eq!(
-        doc.blocks,
-        vec![Block::Para(vec![Inline::Str("body".into())])]
-    );
+    assert_rows! { doc.blocks => ast! { Para["body"] }; }
     assert!(
         matches!(ctx.log(), [LogMessage::CouldNotLoadIncludeFile(file, pos)]
         if file == "missing.1" && pos.source == "main.1" && pos.line == 3)
@@ -171,13 +157,10 @@ fn charges_empty_macro_replays() {
 fn rejects_ragged_tables_that_exceed_the_cell_limit() {
     let mut ctx = Context::pure();
     ctx.limits.max_table_cells = 5;
-    for (format, text) in [
-        (
-            "mdoc",
-            ".Bl -column\n.It a Ta b Ta c Ta d\n.It a\n.It b\n.El\n",
-        ),
-        ("man", ".TS\nl.\na\tb\tc\td\na\nb\n.TE\n"),
-    ] {
+    for (format, text) in rows! {
+        "mdoc" => ".Bl -column\n.It a Ta b Ta c Ta d\n.It a\n.It b\n.El\n";
+        "man" => ".TS\nl.\na\tb\tc\td\na\nb\n.TE\n";
+    } {
         assert!(matches!(
             read(format, &Sources::from_text(text), &mut ctx),
             Err(Error::Parse(_))
@@ -187,17 +170,7 @@ fn rejects_ragged_tables_that_exceed_the_cell_limit() {
 
 #[test]
 fn writers_apply_the_cell_limit_before_padding_tables() {
-    let doc = Pandoc {
-        blocks: vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); 4].into(),
-            bodies: vec![TableBody {
-                body: vec![Row::default(); 3],
-                ..TableBody::default()
-            }],
-            ..Table::default()
-        }))],
-        ..Pandoc::default()
-    };
+    let doc = doc! { table!(vec![ColSpec::default(); 4], body: vec![Row::default(); 3]) };
     let mut ctx = Context::pure();
     ctx.limits.max_table_cells = 8;
     for format in ["man", "ms"] {
@@ -210,14 +183,7 @@ fn writers_apply_the_cell_limit_before_padding_tables() {
 
 #[test]
 fn man_writer_uses_math_inlines_and_restores_the_font() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Strong(vec![
-            Inline::code(Attr::default(), "-n".into()),
-            Inline::Space,
-            Inline::Math(MathType::InlineMath, "x^2".into()),
-        ])])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[Strong[Code "-n" _ Math InlineMath "x^2"]] };
     assert_eq!(
         render("man", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap(),
         ".PP\n\\f[B]\\f[CB]\\-n\\f[B] \\f[BI]x\\f[B]^2^\\f[R]"
@@ -226,13 +192,10 @@ fn man_writer_uses_math_inlines_and_restores_the_font() {
 
 #[test]
 fn ms_writer_renders_eqn_and_highlighting() {
-    let doc = Pandoc {
-        blocks: vec![
-            Block::Para(vec![Inline::Math(MathType::InlineMath, "x^2".into())]),
-            Block::Para(vec![Inline::Math(MathType::DisplayMath, "y^2".into())]),
-            Block::code_block(super::escape::attr("rust"), "let n = 1;".into()),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        Para[Math InlineMath "x^2"]
+        Para[Math DisplayMath "y^2"]
+        (Block::code_block(super::escape::attr("rust"), "let n = 1;".into()))
     };
     let mut options = WriterOptions::default();
     options.template = Some(
@@ -254,19 +217,11 @@ fn ms_writer_renders_eqn_and_highlighting() {
 
 #[test]
 fn man_writer_keeps_code_and_escapes_a_leading_dot_in_math() {
-    let math = |kind, tex: &str| Inline::Math(kind, tex.into());
-    let doc = Pandoc {
-        blocks: vec![
-            Block::Para(vec![math(MathType::InlineMath, "\\.{}")]),
-            Block::Para(vec![math(MathType::DisplayMath, "\\.{}")]),
-            Block::Para(vec![
-                Inline::Str("a".into()),
-                Inline::Space,
-                math(MathType::InlineMath, "\\text{.}"),
-            ]),
-            Block::Para(vec![math(MathType::InlineMath, "\\texttt{a $x$ b}")]),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        Para[Math InlineMath "\\.{}"]
+        Para[Math DisplayMath "\\.{}"]
+        Para["a" _ Math InlineMath "\\text{.}"]
+        Para[Math InlineMath "\\texttt{a $x$ b}"]
     };
     assert_eq!(
         render("man", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap(),
@@ -276,17 +231,7 @@ fn man_writer_keeps_code_and_escapes_a_leading_dot_in_math() {
 
 #[test]
 fn ms_writer_indents_display_tex_that_eqn_refuses() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![
-            Inline::Str("a".into()),
-            Inline::Space,
-            Inline::Math(MathType::DisplayMath, "\\frac{".into()),
-            Inline::Space,
-            Inline::Str("b".into()),
-            Inline::Math(MathType::InlineMath, "\\frac{".into()),
-        ])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["a" _ Math DisplayMath "\\frac{" _ "b" Math InlineMath "\\frac{"] };
     let mut ctx = Context::pure();
     assert_eq!(
         render("ms", &doc, &WriterOptions::default(), &mut ctx).unwrap(),
@@ -346,14 +291,13 @@ fn mdoc_reader_limits_recursion_on_a_two_mib_stack() {
 fn man_and_ms_writers_limit_recursion_on_a_two_mib_stack() {
     on_small_stack(|| {
         let mut ctx = Context::pure();
-        let nested_blocks = (0..200)
-            .fold(Block::Para(vec![Inline::Str("a".into())]), |block, _| {
-                Block::BlockQuote(vec![block])
-            });
+        let nested_blocks = (0..200).fold(Block::Para(ast! { "a" }), |block, _| {
+            Block::BlockQuote(vec![block])
+        });
         let nested_inlines = (0..200).fold(Inline::Str("a".into()), |inline, _| {
             Inline::Emph(vec![inline])
         });
-        for blocks in [vec![nested_blocks], vec![Block::Para(vec![nested_inlines])]] {
+        for blocks in [vec![nested_blocks], ast! { Para[nested_inlines] }] {
             let doc = Pandoc {
                 blocks,
                 ..Pandoc::default()
@@ -404,10 +348,7 @@ fn roff_honors_depth_limits_above_128() {
             let inline = (0..1_000).fold(Inline::Str("text".into()), |inner, _| {
                 Inline::Emph(vec![inner])
             });
-            let doc = Pandoc {
-                blocks: vec![Block::Para(vec![inline])],
-                ..Pandoc::default()
-            };
+            let doc = doc! { Para[inline] };
             for format in ["man", "ms"] {
                 assert!(
                     render(format, &doc, &WriterOptions::default(), &mut ctx)
@@ -526,27 +467,12 @@ fn man_tbl_uses_the_first_format_line() {
 
 #[test]
 fn ms_keeps_first_paragraph_state_across_blocks() {
-    let p = |text: &str| Block::Para(vec![Inline::Str(text.into())]);
-    for (blocks, expected) in [
-        (
-            vec![p("p"), Block::HorizontalRule, p("q")],
-            ".LP\np\n.HLINE\n.PP\nq",
-        ),
-        (
-            vec![Block::ordered_list(
-                weavon_ast::ListAttributes::default(),
-                vec![vec![p("one"), p("continued")], vec![p("two")]],
-            )],
-            ".IP \" 1.\" 4\none\n.RS 4\n.LP\ncontinued\n.RE\n.IP \" 2.\" 4\ntwo",
-        ),
-        (
-            vec![
-                Block::raw_block(weavon_ast::Format::new("ms"), ".sp".into()),
-                p("q"),
-            ],
-            ".sp\n.LP\nq",
-        ),
-    ] {
+    for (blocks, expected) in rows! {
+        ast! { Para["p"] HorizontalRule Para["q"] } => ".LP\np\n.HLINE\n.PP\nq";
+        ast! { OrderedList[[Para["one"] Para["continued"]] [Para["two"]]] }
+            => ".IP \" 1.\" 4\none\n.RS 4\n.LP\ncontinued\n.RE\n.IP \" 2.\" 4\ntwo";
+        ast! { RawBlock "ms" ".sp" Para["q"] } => ".sp\n.LP\nq";
+    } {
         let doc = Pandoc {
             blocks,
             ..Pandoc::default()
@@ -706,25 +632,19 @@ fn man_writer_links_images_only_for_known_schemes() {
         Inline::image(Attr::default(), alt, weavon_ast::Target::new(url, ""))
     };
     let man = |inline: Inline| {
-        let doc = Pandoc {
-            blocks: vec![Block::Para(vec![inline])],
-            ..Pandoc::default()
-        };
+        let doc = doc! { Para[inline] };
         render("man", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap()
     };
-    assert_eq!(
-        man(image("", "http://x-y.org/a-b.png")),
-        ".PP\n[IMAGE: \\c\n.UR http://x-y.org/a-b.png\nimage\n.UE \\c\n]"
-    );
-    assert_eq!(
-        man(image("alt", "mailto:a-b@c.org")),
-        ".PP\n[IMAGE: \\c\n.MT a-b@c.org\nalt\n.ME \\c\n]"
-    );
-    assert_eq!(man(image("alt", "foo:b-ar.png")), ".PP\n[IMAGE: alt]");
-    assert_eq!(man(image("", "a.png")), ".PP\n[IMAGE: image]");
+    assert_rows! { man:
+        image("", "http://x-y.org/a-b.png")
+            => ".PP\n[IMAGE: \\c\n.UR http://x-y.org/a-b.png\nimage\n.UE \\c\n]";
+        image("alt", "mailto:a-b@c.org") => ".PP\n[IMAGE: \\c\n.MT a-b@c.org\nalt\n.ME \\c\n]";
+        image("alt", "foo:b-ar.png") => ".PP\n[IMAGE: alt]";
+        image("", "a.png") => ".PP\n[IMAGE: image]";
+    }
     let link = Inline::link(
         Attr::default(),
-        vec![Inline::Str("a".into())],
+        ast! { "a" },
         weavon_ast::Target::new("foo:bar", ""),
     );
     assert_eq!(man(link), ".PP\na");
@@ -739,32 +659,11 @@ fn man_preserves_spaces_across_empty_inlines_and_escapes_leading_space() {
         };
         render("man", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap()
     };
-    assert_eq!(
-        man(vec![
-            Inline::Str("A".into()),
-            Inline::Space,
-            Inline::span(Attr::default(), Vec::new()),
-            Inline::Space,
-            Inline::Str("B".into()),
-        ]),
-        ".PP\nA  B"
-    );
-    assert_eq!(
-        man(vec![
-            Inline::raw_inline(weavon_ast::Format::new("latex"), "\\foo".into()),
-            Inline::Space,
-            Inline::Str("B".into()),
-        ]),
-        ".PP\n\\ B"
-    );
-    assert_eq!(
-        man(vec![
-            Inline::Str("A".into()),
-            Inline::Space,
-            Inline::raw_inline(weavon_ast::Format::new("latex"), "\\foo".into()),
-        ]),
-        ".PP\nA"
-    );
+    assert_rows! { man:
+        ast! { "A" _ Span[] _ "B" } => ".PP\nA  B";
+        ast! { RawInline "latex" "\\foo" _ "B" } => ".PP\n\\ B";
+        ast! { "A" _ RawInline "latex" "\\foo" } => ".PP\nA";
+    }
 }
 
 #[test]
@@ -783,89 +682,20 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
         .unwrap()
     };
 
-    assert_eq!(
-        run(
-            "man",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![
-                Inline::Space,
-                Inline::Str("x".into()),
-            ])]])],
-        ),
-        ".IP \\(bu 2\n\\ x"
-    );
-    assert_eq!(
-        run(
-            "man",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::LineBreak, Inline::Str("x".into())],
-            )],
-        ),
-        ".SH  x"
-    );
-    assert_eq!(
-        run(
-            "man",
-            vec![Block::DefinitionList(vec![(
-                vec![Inline::Str("x".into()), Inline::Space],
-                vec![vec![Block::Plain(vec![Inline::Str("d".into())])]],
-            )])],
-        ),
-        ".TP\nx \nd"
-    );
-    assert_eq!(
-        run(
-            "man",
-            vec![Block::LineBlock(vec![
-                vec![Inline::Space, Inline::Str("x".into())],
-                vec![Inline::Str("b".into())],
-            ])],
-        ),
-        ".PP\n\\ x\n.br\nb"
-    );
-    assert_eq!(
-        run(
-            "ms",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::LineBreak, Inline::Str("x".into())],
-            )],
-        ),
-        ".SH 1\nx"
-    );
-    assert_eq!(
-        run(
-            "ms",
-            vec![Block::DefinitionList(vec![(
-                vec![Inline::Space, Inline::Str("x".into()), Inline::LineBreak],
-                vec![vec![Block::Plain(vec![Inline::Str("d".into())])]],
-            )])],
-        ),
-        ".IP \"\\f[B] x \\f[R]\" 3\nd\n.RS 3\n.RE"
-    );
-    assert_eq!(
-        run(
-            "ms",
-            vec![Block::figure(
-                Attr::default(),
-                weavon_ast::Caption {
-                    short: None,
-                    long: vec![Block::Plain(vec![
-                        Inline::LineBreak,
-                        Inline::Str("x".into()),
-                    ])],
-                },
-                vec![Block::Plain(vec![Inline::image(
-                    Attr::default(),
-                    vec![Inline::Str("alt".into())],
-                    weavon_ast::Target::new("a.png", ""),
-                )])],
-            )],
-        ),
-        "\\\" .IMAGE \"a.png\"\n.ce 2\n.br\nx\n.sp 1"
-    );
+    assert_rows! { run("man"):
+        ast! { BulletList[[Plain[_ "x"]]] } => ".IP \\(bu 2\n\\ x";
+        ast! { Header 1 {"h"} [LineBreak "x"] } => ".SH  x";
+        ast! { DefinitionList[["x" _] ([Plain["d"]])] } => ".TP\nx \nd";
+        ast! { LineBlock[[_ "x"] ["b"]] } => ".PP\n\\ x\n.br\nb";
+    }
+    assert_rows! { run("ms"):
+        ast! { Header 1 {"h"} [LineBreak "x"] } => ".SH 1\nx";
+        ast! { DefinitionList[[_ "x" LineBreak] ([Plain["d"]])] }
+            => ".IP \"\\f[B] x \\f[R]\" 3\nd\n.RS 3\n.RE";
+        vec![Block::figure(Attr::default(), weavon_ast::Caption { short: None,
+            long: ast! { Plain[LineBreak "x"] }, }, ast! { Plain[Image["alt"] -> "a.png"] })]
+            => "\\\" .IMAGE \"a.png\"\n.ce 2\n.br\nx\n.sp 1";
+    }
 }
 
 #[test]
@@ -877,11 +707,7 @@ fn ms_figure_center_count_ignores_caption_wrapping() {
                 short: None,
                 long: vec![Block::Plain(caption)],
             },
-            vec![Block::Plain(vec![Inline::image(
-                Attr::default(),
-                vec![],
-                weavon_ast::Target::new("a.png", ""),
-            )])],
+            ast! { Plain[Image[] -> "a.png"] },
         )],
         ..Pandoc::default()
     };
@@ -928,18 +754,12 @@ fn a_leading_dot_of_metadata_is_escaped_where_it_starts_an_output_line() {
     );
     let doc = Pandoc {
         meta,
-        blocks: vec![Block::Para(vec![Inline::Str("Body.".into())])],
+        blocks: ast! { Para["Body."] },
     };
-    for (format, expected) in [
-        (
-            "man",
-            &[
-                ".TH \"\\&.so x\" \"\" \".DA\" \"\"\n",
-                "\nA\\c\n\\&;\n\\&.B\\c\n\\&.\n",
-            ][..],
-        ),
-        ("ms", &[".TL\n\\&.so x\n.AU\nA\n.AU\n\\&.B\n", "\n\\&.DA\n"]),
-    ] {
+    for (format, expected) in rows! {
+        "man" => &[".TH \"\\&.so x\" \"\" \".DA\" \"\"\n", "\nA\\c\n\\&;\n\\&.B\\c\n\\&.\n"][..];
+        "ms" => &[".TL\n\\&.so x\n.AU\nA\n.AU\n\\&.B\n", "\n\\&.DA\n"];
+    } {
         let mut options = WriterOptions::default();
         options.template = Some(
             Template::compile::<()>(
@@ -997,7 +817,7 @@ fn each_line_of_a_metadata_string_stays_a_text_line_in_the_default_ms_template()
         meta.insert(key, MetaValue::MetaString(value.into()));
         let doc = Pandoc {
             meta,
-            blocks: vec![Block::Para(vec![Inline::Str("body".into())])],
+            blocks: ast! { Para["body"] },
         };
         let mut options = WriterOptions::default();
         options.template = Some(template.clone());
@@ -1017,13 +837,11 @@ fn only_the_top_level_title_keeps_its_original_spaces() {
     doc.meta.insert(
         "group",
         MetaMap(
-            [
-                ("title".into(), MetaString("Other  Title".into())),
-                (
-                    "items".into(),
-                    MetaList(vec![MetaString("a  b".into()), MetaString("c\nd".into())]),
-                ),
-            ]
+            rows! {
+                "title".into() => MetaString("Other  Title".into());
+                "items".into()
+                    => MetaList(vec![MetaString("a  b".into()), MetaString("c\nd".into())]);
+            }
             .into(),
         ),
     );

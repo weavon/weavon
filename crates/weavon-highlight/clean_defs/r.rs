@@ -6,92 +6,48 @@ use super::{Ctx, Lang, M, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::R)
+    contexts! { Lang::new(super::R)
         .weak_delims(".")
-        .list("constants", CONSTANTS)
-        .list("control flow", CONTROL_FLOW)
-        .context("level0", Normal, code)
+        .list("constants", "FALSE Inf NA NA_character_ NA_integer_ NA_real_ NULL NaN TRUE")
+        .list("control flow", "break else for function if in next repeat while");
+        "level0", Normal { use code; }
         // Inside the parentheses of a call, `name =` names an argument.
-        .context("parenthesis", Normal, |c| {
-            c.rule(M::Char(')'), Normal, Pop(1))
-                .rule(
-                    M::Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*\s*=(?!=)"),
-                    Attribute,
-                    Stay,
-                )
-                .include("level0")
-        })
-        .context("braces", Normal, |c| {
-            c.rule(M::Char('}'), Normal, Pop(1)).include("level0")
-        })
-        .context("suffix", Normal, |c| {
-            c.rule(M::AnyOf("Li"), DataType, Pop(1)).fallthrough(Pop(1))
-        })
-        .context("comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("string", String, |c| {
-            c.rule(M::Re(ESCAPE), SpecialChar, Stay)
-                .rule(M::Char('"'), String, Pop(1))
-        })
-        .context("string2", String, |c| {
-            c.rule(M::Re(ESCAPE), SpecialChar, Stay)
-                .rule(M::Char('\''), String, Pop(1))
-        })
-        .context("backquoted", Attribute, |c| {
-            c.rule(M::Char('`'), String, Pop(1))
-        })
-        .build()
+        "parenthesis", Normal {
+            Char(')') => Normal, Pop(1);
+            Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*\s*=(?!=)") => Attribute;
+            include "level0";
+        }
+        "braces", Normal { Char('}') => Normal, Pop(1); include "level0"; }
+        "suffix", Normal { AnyOf("Li") => DataType, Pop(1); otherwise Pop(1); }
+        "comment", Comment { Spaces => Comment; include "##Comments"; end Pop(1); }
+        "string", String { Re(ESCAPE) => SpecialChar; Char('"') => String, Pop(1); }
+        "string2", String { Re(ESCAPE) => SpecialChar; Char('\'') => String, Pop(1); }
+        "backquoted", Attribute { Char('`') => String, Pop(1); }
+    }
+    .build()
 }
 
-#[cold]
 fn code(c: Ctx) -> Ctx {
-    c.rule(M::Char('#'), Comment, Push("comment"))
-        .rule(M::Char('"'), String, Push("string"))
-        .rule(M::Char('\''), String, Push("string2"))
-        .rule(M::Char('`'), String, Push("backquoted"))
-        .rule(M::Char('('), Normal, Push("parenthesis"))
-        .rule(M::Char('{'), Normal, Push("braces"))
-        .rule(M::AnyOf(")}"), Error, Stay)
-        .rule(M::Kw("control flow"), ControlFlow, Stay)
-        .rule(M::Kw("constants"), Constant, Stay)
-        .rule(
-            M::Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*(?=\s*\()"),
-            Function,
-            Stay,
-        )
-        .rule(M::Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*"), Normal, Stay)
-        .rule(M::Float, Float, Stay)
-        .rule(M::Int, DecVal, Push("suffix"))
-        .rule(M::Re(r"<<-|->>|<-|->|=(?!=)"), Other, Stay)
-        .rule(
-            M::Re(r"%[^%\n]*%|\|>|:::?|&&?|\|\|?|[=!<>]=|[-+*/^~!$@<>]"),
-            SpecialChar,
-            Stay,
-        )
+    rules! { c;
+        Char('#') => Comment, Push("comment");
+        Char('"') => String, Push("string");
+        Char('\'') => String, Push("string2");
+        Char('`') => String, Push("backquoted");
+        Char('(') => Normal, Push("parenthesis");
+        Char('{') => Normal, Push("braces");
+        AnyOf(")}") => Error;
+        words "control flow" ControlFlow, "constants" Constant;
+        Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*(?=\s*\()") => Function;
+        Re(r"(?:[A-Za-z]|\.(?![0-9]))[\w.]*") => Normal;
+        Float => Float;
+        Int => DecVal, Push("suffix");
+        Re(r"<<-|->>|<-|->|=(?!=)") => Other;
+        Re(r"%[^%\n]*%|\|>|:::?|&&?|\|\|?|[=!<>]=|[-+*/^~!$@<>]") => SpecialChar;
+    }
 }
 
 const ESCAPE: &str = concat!(
     r#"\\(?:x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u\{?[0-9a-fA-F]{1,4}\}?"#,
     r#"|U\{?[0-9a-fA-F]{1,8}\}?|[abfnrtv'"`\\])"#
 );
-
-const CONSTANTS: &[&str] = &[
-    "FALSE",
-    "Inf",
-    "NA",
-    "NA_character_",
-    "NA_integer_",
-    "NA_real_",
-    "NULL",
-    "NaN",
-    "TRUE",
-];
-
-const CONTROL_FLOW: &[&str] = &[
-    "break", "else", "for", "function", "if", "in", "next", "repeat", "while",
-];

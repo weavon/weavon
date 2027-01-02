@@ -16,6 +16,8 @@ use weavon_testkit::parity::{
     document_difference, oracle_command, passes, root, run, success_bytes,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn oracle(args: &[&str], stdin: &[u8]) -> Vec<u8> {
     let mut command = oracle_command(args, &root());
     command.env("SOURCE_DATE_EPOCH", "1700000000");
@@ -224,35 +226,14 @@ fn epub_writer_structure() {
     ] {
         doc.meta.insert(key, MetaValue::MetaString(value.into()));
     }
-    doc.blocks = vec![
-        Block::header(
-            1,
-            Attr::new("1st", Vec::new(), Vec::new()),
-            vec![Inline::Str("First".into())],
-        ),
-        Block::Para(vec![
-            Inline::Math(MathType::InlineMath, "x^2".into()),
-            Inline::Note(vec![Block::Para(vec![Inline::Str("Note".into())])]),
-        ]),
-        Block::header(
-            2,
-            Attr::new("sub", Vec::new(), Vec::new()),
-            vec![Inline::Str("Sub".into())],
-        ),
-        Block::header(
-            1,
-            Attr::new("second", Vec::new(), Vec::new()),
-            vec![Inline::Str("Second".into())],
-        ),
-        Block::Para(vec![Inline::link(
-            Attr::default(),
-            vec![Inline::Str("First".into())],
-            Target {
-                url: "#1st".into(),
-                title: Default::default(),
-            },
-        )]),
-    ];
+    doc.blocks = ast! {
+        Header 1 {"1st"} ["First"]
+        Para[Math InlineMath "x^2" Note[Para["Note"]]]
+        Header 2 {"sub"} ["Sub"]
+        Header 1 {"second"} ["Second"]
+        Para[(Inline::link(Attr::default(), ast! { "First" },
+            Target { url: "#1st".into(), title: Default::default(), }))]
+    };
     let mut options = WriterOptions::default();
     options.table_of_contents = true;
     options.number_sections = true;
@@ -343,7 +324,7 @@ fn epub_writer_merges_package_metadata() {
     doc.blocks.push(Block::header(
         1,
         Attr::new("one", Vec::new(), Vec::new()),
-        vec![Inline::Str("One".into())],
+        ast! { "One" },
     ));
     for (key, value) in [
         ("title", "Book & \"Writer's notes\""),
@@ -440,25 +421,11 @@ fn epub_writer_orders_cover_media_and_duplicate_fonts() {
         .insert("identifier", MetaValue::MetaString("example-book".into()));
     doc.meta
         .insert("author", MetaValue::MetaString("Author".into()));
-    doc.blocks = vec![
-        Block::header(
-            1,
-            Attr::new("one", Vec::new(), Vec::new()),
-            vec![Inline::Str("One".into())],
-        ),
-        Block::Para(
-            names[..2]
-                .iter()
-                .map(|path| {
-                    Inline::image(
-                        Attr::default(),
-                        Vec::new(),
-                        Target::new(path.display().to_string(), ""),
-                    )
-                })
-                .collect(),
-        ),
-    ];
+    doc.blocks = ast! {
+        Header 1 {"one"} ["One"]
+        (Block::Para(names[..2].iter().map(|path| { Inline::image(Attr::default(), Vec::new(),
+            Target::new(path.display().to_string(), "")) }).collect()))
+    };
     let mut options = WriterOptions::default();
     options.variables.insert(
         "epub-cover-image",
@@ -550,7 +517,7 @@ fn epub_commands() {
     doc.blocks.push(Block::header(
         1,
         Attr::new("hi", Vec::new(), Vec::new()),
-        vec![Inline::Str("Hi".into())],
+        ast! { "Hi" },
     ));
     let mut options = WriterOptions::default();
     options.number_sections = true;
@@ -662,17 +629,13 @@ fn missing_stylesheets_fail_as_in_pandoc() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(dir.join("sub/real.css"), "p {}").unwrap();
     std::fs::write(dir.join("in.md"), "hi").unwrap();
-    for (args, path, sandbox) in [
-        (&["--css=a.css"][..], "a.css", false),
-        (&["-V", "css=a.css"], "a.css", false),
-        (
-            &["--css=real.css", "--resource-path=sub"],
-            "real.css",
-            false,
-        ),
-        (&["--css=data:text/css,p{}"], "data:text/css,p{}", false),
-        (&["--css=sub/real.css", "--sandbox"], "sub/real.css", true),
-    ] {
+    for (args, path, sandbox) in rows! {
+        &["--css=a.css"][..], "a.css" => false;
+        &["-V", "css=a.css"], "a.css" => false;
+        &["--css=real.css", "--resource-path=sub"], "real.css" => false;
+        &["--css=data:text/css,p{}"], "data:text/css,p{}" => false;
+        &["--css=sub/real.css", "--sandbox"], "sub/real.css" => true;
+    } {
         let mut all = vec!["in.md", "-t", "epub", "-o", "out.epub"];
         all.extend(args);
         let output = oracle_in(&dir, &all);

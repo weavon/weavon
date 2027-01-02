@@ -13,6 +13,8 @@ use weavon_testkit::parity::{
     self, document_difference, env_path, success, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn oracle(args: &[&str], input: &str) -> (String, String) {
     let output = parity::oracle(args, input, &suite_dir());
     let stderr = String::from_utf8(output.stderr.clone()).unwrap();
@@ -244,21 +246,14 @@ fn paragraph_rules_and_attribute_comments() {
 #[test]
 #[ignore = "Requires the Pandoc oracle."]
 fn longtail_writer_parity() {
-    for (format, input) in [
-        ("markdown", "| one\n|   two\n\n[link](https://x/a(b))"),
-        (
-            "html",
-            "<table><tr><td colspan=\"2\"><p>A</p><p>B</p></td></tr><tr><td>C</td><td>D</td></tr></table>",
-        ),
-        (
-            "html",
-            "<table><tr><td colspan=\"2\">A</td></tr><tr><td>B</td><td>C</td></tr></table>",
-        ),
-        (
-            "html",
-            "<table><thead><tr><th>A</th><th>B</th></tr></thead><tr><td>one<br>two</td><td>C</td></tr></table>",
-        ),
-    ] {
+    for (format, input) in rows! {
+        "markdown" => "| one\n|   two\n\n[link](https://x/a(b))";
+        "html"
+            => "<table><tr><td colspan=\"2\"><p>A</p><p>B</p></td></tr><tr><td>C</td><td>D</td></tr></table>";
+        "html" => "<table><tr><td colspan=\"2\">A</td></tr><tr><td>B</td><td>C</td></tr></table>";
+        "html"
+            => "<table><thead><tr><th>A</th><th>B</th></tr></thead><tr><td>one<br>two</td><td>C</td></tr></table>";
+    } {
         let (tree, _) = oracle(&["-f", format, "-t", "json"], input);
         let (expected, _) = oracle(&["-f", "json", "-t", "djot"], &tree);
         let actual = write(&json::from_json(&tree).unwrap(), &WriterOptions::default());

@@ -6,6 +6,8 @@ use weavon_core::{Context, WriterOptions, default_extensions};
 
 use crate::{Variant, W};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn options(template: Option<&str>) -> WriterOptions {
     let mut options = WriterOptions::default();
     options.extensions = default_extensions("markdown");
@@ -62,25 +64,13 @@ fn the_writer_stops_at_the_first_table_cells_over_the_output_limit() {
         align: weavon_ast::Alignment::AlignDefault,
         row_span: 1,
         col_span: 1,
-        content: vec![Block::Para(vec![note]), Block::HorizontalRule],
+        content: ast! { Para[note] HorizontalRule },
     };
     let row = weavon_ast::Row {
         attr: Default::default(),
         cells: vec![cell],
     };
-    let table = Block::Table(Box::new(weavon_ast::Table {
-        attr: Default::default(),
-        caption: Default::default(),
-        col_specs: vec![Default::default()].into(),
-        head: Default::default(),
-        bodies: vec![weavon_ast::TableBody {
-            attr: Default::default(),
-            row_head_columns: 0,
-            head: Vec::new(),
-            body: vec![row; 500],
-        }],
-        foot: Default::default(),
-    }));
+    let table = table! { [AlignDefault], body: vec![row; 500] };
     for template in TEMPLATES {
         let options = options(template);
         let w = write_to_limit(&options, vec![table.clone()]);
@@ -94,16 +84,11 @@ fn the_writer_reads_the_deadline_inside_long_content() {
         let word = [Inline::Str("word".into()), Inline::Space];
         vec![Block::Para(vec![word; n].concat())]
     };
-    let cases = [
-        ("rules", vec![Block::HorizontalRule; 100], 100),
-        ("words", words(500_000), 8),
-        (
-            "empty lists",
-            vec![Block::BulletList(vec![Vec::new(); 100_000])],
-            50,
-        ),
-    ];
-    for (name, blocks, expected) in cases {
+    for (name, blocks, expected) in rows! {
+        "rules", vec![Block::HorizontalRule; 100] => 100;
+        "words", words(500_000) => 8;
+        "empty lists", vec![Block::BulletList(vec![Vec::new(); 100_000])] => 50;
+    } {
         for template in [None, Some("$body$\n")] {
             let options = options(template);
             let mut w = W::for_context(&options, Variant::Markdown, &Context::pure());

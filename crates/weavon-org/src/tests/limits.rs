@@ -41,13 +41,7 @@ fn include_cycles_use_the_host_and_stop() -> Result<()> {
         text: "first\n\n#+include: \"b.org\"".into(),
     }]);
     let doc = read_sources(&source, &mut context)?;
-    assert_eq!(
-        doc.blocks,
-        vec![
-            Block::Para(vec![Inline::Str("first".into())]),
-            Block::Para(vec![Inline::Str("second".into())])
-        ]
-    );
+    assert_rows! { doc.blocks => ast! { Para["first"] Para["second"] }; }
     Ok(())
 }
 
@@ -92,13 +86,10 @@ fn nested_content_stays_within_a_two_mib_stack() -> std::thread::Result<()> {
                     inline = if i % 2 == 0 {
                         Inline::Strong(vec![inline])
                     } else {
-                        Inline::Note(vec![Block::Para(vec![inline])])
+                        Inline::Note(ast! { Para[inline] })
                     };
                 }
-                let doc = Pandoc {
-                    blocks: vec![Block::Plain(vec![inline])],
-                    ..Pandoc::default()
-                };
+                let doc = doc! { Plain[inline] };
                 assert_eq!(
                     write(&doc, &options, &mut context).is_ok(),
                     depth + depth / 2 + 1 < 48
@@ -142,10 +133,7 @@ fn include_byte_limit_applies_before_line_slicing() -> Result<()> {
 fn writer_limits_multiline_table_projection() -> Result<()> {
     use weavon_ast::{Cell, ColSpec, Row, Table, TableBody};
 
-    let lines = vec![
-        Block::Para(vec![Inline::Str("First.".into())]),
-        Block::Para(vec![Inline::Str("Second.".into())]),
-    ];
+    let lines = ast! { Para["First."] Para["Second."] };
     let table = Table {
         col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
@@ -231,18 +219,14 @@ fn invalid_and_missing_includes_warn_and_keep_literal_blocks() -> Result<()> {
         "#+include: \"absent\" src sh\n#+include: \"invalid\" example\n#+include: \"invalid\" export html\n#+include: \"invalid\"",
         &mut context,
     )?;
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::code_block(
-                Attr::new("", vec!["sh".into()], vec![]),
-                weavon_ast::Text::default()
-            ),
-            Block::code_block(Attr::default(), weavon_ast::Text::default()),
-            Block::raw_block(Format::new("html"), weavon_ast::Text::default()),
-        ]
-    );
-    assert_eq!(context.log().len(), 4);
+    assert_rows! {
+        doc.blocks
+            => [Block::code_block(Attr::new("", vec!["sh".into()], vec![]),
+                weavon_ast::Text::default()), Block::code_block(Attr::default(),
+                weavon_ast::Text::default()), Block::raw_block(Format::new("html"),
+                weavon_ast::Text::default())];
+        context.log().len() => 4;
+    }
     assert!(
         context
             .log()

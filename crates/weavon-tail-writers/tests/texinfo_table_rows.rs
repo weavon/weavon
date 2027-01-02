@@ -3,6 +3,8 @@
 
 use weavon_core::{Context, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(blocks: &str) -> TestResult<String> {
@@ -57,37 +59,21 @@ const TOP: &str = "@node Top\n@top Top\n\n";
 #[test]
 fn only_a_first_head_row_with_content_is_a_headitem_like_pandoc() -> TestResult {
     let (x, y, z) = (plain("x"), plain("y"), plain("z"));
-    let cases = [
-        (
-            table(2, &[&["", ""]], &[], &[&[&x, &y]]),
-            "@multitable {x} {y} \n@item \nx\n @tab y\n@end multitable\n",
-        ),
-        (
-            table(2, &[&[]], &[], &[&[&x, &y]]),
-            "@multitable {x} {y} \n@item \nx\n @tab y\n@end multitable\n",
-        ),
-        (
-            table(2, &[&["", ""]], &[], &[]),
-            "@multitable {} {} \n@end multitable\n",
-        ),
-        (
-            table(2, &[&["", ""], &[&x, &y]], &[], &[&[&y, &z]]),
-            "@multitable {y} {z} \n@item \nx\n @tab y\n@item \ny\n @tab z\n@end multitable\n",
-        ),
-        (
-            table(2, &[&[&x, &y], &[&y, &z]], &[], &[&[&z, &x]]),
-            "@multitable {z} {x} \n@headitem \nx\n @tab y\n@item \ny\n @tab z\n@item \nz\n @tab x\n@end multitable\n",
-        ),
-        (
-            table(2, &[], &[&[&y, &z]], &[&[&x, &y]]),
-            "@multitable {x} {y} \n@item \ny\n @tab z\n@item \nx\n @tab y\n@end multitable\n",
-        ),
-        (
-            table(2, &[&[r#"{"t":"Plain","c":[]}"#, ""]], &[], &[&[&x, &y]]),
-            "@multitable {x} {y} \n@headitem \n@item \nx\n @tab y\n@end multitable\n",
-        ),
-    ];
-    for (blocks, expected) in cases {
+    for (blocks, expected) in rows! {
+        table(2, &[&["", ""]], &[], &[&[&x, &y]])
+            => "@multitable {x} {y} \n@item \nx\n @tab y\n@end multitable\n";
+        table(2, &[&[]], &[], &[&[&x, &y]])
+            => "@multitable {x} {y} \n@item \nx\n @tab y\n@end multitable\n";
+        table(2, &[&["", ""]], &[], &[]) => "@multitable {} {} \n@end multitable\n";
+        table(2, &[&["", ""], &[&x, &y]], &[], &[&[&y, &z]])
+            => "@multitable {y} {z} \n@item \nx\n @tab y\n@item \ny\n @tab z\n@end multitable\n";
+        table(2, &[&[&x, &y], &[&y, &z]], &[], &[&[&z, &x]])
+            => "@multitable {z} {x} \n@headitem \nx\n @tab y\n@item \ny\n @tab z\n@item \nz\n @tab x\n@end multitable\n";
+        table(2, &[], &[&[&y, &z]], &[&[&x, &y]])
+            => "@multitable {x} {y} \n@item \ny\n @tab z\n@item \nx\n @tab y\n@end multitable\n";
+        table(2, &[&[r#"{"t":"Plain","c":[]}"#, ""]], &[], &[&[&x, &y]])
+            => "@multitable {x} {y} \n@headitem \n@item \nx\n @tab y\n@end multitable\n";
+    } {
         assert_eq!(write(&blocks)?, format!("{TOP}{expected}"), "{blocks}");
     }
     Ok(())
@@ -101,29 +87,18 @@ fn a_cell_keeps_the_blank_line_after_a_nested_table_or_list_like_pandoc() -> Tes
     let code = r#"{"t":"CodeBlock","c":[["",[],[]],"c"]}"#;
     let end = r#"{"t":"Para","c":[{"t":"Str","c":"end"}]}"#;
     let nested = "@multitable {x} \n@item \nx\n@end multitable\n";
-    let cases = [
-        (
-            format!("{},{end}", table(2, &[], &[], &[&[&inner, &z]])),
-            format!("@multitable {{{nested}}} {{z}} \n@item \n{nested}\n @tab z\n@end multitable\n\nend\n"),
-        ),
-        (
-            format!("{},{end}", table(2, &[], &[], &[&[&z, &inner]])),
-            format!("@multitable {{z}} {{{nested}}} \n@item \nz\n @tab {nested}\n@end multitable\n\nend\n"),
-        ),
-        (
-            table(1, &[], &[], &[&[&inner]]),
-            format!("@multitable {{{nested}}} \n@item \n{nested}\n@end multitable\n"),
-        ),
-        (
-            format!("{},{end}", table(2, &[], &[], &[&[&bullet, &z]])),
-            "@multitable {@itemize\n@item\na\n@end itemize\n} {z} \n@item \n@itemize\n@item\na\n@end itemize\n\n @tab z\n@end multitable\n\nend\n".to_owned(),
-        ),
-        (
-            table(2, &[&[code, &z]], &[], &[&[&x, &y]]),
-            "@multitable {@verbatim\nc\n@end verbatim\n} {y} \n@headitem \n\n@verbatim\nc\n@end verbatim\n\n @tab z\n@item \nx\n @tab y\n@end multitable\n".to_owned(),
-        ),
-    ];
-    for (blocks, expected) in cases {
+    for (blocks, expected) in rows! {
+        format!("{},{end}", table(2, &[], &[], &[&[&inner, &z]]))
+            => format!("@multitable {{{nested}}} {{z}} \n@item \n{nested}\n @tab z\n@end multitable\n\nend\n");
+        format!("{},{end}", table(2, &[], &[], &[&[&z, &inner]]))
+            => format!("@multitable {{z}} {{{nested}}} \n@item \nz\n @tab {nested}\n@end multitable\n\nend\n");
+        table(1, &[], &[], &[&[&inner]])
+            => format!("@multitable {{{nested}}} \n@item \n{nested}\n@end multitable\n");
+        format!("{},{end}", table(2, &[], &[], &[&[&bullet, &z]]))
+            => "@multitable {@itemize\n@item\na\n@end itemize\n} {z} \n@item \n@itemize\n@item\na\n@end itemize\n\n @tab z\n@end multitable\n\nend\n".to_owned();
+        table(2, &[&[code, &z]], &[], &[&[&x, &y]])
+            => "@multitable {@verbatim\nc\n@end verbatim\n} {y} \n@headitem \n\n@verbatim\nc\n@end verbatim\n\n @tab z\n@item \nx\n @tab y\n@end multitable\n".to_owned();
+    } {
         assert_eq!(write(&blocks)?, format!("{TOP}{expected}"), "{blocks}");
     }
     Ok(())

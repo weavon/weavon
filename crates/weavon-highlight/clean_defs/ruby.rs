@@ -7,174 +7,130 @@ use super::{Ctx, Lang, M, Switch::*, opts};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    let lang = Lang::new(super::RUBY)
+    let lang = contexts! { Lang::new(super::RUBY)
         .weak_delims("?!")
         .list("access control", ACCESS_CONTROL)
-        .list("attribute definitions", ATTRIBUTE_DEFINITIONS)
+        .list("attribute definitions", "attr_accessor attr_reader attr_writer")
         .list("control flow", CONTROL_FLOW)
         .list("words before a value", WORDS_BEFORE_VALUE)
         .list("kernel methods", KERNEL_METHODS)
-        .list("keywords", KEYWORDS)
-        .list("pseudo variables", PSEUDO_VARIABLES)
-        .context("Ruby", Normal, |c| {
-            c.rule(M::Re("^=begin(?:\\s|$)"), Comment, Push("Block Comment"))
-                .rule(M::Re("^__END__$"), ControlFlow, Push("Data"))
-                .include("Expr")
-        })
-        .context("Expr", Normal, |c| {
-            let c = c
-                .rule(M::Spaces, Normal, Stay)
-                .rule(M::Char('#'), Comment, Push("Comment"))
-                .rule(
-                    M::Re(r#"<<[~-](?=['"`]?\w)"#),
-                    Operator,
-                    Push("Indented Heredoc Word"),
-                )
-                .rule(M::Re(r#"<<(?=['"`]?\w)"#), Operator, Push("Heredoc Word"))
-                .rule(M::Char('"'), String, Push("Double Quoted"))
-                .rule(M::Re(r"'(?:\\.|[^'\\])'"), Char, Stay)
-                .rule(M::Char('\''), VerbatimString, Push("Single Quoted"))
-                .rule(M::Char('`'), Information, Push("Command"));
-            percent_literals(c)
-                .rule(M::Char('/'), SpecialString, Push("Regex"))
-                .rule(M::Re(r"\?\\."), SpecialChar, Stay)
-                .rule(M::Re(r"\?(?=[^\s\\])"), SpecialChar, Push("Character"))
-                .rule(
-                    M::Re("0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|0[0-7_]+"),
-                    BaseN,
-                    AFTER,
-                )
-                .rule(
-                    M::Re(r"[0-9][0-9_]*(?:\.[0-9][0-9_]*(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)"),
-                    Float,
-                    AFTER,
-                )
-                .rule(M::Re("[0-9][0-9_]*"), DecVal, Push("Number Suffix"))
-                .rule(M::Re(r"@@?[A-Za-z_]\w*"), Other, AFTER)
-                .rule(
-                    M::Re(r"\$(?:[A-Za-z_]\w*|[0-9]+|-\w|[^\sA-Za-z0-9_-])"),
-                    Variable,
-                    AFTER,
-                )
-                .rule(M::Re(r#":(?:[A-Za-z_]\w*[?!=]?|"[^"]*")"#), Warning, AFTER)
-                .rule(M::Re(r"[A-Za-z_]\w*[?!]?:(?!:)"), Warning, AFTER)
-                .rule(M::Kw("words before a value"), ControlFlow, Stay)
-                .rule(M::Kw("control flow"), ControlFlow, AFTER)
-                .rule(M::Kw("keywords"), Keyword, AFTER)
-                .rule(M::Kw("pseudo variables"), DecVal, AFTER)
-                .rule(M::Kw("access control"), Attribute, AFTER)
-                .rule(M::Kw("attribute definitions"), Other, AFTER)
-                .rule(M::Kw("kernel methods"), Function, AFTER)
-                .rule(M::Re(r"[A-Z][A-Z0-9_]*\b"), Constant, AFTER)
-                .rule(M::Re(r"[A-Z]\w*"), DataType, AFTER)
-                .rule(M::Re(r"[a-z_]\w*[?!]?"), Normal, AFTER)
-                .rule(M::Re(r"\.[A-Za-z_]\w*[?!]?"), Attribute, AFTER)
-                .rule(M::Re(r"\.\.\.?"), Operator, Stay)
-                .rule(M::Char('.'), Attribute, Push("Member"))
-                .rule(M::Str("::"), Operator, Push("Scope"))
-                .rule(M::AnyOf("[]"), Keyword, AFTER)
-                .rule(M::Char('}'), Operator, AFTER)
-                .rule(M::AnyOf("@$"), Error, Stay)
-                .rule(M::AnyOf(")"), Normal, AFTER)
-                .rule(M::Re(r"[-+*/%=<>!&|^~?:{]"), Operator, Stay)
-                .rule(M::Re(r"\S"), Normal, Stay)
-        })
-        .context("After Value", Normal, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Re(r"[%/?](?!=)|<<"), Operator, Pop(1))
-                .fallthrough(Pop(1))
-                .line_end(Pop(1))
-        })
-        .context("Member", Normal, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char('#'), Comment, PopPush(1, "Comment"))
-                .rule(M::Char('.'), Attribute, Stay)
-                .rule(
-                    M::Re(r"[A-Za-z_]\w*[?!]?"),
-                    Attribute,
-                    PopPush(1, "After Value"),
-                )
-                .fallthrough(PopPush(1, "After Value"))
-        })
-        .context("Number Suffix", Normal, |c| {
-            c.rule(M::Re(r"[ri]\b"), BuiltIn, PopPush(1, "After Value"))
-                .fallthrough(PopPush(1, "After Value"))
-                .line_end(Pop(1))
-        })
-        .context("Character", Char, |c| {
-            c.rule(M::Re("."), Char, PopPush(1, "After Value"))
-                .line_end(Pop(1))
-        })
-        .context("Scope", Normal, |c| {
-            c.rule(
-                M::Re(r"[a-z_]\w*[?!]?"),
-                Attribute,
-                PopPush(1, "After Value"),
-            )
-            .fallthrough(PopPush(1, "After Value"))
-            .line_end(Pop(1))
-        })
-        .context("Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("Block Comment", Comment, |c| {
-            c.rule(M::Re("^=end(?:\\s.*)?$"), Comment, Pop(1))
-                .rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-        })
-        .context("Data", Normal, |c| c)
-        .context("Double Quoted", String, |c| {
-            interpolation(c.rule(M::Char('"'), String, PopPush(1, "After String"))).rule(
-                M::Re(r"\\."),
-                SpecialChar,
-                Stay,
-            )
-        })
-        .context("After String", Normal, |c| {
-            c.rule(M::Re(":(?!:)"), Warning, PopPush(1, "After Value"))
-                .fallthrough(PopPush(1, "After Value"))
-                .line_end(Pop(1))
-        })
-        .context("Single Quoted", VerbatimString, |c| {
-            c.rule(M::Re(r"\\[\\']"), String, Stay).rule(
-                M::Char('\''),
-                VerbatimString,
-                PopPush(1, "After Value"),
-            )
-        })
-        .context("Command", Information, |c| {
-            c.rule(M::Re(r"\\."), Information, Stay).rule(
-                M::Char('`'),
-                Information,
-                PopPush(1, "After Value"),
-            )
-        })
-        .context("Regex", SpecialString, |c| {
-            interpolation(c.rule(M::Re("/[a-z]*"), SpecialString, PopPush(1, "After Value"))).rule(
-                M::Re(r"\\."),
-                SpecialChar,
-                Stay,
-            )
-        })
-        .context("Interpolation", Normal, |c| {
-            c.rule(M::Char('}'), SpecialChar, Pop(1))
-                .rule(M::Char('{'), Operator, Push("Braces"))
-                .include("Expr")
-        })
-        .context("Braces", Normal, |c| {
-            c.rule(M::Char('}'), Operator, PopPush(1, "After Value"))
-                .rule(M::Char('{'), Operator, Push("Braces"))
-                .include("Expr")
-        });
+        .list("keywords", "alias undef")
+        .list("pseudo variables", "__FILE__ __LINE__ caller false nil self super true");
+        "Ruby", Normal {
+            Re("^=begin(?:\\s|$)") => Comment, Push("Block Comment");
+            Re("^__END__$") => ControlFlow, Push("Data");
+            include "Expr";
+        }
+        "Expr", Normal {
+            Spaces => Normal;
+            Char('#') => Comment, Push("Comment");
+            Re(r#"<<[~-](?=['"`]?\w)"#) => Operator, Push("Indented Heredoc Word");
+            Re(r#"<<(?=['"`]?\w)"#) => Operator, Push("Heredoc Word");
+            Char('"') => String, Push("Double Quoted");
+            Re(r"'(?:\\.|[^'\\])'") => Char;
+            Char('\'') => VerbatimString, Push("Single Quoted");
+            Char('`') => Information, Push("Command");
+            use percent_literals;
+            Char('/') => SpecialString, Push("Regex");
+            Re(r"\?\\.") => SpecialChar;
+            Re(r"\?(?=[^\s\\])") => SpecialChar, Push("Character");
+            Re("0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|0[0-7_]+") => BaseN, AFTER;
+            Re(r"[0-9][0-9_]*(?:\.[0-9][0-9_]*(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)") => Float, AFTER;
+            Re("[0-9][0-9_]*") => DecVal, Push("Number Suffix");
+            Re(r"@@?[A-Za-z_]\w*") => Other, AFTER;
+            Re(r"\$(?:[A-Za-z_]\w*|[0-9]+|-\w|[^\sA-Za-z0-9_-])") => Variable, AFTER;
+            Re(r#":(?:[A-Za-z_]\w*[?!=]?|"[^"]*")"#) => Warning, AFTER;
+            Re(r"[A-Za-z_]\w*[?!]?:(?!:)") => Warning, AFTER;
+            words "words before a value" ControlFlow;
+            Kw("control flow") => ControlFlow, AFTER;
+            Kw("keywords") => Keyword, AFTER;
+            Kw("pseudo variables") => DecVal, AFTER;
+            Kw("access control") => Attribute, AFTER;
+            Kw("attribute definitions") => Other, AFTER;
+            Kw("kernel methods") => Function, AFTER;
+            Re(r"[A-Z][A-Z0-9_]*\b") => Constant, AFTER;
+            Re(r"[A-Z]\w*") => DataType, AFTER;
+            Re(r"[a-z_]\w*[?!]?") => Normal, AFTER;
+            Re(r"\.[A-Za-z_]\w*[?!]?") => Attribute, AFTER;
+            Re(r"\.\.\.?") => Operator;
+            Char('.') => Attribute, Push("Member");
+            Str("::") => Operator, Push("Scope");
+            AnyOf("[]") => Keyword, AFTER;
+            Char('}') => Operator, AFTER;
+            AnyOf("@$") => Error;
+            AnyOf(")") => Normal, AFTER;
+            Re(r"[-+*/%=<>!&|^~?:{]") => Operator;
+            Re(r"\S") => Normal;
+        }
+        "After Value", Normal {
+            Spaces => Normal;
+            Re(r"[%/?](?!=)|<<") => Operator, Pop(1);
+            leave Pop(1);
+        }
+        "Member", Normal {
+            Spaces => Normal;
+            Char('#') => Comment, PopPush(1, "Comment");
+            Char('.') => Attribute;
+            Re(r"[A-Za-z_]\w*[?!]?") => Attribute, PopPush(1, "After Value");
+            otherwise PopPush(1, "After Value");
+        }
+        "Number Suffix", Normal {
+            Re(r"[ri]\b") => BuiltIn, PopPush(1, "After Value");
+            otherwise PopPush(1, "After Value");
+            end Pop(1);
+        }
+        "Character", Char { Re(".") => Char, PopPush(1, "After Value"); end Pop(1); }
+        "Scope", Normal {
+            Re(r"[a-z_]\w*[?!]?") => Attribute, PopPush(1, "After Value");
+            otherwise PopPush(1, "After Value");
+            end Pop(1);
+        }
+        "Comment", Comment { Spaces => Comment; include "##Comments"; end Pop(1); }
+        "Block Comment", Comment {
+            Re("^=end(?:\\s.*)?$") => Comment, Pop(1);
+            Spaces => Comment;
+            include "##Comments";
+        }
+        "Data", Normal {  }
+        "Double Quoted", String {
+            Char('"') => String, PopPush(1, "After String");
+            use interpolation;
+            Re(r"\\.") => SpecialChar;
+        }
+        "After String", Normal {
+            Re(":(?!:)") => Warning, PopPush(1, "After Value");
+            otherwise PopPush(1, "After Value");
+            end Pop(1);
+        }
+        "Single Quoted", VerbatimString {
+            Re(r"\\[\\']") => String;
+            Char('\'') => VerbatimString, PopPush(1, "After Value");
+        }
+        "Command", Information {
+            Re(r"\\.") => Information;
+            Char('`') => Information, PopPush(1, "After Value");
+        }
+        "Regex", SpecialString {
+            Re("/[a-z]*") => SpecialString, PopPush(1, "After Value");
+            use interpolation;
+            Re(r"\\.") => SpecialChar;
+        }
+        "Interpolation", Normal {
+            Char('}') => SpecialChar, Pop(1);
+            Char('{') => Operator, Push("Braces");
+            include "Expr";
+        }
+        "Braces", Normal {
+            Char('}') => Operator, PopPush(1, "After Value");
+            Char('{') => Operator, Push("Braces");
+            include "Expr";
+        }
+    };
     percent_contexts(heredoc_contexts(lang)).build()
 }
 
 /// An escape sequence hides the end of the text, as in Pandoc.
-#[cold]
 fn heredoc_contexts(lang: Lang) -> Lang {
     let word = |c: Ctx, body, raw_body| {
         c.rule(M::Re("'([^']*)'"), ControlFlow, PopPush(1, raw_body))
@@ -197,44 +153,35 @@ fn heredoc_contexts(lang: Lang) -> Lang {
                 opts().dynamic().first_non_space(),
             )
     };
-    lang.context("Heredoc Word", Normal, move |c| {
-        word(c, "Heredoc", "Raw Heredoc")
-    })
-    .context("Indented Heredoc Word", Normal, move |c| {
-        word(c, "Indented Heredoc", "Raw Indented Heredoc")
-    })
-    .context("Heredoc", Documentation, |c| heredoc_text(end(c)))
-    .context("Raw Heredoc", Documentation, end)
-    .context("Indented Heredoc", Documentation, |c| {
-        heredoc_text(indented_end(c))
-    })
-    .context("Raw Indented Heredoc", Documentation, indented_end)
-    .context("Open Heredoc", Documentation, heredoc_text)
+    contexts! { lang;
+        "Heredoc Word", Normal { use word("Heredoc", "Raw Heredoc"); }
+        "Indented Heredoc Word", Normal { use word("Indented Heredoc", "Raw Indented Heredoc"); }
+        "Heredoc", Documentation { use end; use heredoc_text; }
+        "Raw Heredoc", Documentation { use end; }
+        "Indented Heredoc", Documentation { use indented_end; use heredoc_text; }
+        "Raw Indented Heredoc", Documentation { use indented_end; }
+        "Open Heredoc", Documentation { use heredoc_text; }
+    }
 }
 
-#[cold]
 fn heredoc_text(c: Ctx) -> Ctx {
-    interpolation(c)
-        .rule(
-            M::Re(r"\\(?:u\{[^}]*\}|.)"),
-            SpecialChar,
-            PopPush(1, "Open Heredoc"),
-        )
-        .rule(M::Re(r"#(?:@@?|\$)\w+"), SpecialChar, Stay)
-        .rule(M::Char('#'), String, Stay)
+    rules! { c;
+        use interpolation;
+        Re(r"\\(?:u\{[^}]*\}|.)") => SpecialChar, PopPush(1, "Open Heredoc");
+        Re(r"#(?:@@?|\$)\w+") => SpecialChar;
+        Char('#') => String;
+    }
 }
 
 /// The switch after a value.
 const AFTER: super::Switch = Push("After Value");
 
-#[cold]
 fn interpolation(c: Ctx) -> Ctx {
     c.rule(M::Str("#{"), SpecialChar, Push("Interpolation"))
 }
 
 /// `%q(...)`, `%w[...]`, `%i[...]` hold verbatim text; `%Q`, `%` and
 /// `%r` interpolate.
-#[cold]
 fn percent_literals(c: Ctx) -> Ctx {
     PERCENT.iter().fold(c, |c, (open, context)| {
         c.rule(M::Re(open), Other, Push(context))
@@ -256,7 +203,6 @@ const PERCENT: [(&str, &str); 12] = [
     (r"%r<", "Regex Angles"),
 ];
 
-#[cold]
 fn percent_contexts(lang: Lang) -> Lang {
     // The open and close characters, the literal contexts, and the
     // contexts of a nested pair of the same characters.
@@ -303,44 +249,42 @@ fn percent_contexts(lang: Lang) -> Lang {
     let lang = CLOSE.iter().fold(
         lang,
         |lang, &(open, close, verbatim, string, verbatim_nested, string_nested)| {
-            lang.context(verbatim, VerbatimString, |c| {
-                c.rule(M::Re(r"\\."), VerbatimString, Stay)
-                    .rule(M::Char(open), VerbatimString, Push(verbatim_nested))
-                    .rule(M::Char(close), Other, PopPush(1, "After Value"))
-            })
-            .context(verbatim_nested, VerbatimString, |c| {
-                c.rule(M::Re(r"\\."), VerbatimString, Stay)
-                    .rule(M::Char(open), VerbatimString, Push(verbatim_nested))
-                    .rule(M::Char(close), VerbatimString, Pop(1))
-            })
-            .context(string, String, |c| {
-                interpolation(c.rule(M::Char(open), String, Push(string_nested)).rule(
-                    M::Char(close),
-                    Other,
-                    PopPush(1, "After Value"),
-                ))
-                .rule(M::Re(r"\\."), SpecialChar, Stay)
-            })
-            .context(string_nested, String, |c| {
-                interpolation(c.rule(M::Char(open), String, Push(string_nested)).rule(
-                    M::Char(close),
-                    String,
-                    Pop(1),
-                ))
-                .rule(M::Re(r"\\."), SpecialChar, Stay)
-            })
+            contexts! { lang;
+                verbatim, VerbatimString {
+                    Re(r"\\.") => VerbatimString;
+                    Char(open) => VerbatimString, Push(verbatim_nested);
+                    Char(close) => Other, PopPush(1, "After Value");
+                }
+                verbatim_nested, VerbatimString {
+                    Re(r"\\.") => VerbatimString;
+                    Char(open) => VerbatimString, Push(verbatim_nested);
+                    Char(close) => VerbatimString, Pop(1);
+                }
+                string, String {
+                    Char(open) => String, Push(string_nested);
+                    Char(close) => Other, PopPush(1, "After Value");
+                    use interpolation;
+                    Re(r"\\.") => SpecialChar;
+                }
+                string_nested, String {
+                    Char(open) => String, Push(string_nested);
+                    Char(close) => String, Pop(1);
+                    use interpolation;
+                    Re(r"\\.") => SpecialChar;
+                }
+            }
         },
     );
     REGEX
         .iter()
         .fold(lang, |lang, (name, close, flags)| {
-            lang.context(name, String, |c| {
-                interpolation(c.rule(M::Re(close), Other, PopPush(1, flags))).rule(
-                    M::Re(r"\\."),
-                    SpecialChar,
-                    Stay,
-                )
-            })
+            contexts! { lang;
+                name, String {
+                    Re(close) => Other, PopPush(1, flags);
+                    use interpolation;
+                    Re(r"\\.") => SpecialChar;
+                }
+            }
         })
         .context("Regex Flags", Normal, |c| {
             c.rule(M::Re("[a-z]+"), SpecialString, PopPush(1, "After Value"))
@@ -348,88 +292,20 @@ fn percent_contexts(lang: Lang) -> Lang {
         })
 }
 
-const ACCESS_CONTROL: &[&str] = &[
-    "private",
-    "private_class_method",
-    "protected",
-    "public",
-    "public_class_method",
-];
+const ACCESS_CONTROL: &str = "private private_class_method protected public public_class_method";
 
-const ATTRIBUTE_DEFINITIONS: &[&str] = &["attr_accessor", "attr_reader", "attr_writer"];
+const CONTROL_FLOW: &str = "
+    END break case class def defined? end in module next redo retry return yield
+";
 
-const CONTROL_FLOW: &[&str] = &[
-    "END", "break", "case", "class", "def", "defined?", "end", "in", "module", "next", "redo",
-    "retry", "return", "yield",
-];
+const WORDS_BEFORE_VALUE: &str = "
+    BEGIN and begin do else elsif ensure for if not or rescue then unless until when while
+";
 
-const WORDS_BEFORE_VALUE: &[&str] = &[
-    "BEGIN", "and", "begin", "do", "else", "elsif", "ensure", "for", "if", "not", "or", "rescue",
-    "then", "unless", "until", "when", "while",
-];
-
-const KERNEL_METHODS: &[&str] = &[
-    "abort",
-    "at_exit",
-    "autoload",
-    "autoload?",
-    "binding",
-    "block_given?",
-    "catch",
-    "chomp",
-    "chop",
-    "eval",
-    "exec",
-    "exit",
-    "exit!",
-    "extend",
-    "fail",
-    "fork",
-    "format",
-    "gets",
-    "global_variables",
-    "gsub",
-    "include",
-    "iterator?",
-    "lambda",
-    "load",
-    "local_variables",
-    "loop",
-    "method_missing",
-    "open",
-    "p",
-    "prepend",
-    "print",
-    "printf",
-    "proc",
-    "putc",
-    "puts",
-    "raise",
-    "rand",
-    "readline",
-    "readlines",
-    "refine",
-    "require",
-    "require_relative",
-    "select",
-    "set_trace_func",
-    "sleep",
-    "sprintf",
-    "srand",
-    "sub",
-    "syscall",
-    "system",
-    "test",
-    "throw",
-    "trace_var",
-    "trap",
-    "untrace_var",
-    "using",
-    "warn",
-];
-
-const KEYWORDS: &[&str] = &["alias", "undef"];
-
-const PSEUDO_VARIABLES: &[&str] = &[
-    "__FILE__", "__LINE__", "caller", "false", "nil", "self", "super", "true",
-];
+const KERNEL_METHODS: &str = "
+    abort at_exit autoload autoload? binding block_given? catch chomp chop eval exec exit exit!
+    extend fail fork format gets global_variables gsub include iterator? lambda load local_variables
+    loop method_missing open p prepend print printf proc putc puts raise rand readline readlines
+    refine require require_relative select set_trace_func sleep sprintf srand sub syscall system
+    test throw trace_var trap untrace_var using warn
+";

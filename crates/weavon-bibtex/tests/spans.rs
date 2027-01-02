@@ -4,6 +4,8 @@ use weavon_ast::MetaValue;
 use weavon_ast::source::LineIndex;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn spans(format: &str, text: &str) -> Vec<String> {
     let Some(Reader::Text(reader)) = weavon_bibtex::reader(format) else {
         unreachable!("no text reader for {format}");
@@ -45,14 +47,12 @@ fn spans(format: &str, text: &str) -> Vec<String> {
 #[test]
 fn each_bibtex_entry_has_the_span_of_its_reference() {
     let text = "% note\n@string{p = \"Press\"}\n@book{one,\n  title = {Ünder @ {x}},\n  publisher = p\n}\n\n@xdata{x, year = 2001}\n @misc{two, title = {T}}\n";
-    assert_eq!(
-        spans("bibtex", text),
-        [
-            "/0 Cite 3:1-6:2 @book{one,\n  title = {Ünder @ {x}},\n  publisher = p\n}",
-            "/1 Cite 9:2-9:25 @misc{two, title = {T}}",
-        ]
-    );
-    assert_eq!(spans("biblatex", text), spans("bibtex", text));
+    assert_rows! { spans:
+        "bibtex", text
+            => ["/0 Cite 3:1-6:2 @book{one,\n  title = {Ünder @ {x}},\n  publisher = p\n}",
+                "/1 Cite 9:2-9:25 @misc{two, title = {T}}"];
+        "biblatex", text => spans("bibtex", text);
+    }
 }
 
 #[test]
@@ -87,36 +87,19 @@ fn each_endnote_record_has_the_span_of_its_reference() {
 
 #[test]
 fn an_endnote_record_ends_at_its_own_end_tag() {
-    for (head, records) in [
-        (
-            "<xml><records>",
-            [
-                "<record a=\"/>\"><key>k1</key></record>",
-                "<record><key>k2</key></record>",
-            ],
-        ),
-        (
-            "<xml><records>",
-            [
-                "<record><titles><title><![CDATA[</record>]]></title></titles><key>\u{e9}</key></record>",
-                "<record b='>' />",
-            ],
-        ),
-        (
-            "<xml><records><?x <record> ?>",
-            [
-                "<record><!-- </record> --><key>k1</key></record>",
-                "<record><record><key>in</key></record></record>",
-            ],
-        ),
-        (
-            "<e:xml xmlns:e=\"http://example.com\"><e:records>",
-            [
-                "<e:record><e:key>k1</e:key></e:record>",
-                "<e:record><e:key>k2</e:key></e:record  >",
-            ],
-        ),
-    ] {
+    for (head, records) in rows! {
+        "<xml><records>"
+            => ["<record a=\"/>\"><key>k1</key></record>", "<record><key>k2</key></record>"];
+        "<xml><records>"
+            => ["<record><titles><title><![CDATA[</record>]]></title></titles><key>\u{e9}</key></record>",
+                "<record b='>' />"];
+        "<xml><records><?x <record> ?>"
+            => ["<record><!-- </record> --><key>k1</key></record>",
+                "<record><record><key>in</key></record></record>"];
+        "<e:xml xmlns:e=\"http://example.com\"><e:records>"
+            => ["<e:record><e:key>k1</e:key></e:record>",
+                "<e:record><e:key>k2</e:key></e:record  >"];
+    } {
         let tail = if head.starts_with("<e:") {
             "</e:records></e:xml>"
         } else {

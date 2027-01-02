@@ -2,7 +2,7 @@
 //! the last block with text ends with one, as Pandoc does. The writer checks
 //! the last note, or the document when it has no notes.
 
-use weavon_ast::{Attr, Block, Caption, Format, Inline};
+use weavon_ast::{Attr, Block, Inline};
 
 use super::{TestResult, write_visible};
 
@@ -18,33 +18,23 @@ fn code() -> Block {
     Block::CodeBlock(Box::new((Attr::default(), "".into())))
 }
 
-fn div(blocks: Vec<Block>) -> Block {
-    Block::Div(Box::new((Attr::default(), blocks)))
-}
-
 const NOTES: &str = "a¹\n\n                          ────────────────────\n\n  1.";
 const RULE: &str = "────────────────────";
 
 #[test]
 fn ansi_writer_adds_line_break_after_last_note_like_pandoc() -> TestResult {
     let header = || Block::header(1, Attr::default(), vec![str("a")]);
-    let cases = [
+    for blocks in [
         vec![header()],
-        vec![Block::Plain(vec![str("b"), Inline::LineBreak])],
-        vec![Block::BlockQuote(vec![Block::Para(vec![str("q")])])],
-    ];
-    for blocks in cases {
+        ast! { Plain["b" LineBreak] },
+        ast! { BlockQuote[Para["q"]] },
+    ] {
         let text = write_visible("ansi", vec![Block::Para(vec![str("a"), note(blocks)])])?;
         assert!(text.ends_with('\n'), "{text:?}");
     }
     let text = write_visible(
         "ansi",
-        vec![Block::Para(vec![
-            str("a"),
-            note(vec![Block::Plain(vec![str("b")])]),
-            str("c"),
-            note(vec![Block::HorizontalRule]),
-        ])],
+        ast! { Para["a" Note[Plain["b"]] "c" Note[HorizontalRule]] },
     )?;
     assert!(text.ends_with('\n'), "{text:?}");
     Ok(())
@@ -54,17 +44,11 @@ fn ansi_writer_adds_line_break_after_last_note_like_pandoc() -> TestResult {
 fn ansi_writer_adds_no_line_break_after_plain_last_note() -> TestResult {
     let text = write_visible(
         "ansi",
-        vec![
-            Block::Para(vec![str("a"), note(vec![Block::HorizontalRule])]),
-            Block::Para(vec![str("c"), note(vec![Block::Plain(vec![str("b")])])]),
-        ],
+        ast! { Para["a" Note[HorizontalRule]] Para["c" Note[Plain["b"]]] },
     )?;
     assert!(text.ends_with("2. b"), "{text:?}");
     assert!(!text.ends_with('\n'), "{text:?}");
-    let text = write_visible(
-        "ansi",
-        vec![Block::Para(vec![str("a"), note(vec![code()])])],
-    )?;
+    let text = write_visible("ansi", ast! { Para["a" Note[code()]] })?;
     assert!(!text.ends_with('\n'), "{text:?}");
     Ok(())
 }
@@ -72,45 +56,17 @@ fn ansi_writer_adds_no_line_break_after_plain_last_note() -> TestResult {
 #[test]
 fn ansi_writer_ends_note_at_its_last_block_with_text_like_pandoc() -> TestResult {
     let ruled = format!("{NOTES} \n\n     {RULE}\n");
-    let cases = [
-        (vec![div(vec![code()])], NOTES.to_owned()),
-        (
-            vec![Block::BulletList(vec![vec![code()]])],
-            format!("{NOTES} • "),
-        ),
-        (
-            vec![Block::Figure(Box::new((
-                Attr::default(),
-                Caption::default(),
-                vec![code()],
-            )))],
-            NOTES.to_owned(),
-        ),
-        (vec![Block::HorizontalRule, code()], ruled.clone()),
-        (
-            vec![div(vec![Block::HorizontalRule, code()])],
-            ruled.clone(),
-        ),
-        (
-            vec![Block::HorizontalRule, div(vec![Block::Para(vec![])])],
-            ruled,
-        ),
-        (
-            vec![
-                Block::HorizontalRule,
-                Block::CodeBlock(Box::new((
-                    Attr::new("", vec!["python".into()], vec![]),
-                    "".into(),
-                ))),
-            ],
-            format!("{NOTES} \n\n     {RULE}\n\n         "),
-        ),
-    ];
-    for (blocks, expected) in cases {
-        let text = write_visible(
-            "ansi",
-            vec![Block::Para(vec![str("a"), note(blocks.clone())])],
-        )?;
+    for (blocks, expected) in rows! {
+        ast! { Div[code()] } => NOTES.to_owned();
+        ast! { BulletList[[code()]] } => format!("{NOTES} • ");
+        ast! { Figure[code()] } => NOTES.to_owned();
+        ast! { HorizontalRule code() } => ruled.clone();
+        ast! { Div[HorizontalRule code()] } => ruled.clone();
+        ast! { HorizontalRule Div[Para[]] } => ruled;
+        ast! { HorizontalRule CodeBlock {"" "python"} "" }
+            => format!("{NOTES} \n\n     {RULE}\n\n         ");
+    } {
+        let text = write_visible("ansi", ast! { Para["a" note(blocks.clone())] })?;
         assert_eq!(text, expected, "{blocks:?}");
     }
     Ok(())
@@ -120,27 +76,14 @@ fn ansi_writer_ends_note_at_its_last_block_with_text_like_pandoc() -> TestResult
 fn ansi_writer_ends_document_at_its_last_block_with_text_like_pandoc() -> TestResult {
     let para = || Block::Para(vec![str("a")]);
     let ruled = format!("{RULE}\n");
-    let cases = [
-        (vec![para(), code()], "a".to_owned()),
-        (vec![para(), div(vec![code()])], "a".to_owned()),
-        (
-            vec![Block::HorizontalRule, Block::Para(vec![])],
-            ruled.clone(),
-        ),
-        (vec![Block::HorizontalRule, div(vec![])], ruled.clone()),
-        (
-            vec![Block::HorizontalRule, Block::Para(vec![str("")])],
-            ruled.clone(),
-        ),
-        (
-            vec![
-                Block::HorizontalRule,
-                Block::RawBlock(Box::new((Format("html".into()), "x".into()))),
-            ],
-            ruled,
-        ),
-    ];
-    for (blocks, expected) in cases {
+    for (blocks, expected) in rows! {
+        vec![para(), code()] => "a".to_owned();
+        ast! { para() Div[code()] } => "a".to_owned();
+        ast! { HorizontalRule Para[] } => ruled.clone();
+        ast! { HorizontalRule Div[] } => ruled.clone();
+        ast! { HorizontalRule Para[""] } => ruled.clone();
+        ast! { HorizontalRule RawBlock "html" "x" } => ruled;
+    } {
         let text = write_visible("ansi", blocks.clone())?;
         assert_eq!(text, expected, "{blocks:?}");
     }

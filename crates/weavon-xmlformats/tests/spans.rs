@@ -3,6 +3,8 @@
 use weavon_ast::source::{LineIndex, resolve};
 use weavon_core::{Context, Reader, ReaderOptions, Source, Sources, default_extensions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn spans(format: &str, text: &str) -> Vec<String> {
     spans_of(format, &[text])
 }
@@ -177,32 +179,17 @@ fn fictionbook_blocks_and_inlines_have_exact_spans() {
 
 #[test]
 fn a_document_in_two_sources_has_the_same_text_with_spans() {
-    for (format, before, after, span) in [
-        (
-            "docbook",
-            "<article><programlisting>\u{e9}",
-            "b</programlisting></article>",
-            "/0 CodeBlock 1:10-3:19 <programlisting>\u{e9}\n\nb</programlisting>",
-        ),
-        (
-            "jats",
-            "<article><body><preformat>\u{e9}",
-            "b</preformat></body></article>",
-            "/0 CodeBlock 1:16-3:14 <preformat>\u{e9}\n\nb</preformat>",
-        ),
-        (
-            "bits",
-            "<book><book-body><preformat>\u{e9}",
-            "b</preformat></book-body></book>",
-            "/0 CodeBlock 1:18-3:14 <preformat>\u{e9}\n\nb</preformat>",
-        ),
-        (
-            "fb2",
-            "<FictionBook><body><section><p><code>\u{e9}",
-            "b</code></p></section></body></FictionBook>",
-            "/0/0/0 Code 1:32-3:9 <code>\u{e9}\n\nb</code>",
-        ),
-    ] {
+    for (format, before, after, span) in rows! {
+        "docbook", "<article><programlisting>\u{e9}", "b</programlisting></article>"
+            => "/0 CodeBlock 1:10-3:19 <programlisting>\u{e9}\n\nb</programlisting>";
+        "jats", "<article><body><preformat>\u{e9}", "b</preformat></body></article>"
+            => "/0 CodeBlock 1:16-3:14 <preformat>\u{e9}\n\nb</preformat>";
+        "bits", "<book><book-body><preformat>\u{e9}", "b</preformat></book-body></book>"
+            => "/0 CodeBlock 1:18-3:14 <preformat>\u{e9}\n\nb</preformat>";
+        "fb2", "<FictionBook><body><section><p><code>\u{e9}",
+            "b</code></p></section></body></FictionBook>"
+            => "/0/0/0 Code 1:32-3:9 <code>\u{e9}\n\nb</code>";
+    } {
         let spans = spans_of(format, &[before, after]);
         assert!(spans.iter().any(|entry| entry == span), "{spans:?}");
     }

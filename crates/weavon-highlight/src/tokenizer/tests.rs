@@ -2,6 +2,8 @@ use weavon_highlight_core::regex::DEADLINE_STEPS;
 
 use super::*;
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 mod scaling;
 
 const NORMAL: &str = r##"<context name="Normal" attribute="Normal Text" lineEndContext="#stay">"##;
@@ -69,38 +71,23 @@ fn context_push_and_line_end_pop() {
 
 #[test]
 fn lines_like_bytestring_lines() {
-    assert_eq!(run(COMMENT, ""), Ok(vec![]));
-    assert_eq!(run(COMMENT, "a\n"), Ok(vec![line(&[(Normal, "a")])]));
-    assert_eq!(
-        run(COMMENT, "a\n\nb\r"),
-        Ok(vec![
-            line(&[(Normal, "a")]),
-            vec![],
-            line(&[(Normal, "b\r")])
-        ])
-    );
+    assert_rows! { run(COMMENT):
+        "" => Ok(vec![]);
+        "a\n" => Ok(vec![line(&[(Normal, "a")])]);
+        "a\n\nb\r" => Ok(vec![line(&[(Normal, "a")]), vec![], line(&[(Normal, "b\r")])]);
+    }
 }
 
 #[test]
 fn line_continuation_keeps_context() {
-    assert_eq!(
-        run(COMMENT, "#a\\\nb\nc"),
-        Ok(vec![
-            line(&[(Comment, "#a\\")]),
-            line(&[(Comment, "b")]),
-            line(&[(Normal, "c")])
-        ])
-    );
-    // An empty line applies the line-empty switches (here the default:
-    // the line-end switches).
-    assert_eq!(
-        run(COMMENT, "#a\\\n\nc"),
-        Ok(vec![
-            line(&[(Comment, "#a\\")]),
-            vec![],
-            line(&[(Normal, "c")])
-        ])
-    );
+    assert_rows! { run(COMMENT):
+        "#a\\\nb\nc"
+            => Ok(vec![line(&[(Comment, "#a\\")]), line(&[(Comment, "b")]),
+                line(&[(Normal, "c")])]);
+        // An empty line applies the line-empty switches (here the default:
+        // the line-end switches).
+        "#a\\\n\nc" => Ok(vec![line(&[(Comment, "#a\\")]), vec![], line(&[(Normal, "c")])]);
+    }
 }
 
 #[test]
@@ -108,14 +95,10 @@ fn keywords_need_delimiters() {
     let lists = "<list name=\"kw\"><item>if</item><item>then</item></list>";
     let ctx = r#"<context name="Normal" attribute="Normal Text">
             <keyword String="kw" attribute="Keyword"/></context>"#;
-    assert_eq!(
-        run_depth(lists, ctx, "if x then", 64),
-        Ok(vec![line(&[(Kw, "if"), (Normal, " x "), (Kw, "then")])])
-    );
-    assert_eq!(
-        run_depth(lists, ctx, "xif", 64),
-        Ok(vec![line(&[(Normal, "xif")])])
-    );
+    assert_rows! { run_depth(lists, ctx):
+        "if x then", 64 => Ok(vec![line(&[(Kw, "if"), (Normal, " x "), (Kw, "then")])]);
+        "xif", 64 => Ok(vec![line(&[(Normal, "xif")])]);
+    }
 }
 
 #[test]
@@ -488,21 +471,14 @@ fn every_embedded_definition_runs() {
 #[test]
 fn embedded_definitions_tokenize() {
     let reg = Registry::embedded();
-    let samples = [
-        (
-            "rust",
-            "fn main() {\n    let x = 0x1F; // y\n    println!(\"{x} \\n\");\n}\n",
-        ),
-        ("swift", "let s: String = \"v\\(x)\" /* c */ + 1.5e3\n"),
-        (
-            "zig",
-            "const std = @import(\"std\");\npub fn main() void {}\n",
-        ),
-        ("nix", "{ pkgs ? import <nixpkgs> {} }:\npkgs.hello # c\n"),
-        ("dart", "var x = 'a$b'; // c\n"),
-        ("zsh", "cat <<EOF\nhello $X\nEOF\necho done\n"),
-    ];
-    for (lang, code) in samples {
+    for (lang, code) in rows! {
+        "rust" => "fn main() {\n    let x = 0x1F; // y\n    println!(\"{x} \\n\");\n}\n";
+        "swift" => "let s: String = \"v\\(x)\" /* c */ + 1.5e3\n";
+        "zig" => "const std = @import(\"std\");\npub fn main() void {}\n";
+        "nix" => "{ pkgs ? import <nixpkgs> {} }:\npkgs.hello # c\n";
+        "dart" => "var x = 'a$b'; // c\n";
+        "zsh" => "cat <<EOF\nhello $X\nEOF\necho done\n";
+    } {
         let syntax = reg.lookup(lang);
         assert!(syntax.is_some(), "no syntax {lang}");
         let Some(syntax) = syntax else { continue };
@@ -542,24 +518,11 @@ fn in_time(rule: &str, text: &str, millis: u64) -> Result<Lines, HighlightError>
 
 #[test]
 fn a_deadline_stops_inside_a_line() {
-    let cases = [
-        (
-            r#"<DetectChar char="a" attribute="Alert"/>"#,
-            "a ",
-            1_000_000,
-        ),
-        (
-            r#"<RegExpr String="a+b" attribute="Alert"/>"#,
-            "ab ",
-            1_000_000,
-        ),
-        (
-            r#"<RegExpr String="(a*)(?1)(?1)c" attribute="Alert"/>"#,
-            "a",
-            5_000,
-        ),
-    ];
-    for (rule, unit, count) in cases {
+    for (rule, unit, count) in rows! {
+        r#"<DetectChar char="a" attribute="Alert"/>"#, "a " => 1_000_000;
+        r#"<RegExpr String="a+b" attribute="Alert"/>"#, "ab " => 1_000_000;
+        r#"<RegExpr String="(a*)(?1)(?1)c" attribute="Alert"/>"#, "a" => 5_000;
+    } {
         let result = in_time(rule, &unit.repeat(count), 1);
         assert!(result == Err(HighlightError::DeadlinePassed), "{rule}");
     }
@@ -638,66 +601,21 @@ fn indexed_case_insensitive_regex_matches_unicode_wide_folds_in_first_and_second
 
 #[test]
 fn indexed_case_insensitive_non_ascii_escapes_match_ascii_folds() {
-    for (pattern, insensitive, input, expected) in [
-        (
-            r"\x{212a}",
-            "1",
-            "a k K \u{212a} s",
-            vec![line(&[
-                (Normal, "a "),
-                (Kw, "k"),
-                (Normal, " "),
-                (Kw, "K"),
-                (Normal, " "),
-                (Kw, "\u{212a}"),
-                (Normal, " s"),
-            ])],
-        ),
-        (
-            r"\x{130}",
-            "1",
-            "S i I \u{130}",
-            vec![line(&[
-                (Normal, "S "),
-                (Kw, "i"),
-                (Normal, " "),
-                (Kw, "I"),
-                (Normal, " "),
-                (Kw, "\u{130}"),
-            ])],
-        ),
-        (
-            r"\x{17f}",
-            "1",
-            "a \u{17f} s S",
-            vec![line(&[(Normal, "a "), (Kw, "\u{17f}"), (Normal, " s S")])],
-        ),
-        (
-            r"[S]",
-            "1",
-            "a s S \u{17f}",
-            vec![line(&[
-                (Normal, "a "),
-                (Kw, "s"),
-                (Normal, " "),
-                (Kw, "S"),
-                (Normal, " "),
-                (Kw, "\u{17f}"),
-            ])],
-        ),
-        (
-            r"(?i)\x{212a}",
-            "0",
-            "a k K s",
-            vec![line(&[
-                (Normal, "a "),
-                (Kw, "k"),
-                (Normal, " "),
-                (Kw, "K"),
-                (Normal, " s"),
-            ])],
-        ),
-    ] {
+    for (pattern, insensitive, input, expected) in rows! {
+        r"\x{212a}", "1", "a k K \u{212a} s"
+            => vec![line(&[(Normal, "a "), (Kw, "k"), (Normal, " "), (Kw, "K"), (Normal, " "),
+                (Kw, "\u{212a}"), (Normal, " s")])];
+        r"\x{130}", "1", "S i I \u{130}"
+            => vec![line(&[(Normal, "S "), (Kw, "i"), (Normal, " "), (Kw, "I"), (Normal, " "),
+                (Kw, "\u{130}")])];
+        r"\x{17f}", "1", "a \u{17f} s S"
+            => vec![line(&[(Normal, "a "), (Kw, "\u{17f}"), (Normal, " s S")])];
+        r"[S]", "1", "a s S \u{17f}"
+            => vec![line(&[(Normal, "a "), (Kw, "s"), (Normal, " "), (Kw, "S"), (Normal, " "),
+                (Kw, "\u{17f}")])];
+        r"(?i)\x{212a}", "0", "a k K s"
+            => vec![line(&[(Normal, "a "), (Kw, "k"), (Normal, " "), (Kw, "K"), (Normal, " s")])];
+    } {
         let indexed = format!(
             r##"
       <context name="Normal" attribute="Normal Text" lineEndContext="#stay">

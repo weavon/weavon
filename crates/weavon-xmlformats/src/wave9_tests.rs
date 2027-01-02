@@ -2,6 +2,8 @@ use weavon_ast::*;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_templates::Template;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn read(format: &str, input: &str) -> Pandoc {
     let Reader::Text(reader) = crate::reader(format).unwrap() else {
         unreachable!();
@@ -61,25 +63,13 @@ fn docbook_list_title() {
         "docbook",
         r#"<orderedlist id="steps" role="task"><title>Steps</title><listitem><para>Open.</para></listitem></orderedlist>"#,
     );
-    assert_eq!(
-        parsed.blocks,
-        [Block::div(
-            Attr::new("steps", vec![], vec![("role".into(), "task".into())]),
-            vec![
-                Block::div(
-                    Attr::new("", vec!["title".into()], vec![]),
-                    vec![Block::Plain(vec![string("Steps")])],
-                ),
-                Block::ordered_list(
-                    ListAttributes {
-                        style: ListNumberStyle::Decimal,
-                        ..ListAttributes::default()
-                    },
-                    vec![vec![para("Open.")]],
-                )
-            ]
-        )]
-    );
+    assert_rows! {
+        parsed.blocks
+            => [Block::div(Attr::new("steps", vec![], vec![("role".into(), "task".into())]),
+                ast! { Div {"" "title"} [Plain["Steps"]]
+                (Block::ordered_list(ListAttributes { style: ListNumberStyle::Decimal,
+                ..ListAttributes::default() }, vec![ast! { Para["Open."] }])) })];
+    }
 }
 
 #[test]
@@ -89,16 +79,11 @@ fn docbook_mathphrase_preserves_spaces() {
         "<equation><mathphrase>\n x &lt; y\n</mathphrase></equation><informalequation><mathphrase> z </mathphrase></informalequation>",
     );
     let math = |tex: &str| Block::Para(vec![Inline::Math(MathType::DisplayMath, tex.into())]);
-    assert_eq!(
-        parsed.blocks,
-        [
-            math("\n x < y\n"),
-            Block::div(
-                Attr::new("", vec!["informalequation".into()], vec![]),
-                vec![math(" z ")]
-            )
-        ]
-    );
+    assert_rows! {
+        parsed.blocks
+            => [math("\n x < y\n"), Block::div(Attr::new("", vec!["informalequation".into()],
+                vec![]), ast! { Para[Math DisplayMath " z "] })];
+    }
 }
 
 #[test]
@@ -107,10 +92,9 @@ fn docbook_release_info() {
         "docbook",
         "<book><bookinfo><releaseinfo>2.4</releaseinfo></bookinfo></book>",
     );
-    assert_eq!(
-        parsed.meta.get("releaseinfo"),
-        Some(&MetaValue::MetaInlines(vec![string("2.4")]))
-    );
+    assert_rows! {
+        parsed.meta.get("releaseinfo") => Some(&MetaValue::MetaInlines(ast! { "2.4" }));
+    }
 }
 
 #[test]
@@ -119,13 +103,7 @@ fn docbook_emphasis_preserves_edge_spaces() {
         "docbook",
         "<para>\n<emphasis> Ready </emphasis>now\n</para>",
     );
-    assert_eq!(
-        parsed.blocks,
-        [Block::Para(vec![
-            Inline::Emph(vec![Inline::Space, string("Ready"), Inline::Space]),
-            string("now")
-        ])]
-    );
+    assert_rows! { parsed.blocks => [Block::Para(ast! { Emph[_ "Ready" _] "now" })]; }
 }
 
 #[test]
@@ -172,13 +150,7 @@ fn native_jats_boxed_text_keeps_its_reference_target() {
 #[test]
 fn jats_italic_preserves_edge_spaces() {
     let parsed = read("jats", "<p>\n<italic> Ready  </italic>now\n</p>");
-    assert_eq!(
-        parsed.blocks,
-        [Block::Para(vec![
-            Inline::Emph(vec![Inline::Space, string("Ready"), Inline::Space]),
-            string("now")
-        ])]
-    );
+    assert_rows! { parsed.blocks => [Block::Para(ast! { Emph[_ "Ready" _] "now" })]; }
 }
 
 #[test]
@@ -333,14 +305,9 @@ fn docbook_image_title_from_object_info() {
         "docbook",
         r#"<para><inlinemediaobject><imageobject><objectinfo><title>Diagram</title></objectinfo><imagedata fileref="figure.png"/></imageobject><textobject><phrase>Alt</phrase></textobject></inlinemediaobject></para>"#,
     );
-    assert_eq!(
-        parsed.blocks,
-        [Block::Para(vec![Inline::image(
-            Attr::default(),
-            vec![string("Alt")],
-            Target::new("figure.png", "Diagram")
-        )])]
-    );
+    assert_rows! {
+        parsed.blocks => [Block::Para(ast! { Image["Alt"] -> ("figure.png", "Diagram") })];
+    }
 }
 
 #[test]
@@ -393,23 +360,14 @@ fn jats_article_meta_root_reads_permissions() {
         )
     };
     assert!(parsed.blocks.is_empty());
-    assert_eq!(parsed.meta.0.len(), 2);
-    assert_eq!(
-        parsed.meta.get("copyright"),
-        Some(&map(&[
-            ("holder", "A"),
-            ("statement", "© A"),
-            ("year", "2025")
-        ]))
-    );
-    assert_eq!(
-        parsed.meta.get("license"),
-        Some(&map(&[
-            ("link", "https://example.org/license"),
-            ("text", "Free to share."),
-            ("type", "open")
-        ]))
-    );
+    assert_rows! {
+        parsed.meta.0.len() => 2;
+        parsed.meta.get("copyright")
+            => Some(&map(&[("holder", "A"), ("statement", "© A"), ("year", "2025")]));
+        parsed.meta.get("license")
+            => Some(&map(&[("link", "https://example.org/license"), ("text", "Free to share."),
+                ("type", "open")]));
+    }
 }
 
 #[test]
@@ -418,17 +376,11 @@ fn bits_book_back_adds_heading_level() {
         "bits",
         r#"<book><book-back><ack id="thanks"><title>Thanks</title><p>Help.</p></ack></book-back></book>"#,
     );
-    assert_eq!(
-        parsed.blocks,
-        [
-            Block::header(
-                2,
-                Attr::new("thanks", vec![], vec![]),
-                vec![string("Thanks")]
-            ),
-            para("Help."),
-        ]
-    );
+    assert_rows! {
+        parsed.blocks
+            => [Block::header(2, Attr::new("thanks", vec![], vec![]), ast! { "Thanks" }),
+                para("Help.")];
+    }
 }
 
 #[test]
@@ -456,12 +408,7 @@ fn jats_credit_roles_fill_template_names() {
 
 #[test]
 fn jats_nested_figures_use_fig_group() {
-    let figure =
-        |id, blocks| Block::figure(Attr::new(id, vec![], vec![]), Caption::default(), blocks);
-    let doc = doc(vec![figure(
-        "fig:group",
-        vec![figure("fig:item", vec![para("A")])],
-    )]);
+    let doc = doc(ast! { Figure {"fig:group"} [Figure {"fig:item"} [Para["A"]]] });
     assert_eq!(
         write("jats", &doc, &options()),
         "<fig-group id=\"figU003Agroup\">\n  <fig id=\"figU003Aitem\">\n    <p>A</p>\n  </fig>\n</fig-group>"
@@ -480,30 +427,12 @@ fn xml_writers_drop_disallowed_characters() {
     }
 }
 
-fn one_cell(blocks: Vec<Block>) -> Block {
-    Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default()].into(),
-        bodies: vec![TableBody {
-            body: vec![Row {
-                cells: vec![Cell {
-                    content: blocks,
-                    ..Cell::default()
-                }],
-                ..Row::default()
-            }],
-            ..TableBody::default()
-        }],
-        ..Table::default()
-    }))
-}
-
 #[test]
 fn jats_table_wraps_quotes_but_keeps_lists_and_code() {
-    let doc = doc(vec![one_cell(vec![
-        Block::BlockQuote(vec![para("Quoted.")]),
-        Block::BulletList(vec![vec![para("Item.")]]),
-        Block::code_block(Attr::default(), "code".into()),
-    ])]);
+    let doc = doc(ast! {
+        table!([AlignDefault], body: vec![row![cell!(ast!(BlockQuote[Para["Quoted."]]
+            BulletList[[Para["Item."]]] CodeBlock "code"))]])
+    });
     assert_eq!(
         write("jats", &doc, &options()),
         concat!(
@@ -520,13 +449,12 @@ fn jats_table_wraps_quotes_but_keeps_lists_and_code() {
 #[test]
 fn jats_line_breaks_follow_the_xml_context() {
     let lines = vec![string("A"), Inline::LineBreak, string("B")];
-    let mut doc = doc(vec![
-        Block::header(1, Attr::new("s", vec![], vec![]), lines.clone()),
-        Block::Para(lines.clone()),
-        one_cell(vec![Block::Plain(
-            [lines.clone(), vec![Inline::Strong(lines.clone())]].concat(),
-        )]),
-    ]);
+    let mut doc = doc(ast! {
+        (Block::header(1, Attr::new("s", vec![], vec![]), lines.clone()))
+        (Block::Para(lines.clone()))
+        table!([AlignDefault], body: vec![row![cell!(ast!((Block::Plain([lines.clone(),
+            vec![Inline::Strong(lines.clone())]].concat()))))]])
+    });
     doc.meta.insert("title", MetaValue::MetaInlines(lines));
     let rendered = write(
         "jats",
@@ -541,33 +469,29 @@ fn jats_line_breaks_follow_the_xml_context() {
 fn docbook_ascii_uses_uppercase_hex() {
     let mut options = options();
     options.prefer_ascii = true;
-    assert_eq!(
-        write("docbook", &doc(vec![para("åé漢")]), &options),
-        "<para>\n  &#xE5;&#xE9;&#x6F22;\n</para>"
-    );
+    assert_rows! { write("docbook"):
+        &doc(ast! { Para["åé漢"] }), &options => "<para>\n  &#xE5;&#xE9;&#x6F22;\n</para>";
+    }
 }
 
 #[test]
 fn jats_ascii_uses_uppercase_hex() {
     let mut options = options();
     options.prefer_ascii = true;
-    assert_eq!(
-        write("jats", &doc(vec![para("åé漢")]), &options),
-        "<p>&#xE5;&#xE9;&#x6F22;</p>"
-    );
+    assert_rows! { write("jats"):
+        &doc(ast! { Para["åé漢"] }), &options => "<p>&#xE5;&#xE9;&#x6F22;</p>";
+    }
 }
 
 #[test]
 fn jats_escapes_ids_and_cross_references() {
     let attr = |id| Attr::new(id, vec![], vec![]);
-    let doc = doc(vec![
-        Block::header(1, attr("a:b"), vec![string("Title")]),
-        Block::Para(vec![
-            Inline::span(attr("c.d"), vec![string("Label")]),
-            Inline::link(attr("e:f"), vec![string("See")], Target::new("#a:b", "")),
-            Inline::image(attr("g:h"), vec![], Target::new("a.png", "")),
-        ]),
-    ]);
+    let doc = doc(ast! {
+        (Block::header(1, attr("a:b"), ast! { "Title" }))
+        Para[(Inline::span(attr("c.d"), ast! { "Label" }))
+            (Inline::link(attr("e:f"), ast! { "See" }, Target::new("#a:b", "")))
+            (Inline::image(attr("g:h"), vec![], Target::new("a.png", "")))]
+    });
     for format in ["jats_archiving", "jats_publishing", "jats_articleauthoring"] {
         assert_eq!(
             write(format, &doc, &options()),
@@ -588,32 +512,19 @@ fn xmlformats_match_pandoc_on_block_edge_spaces_and_breaks() {
     assert_eq!(write("docbook4", &plain_doc, &options()), "x");
     assert_eq!(write("docbook5", &plain_doc, &options()), "x");
 
-    let list_doc = doc(vec![Block::BulletList(vec![vec![Block::Plain(vec![
-        string("☐"),
-        Inline::Space,
-    ])]])]);
+    let list_doc = doc(ast! { BulletList[[Plain["☐" _]]] });
     assert_eq!(
         write("docbook", &list_doc, &options()),
         "<itemizedlist spacing=\"compact\">\n  <listitem>\n    <para>\n      ☐\n    </para>\n  </listitem>\n</itemizedlist>"
     );
 
-    let lb_end = doc(vec![Block::LineBlock(vec![
-        vec![string("x"), Inline::LineBreak],
-        vec![string("b")],
-    ])]);
-    let lb_start = doc(vec![Block::LineBlock(vec![
-        vec![string("a")],
-        vec![Inline::LineBreak, string("x")],
-    ])]);
+    let lb_end = doc(ast! { LineBlock[["x" LineBreak] ["b"]] });
+    let lb_start = doc(ast! { LineBlock[["a"] [LineBreak "x"]] });
     for format in ["docbook", "docbook4", "docbook5"] {
-        assert_eq!(
-            write(format, &lb_end, &options()),
-            "<literallayout>x\nb</literallayout>"
-        );
-        assert_eq!(
-            write(format, &lb_start, &options()),
-            "<literallayout>a\n\nx</literallayout>"
-        );
+        assert_rows! { write(format):
+            &lb_end, &options() => "<literallayout>x\nb</literallayout>";
+            &lb_start, &options() => "<literallayout>a\n\nx</literallayout>";
+        }
     }
     for format in [
         "jats",
@@ -629,11 +540,7 @@ fn xmlformats_match_pandoc_on_block_edge_spaces_and_breaks() {
         write("fb2", &lb_start, &options())
             .contains("<section><poem><stanza><v>a</v><v>\nx</v></stanza></poem></section>")
     );
-    let fb_hdr = doc(vec![Block::header(
-        1,
-        Attr::new("h", vec![], vec![]),
-        vec![Inline::LineBreak, string("x")],
-    )]);
+    let fb_hdr = doc(ast! { Header 1 {"h"} [LineBreak "x"] });
     assert!(
         write("fb2", &fb_hdr, &options())
             .contains("<section id=\"h\"><title><p /><p>x</p></title></section>")
@@ -642,7 +549,6 @@ fn xmlformats_match_pandoc_on_block_edge_spaces_and_breaks() {
 
 #[test]
 fn docbook_writes_a_plain_child_of_a_div_as_a_para() {
-    let plain = |text: &str| Block::Plain(vec![string(text)]);
     let div = |id: &str, classes: &[&str], blocks: Vec<Block>| {
         let classes = classes.iter().map(|class| (*class).into()).collect();
         Block::Div(Box::new((Attr::new(id, classes, vec![]), blocks)))
@@ -653,59 +559,32 @@ fn docbook_writes_a_plain_child_of_a_div_as_a_para() {
         ("docbook4", "<anchor id=\"x\" />"),
         ("docbook5", "<anchor xml:id=\"x\" />"),
     ] {
-        assert_eq!(
-            write(
-                format,
-                &doc(vec![div("x", &["cell"], vec![plain("a")])]),
-                &options
-            ),
-            format!("{anchor}\n<para>\n  a\n</para>")
-        );
-        assert_eq!(
-            write(
-                format,
-                &doc(vec![div("", &[], vec![plain("a"), plain("b")])]),
-                &options
-            ),
-            "<para>\n  a\n</para>\n<para>\n  b\n</para>"
-        );
-        assert_eq!(
-            write(
-                format,
-                &doc(vec![div("", &["note"], vec![plain("a")])]),
-                &options
-            ),
-            "<note>\n  <para>\n    a\n  </para>\n</note>"
-        );
-        // The rule is for direct children only.
-        assert_eq!(write(format, &doc(vec![plain("a")]), &options), "a");
+        assert_rows! { write(format):
+            &doc(vec![div("x", &["cell"], ast! { Plain["a"] })]), &options
+                => format!("{anchor}\n<para>\n  a\n</para>");
+            &doc(vec![div("", &[], ast! { Plain["a"] Plain["b"] })]), &options
+                => "<para>\n  a\n</para>\n<para>\n  b\n</para>";
+            &doc(vec![div("", &["note"], ast! { Plain["a"] })]), &options
+                => "<note>\n  <para>\n    a\n  </para>\n</note>";
+            // The rule is for direct children only.
+            &doc(ast! { Plain["a"] }), &options => "a";
+        }
     }
 }
 
 #[test]
 fn refused_tex_math_falls_back_with_a_warning() {
-    let doc = doc(vec![
-        Block::Para(vec![
-            string("a"),
-            Inline::Space,
-            Inline::Math(MathType::InlineMath, "\\text{\\'{\\i}}".into()),
-        ]),
-        Block::Para(vec![Inline::Math(MathType::DisplayMath, "\\frac{".into())]),
-    ]);
-    for (format, expected) in [
-        (
-            "jats",
-            "<p>a\n<inline-formula><tex-math><![CDATA[\\text{\\'{\\i}}]]></tex-math></inline-formula></p>\n<p><disp-formula><tex-math><![CDATA[\\frac{]]></tex-math></disp-formula></p>",
-        ),
-        (
-            "jats_articleauthoring",
-            "<p>a <inline-formula><![CDATA[\\text{\\'{\\i}}]]></inline-formula></p>\n<p><disp-formula><![CDATA[\\frac{]]></disp-formula></p>",
-        ),
-        (
-            "docbook5",
-            "<para>\n  a $\\text{\\'{\\i}}$\n</para>\n<para>\n  $$\\frac{$$\n</para>",
-        ),
-    ] {
+    let doc = doc(ast! {
+        Para["a" _ Math InlineMath "\\text{\\'{\\i}}"]
+        Para[Math DisplayMath "\\frac{"]
+    });
+    for (format, expected) in rows! {
+        "jats"
+            => "<p>a\n<inline-formula><tex-math><![CDATA[\\text{\\'{\\i}}]]></tex-math></inline-formula></p>\n<p><disp-formula><tex-math><![CDATA[\\frac{]]></tex-math></disp-formula></p>";
+        "jats_articleauthoring"
+            => "<p>a <inline-formula><![CDATA[\\text{\\'{\\i}}]]></inline-formula></p>\n<p><disp-formula><![CDATA[\\frac{]]></disp-formula></p>";
+        "docbook5" => "<para>\n  a $\\text{\\'{\\i}}$\n</para>\n<para>\n  $$\\frac{$$\n</para>";
+    } {
         let mut context = Context::pure();
         let output = crate::writer(format)
             .unwrap()
@@ -718,10 +597,7 @@ fn refused_tex_math_falls_back_with_a_warning() {
 
 #[test]
 fn tei_formula_keeps_the_tex_unescaped_in_compat_mode() {
-    let doc = doc(vec![Block::Para(vec![Inline::Math(
-        MathType::InlineMath,
-        "\\text{\\\"{A}} < x & y".into(),
-    )])]);
+    let doc = doc(ast! { Para[Math InlineMath "\\text{\\\"{A}} < x & y"] });
     let render = |context: Context| {
         let mut context = context;
         let output = crate::writer("tei")
@@ -730,14 +606,11 @@ fn tei_formula_keeps_the_tex_unescaped_in_compat_mode() {
             .unwrap();
         String::from_utf8(output.into_bytes()).unwrap()
     };
-    assert_eq!(
-        render(Context::pure()),
-        "<p><formula notation=\"TeX\">\\text{\\\"{A}} < x & y</formula></p>"
-    );
-    assert_eq!(
-        render(Context::pure().with_compat(weavon_core::CompatMode::Native)),
-        "<p><formula notation=\"TeX\">\\text{\\&quot;{A}} &lt; x &amp; y</formula></p>"
-    );
+    assert_rows! { render:
+        Context::pure() => "<p><formula notation=\"TeX\">\\text{\\\"{A}} < x & y</formula></p>";
+        Context::pure().with_compat(weavon_core::CompatMode::Native)
+            => "<p><formula notation=\"TeX\">\\text{\\&quot;{A}} &lt; x &amp; y</formula></p>";
+    }
 }
 
 #[test]

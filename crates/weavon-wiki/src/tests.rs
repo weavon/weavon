@@ -1,7 +1,9 @@
-use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
+use weavon_ast::{Attr, Block, Format, Inline, Pandoc};
 use weavon_core::shared::stringify;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WriterOptions, default_extensions};
 use weavon_templates::{Template, Val};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 fn read(format: &str, text: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let Some(Reader::Text(reader)) = super::reader(format) else {
@@ -78,7 +80,7 @@ fn mediawiki_note_definition_passes_over_a_closing_tag_on_its_line() {
         [Block::RawBlock(..), Block::DefinitionList(_), Block::Para(items)]
             if items == &[
                 Inline::Str("Two".into()),
-                Inline::Note(vec![Block::Plain(vec![Inline::Str("nested".into())])]),
+                Inline::Note(ast! { Plain["nested"] }),
                 Inline::Space,
                 Inline::Str("three".into())
             ]
@@ -219,10 +221,7 @@ fn limits_use_bytes_and_include_nested_inline_and_block_content() {
 
 #[test]
 fn writer_templates_render_the_body_and_includes() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str("hello".into())])],
-        ..Default::default()
-    };
+    let doc = doc! { Para["hello"] };
     for (name, expected) in [
         ("mediawiki", "BEFORE\n\n__TOC__\n\nhello\n\nAFTER\n"),
         ("dokuwiki", "BEFORE\n\n__TOC__\n\nhello\n\nAFTER\n"),
@@ -267,30 +266,16 @@ fn jira_writes_div_anchors_before_the_content() {
         Attr::new("code", vec!["panel".into()], vec![]),
         vec![code()],
     );
-    for (block, expected) in [
-        (div("empty", vec![]), "{anchor:empty}\n\n"),
-        (div("para", vec![paragraph()]), "{anchor:para}Text\n\n"),
-        (
-            div("outer", vec![div("inner", vec![paragraph()])]),
-            "{anchor:outer}{anchor:inner}Text\n\n",
-        ),
-        (
-            div("outer", vec![div("", vec![code()])]),
-            "{anchor:outer}\n\n{noformat}\nCode{noformat}\n",
-        ),
-        (panel, "{panel:color=red}\n{anchor:panel}Text\n{panel}\n"),
-        (
-            code_panel,
-            "{panel}\n{anchor:code}\n\n{noformat}\nCode{noformat}{panel}\n",
-        ),
-        (
-            div(
-                "raw",
-                vec![Block::raw_block(Format("jira".into()), "Raw\n".into())],
-            ),
-            "{anchor:raw}Raw\n\n\n",
-        ),
-    ] {
+    for (block, expected) in rows! {
+        div("empty", vec![]) => "{anchor:empty}\n\n";
+        div("para", vec![paragraph()]) => "{anchor:para}Text\n\n";
+        div("outer", ast! { Div {"inner"} [paragraph()] })
+            => "{anchor:outer}{anchor:inner}Text\n\n";
+        div("outer", ast! { Div[code()] }) => "{anchor:outer}\n\n{noformat}\nCode{noformat}\n";
+        panel => "{panel:color=red}\n{anchor:panel}Text\n{panel}\n";
+        code_panel => "{panel}\n{anchor:code}\n\n{noformat}\nCode{noformat}{panel}\n";
+        div("raw", ast! { RawBlock "jira" "Raw\n" }) => "{anchor:raw}Raw\n\n\n";
+    } {
         let doc = Pandoc {
             blocks: vec![block, paragraph()],
             ..Pandoc::default()
@@ -306,15 +291,7 @@ fn jira_writes_div_anchors_before_the_content() {
 
 #[test]
 fn jira_writes_code_and_note_boundaries() {
-    let document = Pandoc {
-        blocks: vec![Block::Para(vec![
-            Inline::Str("a".into()),
-            Inline::Note(vec![Block::Para(vec![Inline::Str("b".into())])]),
-            Inline::Str("c".into()),
-            Inline::Note(vec![Block::Plain(vec![Inline::Str("d".into())])]),
-        ])],
-        ..Default::default()
-    };
+    let document = doc! { Para["a" Note[Para["b"]] "c" Note[Plain["d"]]] };
     let writer = super::writer("jira").unwrap();
     let output = writer
         .write(&document, &WriterOptions::default(), &mut Context::pure())
@@ -339,16 +316,7 @@ fn jira_writes_code_and_note_boundaries() {
 #[test]
 fn jira_escapes_text_and_code_with_the_same_boundaries() {
     let text = "(word a(b abc( a] a]. a]? .(b /(b x(x) a(x)b x:( :D";
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![
-            Inline::Str(text.into()),
-            Inline::Space,
-            Inline::code(Attr::default(), "]".into()),
-            Inline::Space,
-            Inline::code(Attr::default(), "(x)[a]".into()),
-        ])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[(Inline::Str(text.into())) _ Code "]" _ Code "(x)[a]"] };
     let output = super::writer("jira")
         .unwrap()
         .write(&doc, &WriterOptions::default(), &mut Context::pure())
@@ -363,49 +331,21 @@ fn jira_escapes_text_and_code_with_the_same_boundaries() {
 fn fragment_preserves_the_final_block_terminator() {
     let paragraph = || Block::Para(vec![Inline::Str("x".into())]);
     let code = || Block::code_block(Attr::default(), "x".into());
-    let cases = [
-        ("jira", vec![paragraph()], "x\n"),
-        (
-            "jira",
-            vec![Block::div(Attr::new("id", vec![], vec![]), vec![code()])],
-            "{anchor:id}\n\n{noformat}\nx{noformat}",
-        ),
-        (
-            "jira",
-            vec![Block::div(
-                Attr::new("", vec!["panel".into()], vec![]),
-                vec![paragraph()],
-            )],
-            "{panel}\nx\n{panel}",
-        ),
-        (
-            "jira",
-            vec![Block::raw_block(Format::new("jira"), "x\n\n".into())],
-            "x\n\n\n",
-        ),
-        ("mediawiki", vec![code()], "<pre>x</pre>"),
-        (
-            "mediawiki",
-            vec![Block::Para(vec![Inline::Note(vec![paragraph()])])],
-            "<ref>x</ref>\n\n<references />",
-        ),
-        (
-            "zimwiki",
-            vec![Block::DefinitionList(vec![(
-                vec![Inline::Str("term".into())],
-                vec![vec![Block::Plain(vec![Inline::Str("x".into())])]],
-            )])],
-            "* **term** x",
-        ),
-        ("zimwiki", vec![paragraph()], "x\n"),
-        ("zimwiki", vec![], ""),
-        (
-            "zimwiki",
-            vec![Block::raw_block(Format::new("zimwiki"), "x\n\n".into())],
-            "x\n\n",
-        ),
-    ];
-    for (format, blocks, expected) in cases {
+    for (format, blocks, expected) in rows! {
+        in "jira":
+        vec![paragraph()] => "x\n";
+        ast! { Div {"id"} [code()] } => "{anchor:id}\n\n{noformat}\nx{noformat}";
+        ast! { Div {"" "panel"} [paragraph()] } => "{panel}\nx\n{panel}";
+        ast! { RawBlock "jira" "x\n\n" } => "x\n\n\n";
+        in "mediawiki":
+        vec![code()] => "<pre>x</pre>";
+        ast! { Para[Note[paragraph()]] } => "<ref>x</ref>\n\n<references />";
+        in "zimwiki":
+        ast! { DefinitionList[["term"] ([Plain["x"]])] } => "* **term** x";
+        vec![paragraph()] => "x\n";
+        vec![] => "";
+        ast! { RawBlock "zimwiki" "x\n\n" } => "x\n\n";
+    } {
         let doc = Pandoc {
             blocks,
             ..Pandoc::default()
@@ -525,10 +465,7 @@ fn deep_inputs_and_asts_fit_a_two_mib_stack() {
                     for _ in 0..128 {
                         item = Inline::Emph(vec![item]);
                     }
-                    let document = Pandoc {
-                        blocks: vec![Block::Para(vec![item])],
-                        ..Default::default()
-                    };
+                    let document = doc! { Para[item] };
                     assert!(
                         writer
                             .write(&document, &WriterOptions::default(), &mut context)
@@ -562,11 +499,7 @@ fn deep_inputs_and_asts_fit_a_two_mib_stack() {
 fn mediawiki_thumbnail_duplication_respects_the_output_limit() {
     let mut block = Block::Plain(vec![Inline::Str("x".into())]);
     for _ in 0..40 {
-        block = Block::Para(vec![Inline::image(
-            Attr::default(),
-            vec![Inline::Note(vec![block])],
-            Target::new("a.png", "fig:"),
-        )]);
+        block = Block::Para(ast! { Image[Note[block]] -> ("a.png", "fig:") });
     }
     let doc = Pandoc {
         blocks: vec![block],
@@ -725,37 +658,11 @@ fn jira_code_macros_end_at_the_first_literal_closer() {
 
 #[test]
 fn mediawiki_example_list_and_dropped_raw_inline_spacing_match_pandoc() {
-    use weavon_ast::{Format, ListAttributes, ListNumberDelim, ListNumberStyle};
-
-    let doc = Pandoc {
-        blocks: vec![
-            Block::ordered_list(
-                ListAttributes {
-                    start: 1,
-                    style: ListNumberStyle::Example,
-                    delim: ListNumberDelim::TwoParens,
-                },
-                vec![vec![Block::Plain(vec![Inline::Str("ex".into())])]],
-            ),
-            Block::Para(vec![
-                Inline::Str("Before".into()),
-                Inline::Space,
-                Inline::raw_inline(Format::new("latex"), "\\foo{x}".into()),
-                Inline::Space,
-                Inline::Str("after.".into()),
-            ]),
-            Block::Para(vec![
-                Inline::raw_inline(Format::new("latex"), "\\foo{x}".into()),
-                Inline::Space,
-                Inline::Str("Start.".into()),
-            ]),
-            Block::Para(vec![
-                Inline::Str("left".into()),
-                Inline::Space,
-                Inline::raw_inline(Format::new("latex"), "DROP".into()),
-            ]),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        OrderedList (1 Example TwoParens) [[Plain["ex"]]]
+        Para["Before" _ RawInline "latex" "\\foo{x}" _ "after."]
+        Para[RawInline "latex" "\\foo{x}" _ "Start."]
+        Para["left" _ RawInline "latex" "DROP"]
     };
     let out = crate::writer::write(
         crate::Wiki::Media,
@@ -772,11 +679,6 @@ fn mediawiki_example_list_and_dropped_raw_inline_spacing_match_pandoc() {
 
 #[test]
 fn wiki_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
-    use weavon_ast::{
-        Alignment, Caption, Cell, ColSpec, ColWidth, ListAttributes, ListNumberDelim,
-        ListNumberStyle, Row, Table, TableBody, TableFoot, TableHead,
-    };
-
     let render = |format: &str, blocks: Vec<Block>| -> String {
         let doc = Pandoc {
             blocks,
@@ -793,211 +695,45 @@ fn wiki_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
         }
         text
     };
-    let s = |v: &str| Inline::Str(v.into());
     let simple_table = |cap: Vec<Block>, head: Vec<Block>, body: Vec<Block>| {
-        Block::Table(Box::new(Table {
-            attr: Attr::default(),
-            caption: Caption {
-                short: None,
-                long: cap,
-            },
-            col_specs: vec![ColSpec {
-                align: Alignment::AlignDefault,
-                width: ColWidth::ColWidthDefault,
-            }]
-            .into(),
-            head: TableHead {
-                attr: Attr::default(),
-                rows: vec![Row {
-                    attr: Attr::default(),
-                    cells: vec![Cell {
-                        attr: Attr::default(),
-                        align: Alignment::AlignDefault,
-                        row_span: 1,
-                        col_span: 1,
-                        content: head,
-                    }],
-                }],
-            },
-            bodies: vec![TableBody {
-                attr: Attr::default(),
-                row_head_columns: 0,
-                head: vec![],
-                body: vec![Row {
-                    attr: Attr::default(),
-                    cells: vec![Cell {
-                        attr: Attr::default(),
-                        align: Alignment::AlignDefault,
-                        row_span: 1,
-                        col_span: 1,
-                        content: body,
-                    }],
-                }],
-            }],
-            foot: TableFoot::default(),
-        }))
+        table! {
+            [AlignDefault], caption: cap, head: vec![row![cell!(head)]],
+                body: vec![row![cell!(body)]]
+        }
     };
 
-    let checkbox = vec![Block::BulletList(vec![vec![Block::Plain(vec![
-        s("\u{2610}"),
-        Inline::Space,
-    ])]])];
-    assert_eq!(render("mediawiki", checkbox.clone()), "* \u{2610}\n");
-    assert_eq!(render("xwiki", checkbox), "*. \u{2610}\n");
-
-    // MediaWiki: edge spaces across block types and LineBreak boundaries.
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![
-                Inline::Space,
-                s("x"),
-                Inline::SoftBreak,
-            ])]])]
-        ),
-        "* x\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::ordered_list(
-                ListAttributes {
-                    start: 1,
-                    style: ListNumberStyle::Decimal,
-                    delim: ListNumberDelim::Period,
-                },
-                vec![vec![Block::Plain(vec![
-                    Inline::Space,
-                    s("x"),
-                    Inline::Space
-                ])]],
-            )]
-        ),
-        "# x\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![s("x"), Inline::LineBreak],
-            )]
-        ),
-        "<span id=\"h\"></span>\n= x<br />\n=\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![simple_table(
-                vec![Block::Plain(vec![Inline::Space, s("c"), Inline::Space])],
-                vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
-                vec![Block::Para(vec![Inline::Space, s("b"), Inline::Space])],
-            )]
-        ),
-        "{| class=\"wikitable\"\n|+  c\n|-\n! h\n|-\n| b\n|}\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::DefinitionList(vec![(
-                vec![Inline::Space, s("t"), Inline::LineBreak],
-                vec![vec![Block::Plain(vec![
-                    Inline::Space,
-                    s("d"),
-                    Inline::Space
-                ])]],
-            )])]
-        ),
-        "; t<br />\n:  d\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::LineBlock(vec![
-                vec![Inline::Space, s("a"), Inline::Space],
-                vec![Inline::Space, s("b"), Inline::Space],
-            ])]
-        ),
-        "a <br />\nb\n"
-    );
-    assert_eq!(
-        render(
-            "mediawiki",
-            vec![Block::BlockQuote(vec![Block::Para(vec![
-                Inline::Space,
-                s("x"),
-                Inline::Space,
-            ])])]
-        ),
-        "<blockquote> x\n</blockquote>\n"
-    );
-    assert_eq!(
-        render("mediawiki", vec![Block::Para(vec![Inline::Space, s("*x")])]),
-        "<nowiki></nowiki> *x\n"
-    );
-
-    // XWiki: trims list items, keeps spaces on table cells, wraps Para cells.
-    assert_eq!(
-        render(
-            "xwiki",
-            vec![simple_table(
-                vec![],
-                vec![Block::Plain(vec![Inline::Space, s("h")])],
-                vec![Block::Para(vec![s("b"), Inline::Space])],
-            )]
-        ),
-        "|= h\n|(((b \n)))\n"
-    );
-
-    // ZimWiki: keeps table cell spaces and body Para/LineBreak layout.
-    assert_eq!(
-        render(
-            "zimwiki",
-            vec![simple_table(
-                vec![],
-                vec![Block::Plain(vec![Inline::Space, s("h")])],
-                vec![Block::Para(vec![Inline::LineBreak, s("x")])],
-            )]
-        ),
-        "| h  |\n|----|\n|\\nx\n|\n"
-    );
-
-    // DokuWiki: preserves end LineBreak and table cell spaces.
-    assert_eq!(
-        render(
-            "dokuwiki",
-            vec![Block::Para(vec![s("x"), Inline::LineBreak])]
-        ),
-        "x\\\\\n\n"
-    );
-    assert_eq!(
-        render(
-            "dokuwiki",
-            vec![simple_table(
-                vec![Block::Plain(vec![s("c"), Inline::Space])],
-                vec![Block::Plain(vec![Inline::Space, s("h")])],
-                vec![Block::Para(vec![s("x"), Inline::LineBreak])],
-            )]
-        ),
-        "c \n^ h  ^\n|x\\\\ |\n"
-    );
-
-    // Jira: preserves end LineBreak and uses {quote} for multiline blockquotes.
-    assert_eq!(
-        render("jira", vec![Block::Plain(vec![s("x"), Inline::LineBreak])]),
-        "x\n\n"
-    );
-    assert_eq!(
-        render(
-            "jira",
-            vec![Block::BlockQuote(vec![Block::Para(vec![
-                Inline::LineBreak,
-                s("x"),
-            ])])]
-        ),
-        "{quote}\n\nx\n{quote}\n"
-    );
+    let checkbox = ast! { BulletList[[Plain["\u{2610}" _]]] };
+    assert_rows! { render:
+        "mediawiki", checkbox.clone() => "* \u{2610}\n";
+        "xwiki", checkbox => "*. \u{2610}\n";
+        // MediaWiki: edge spaces across block types and LineBreak boundaries.
+        "mediawiki", ast! { BulletList[[Plain[_ "x" SoftBreak]]] } => "* x\n";
+        "mediawiki", ast! { OrderedList (1 Decimal Period) [[Plain[_ "x" _]]] } => "# x\n";
+        "mediawiki", ast! { Header 1 {"h"} ["x" LineBreak] }
+            => "<span id=\"h\"></span>\n= x<br />\n=\n";
+        "mediawiki", vec![simple_table(ast! { Plain[_ "c" _] }, ast! { Plain[_ "h" _] },
+            ast! { Para[_ "b" _] })]
+            => "{| class=\"wikitable\"\n|+  c\n|-\n! h\n|-\n| b\n|}\n";
+        "mediawiki", ast! { DefinitionList[[_ "t" LineBreak] ([Plain[_ "d" _]])] }
+            => "; t<br />\n:  d\n";
+        "mediawiki", ast! { LineBlock[[_ "a" _] [_ "b" _]] } => "a <br />\nb\n";
+        "mediawiki", ast! { BlockQuote[Para[_ "x" _]] } => "<blockquote> x\n</blockquote>\n";
+        "mediawiki", ast! { Para[_ "*x"] } => "<nowiki></nowiki> *x\n";
+        // XWiki: trims list items, keeps spaces on table cells, wraps Para cells.
+        "xwiki", vec![simple_table(vec![], ast! { Plain[_ "h"] }, ast! { Para["b" _] })]
+            => "|= h\n|(((b \n)))\n";
+        // ZimWiki: keeps table cell spaces and body Para/LineBreak layout.
+        "zimwiki", vec![simple_table(vec![], ast! { Plain[_ "h"] }, ast! { Para[LineBreak "x"] })]
+            => "| h  |\n|----|\n|\\nx\n|\n";
+        // DokuWiki: preserves end LineBreak and table cell spaces.
+        "dokuwiki", ast! { Para["x" LineBreak] } => "x\\\\\n\n";
+        "dokuwiki", vec![simple_table(ast! { Plain["c" _] }, ast! { Plain[_ "h"] },
+            ast! { Para["x" LineBreak] })]
+            => "c \n^ h  ^\n|x\\\\ |\n";
+        // Jira: preserves end LineBreak and uses {quote} for multiline blockquotes.
+        "jira", ast! { Plain["x" LineBreak] } => "x\n\n";
+        "jira", ast! { BlockQuote[Para[LineBreak "x"]] } => "{quote}\n\nx\n{quote}\n";
+    }
 }
 
 fn render_dokuwiki_from_mediawiki(text: &str) -> Vec<u8> {
@@ -1030,18 +766,12 @@ fn dokuwiki_table_cell_list_has_one_indent_level_less() {
 fn dokuwiki_code_block_after_item_text_ends_the_item() {
     let s = |v: &str| Inline::Str(v.into());
     let item = |text: &str| {
-        vec![
-            Block::Plain(vec![s(text)]),
-            Block::CodeBlock(Box::new((Attr::default(), "x".into()))),
-        ]
+        ast! { Plain[s(text)] CodeBlock "x" }
     };
-    let doc = Pandoc {
-        blocks: vec![
-            Block::BulletList(vec![item("a"), vec![Block::Plain(vec![s("b")])]]),
-            Block::BulletList(vec![item("c")]),
-            Block::Para(vec![s("z")]),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        (Block::BulletList(vec![item("a"), ast! { Plain["b"] }]))
+        (Block::BulletList(vec![item("c")]))
+        Para["z"]
     };
     let text = super::writer("dokuwiki")
         .expect("dokuwiki writer")
@@ -1080,49 +810,23 @@ fn mediawiki_code_block_keeps_each_highlight_language() {
 
 #[test]
 fn mediawiki_table_row_start_templates_match_pandoc_3_15() {
-    let error_cases = [
-        (
-            "{|\n|-\n{{foo|x}}\n| a\n|}\n",
-            "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^",
-        ),
-        (
-            "{|\n|-\n{{row|a|b}}\n|-\n| c\n|}\n",
-            "Error at (line 4, column 2):\nunexpected '-'\n|-\n ^",
-        ),
-        (
-            "{|\n|-\n{{foo|x}}\n! a\n|}\n",
-            "Error at (line 4, column 1):\nunexpected '!'\n! a\n^",
-        ),
-        (
-            "{|\n|-\n{{foo|x}} | a\n|}\n",
-            "Error at (line 3, column 12):\nunexpected ' '\n{{foo|x}} | a\n           ^",
-        ),
-        (
-            "{|\n|-\n{{foo|x}} hello\n| a\n|}\n",
-            "Error at (line 3, column 11):\nunexpected 'h'\n{{foo|x}} hello\n          ^",
-        ),
-        (
-            "{|\n|-\n  {{foo|x}}\n| a\n|}\n",
-            "Error at (line 3, column 3):\nunexpected '{'\n  {{foo|x}}\n  ^",
-        ),
-        (
-            "{|\n|-\n{{foo|x}}\n{{bar|y}}\n| a\n|}\n",
-            "Error at (line 4, column 1):\nunexpected '{'\n{{bar|y}}\n^",
-        ),
-        (
-            "{|\n|-\n{{foo\n|x}}\n| a\n|}\n",
-            "Error at (line 5, column 2):\nunexpected ' '\n| a\n ^",
-        ),
-        (
-            "{|\n|-\n<!-- c -->\n| a\n|}\n",
-            "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^",
-        ),
-        (
-            "{|\n|-\nhello\n| a\n|}\n",
-            "Error at (line 3, column 1):\nunexpected 'h'\nhello\n^",
-        ),
-    ];
-    for (input, expected) in error_cases {
+    for (input, expected) in rows! {
+        "{|\n|-\n{{foo|x}}\n| a\n|}\n" => "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^";
+        "{|\n|-\n{{row|a|b}}\n|-\n| c\n|}\n"
+            => "Error at (line 4, column 2):\nunexpected '-'\n|-\n ^";
+        "{|\n|-\n{{foo|x}}\n! a\n|}\n" => "Error at (line 4, column 1):\nunexpected '!'\n! a\n^";
+        "{|\n|-\n{{foo|x}} | a\n|}\n"
+            => "Error at (line 3, column 12):\nunexpected ' '\n{{foo|x}} | a\n           ^";
+        "{|\n|-\n{{foo|x}} hello\n| a\n|}\n"
+            => "Error at (line 3, column 11):\nunexpected 'h'\n{{foo|x}} hello\n          ^";
+        "{|\n|-\n  {{foo|x}}\n| a\n|}\n"
+            => "Error at (line 3, column 3):\nunexpected '{'\n  {{foo|x}}\n  ^";
+        "{|\n|-\n{{foo|x}}\n{{bar|y}}\n| a\n|}\n"
+            => "Error at (line 4, column 1):\nunexpected '{'\n{{bar|y}}\n^";
+        "{|\n|-\n{{foo\n|x}}\n| a\n|}\n" => "Error at (line 5, column 2):\nunexpected ' '\n| a\n ^";
+        "{|\n|-\n<!-- c -->\n| a\n|}\n" => "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^";
+        "{|\n|-\nhello\n| a\n|}\n" => "Error at (line 3, column 1):\nunexpected 'h'\nhello\n^";
+    } {
         let err = read("mediawiki", input, &mut Context::pure()).expect_err(input);
         assert_eq!(err.exit_code(), 64, "{input:?}");
         assert_eq!(err.to_string(), expected, "{input:?}");
@@ -1141,14 +845,10 @@ fn mediawiki_table_row_start_templates_match_pandoc_3_15() {
     let Block::Table(table) = &single.blocks[0] else {
         panic!("expected table");
     };
-    assert_eq!(table.bodies[0].body.len(), 1);
-    assert_eq!(
-        table.bodies[0].body[0].cells[0].content,
-        vec![Block::raw_block(
-            Format::new("mediawiki"),
-            "{{foo|x}}".into()
-        )]
-    );
+    assert_rows! {
+        table.bodies[0].body.len() => 1;
+        table.bodies[0].body[0].cells[0].content => ast! { RawBlock "mediawiki" "{{foo|x}}" };
+    }
 
     let multi = read(
         "mediawiki",
@@ -1159,21 +859,11 @@ fn mediawiki_table_row_start_templates_match_pandoc_3_15() {
     let Block::Table(table) = &multi.blocks[0] else {
         panic!("expected table");
     };
-    assert_eq!(table.bodies[0].body[0].cells.len(), 4);
-    assert_eq!(
-        table.bodies[0].body[0].cells[0].content,
-        vec![Block::raw_block(
-            Format::new("mediawiki"),
-            "{{foo|x}}".into()
-        )]
-    );
-    assert_eq!(
-        table.bodies[0].body[0].cells[1].content,
-        vec![Block::raw_block(
-            Format::new("mediawiki"),
-            "{{bar|y}}".into()
-        )]
-    );
+    assert_rows! {
+        table.bodies[0].body[0].cells.len() => 4;
+        table.bodies[0].body[0].cells[0].content => ast! { RawBlock "mediawiki" "{{foo|x}}" };
+        table.bodies[0].body[0].cells[1].content => ast! { RawBlock "mediawiki" "{{bar|y}}" };
+    }
 
     let before_row = read(
         "mediawiki",
@@ -1258,35 +948,28 @@ fn mediawiki_native_mode_reads_cells_after_a_line_that_pandoc_3_15_refuses() {
 
 #[test]
 fn mediawiki_row_can_start_with_comments_then_templates() {
-    for (rows, cells) in [
-        ("|-\n<!-- a\nb -->\n", vec![vec![]]),
-        ("|-\n<!-- a\n\nb -->\n", vec![vec![]]),
-        ("|-\n\n<!-- a\nb -->\n\n", vec![vec![]]),
-        ("|-\n<!-- a --><!-- b\nc -->\n", vec![vec![]]),
-        ("|-\n<!-- a\n|-\n| y\nb -->\n", vec![vec![]]),
-        ("|-\n<!-- a\n|}\nb -->\n", vec![vec![]]),
-        ("|-\n<!-- a\n{|\nb -->\n", vec![vec![]]),
-        ("|-\n<!-- x -->{{tpl}}\n", vec![vec!["{{tpl}}"]]),
-        (
-            "|-\n<!-- x\ny -->{{a}}{{b\n|c}}\n",
-            vec![vec!["{{a}}", "{{b\n|c}}"]],
-        ),
-        ("|-\n<!-- a\nb --> || c\n| d\n", vec![vec!["c", "d"]]),
-        ("|-\n<!-- a -->!! c || d\n", vec![vec!["c", "d"]]),
-        ("|-\n<!-- x -->{{a}}|| b\n", vec![vec!["{{a}}", "b"]]),
-        ("|- <!-- a\nb -->\n| c\n", vec![vec!["c"]]),
-        ("|- <!-- a\n|}\nb -->\n| c\n", vec![vec!["c"]]),
-        ("| a\n|- <!-- a\n\nb -->\n| c\n", vec![vec!["a"], vec!["c"]]),
-    ] {
+    for (rows, cells) in rows! {
+        "|-\n<!-- a\nb -->\n" => vec![vec![]];
+        "|-\n<!-- a\n\nb -->\n" => vec![vec![]];
+        "|-\n\n<!-- a\nb -->\n\n" => vec![vec![]];
+        "|-\n<!-- a --><!-- b\nc -->\n" => vec![vec![]];
+        "|-\n<!-- a\n|-\n| y\nb -->\n" => vec![vec![]];
+        "|-\n<!-- a\n|}\nb -->\n" => vec![vec![]];
+        "|-\n<!-- a\n{|\nb -->\n" => vec![vec![]];
+        "|-\n<!-- x -->{{tpl}}\n" => vec![vec!["{{tpl}}"]];
+        "|-\n<!-- x\ny -->{{a}}{{b\n|c}}\n" => vec![vec!["{{a}}", "{{b\n|c}}"]];
+        "|-\n<!-- a\nb --> || c\n| d\n" => vec![vec!["c", "d"]];
+        "|-\n<!-- a -->!! c || d\n" => vec![vec!["c", "d"]];
+        "|-\n<!-- x -->{{a}}|| b\n" => vec![vec!["{{a}}", "b"]];
+        "|- <!-- a\nb -->\n| c\n" => vec![vec!["c"]];
+        "|- <!-- a\n|}\nb -->\n| c\n" => vec![vec!["c"]];
+        "| a\n|- <!-- a\n\nb -->\n| c\n" => vec![vec!["a"], vec!["c"]];
+    } {
         let text = format!("{{|\n{rows}|}}\nafter\n");
         for mut context in [Context::pure(), native()] {
             let doc = read("mediawiki", &text, &mut context).expect(rows);
             assert_eq!(body_cells(&doc), cells, "{text:?}");
-            assert_eq!(
-                doc.blocks[1..],
-                [Block::Para(vec![Inline::Str("after".into())])],
-                "{text:?}"
-            );
+            assert_eq!(doc.blocks[1..], [Block::Para(ast! { "after" })], "{text:?}");
         }
     }
 }
@@ -1320,50 +1003,21 @@ fn mediawiki_comment_in_a_cell_does_not_hide_the_end_of_the_table() {
 
 #[test]
 fn mediawiki_row_start_errors_give_the_position_of_pandoc_3_15() {
-    for (row, expected) in [
-        (
-            "<!-- a\nb -->\n| c",
-            "(line 5, column 2):\nunexpected ' '\n| c\n ^",
-        ),
-        (
-            "<!-- a\nb --> c",
-            "(line 4, column 7):\nunexpected 'c'\nb --> c\n      ^",
-        ),
-        (
-            "<!-- a -->\n<!-- b -->",
-            "(line 4, column 1):\nunexpected '<'\n<!-- b -->\n^",
-        ),
-        (
-            "<!-- a -->{{t}}\n| c",
-            "(line 4, column 2):\nunexpected ' '\n| c\n ^",
-        ),
-        (
-            "{{t}}<!-- a -->",
-            "(line 3, column 6):\nunexpected '<'\n{{t}}<!-- a -->\n     ^",
-        ),
-        (
-            "<!-- a -->{{=x}}",
-            "(line 3, column 13):\nunexpected '='\n<!-- a -->{{=x}}\n            ^",
-        ),
-        (
-            "{{#if:x}}",
-            "(line 3, column 3):\nunexpected '#'\n{{#if:x}}\n  ^",
-        ),
-        (
-            "{{{x}}}",
-            "(line 3, column 4):\nunexpected '{'\n{{{x}}}\n   ^",
-        ),
-        ("{|\n| c\n|}", "(line 3, column 2):\nunexpected '|'\n{|\n ^"),
-        ("é", "(line 3, column 1):\nunexpected '\\233'\né\n^"),
-        (
-            "<!-- a",
-            "(line 6, column 1):\nunexpected end of input\n\n^",
-        ),
-        (
-            "<!-- a -->{{t",
-            "(line 6, column 1):\nunexpected end of input\n\n^",
-        ),
-    ] {
+    for (row, expected) in rows! {
+        "<!-- a\nb -->\n| c" => "(line 5, column 2):\nunexpected ' '\n| c\n ^";
+        "<!-- a\nb --> c" => "(line 4, column 7):\nunexpected 'c'\nb --> c\n      ^";
+        "<!-- a -->\n<!-- b -->" => "(line 4, column 1):\nunexpected '<'\n<!-- b -->\n^";
+        "<!-- a -->{{t}}\n| c" => "(line 4, column 2):\nunexpected ' '\n| c\n ^";
+        "{{t}}<!-- a -->" => "(line 3, column 6):\nunexpected '<'\n{{t}}<!-- a -->\n     ^";
+        "<!-- a -->{{=x}}"
+            => "(line 3, column 13):\nunexpected '='\n<!-- a -->{{=x}}\n            ^";
+        "{{#if:x}}" => "(line 3, column 3):\nunexpected '#'\n{{#if:x}}\n  ^";
+        "{{{x}}}" => "(line 3, column 4):\nunexpected '{'\n{{{x}}}\n   ^";
+        "{|\n| c\n|}" => "(line 3, column 2):\nunexpected '|'\n{|\n ^";
+        "é" => "(line 3, column 1):\nunexpected '\\233'\né\n^";
+        "<!-- a" => "(line 6, column 1):\nunexpected end of input\n\n^";
+        "<!-- a -->{{t" => "(line 6, column 1):\nunexpected end of input\n\n^";
+    } {
         let text = format!("{{|\n|-\n{row}\n|}}\n");
         let error = read("mediawiki", &text, &mut Context::pure()).expect_err(row);
         assert_eq!(

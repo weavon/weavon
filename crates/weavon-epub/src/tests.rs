@@ -2,6 +2,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::{Context, Error, FormatSpec, MediaItem, PureHost, ReaderOptions, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#;
 const OPF: &str = r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Book</dc:title><dc:creator>A</dc:creator><dc:creator>B</dc:creator></metadata><manifest><item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/><item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>"#;
 
@@ -149,16 +151,10 @@ fn reads_spine_metadata_links_and_cover() {
         Inline::Link(b) | Inline::Image(b) => urls.push(b.2.url.clone()),
         _ => {}
     });
-    assert_eq!(
-        urls,
-        [
-            "images/cover.png",
-            "#one.xhtml_local",
-            "#two.xhtml_other",
-            "images/cover.png"
-        ]
-    );
-    assert_eq!(context.media.len(), 1);
+    assert_rows! {
+        urls => ["images/cover.png", "#one.xhtml_local", "#two.xhtml_other", "images/cover.png"];
+        context.media.len() => 1;
+    }
     assert!(matches!(doc.blocks.last(), Some(Block::Header(b)) if b.1.id == "two.xhtml_other"));
 }
 
@@ -170,13 +166,10 @@ fn native_links_find_table_and_figure_ids() {
         r##"<table id="hours"><tbody><tr><td>12</td></tr></tbody></table>
         <figure id="map"><img src="images/cover.png" alt="Map"/><figcaption>Map</figcaption></figure>"##,
     );
-    for (mode, expected_ids) in [
-        (
-            weavon_core::CompatMode::Native,
-            ["two.xhtml_hours", "two.xhtml_map"],
-        ),
-        (weavon_core::CompatMode::Pandoc, ["hours", "map"]),
-    ] {
+    for (mode, expected_ids) in rows! {
+        weavon_core::CompatMode::Native => ["two.xhtml_hours", "two.xhtml_map"];
+        weavon_core::CompatMode::Pandoc => ["hours", "map"];
+    } {
         let doc = read(&bytes, &mut Context::pure().with_compat(mode)).unwrap();
         let mut ids = Vec::new();
         for block in &doc.blocks {
@@ -204,16 +197,12 @@ fn native_links_keep_chapters_with_the_same_filename_distinct() {
         .replace("two.xhtml", "south/details.xhtml");
     let bytes = fixture_chapters(
         &package,
-        [
-            (
-                "OPS/north/details.xhtml",
-                r##"<h1 id="summary">North</h1><p><a href="../south/details.xhtml#summary">South</a> <a href="../south/details.xhtml">South chapter</a></p>"##,
-            ),
-            (
-                "OPS/south/details.xhtml",
-                r##"<h1 id="summary">South</h1><p><a href="#summary">Here</a></p>"##,
-            ),
-        ],
+        rows! {
+            "OPS/north/details.xhtml"
+                => r##"<h1 id="summary">North</h1><p><a href="../south/details.xhtml#summary">South</a> <a href="../south/details.xhtml">South chapter</a></p>"##;
+            "OPS/south/details.xhtml"
+                => r##"<h1 id="summary">South</h1><p><a href="#summary">Here</a></p>"##;
+        },
     );
     let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
     let doc = read(&bytes, &mut context).unwrap();
@@ -368,8 +357,7 @@ fn native_mode_refuses_a_chapter_that_uses_an_external_entity() {
     compat.set_compat_mode(CompatMode::Pandoc);
     let doc = read(&bytes, &mut compat).unwrap();
     assert!(
-        doc.blocks
-            .contains(&Block::Para(vec![Inline::Str("&xxe;".into())])),
+        doc.blocks.contains(&Block::Para(ast! { "&xxe;" })),
         "{:?}",
         doc.blocks
     );
@@ -401,10 +389,7 @@ fn charges_archive_and_table_budgets_across_chapters() {
 #[test]
 fn allows_empty_subdirectory_and_rejects_non_alphanumeric_names() {
     let writer = super::writer("epub3").unwrap();
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::HorizontalRule],
-    };
+    let doc = doc! { HorizontalRule };
     let mut options = WriterOptions::default();
     let mut context = Context::pure();
     for name in ["a_b", "a-b", "../bad", "é"] {
@@ -462,37 +447,19 @@ fn stores_mimetype_first_and_keeps_a_separate_cover_resource() {
         assert_eq!(&bytes[8..10], &[0, 0]);
         assert_eq!(&bytes[28..30], &[0, 0]);
         let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
-        assert_eq!(
-            zip.entry_names(),
-            [
-                "mimetype",
-                "META-INF/container.xml",
-                "META-INF/com.apple.ibooks.display-options.xml",
-                "EPUB/content.opf",
-                "EPUB/toc.ncx",
-                "EPUB/nav.xhtml",
-                "EPUB/text/title_page.xhtml",
-                "EPUB/styles/stylesheet1.css",
-                "EPUB/media/file1.png",
-                "EPUB/media/file0.png",
-                "EPUB/media/file2.png",
-                "EPUB/text/cover.xhtml",
-                "EPUB/text/ch001.xhtml",
-                "EPUB/fonts/font.ttf",
-            ]
-        );
-        assert_eq!(
-            zip.read("mimetype").unwrap().unwrap(),
-            b"application/epub+zip"
-        );
-        assert_eq!(
-            zip.read("EPUB/media/file0.png").unwrap().unwrap(),
-            zip.read("EPUB/media/file2.png").unwrap().unwrap()
-        );
-        assert_eq!(
-            zip.read("EPUB/fonts/font.ttf").unwrap().unwrap(),
-            b"second font"
-        );
+        assert_rows! {
+            zip.entry_names()
+                => ["mimetype", "META-INF/container.xml",
+                    "META-INF/com.apple.ibooks.display-options.xml", "EPUB/content.opf",
+                    "EPUB/toc.ncx", "EPUB/nav.xhtml", "EPUB/text/title_page.xhtml",
+                    "EPUB/styles/stylesheet1.css", "EPUB/media/file1.png", "EPUB/media/file0.png",
+                    "EPUB/media/file2.png", "EPUB/text/cover.xhtml", "EPUB/text/ch001.xhtml",
+                    "EPUB/fonts/font.ttf"];
+            zip.read("mimetype").unwrap().unwrap() => b"application/epub+zip";
+            zip.read("EPUB/media/file0.png").unwrap().unwrap()
+                => zip.read("EPUB/media/file2.png").unwrap().unwrap();
+            zip.read("EPUB/fonts/font.ttf").unwrap().unwrap() => b"second font";
+        }
         let package = String::from_utf8(zip.read("EPUB/content.opf").unwrap().unwrap()).unwrap();
         let cover = package.find("href=\"media/file2.png\"").unwrap();
         let second = package.find("href=\"media/file1.png\"").unwrap();
@@ -540,7 +507,6 @@ fn enforces_nesting_on_a_two_mib_stack() {
 
 #[test]
 fn embeds_remote_images_and_warns_on_fetch_failure() {
-    use weavon_ast::MathType;
     use weavon_core::{Host, HtmlMathMethod, Text};
 
     struct WebTex;
@@ -563,17 +529,10 @@ fn embeds_remote_images_and_warns_on_fetch_failure() {
             Ok((b"img".to_vec(), Some("image/png".into())))
         }
     }
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![
-            Inline::Math(MathType::InlineMath, "x=2".into()),
-            Inline::image(
-                Attr::default(),
-                Vec::new(),
-                Target::new("https://example.test/photo.png", ""),
-            ),
-            Inline::image(Attr::default(), Vec::new(), Target::new("//example.test/missing.png", "")),
-        ]), Block::raw_block(weavon_ast::Format::new("html"), r#"<svg><image xlink:href="untouched.png" /></svg><video src="video.mp4" poster="poster.png"><source src="movie.webm" /><track src="track.vtt" /></video><audio src="sound.mp3" />"#.into())],
+    let doc = doc! {
+        Para[Math InlineMath "x=2" Image[] -> "https://example.test/photo.png"
+            Image[] -> "//example.test/missing.png"]
+        RawBlock "html" r#"<svg><image xlink:href="untouched.png" /></svg><video src="video.mp4" poster="poster.png"><source src="movie.webm" /><track src="track.vtt" /></video><audio src="sound.mp3" />"#
     };
     let mut context = Context::new(Box::new(WebTex));
     let mut options = WriterOptions::default();
@@ -609,10 +568,7 @@ fn skips_title_page_fields_when_title_page_is_disabled() {
     let mut doc = Pandoc::default();
     doc.meta.insert(
         "abstract",
-        MetaValue::MetaBlocks(vec![Block::code_block(
-            Attr::new("", vec!["rust".into()], Vec::new()),
-            "fn main() {}".into(),
-        )]),
+        MetaValue::MetaBlocks(ast! { CodeBlock {"" "rust"} "fn main() {}" }),
     );
     let writer = super::writer("epub3").unwrap();
     let mut options = WriterOptions::default();
@@ -638,7 +594,7 @@ fn many_chapters_with_large_unused_template_variables() {
         doc.blocks.push(Block::header(
             1,
             Attr::new(format!("chapter-{index}"), Vec::new(), Vec::new()),
-            vec![Inline::Str("Chapter".into())],
+            ast! { "Chapter" },
         ));
     }
     let writer = super::writer("epub3").unwrap();
@@ -837,8 +793,7 @@ fn source_date_epoch_gives_byte_identical_epubs() {
     let mut doc = Pandoc::default();
     doc.meta
         .insert("title", MetaValue::MetaString("Book".into()));
-    doc.blocks
-        .push(Block::Para(vec![Inline::Str("Same bytes".into())]));
+    doc.blocks.push(Block::Para(ast! { "Same bytes" }));
     let write = |format: &str, context: &mut Context| {
         super::writer(format)
             .unwrap()
@@ -886,21 +841,12 @@ fn source_date_epoch_gives_byte_identical_epubs() {
 fn custom_epub_template_keeps_page_titles_and_endings() {
     let doc = Pandoc {
         meta: Meta(
-            [(
-                "title".into(),
-                MetaValue::MetaInlines(vec![Inline::Str("Book".into())]),
-            )]
+            rows! {
+                "title".into() => MetaValue::MetaInlines(ast! { "Book" });
+            }
             .into(),
         ),
-        blocks: vec![
-            Block::Para(vec![Inline::Str("Introduction".into())]),
-            Block::header(
-                1,
-                Attr::default(),
-                vec![Inline::Emph(vec![Inline::Str("Chapter".into())])],
-            ),
-            Block::Para(vec![Inline::Str("Text".into())]),
-        ],
+        blocks: ast! { Para["Introduction"] Header 1 [Emph["Chapter"]] Para["Text"] },
     };
     for (ending, expected) in [("", ""), ("\n", "\n"), ("\n\n", "\n")] {
         let mut options = WriterOptions::default();
@@ -936,20 +882,9 @@ fn bundles_media_bag_svg_with_manifest_type_and_spine_svg_property() {
     use weavon_core::CompatMode;
 
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40"><rect x="2" y="2" width="116" height="36" fill="#eef2ff" stroke="#333"/></svg>"##;
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![
-            Block::header(
-                1,
-                Attr::new("ch1", Vec::new(), Vec::new()),
-                vec![Inline::Str("Diagrams".into())],
-            ),
-            Block::Para(vec![Inline::image(
-                Attr::default(),
-                vec![Inline::Str("Flowchart".into())],
-                Target::new("media/diagram-abcdef012345.svg", ""),
-            )]),
-        ],
+    let doc = doc! {
+        Header 1 {"ch1"} ["Diagrams"]
+        Para[Image["Flowchart"] -> "media/diagram-abcdef012345.svg"]
     };
 
     let mut native_ctx = Context::pure();
@@ -991,22 +926,11 @@ fn bundles_media_bag_svg_with_manifest_type_and_spine_svg_property() {
 
 #[test]
 fn native_epub3_emits_svg_property_only_for_inline_svg() {
-    use weavon_ast::Format;
     use weavon_core::CompatMode;
 
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![
-            Block::header(
-                1,
-                Attr::new("ch1", Vec::new(), Vec::new()),
-                vec![Inline::Str("Inline".into())],
-            ),
-            Block::raw_block(
-                Format("html".into()),
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#.into(),
-            ),
-        ],
+    let doc = doc! {
+        Header 1 {"ch1"} ["Inline"]
+        RawBlock "html" r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Native);
     let epub = super::writer("epub3")
@@ -1029,24 +953,9 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
     use weavon_archive::xml::{XmlBudget, XmlOptions};
     use weavon_core::CompatMode;
 
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![Inline::span(
-            Attr::new(
-                "",
-                Vec::new(),
-                vec![
-                    ("@click".into(), "f".into()),
-                    (":class".into(), "g".into()),
-                    ("v-on:click".into(), "h".into()),
-                    ("xml:1abc".into(), "i".into()),
-                    ("xml:-k".into(), "j".into()),
-                    ("xml:lang".into(), "en".into()),
-                    ("title".into(), "ok".into()),
-                ],
-            ),
-            vec![Inline::Str("x".into())],
-        )])],
+    let doc = doc! {
+        Para[Span {"", "@click" = "f", ":class" = "g", "v-on:click" = "h", "xml:1abc" = "i",
+            "xml:-k" = "j", "xml:lang" = "en", "title" = "ok"} ["x"]]
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
@@ -1071,30 +980,17 @@ fn compat_epub2_strips_invalid_xml_attribute_names() {
 #[test]
 fn compat_epub2_balances_unmatched_closing_raw_html_and_sanitizes_raw_attrs() {
     use weavon_archive::xml::{XmlBudget, XmlOptions};
-    use weavon_ast::Format;
+
     use weavon_core::CompatMode;
 
-    for (label, blocks) in [
-        (
-            "stray-close-div",
-            vec![
-                Block::Plain(vec![Inline::Str(
-                    r#"<div @click="x" :class="y" 1a="b">hello"#.into(),
-                )]),
-                Block::raw_block(Format("html".into()), "</div>".into()),
-            ],
-        ),
-        (
-            "raw-invalid-attrs-and-misnested",
-            vec![
-                Block::raw_block(
-                    Format("html".into()),
-                    r#"<div @click="x" :class="y" 1a="b">hello</div>"#.into(),
-                ),
-                Block::raw_block(Format("html".into()), "<div><b><i>x</b></i>".into()),
-            ],
-        ),
-    ] {
+    for (label, blocks) in rows! {
+        "stray-close-div"
+            => ast! { Plain[r#"<div @click="x" :class="y" 1a="b">hello"#]
+                RawBlock "html" "</div>" };
+        "raw-invalid-attrs-and-misnested"
+            => ast! { RawBlock "html" r#"<div @click="x" :class="y" 1a="b">hello</div>"#
+                RawBlock "html" "<div><b><i>x</b></i>" };
+    } {
         let mut meta = Meta::default();
         meta.insert("title", MetaValue::MetaString("Example".into()));
         let doc = Pandoc { meta, blocks };
@@ -1140,18 +1036,9 @@ fn compat_epub2_filters_non_epub2_attributes_to_match_pandoc() {
             ],
         )
     };
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![
-            Block::Para(vec![Inline::span(
-                attrs("sp1", "scls"),
-                vec![Inline::Str("span".into())],
-            )]),
-            Block::div(
-                attrs("dv1", "dcls"),
-                vec![Block::Para(vec![Inline::Str("div".into())])],
-            ),
-        ],
+    let doc = doc! {
+        Para[(Inline::span(attrs("sp1", "scls"), ast! { "span" }))]
+        (Block::div(attrs("dv1", "dcls"), ast! { Para["div"] }))
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
@@ -1227,14 +1114,11 @@ fn percent_encoded_embedded_image_survives_epub_round_trip() {
             urls.push(b.2.url.as_str().to_owned());
         }
     });
-    assert_eq!(urls, ["images/front%20cover.png"]);
-    assert_eq!(
-        context
-            .media
-            .get("images/front%20cover.png")
-            .map(|item| item.contents.as_slice()),
-        Some(png)
-    );
+    assert_rows! {
+        urls => ["images/front%20cover.png"];
+        context.media.get("images/front%20cover.png").map(|item| item.contents.as_slice())
+            => Some(png);
+    }
 
     let out_epub = super::writer("epub3")
         .unwrap()
@@ -1313,17 +1197,14 @@ fn chapter_dom_allocation_enforces_xml_memory_budget_across_modes() {
 #[test]
 fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
     use weavon_archive::xml::{XmlBudget, XmlOptions};
-    use weavon_ast::Format;
+
     use weavon_core::CompatMode;
 
     let mut meta = Meta::default();
     meta.insert("title", MetaValue::MetaString("Example".into()));
     let valid_doc = Pandoc {
         meta: meta.clone(),
-        blocks: vec![Block::raw_block(
-            Format("html".into()),
-            r#"<div data-café="été">été</div>"#.into(),
-        )],
+        blocks: ast! { RawBlock "html" r#"<div data-café="été">été</div>"# },
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
@@ -1366,16 +1247,10 @@ fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
 
     let repair_doc = Pandoc {
         meta,
-        blocks: vec![
-            Block::raw_block(
-                Format("html".into()),
-                r#"<div data-café="été">été</div>"#.into(),
-            ),
-            Block::raw_block(
-                Format("html".into()),
-                r#"<div @click="x" :class="y" 1a="b"><b><i>broken</b></i></div>"#.into(),
-            ),
-        ],
+        blocks: ast! {
+            RawBlock "html" r#"<div data-café="été">été</div>"#
+            RawBlock "html" r#"<div @click="x" :class="y" 1a="b"><b><i>broken</b></i></div>"#
+        },
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
@@ -1423,7 +1298,7 @@ fn compat_epub2_preserves_unicode_xml_attr_names_and_rejects_invalid_names() {
 #[test]
 fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructions() {
     use weavon_archive::xml::{XmlBudget, XmlOptions};
-    use weavon_ast::Format;
+
     use weavon_core::CompatMode;
 
     let template_src = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:q="urn:test"><head><title>T</title></head><body><span q:note="kept">text</span><?check row?>$body$</body></html>"#;
@@ -1439,7 +1314,7 @@ fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructi
     meta.insert("title", MetaValue::MetaString("Example".into()));
     let valid_doc = Pandoc {
         meta: meta.clone(),
-        blocks: vec![Block::Para(vec![Inline::Str("Hello".into())])],
+        blocks: ast! { Para["Hello"] },
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")
@@ -1471,10 +1346,7 @@ fn compat_epub2_preserves_inherited_template_namespaces_and_processing_instructi
 
     let repair_doc = Pandoc {
         meta,
-        blocks: vec![Block::raw_block(
-            Format("html".into()),
-            "<div><b><i>broken</b></i>".into(),
-        )],
+        blocks: ast! { RawBlock "html" "<div><b><i>broken</b></i>" },
     };
     let mut ctx = Context::pure().with_compat(CompatMode::Pandoc);
     let epub = super::writer("epub2")

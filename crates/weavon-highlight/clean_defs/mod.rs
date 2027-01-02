@@ -4,6 +4,70 @@
 //! `build.rs` packs into `syntaxes.bin`. At run time, `src/clean/mod.rs` decodes
 //! a language at its first use.
 
+/// Adds rows to a context builder. `Matcher => attribute, switch, options;` is
+/// a rule, and a rule without a switch stays in the context.
+macro_rules! rules {
+    ($c:expr;) => { $c };
+    ($c:expr; include $target:expr; $($rest:tt)*) => { rules!($c.include($target); $($rest)*) };
+    ($c:expr; end $to:expr; $($rest:tt)*) => { rules!($c.line_end($to); $($rest)*) };
+    ($c:expr; otherwise $to:expr; $($rest:tt)*) => { rules!($c.fallthrough($to); $($rest)*) };
+    ($c:expr; leave $to:expr; $($rest:tt)*) => {
+        rules!($c.fallthrough($to).line_end($to); $($rest)*)
+    };
+    ($c:expr; empty $to:expr; $($rest:tt)*) => { rules!($c.line_empty($to); $($rest)*) };
+    ($c:expr; if $cond:expr => { $($then:tt)* } $(else { $($other:tt)* })?; $($rest:tt)*) => {
+        rules!({
+            let c = $c;
+            if $cond { rules!(c; $($then)*) } else { rules!(c; $($($other)*)?) }
+        }; $($rest)*)
+    };
+    ($c:expr; for $item:pat in ($items:expr) { $($rows:tt)* }; $($rest:tt)*) => {
+        rules!($items.fold($c, |c, $item| rules!(c; $($rows)*)); $($rest)*)
+    };
+    ($c:expr; dynamic; $($rest:tt)*) => { rules!($c.dynamic(); $($rest)*) };
+    ($c:expr; use |$name:ident| $body:expr; $($rest:tt)*) => {
+        rules!({ let $name = $c; $body }; $($rest)*)
+    };
+    ($c:expr; use $($f:ident)::+; $($rest:tt)*) => { rules!($($f)::+($c); $($rest)*) };
+    ($c:expr; use $($f:ident)::+($($arg:expr),*); $($rest:tt)*) => {
+        rules!($($f)::+($c, $($arg),*); $($rest)*)
+    };
+    ($c:expr; words $($list:literal $attr:ident),*; $($rest:tt)*) => {
+        rules!($c$(.rule(M::Kw($list), $attr, Stay))*; $($rest)*)
+    };
+    ($c:expr; words_i $($list:literal $attr:ident),*; $($rest:tt)*) => {
+        rules!($c$(.rule(M::KwI($list), $attr, Stay))*; $($rest)*)
+    };
+    ($c:expr; matcher $m:expr => $attr:expr $(, $to:expr)?; $($rest:tt)*) => {
+        rules!($c.rule($m, $attr, rules!(@to $($to)?)); $($rest)*)
+    };
+    ($c:expr; pattern $re:expr => $attr:expr $(, $to:expr)?; $($rest:tt)*) => {
+        rules!($c.rule_pattern($re, $attr, rules!(@to $($to)?)); $($rest)*)
+    };
+    ($c:expr; ahead $re:expr => $attr:expr $(, $to:expr)?; $($rest:tt)*) => {
+        rules!($c.lookahead_pattern($re, $attr, rules!(@to $($to)?)); $($rest)*)
+    };
+    ($c:expr; $m:ident$(($($arg:expr),*))? => $attr:expr $(, $to:expr)?; $($rest:tt)*) => {
+        rules!($c.rule(M::$m$(($($arg),*))?, $attr, rules!(@to $($to)?)); $($rest)*)
+    };
+    ($c:expr; $m:ident$(($($arg:expr),*))? => $attr:expr, $to:expr, with $opts:expr; $($rest:tt)*) => {
+        rules!($c.rule_with(M::$m$(($($arg),*))?, $attr, $to, $opts); $($rest)*)
+    };
+    ($c:expr; $m:ident$(($($arg:expr),*))? => $attr:expr, $to:expr, $($opt:ident$(($n:expr))?).+; $($rest:tt)*) => {
+        rules!($c.rule_with(M::$m$(($($arg),*))?, $attr, $to, $crate::clean_defs::opts()$(.$opt($($n)?))+); $($rest)*)
+    };
+    (@to) => { Stay };
+    (@to $to:expr) => { $to };
+}
+
+/// Adds contexts to a language. Each context is its name, its attribute and its
+/// `rules!` rows.
+macro_rules! contexts {
+    ($lang:expr; $($name:expr, $attr:tt { $($rows:tt)* })*) => {
+        $lang$(.context($name, $attr, |c| rules!(c; $($rows)*)))*
+    };
+}
+
 mod apache;
 mod asm;
 mod awk;
@@ -451,8 +515,8 @@ impl Lang {
         self
     }
 
-    pub(crate) fn list(mut self, name: &str, words: &[&str]) -> Lang {
-        let mut items: Vec<String> = words.iter().map(|w| (*w).to_string()).collect();
+    pub(crate) fn list(mut self, name: &str, words: &str) -> Lang {
+        let mut items: Vec<String> = words.split_whitespace().map(str::to_string).collect();
         items.sort();
         items.dedup();
         self.lists.insert(name.to_string(), CleanList::Words(items));

@@ -5,6 +5,8 @@
 use weavon_ast::{Attr, Block, Meta, Pandoc};
 use weavon_core::{Context, HighlightMethod, LoadedFile, LogMessage, Output, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(attr: Attr, code: &str, options: &WriterOptions) -> TestResult<(String, Vec<LogMessage>)> {
@@ -33,20 +35,14 @@ fn class(name: &str) -> Attr {
 
 #[test]
 fn the_selected_style_gives_the_colours() -> TestResult {
-    for (style, expected) in [
-        (
-            "pygments",
-            "    ~[0m~[0m~[22;23;24m~[31;22;23;24m<~[0m~[22;23;24m~[32;1;23;24mb~[0m~[22;23;24m~[31;22;23;24m>~[0m~[22;23;24m~[91;1;23;24m&~[0m~[22;23;24m~[0m~[0m",
-        ),
-        (
-            "kate",
-            "    ~[0m~[30;107;22;23;24m~[36;107;22;23;24m<~[30;107;22;23;24m~[30;107;1;23;24mb~[30;107;22;23;24m~[36;107;22;23;24m>~[30;107;22;23;24m~[31;107;22;23;4m&~[30;107;22;23;24m~[0m~[0m",
-        ),
-        (
-            "monochrome",
-            "    ~[0m~[0m~[22;23;24m~[0m~[22;23;4m<~[0m~[22;23;24m~[0m~[1;23;24mb~[0m~[22;23;24m~[0m~[22;23;4m>~[0m~[22;23;24m~[0m~[1;23;24m&~[0m~[22;23;24m~[0m~[0m",
-        ),
-    ] {
+    for (style, expected) in rows! {
+        "pygments"
+            => "    ~[0m~[0m~[22;23;24m~[31;22;23;24m<~[0m~[22;23;24m~[32;1;23;24mb~[0m~[22;23;24m~[31;22;23;24m>~[0m~[22;23;24m~[91;1;23;24m&~[0m~[22;23;24m~[0m~[0m";
+        "kate"
+            => "    ~[0m~[30;107;22;23;24m~[36;107;22;23;24m<~[30;107;22;23;24m~[30;107;1;23;24mb~[30;107;22;23;24m~[36;107;22;23;24m>~[30;107;22;23;24m~[31;107;22;23;4m&~[30;107;22;23;24m~[0m~[0m";
+        "monochrome"
+            => "    ~[0m~[0m~[22;23;24m~[0m~[22;23;4m<~[0m~[22;23;24m~[0m~[1;23;24mb~[0m~[22;23;24m~[0m~[22;23;4m>~[0m~[22;23;24m~[0m~[1;23;24m&~[0m~[22;23;24m~[0m~[0m";
+    } {
         let mut options = WriterOptions::default();
         options.highlight_style = Some(style.into());
         let (text, log) = write(class("html"), "<b>&", &options)?;
@@ -83,13 +79,10 @@ fn the_idiomatic_method_gives_plain_code_and_a_warning() -> TestResult {
     options.highlight_method = HighlightMethod::Idiomatic;
     for attr in [class("html"), Attr::default()] {
         let (text, log) = write(attr, "<b>", &options)?;
-        assert_eq!(text, "    ~[22m~[23m~[31m~[49m~[24m~[29m<b>~[0m");
-        assert_eq!(
-            log,
-            [LogMessage::CouldNotHighlight(
-                "no idiomatic highlighting in ANSI".into()
-            )]
-        );
+        assert_rows! {
+            text => "    ~[22m~[23m~[31m~[49m~[24m~[29m<b>~[0m";
+            log => [LogMessage::CouldNotHighlight("no idiomatic highlighting in ANSI".into())];
+        }
     }
     Ok(())
 }

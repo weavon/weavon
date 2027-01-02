@@ -21,30 +21,20 @@ fn vimdoc_writer_pads_header_below_level_one_like_pandoc() -> TestResult {
             format!("{:<74}\n", "a")
         );
     }
-    assert_eq!(
-        write("vimdoc", vec![header(0, "x", "a")])?,
-        format!("a{}*x*\n", " ".repeat(70))
-    );
-    assert_eq!(
-        write("vimdoc", vec![header(0, "", "a"), header(1, "", "b")])?,
-        format!("{:<74}\n\n{}\n{:<74}\n", "a", "=".repeat(72), "b")
-    );
+    assert_rows! { write("vimdoc")?:
+        vec![header(0, "x", "a")] => format!("a{}*x*\n", " ".repeat(70));
+        vec![header(0, "", "a"), header(1, "", "b")]
+            => format!("{:<74}\n\n{}\n{:<74}\n", "a", "=".repeat(72), "b");
+    }
     Ok(())
 }
 
 #[test]
 fn vimdoc_writer_keeps_header_rules_from_level_one() -> TestResult {
-    assert_eq!(
-        write("vimdoc", vec![header(1, "", "a")])?,
-        format!("{}\n{:<74}\n", "=".repeat(72), "a")
-    );
-    assert_eq!(
-        write("vimdoc", vec![header(2, "", "a")])?,
-        format!("{}\n{:<74}\n", "-".repeat(72), "a")
-    );
-    assert_eq!(
-        write("vimdoc", vec![header(4, "", "a")])?,
-        format!("{:<74}\n", "a")
-    );
+    assert_rows! { write("vimdoc")?:
+        vec![header(1, "", "a")] => format!("{}\n{:<74}\n", "=".repeat(72), "a");
+        vec![header(2, "", "a")] => format!("{}\n{:<74}\n", "-".repeat(72), "a");
+        vec![header(4, "", "a")] => format!("{:<74}\n", "a");
+    }
     Ok(())
 }

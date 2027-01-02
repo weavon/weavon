@@ -4,6 +4,8 @@ use serde_json::json;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::{Context, Error, Extension, Reader, ReaderOptions, Result, Sources};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn read_in(input: &str, context: &mut Context) -> Result<Pandoc> {
     let Some(Reader::Text(reader)) = weavon_light::reader("opml") else {
         return Err(Error::App("Missing OPML reader.".into()));
@@ -31,34 +33,25 @@ fn heading(level: i64, text: &str) -> Block {
 // The expected blocks are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 #[test]
 fn outlines_are_read_at_any_place() -> Result<()> {
-    let cases: &[(&str, &[(i64, &str)])] = &[
-        (r#"<outline text="a"/>"#, &[(1, "a")]),
-        (r#"<opml><outline text="a"/></opml>"#, &[(1, "a")]),
-        ("<body><outline/></body>", &[(1, "")]),
-        (
-            r#"<outline text="A"/><outline text="B"/>"#,
-            &[(1, "A"), (1, "B")],
-        ),
-        (r#"hello <outline text="A"/>"#, &[(1, "A")]),
-        (r#"<foo><outline text="a"/></foo>"#, &[(1, "a")]),
-        (
-            r#"<opml><head><outline text="h"/></head><outline text="z"/><body><outline text="a"/></body><body><outline text="b"/></body></opml>"#,
-            &[(1, "h"), (1, "z"), (1, "a"), (1, "b")],
-        ),
-        (
-            r#"<outline text="a"><foo><outline text="b"/></foo></outline>tail"#,
-            &[(1, "a"), (2, "b")],
-        ),
-        (
-            r#"<?xml version="1.0"?><!DOCTYPE opml [<!ENTITY z "zed">]><outline text="&z;"/><!-- c --><outline text="&z;"/>"#,
-            &[(1, "zed"), (1, "zed")],
-        ),
-        (r#"<title>T<outline text="x"/></title>"#, &[]),
-        (r#"<x:outline text="r"/>"#, &[(1, "r")]),
-        (r#"<1 text="1"/><outline text="2"/>"#, &[(1, "2")]),
-        ("plain", &[]),
-        ("", &[]),
-    ];
+    let cases: &[(&str, &[(i64, &str)])] = &rows! {
+        r#"<outline text="a"/>"# => &[(1, "a")];
+        r#"<opml><outline text="a"/></opml>"# => &[(1, "a")];
+        "<body><outline/></body>" => &[(1, "")];
+        r#"<outline text="A"/><outline text="B"/>"# => &[(1, "A"), (1, "B")];
+        r#"hello <outline text="A"/>"# => &[(1, "A")];
+        r#"<foo><outline text="a"/></foo>"# => &[(1, "a")];
+        r#"<opml><head><outline text="h"/></head><outline text="z"/><body><outline text="a"/></body><body><outline text="b"/></body></opml>"#
+            => &[(1, "h"), (1, "z"), (1, "a"), (1, "b")];
+        r#"<outline text="a"><foo><outline text="b"/></foo></outline>tail"#
+            => &[(1, "a"), (2, "b")];
+        r#"<?xml version="1.0"?><!DOCTYPE opml [<!ENTITY z "zed">]><outline text="&z;"/><!-- c --><outline text="&z;"/>"#
+            => &[(1, "zed"), (1, "zed")];
+        r#"<title>T<outline text="x"/></title>"# => &[];
+        r#"<x:outline text="r"/>"# => &[(1, "r")];
+        r#"<1 text="1"/><outline text="2"/>"# => &[(1, "2")];
+        "plain" => &[];
+        "" => &[];
+    };
     for &(input, expected) in cases {
         let expected: Vec<Block> = expected
             .iter()
@@ -79,28 +72,18 @@ fn metadata_is_read_at_any_place_and_the_last_value_wins() -> Result<()> {
             MetaValue::MetaInlines(vec![Inline::Str(text.into())])
         }
     };
-    for (input, title, author, date) in [
-        (r#"<outline text="a"/>"#, "", None, ""),
-        (
-            "<title>T</title><ownerName>N</ownerName><dateModified>D</dateModified>",
-            "T",
-            Some("N"),
-            "D",
-        ),
-        (
-            r#"<opml><body><outline text="a"><title>T</title><ownerName>N</ownerName><dateModified>D</dateModified></outline></body></opml>"#,
-            "T",
-            Some("N"),
-            "D",
-        ),
-        (
-            "<opml><head><title>T</title><ownerName>o</ownerName><ownerName>p</ownerName></head></opml><title>U</title>",
-            "U",
-            Some("p"),
-            "",
-        ),
-        ("<title>T<b>x<title>I</title></b>y</title>", "Ty", None, ""),
-    ] {
+    for (input, title, author, date) in rows! {
+        r#"<outline text="a"/>"#, "", None => "";
+        "<title>T</title><ownerName>N</ownerName><dateModified>D</dateModified>", "T", Some("N")
+            => "D";
+        r#"<opml><body><outline text="a"><title>T</title><ownerName>N</ownerName><dateModified>D</dateModified></outline></body></opml>"#,
+            "T", Some("N")
+            => "D";
+        "<opml><head><title>T</title><ownerName>o</ownerName><ownerName>p</ownerName></head></opml><title>U</title>",
+            "U", Some("p")
+            => "";
+        "<title>T<b>x<title>I</title></b>y</title>", "Ty", None => "";
+    } {
         let meta = read(input)?.meta;
         let author = MetaValue::MetaList(author.map(text).into_iter().collect());
         assert_eq!(meta.get("title"), Some(&text(title)), "{input}");
@@ -197,41 +180,24 @@ fn unclosed_labels_end_at_the_last_character_of_the_attribute()
     with_raw_html.extensions = weavon_core::default_extensions("opml");
     let mut without_raw_html = with_raw_html.clone();
     without_raw_html.extensions.disable(Extension::RawHtml);
-    let cases = [
-        (&with_raw_html, "a</", json!([{"t": "Str", "c": "a</"}])),
-        (
-            &with_raw_html,
-            "<em>a</",
-            json!([{"t": "Emph", "c": [{"t": "Str", "c": "a</"}]}]),
-        ),
-        (&without_raw_html, "a</", json!([{"t": "Str", "c": "a</"}])),
-        (
-            &with_raw_html,
-            "<span class=\"x\">hello ",
-            json!([{"t": "Span", "c": [["", ["x"], []], [{"t": "Str", "c": "hello"}, {"t": "Space"}]]}]),
-        ),
-        (
-            &with_raw_html,
-            "<span>a ",
-            json!([{"t": "Span", "c": [["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}]]}]),
-        ),
-        (
-            &with_raw_html,
-            "a <!-- unclosed",
-            json!([{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "RawInline", "c": ["html", "<!-- unclosed-->"]}]),
-        ),
-        (
-            &with_raw_html,
-            "a<!",
-            json!([{"t": "Str", "c": "a"}, {"t": "RawInline", "c": ["html", "<!---->"]}]),
-        ),
-        (&with_raw_html, "<pre>a", json!([{"t": "Str", "c": "a"}])),
-        (
-            &with_raw_html,
-            "<pre>a\n",
-            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]),
-        ),
-    ];
+    let cases = rows! {
+        &with_raw_html, "a</" => json!([{"t": "Str", "c": "a</"}]);
+        &with_raw_html, "<em>a</" => json!([{"t": "Emph", "c": [{"t": "Str", "c": "a</"}]}]);
+        &without_raw_html, "a</" => json!([{"t": "Str", "c": "a</"}]);
+        &with_raw_html, "<span class=\"x\">hello "
+            => json!([{"t": "Span", "c": [["", ["x"], []],
+                [{"t": "Str", "c": "hello"}, {"t": "Space"}]]}]);
+        &with_raw_html, "<span>a "
+            => json!([{"t": "Span", "c": [["", [], []],
+                [{"t": "Str", "c": "a"}, {"t": "Space"}]]}]);
+        &with_raw_html, "a <!-- unclosed"
+            => json!([{"t": "Str", "c": "a"}, {"t": "Space"},
+                {"t": "RawInline", "c": ["html", "<!-- unclosed-->"]}]);
+        &with_raw_html, "a<!"
+            => json!([{"t": "Str", "c": "a"}, {"t": "RawInline", "c": ["html", "<!---->"]}]);
+        &with_raw_html, "<pre>a" => json!([{"t": "Str", "c": "a"}]);
+        &with_raw_html, "<pre>a\n" => json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]);
+    };
     let mut failures = Vec::new();
     for (options, label, expected) in cases {
         let actual = read_label(label, options)?;
@@ -276,31 +242,18 @@ fn carriage_returns_are_removed_from_labels_and_notes()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut options = ReaderOptions::default();
     options.extensions = weavon_core::default_extensions("opml");
-    let cases = [
-        (
-            "<pre>a\r\n",
-            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]),
-        ),
-        (
-            "<pre>a\r\nb</pre>",
-            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]),
-        ),
-        ("<pre>a\rb</pre>", json!([{"t": "Str", "c": "ab"}])),
-        ("a\rb", json!([{"t": "Str", "c": "ab"}])),
-        (
-            "<!-- a\r\nb -->",
-            json!([{"t": "RawInline", "c": ["html", "<!-- a\nb -->"]}]),
-        ),
-        (
-            "<script>a\r\nb</script>",
-            json!([{"t": "RawInline", "c": ["html", "<script>a\nb</script>"]}]),
-        ),
-        ("\r", json!([])),
-        (
-            "a&#13;b",
-            json!([{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]),
-        ),
-    ];
+    let cases = rows! {
+        "<pre>a\r\n" => json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]);
+        "<pre>a\r\nb</pre>"
+            => json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]);
+        "<pre>a\rb</pre>" => json!([{"t": "Str", "c": "ab"}]);
+        "a\rb" => json!([{"t": "Str", "c": "ab"}]);
+        "<!-- a\r\nb -->" => json!([{"t": "RawInline", "c": ["html", "<!-- a\nb -->"]}]);
+        "<script>a\r\nb</script>"
+            => json!([{"t": "RawInline", "c": ["html", "<script>a\nb</script>"]}]);
+        "\r" => json!([]);
+        "a&#13;b" => json!([{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]);
+    };
     let mut failures = Vec::new();
     for (label, expected) in cases {
         let actual = read_label(label, &options)?;

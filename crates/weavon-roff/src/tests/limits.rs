@@ -5,7 +5,7 @@ use weavon_templates::Val;
 use super::*;
 
 fn str_para() -> Block {
-    Block::Para(vec![Inline::Str("a".into())])
+    Block::Para(ast! { "a" })
 }
 
 fn template(source: &str) -> WriterOptions {
@@ -145,22 +145,9 @@ fn table_widths_are_finite_numbers() {
         1e9,
         -5.0,
     ] {
-        let doc = Pandoc {
-            blocks: vec![Block::Table(Box::new(Table {
-                col_specs: ([width, 0.5]
-                    .map(|width| ColSpec {
-                        width: ColWidth::ColWidth(width),
-                        ..ColSpec::default()
-                    })
-                    .to_vec())
-                .into(),
-                bodies: vec![TableBody {
-                    body: vec![Row::default()],
-                    ..TableBody::default()
-                }],
-                ..Table::default()
-            }))],
-            ..Pandoc::default()
+        let doc = doc! {
+            table!(([width, 0.5].map(|width| ColSpec { width: ColWidth::ColWidth(width),
+                ..ColSpec::default() }).to_vec()), body: vec![Row::default()])
         };
         for format in ["man", "ms"] {
             let text = render(
@@ -185,25 +172,12 @@ fn a_table_stops_at_the_cancel_and_the_output_limit() {
     };
     let too_deep = nested(200, |block| Block::BlockQuote(vec![block]));
     let mut rows = vec![row(Cell::default()); 2_000];
-    rows[1].cells[0].content = vec![Block::Para(vec![Inline::Math(
-        weavon_ast::MathType::InlineMath,
-        "\\unknowncommand".into(),
-    )])];
+    rows[1].cells[0].content = ast! { Para[Math InlineMath "\\unknowncommand"] };
     rows.push(row(Cell {
         content: too_deep.blocks,
         ..Cell::default()
     }));
-    let table = |columns, body| Pandoc {
-        blocks: vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); columns].into(),
-            bodies: vec![TableBody {
-                body,
-                ..TableBody::default()
-            }],
-            ..Table::default()
-        }))],
-        ..Pandoc::default()
-    };
+    let table = |columns, body| doc! { table!(vec![ColSpec::default(); columns], body: body) };
     let too_deep_at_the_end = table(200, rows);
     let options = WriterOptions::default();
     for format in ["man", "ms"] {

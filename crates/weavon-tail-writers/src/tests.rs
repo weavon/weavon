@@ -4,6 +4,8 @@ use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WriterOptions}
 
 use super::{reader, writer};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn write(
     format: &str,
     doc: &Pandoc,
@@ -157,14 +159,7 @@ fn xml_rejects_unexpected_content_and_excessive_whitespace_counts() {
 
 #[test]
 fn bbcode_dialects_use_their_own_heading_and_code_tags() {
-    let doc = Pandoc {
-        blocks: vec![Block::header(
-            1,
-            Attr::default(),
-            vec![Inline::code(Attr::default(), "Example".into())],
-        )],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Header 1 [Code "Example"] };
     for (format, prefix) in [
         ("bbcode", "[u][b]Example"),
         ("bbcode_fluxbb", "[u][b]Example"),
@@ -186,26 +181,8 @@ fn bbcode_dialects_use_their_own_heading_and_code_tags() {
 
 #[test]
 fn texinfo_resolves_duplicate_node_names_in_document_order() {
-    let title = |level, id| {
-        Block::header(
-            level,
-            Attr::new(id, vec![], vec![]),
-            vec![Inline::Str("A".into())],
-        )
-    };
-    let doc = Pandoc {
-        blocks: vec![
-            title(1, "a"),
-            title(2, "b"),
-            title(1, "c"),
-            Block::Para(vec![Inline::link(
-                Attr::default(),
-                vec![Inline::Str("first".into())],
-                Target::new("#b", ""),
-            )]),
-        ],
-        ..Pandoc::default()
-    };
+    let title = |level, id| Block::header(level, Attr::new(id, vec![], vec![]), ast! { "A" });
+    let doc = doc! { title(1, "a") title(2, "b") title(1, "c") Para[Link["first"] -> "#b"] };
     let output = write(
         "texinfo",
         &doc,
@@ -221,25 +198,10 @@ fn texinfo_resolves_duplicate_node_names_in_document_order() {
 
 #[test]
 fn chunked_html_has_navigation_and_resolves_local_links() {
-    let doc = Pandoc {
-        blocks: vec![
-            Block::header(
-                1,
-                Attr::new("first", vec![], vec![]),
-                vec![Inline::Str("First".into())],
-            ),
-            Block::Para(vec![Inline::link(
-                Attr::default(),
-                vec![Inline::Str("Second".into())],
-                Target::new("#second", ""),
-            )]),
-            Block::header(
-                1,
-                Attr::new("second", vec![], vec![]),
-                vec![Inline::Str("Second".into())],
-            ),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        Header 1 {"first"} ["First"]
+        Para[Link["Second"] -> "#second"]
+        Header 1 {"second"} ["Second"]
     };
     let mut context = Context::pure();
     let mut options = WriterOptions::default();
@@ -275,10 +237,7 @@ fn chunked_html_has_navigation_and_resolves_local_links() {
 
 #[test]
 fn chunked_html_renders_an_empty_table_of_contents_when_requested() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str("Body.".into())])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["Body."] };
     for table_of_contents in [false, true] {
         let mut options = WriterOptions::default();
         options.table_of_contents = table_of_contents;
@@ -383,7 +342,7 @@ fn ansi_charges_table_padding_without_charging_existing_cells() {
     use weavon_ast::{Cell, ColSpec, Row, Table, TableBody};
 
     let cell = || Cell {
-        content: vec![Block::Plain(vec![Inline::Str("data".into())])],
+        content: ast! { Plain["data"] },
         ..Cell::default()
     };
     let table = |cells| {
@@ -414,11 +373,7 @@ fn ansi_charges_table_padding_without_charging_existing_cells() {
 
 #[test]
 fn chunked_html_adds_resources_and_reports_missing_files() {
-    let img = Block::Plain(vec![Inline::image(
-        Attr::default(),
-        vec![],
-        Target::new("photo.png", ""),
-    )]);
+    let img = Block::Plain(ast! { Image[] -> "photo.png" });
     let doc = Pandoc {
         blocks: vec![img],
         ..Pandoc::default()
@@ -439,14 +394,10 @@ fn chunked_html_adds_resources_and_reports_missing_files() {
     let bytes = write("chunkedhtml", &doc, &options, &mut context).expect("ZIP output");
     let mut archive =
         Archive::open(&bytes, ArchiveLimits::from_limits(&context.limits)).expect("ZIP archive");
-    assert_eq!(
-        archive.entry_names(),
-        ["sitemap.json", "index.html", "0--1.html", "photo.png"]
-    );
-    assert_eq!(
-        archive.read("photo.png").expect("read image"),
-        Some(vec![1, 2, 3])
-    );
+    assert_rows! {
+        archive.entry_names() => ["sitemap.json", "index.html", "0--1.html", "photo.png"];
+        archive.read("photo.png").expect("read image") => Some(vec![1, 2, 3]);
+    }
     context.limits.max_archive_size = 256;
     assert!(write("chunkedhtml", &doc, &options, &mut context).is_err());
 }
@@ -590,34 +541,16 @@ fn xml_preserves_non_ascii_spaces_and_reports_context_errors() {
         &mut context,
     )
     .expect("read whitespace");
-    assert_eq!(
-        doc.blocks,
-        vec![
-            Block::Plain(vec![
-                Inline::Str("a\u{a0}b\u{2003}c".into()),
-                Inline::Space,
-                Inline::Str("a".into()),
-                Inline::Space,
-                Inline::Str("b".into()),
-                Inline::SoftBreak,
-                Inline::Str("c".into()),
-                Inline::SoftBreak,
-                Inline::Str("d".into()),
-            ]),
-            Block::Plain(vec![Inline::Str("\u{a0}".into())]),
-        ]
-    );
-    for (input, message) in [
-        (
-            "<Para>x<Foo/></Para>",
-            "unexpected element \"Foo\" in inline context",
-        ),
-        ("<Foo/>", "unexpected element \"Foo\" in blocks context"),
-        (
-            "junk<Para>x</Para>",
-            "non-space characters out of inline context",
-        ),
-    ] {
+    assert_rows! {
+        doc.blocks
+            => ast! { Plain["a\u{a0}b\u{2003}c" _ "a" _ "b" SoftBreak "c" SoftBreak "d"]
+                Plain["\u{a0}"] };
+    }
+    for (input, message) in rows! {
+        "<Para>x<Foo/></Para>" => "unexpected element \"Foo\" in inline context";
+        "<Foo/>" => "unexpected element \"Foo\" in blocks context";
+        "junk<Para>x</Para>" => "non-space characters out of inline context";
+    } {
         let error = read_xml(input, &mut context).expect_err("invalid XML");
         assert_eq!(error.exit_code(), 44);
         assert_eq!(error.to_string(), format!("Invalid XML:\n{message}"));
@@ -629,29 +562,17 @@ fn xml_formats_whitespace_runs() {
     let a = || Inline::Str("a".into());
     let b = || Inline::Str("b".into());
     use Inline::{LineBreak, SoftBreak, Space};
-    for (items, expected) in [
-        (
-            vec![SoftBreak, SoftBreak, SoftBreak],
-            "<SoftBreak /><SoftBreak /><SoftBreak />",
-        ),
-        (
-            vec![a(), Space, Space, SoftBreak, b()],
-            "a<Space count=\"2\" />\nb",
-        ),
-        (
-            vec![a(), SoftBreak, Space, Space, b()],
-            "a\n<Space count=\"2\" />b",
-        ),
-        (vec![Space, a(), Space], "<Space />a<Space />"),
-        (vec![SoftBreak], "\n"),
-        (vec![a(), LineBreak, Space, b()], "a<LineBreak /> b"),
-        (vec![a(), Space, SoftBreak, b()], "a<Space /><SoftBreak />b"),
-        (vec![Space, SoftBreak, Space], "<Space />\n<Space />"),
-        (
-            vec![Inline::Emph(vec![Space, a(), Space])],
-            "<Emph><Space />a<Space /></Emph>",
-        ),
-    ] {
+    for (items, expected) in rows! {
+        vec![SoftBreak, SoftBreak, SoftBreak] => "<SoftBreak /><SoftBreak /><SoftBreak />";
+        vec![a(), Space, Space, SoftBreak, b()] => "a<Space count=\"2\" />\nb";
+        vec![a(), SoftBreak, Space, Space, b()] => "a\n<Space count=\"2\" />b";
+        vec![Space, a(), Space] => "<Space />a<Space />";
+        vec![SoftBreak] => "\n";
+        vec![a(), LineBreak, Space, b()] => "a<LineBreak /> b";
+        vec![a(), Space, SoftBreak, b()] => "a<Space /><SoftBreak />b";
+        vec![Space, SoftBreak, Space] => "<Space />\n<Space />";
+        ast! { Emph[(Space) a() (Space)] } => "<Emph><Space />a<Space /></Emph>";
+    } {
         let doc = Pandoc {
             blocks: vec![Block::Plain(items)],
             ..Pandoc::default()
@@ -674,13 +595,7 @@ fn chunked_html_ignores_unsafe_image_targets() {
     let doc = Pandoc {
         blocks: urls
             .iter()
-            .map(|url| {
-                Block::Plain(vec![Inline::image(
-                    Attr::default(),
-                    vec![],
-                    Target::new(*url, ""),
-                )])
-            })
+            .map(|url| Block::Plain(ast! { Image[] -> (*url, "") }))
             .collect(),
         ..Pandoc::default()
     };
@@ -701,33 +616,15 @@ fn chunked_html_ignores_unsafe_image_targets() {
 
 #[test]
 fn chunked_html_flattens_chunk_names_and_hashes_unsafe_names() {
-    let doc = Pandoc {
-        blocks: vec![
-            Block::Plain(vec![Inline::Str("pre".into())]),
-            Block::header(
-                1,
-                Attr::new("a", vec![], vec![]),
-                vec![Inline::Str("A".into())],
-            ),
-            Block::header(
-                1,
-                Attr::new("b", vec![], vec![]),
-                vec![Inline::Str("B".into())],
-            ),
-        ],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Plain["pre"] Header 1 {"a"} ["A"] Header 1 {"b"} ["B"] };
     let mut context = Context::pure();
-    for (template, expected) in [
-        ("../%i.html", ["..-1.html", "..a.html", "..b.html"]),
-        ("x/../%i.html", ["x..-1.html", "x..a.html", "x..b.html"]),
-        ("/abs/%i.html", ["abs-1.html", "absa.html", "absb.html"]),
-        (
-            "d/%n-%s.html",
-            ["d001-0.html", "d002-1.html", "d003-2.html"],
-        ),
-        ("a\\b%i.html", ["ab-1.html", "aba.html", "abb.html"]),
-    ] {
+    for (template, expected) in rows! {
+        "../%i.html" => ["..-1.html", "..a.html", "..b.html"];
+        "x/../%i.html" => ["x..-1.html", "x..a.html", "x..b.html"];
+        "/abs/%i.html" => ["abs-1.html", "absa.html", "absb.html"];
+        "d/%n-%s.html" => ["d001-0.html", "d002-1.html", "d003-2.html"];
+        "a\\b%i.html" => ["ab-1.html", "aba.html", "abb.html"];
+    } {
         let mut options = WriterOptions::default();
         options.chunk_template = template.into();
         let zip = write("chunkedhtml", &doc, &options, &mut context).expect("write ZIP");
@@ -751,14 +648,7 @@ fn chunked_html_flattens_chunk_names_and_hashes_unsafe_names() {
 #[test]
 fn chunked_html_checks_entry_and_cumulative_output_limits() {
     let mut context = Context::pure();
-    let mut doc = Pandoc {
-        blocks: vec![Block::Plain(vec![Inline::image(
-            Attr::default(),
-            vec![],
-            Target::new("missing.png", ""),
-        )])],
-        ..Pandoc::default()
-    };
+    let mut doc = doc! { Plain[Image[] -> "missing.png"] };
     let options = WriterOptions::default();
     context.limits.max_archive_entries = 3;
     let error =
@@ -795,14 +685,7 @@ fn icml_warns_when_it_cannot_read_image_dimensions() {
         ..weavon_core::PureHost::default()
     };
     let mut context = Context::new(Box::new(host));
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::image(
-            Attr::default(),
-            vec![],
-            Target::new(path, ""),
-        )])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[Image[] -> (path, "")] };
 
     let output = write("icml", &doc, &WriterOptions::default(), &mut context).expect("ICML output");
     let text = std::str::from_utf8(&output).expect("valid UTF-8");
@@ -834,10 +717,7 @@ fn text_writers_limit_high_amplification() {
                 })
                 .collect(),
         ),
-        (
-            "bbcode",
-            vec![Inline::Emph(vec![Inline::Str("x".into())]); 80],
-        ),
+        ("bbcode", vec![Inline::Emph(ast! { "x" }); 80]),
     ] {
         if format == "icml" {
             items.push(Inline::image(
@@ -888,8 +768,6 @@ fn xml_drops_partial_trees_on_a_two_mib_stack() {
 
 #[test]
 fn writers_render_mixed_trees_on_two_mib_stacks() {
-    use weavon_ast::{Caption, Cell, ColSpec, Row, Table, TableBody};
-
     for format in TEXT_FORMATS.into_iter().chain(["chunkedhtml"]) {
         std::thread::Builder::new()
             .name(format.into())
@@ -898,26 +776,10 @@ fn writers_render_mixed_trees_on_two_mib_stacks() {
                 let mut context = Context::pure();
                 let depth = context.limits.max_nesting_depth;
                 let mut doc = deep_document(depth - 5);
-                doc.blocks = vec![Block::figure(
-                    Attr::default(),
-                    Caption::default(),
-                    vec![Block::Table(Box::new(Table {
-                        col_specs: vec![ColSpec::default()].into(),
-                        bodies: vec![TableBody {
-                            body: vec![Row {
-                                cells: vec![Cell {
-                                    content: vec![Block::BulletList(vec![vec![Block::Para(
-                                        vec![Inline::Str("note".into()), Inline::Note(doc.blocks)],
-                                    )]])],
-                                    ..Cell::default()
-                                }],
-                                ..Row::default()
-                            }],
-                            ..TableBody::default()
-                        }],
-                        ..Table::default()
-                    }))],
-                )];
+                doc.blocks = ast! {
+                    Figure[table!([AlignDefault], body: vec![
+                        row![cell!(ast!(BulletList[[Para["note" (Inline::Note(doc.blocks))]]]))]])]
+                };
                 let mut metadata = MetaValue::MetaString("title".into());
                 for _ in 1..depth {
                     metadata = MetaValue::MetaList(vec![metadata]);
@@ -964,11 +826,7 @@ fn icml_template_title_preserves_character_styles() {
     let mut doc = Pandoc::default();
     doc.meta.insert(
         "title",
-        MetaValue::MetaInlines(vec![
-            Inline::Str("Book".into()),
-            Inline::Space,
-            Inline::Emph(vec![Inline::Str("title".into())]),
-        ]),
+        MetaValue::MetaInlines(ast! { "Book" _ Emph["title"] }),
     );
     let mut options = WriterOptions::default();
     options.template = Some(
@@ -994,14 +852,7 @@ fn icml_template_title_preserves_character_styles() {
 
 #[test]
 fn chunked_template_keeps_the_page_endings() {
-    let doc = Pandoc {
-        blocks: vec![Block::header(
-            1,
-            Attr::new("chapter", vec![], vec![]),
-            vec![Inline::Str("Chapter".into())],
-        )],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Header 1 {"chapter"} ["Chapter"] };
     for (ending, expected) in [("", ""), ("\n", "\n"), ("\n\n", "\n")] {
         let mut options = WriterOptions::default();
         options.template = Some(
@@ -1029,12 +880,7 @@ fn chunked_template_keeps_the_page_endings() {
 
 #[test]
 fn icml_strips_illegal_xml_1_0_control_characters() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str(
-            "Page one.\x0cPage two.\x0bEnd\x01\x1b\u{fffe}\u{ffff}!".into(),
-        )])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["Page one.\x0cPage two.\x0bEnd\x01\x1b\u{fffe}\u{ffff}!"] };
     let bytes = write(
         "icml",
         &doc,
@@ -1058,10 +904,6 @@ fn icml_strips_illegal_xml_1_0_control_characters() {
 
 #[test]
 fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
-    use weavon_ast::{
-        Alignment, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot, TableHead,
-    };
-
     let render = |format: &str, blocks: Vec<Block>| -> String {
         let doc = Pandoc {
             blocks,
@@ -1082,53 +924,13 @@ fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
     };
     let s = |v: &str| Inline::Str(v.into());
     let simple_table = |cap: Vec<Block>, head: Vec<Block>, body: Vec<Block>| {
-        Block::Table(Box::new(Table {
-            attr: Attr::default(),
-            caption: Caption {
-                short: None,
-                long: cap,
-            },
-            col_specs: vec![ColSpec {
-                align: Alignment::AlignDefault,
-                width: ColWidth::ColWidthDefault,
-            }]
-            .into(),
-            head: TableHead {
-                attr: Attr::default(),
-                rows: vec![Row {
-                    attr: Attr::default(),
-                    cells: vec![Cell {
-                        attr: Attr::default(),
-                        align: Alignment::AlignDefault,
-                        row_span: 1,
-                        col_span: 1,
-                        content: head,
-                    }],
-                }],
-            },
-            bodies: vec![TableBody {
-                attr: Attr::default(),
-                row_head_columns: 0,
-                head: vec![],
-                body: vec![Row {
-                    attr: Attr::default(),
-                    cells: vec![Cell {
-                        attr: Attr::default(),
-                        align: Alignment::AlignDefault,
-                        row_span: 1,
-                        col_span: 1,
-                        content: body,
-                    }],
-                }],
-            }],
-            foot: TableFoot::default(),
-        }))
+        table! {
+            [AlignDefault], caption: cap, head: vec![row![cell!(head)]],
+                body: vec![row![cell!(body)]]
+        }
     };
 
-    let checkbox = vec![Block::BulletList(vec![vec![Block::Plain(vec![
-        s("\u{2610}"),
-        Inline::Space,
-    ])]])];
+    let checkbox = ast! { BulletList[[Plain[s("\u{2610}") _]]] };
     for (fmt, list_tag) in [
         ("bbcode", "list"),
         ("bbcode_fluxbb", "list"),
@@ -1143,102 +945,41 @@ fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
             "{fmt} checkbox"
         );
         assert_eq!(
-            render(
-                fmt,
-                vec![Block::Plain(vec![Inline::Space, s("x"), Inline::Space])]
-            ),
+            render(fmt, ast! { Plain[_ s("x") _] }),
             "x\n",
             "{fmt} plain"
         );
         assert_eq!(
-            render(
-                fmt,
-                vec![Block::Para(vec![
-                    Inline::LineBreak,
-                    s("x"),
-                    Inline::LineBreak
-                ])]
-            ),
+            render(fmt, ast! { Para[LineBreak s("x") LineBreak] }),
             "x\n",
             "{fmt} para linebreak"
         );
         assert_eq!(
-            render(
-                fmt,
-                vec![Block::BlockQuote(vec![Block::Para(vec![
-                    Inline::Space,
-                    s("x"),
-                    Inline::Space,
-                ])])]
-            ),
+            render(fmt, ast! { BlockQuote[Para[_ s("x") _]] }),
             "[quote]\nx\n[/quote]\n",
             "{fmt} blockquote"
         );
     }
-    assert_eq!(
-        render(
-            "bbcode",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::Space, s("x"), Inline::Space],
-            )]
-        ),
-        "[u][b] x [/b][/u]\n"
-    );
-    assert_eq!(
-        render(
-            "bbcode",
-            vec![simple_table(
-                vec![],
-                vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
-                vec![Block::Para(vec![s("c"), Inline::SoftBreak])],
-            )]
-        ),
-        "[table]\n[tr][th] h[/th][/tr]\n[tr][td]c[/td][/tr]\n[/table]\n"
-    );
-    assert_eq!(
-        render(
-            "bbcode",
-            vec![simple_table(
-                vec![],
-                vec![Block::Plain(vec![Inline::LineBreak, s("h")])],
-                vec![Block::Plain(vec![s("b")])],
-            )]
-        ),
-        "\n"
-    );
-
-    // XML: indented SoftBreak preserves indentation.
-    assert_eq!(
-        render(
-            "xml",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![
-                Inline::SoftBreak,
-                s("x"),
-                Inline::SoftBreak,
-            ])]])]
-        ),
-        "<BulletList>\n  <item>\n    <Plain>\n    x\n    </Plain>\n  </item>\n</BulletList>\n"
-    );
-
-    // ConTeXt: xtable cell edge spaces and LineBlock \startlines.
-    assert_eq!(
-        render(
-            "context",
-            vec![Block::LineBlock(vec![
-                vec![Inline::Space, s("x"), Inline::Space],
-                vec![s("b")],
-            ])]
-        ),
-        "\\startlines\nx\nb\n\\stoplines\n"
-    );
+    assert_rows! { render:
+        "bbcode", ast! { Header 1 {"h"} [_ s("x") _] } => "[u][b] x [/b][/u]\n";
+        "bbcode", vec![simple_table(vec![], ast! { Plain[_ s("h") _] },
+            ast! { Para[s("c") SoftBreak] })]
+            => "[table]\n[tr][th] h[/th][/tr]\n[tr][td]c[/td][/tr]\n[/table]\n";
+        "bbcode", vec![simple_table(vec![], ast! { Plain[LineBreak s("h")] },
+            ast! { Plain[s("b")] })]
+            => "\n";
+        // XML: indented SoftBreak preserves indentation.
+        "xml", ast! { BulletList[[Plain[SoftBreak s("x") SoftBreak]]] }
+            => "<BulletList>\n  <item>\n    <Plain>\n    x\n    </Plain>\n  </item>\n</BulletList>\n";
+        // ConTeXt: xtable cell edge spaces and LineBlock \startlines.
+        "context", ast! { LineBlock[[_ s("x") _] [s("b")]] } => "\\startlines\nx\nb\n\\stoplines\n";
+    }
     let ctx_table = render(
         "context",
         vec![simple_table(
-            vec![Block::Plain(vec![s("cap"), Inline::Space])],
-            vec![Block::Plain(vec![Inline::Space, s("h"), Inline::Space])],
-            vec![Block::Para(vec![s("b")])],
+            ast! { Plain[s("cap") _] },
+            ast! { Plain[_ s("h") _] },
+            ast! { Para[s("b")] },
         )],
     );
     assert!(
@@ -1255,32 +996,21 @@ fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
     );
 
     // Texinfo: header and caption edge linebreaks/spaces.
-    let texi_head = render(
-        "texinfo",
-        vec![Block::header(
-            1,
-            Attr::new("h", vec![], vec![]),
-            vec![s("x"), Inline::LineBreak],
-        )],
-    );
-    assert_eq!(
-        texi_head,
-        "@node Top\n@top Top\n\n@menu\n* x@*\n::\n@end menu\n\n@node x@*\n@chapter x@*\n"
-    );
-
-    // ANSI: end LineBreak and single-column table rule width.
-    assert_eq!(
-        render("ansi", vec![Block::Plain(vec![s("x"), Inline::LineBreak])]),
-        "x\n\x1b[0m\x1b]8;;\x1b\\\n"
-    );
+    let texi_head = render("texinfo", ast! { Header 1 {"h"} [s("x") LineBreak] });
+    assert_rows! {
+        texi_head
+            => "@node Top\n@top Top\n\n@menu\n* x@*\n::\n@end menu\n\n@node x@*\n@chapter x@*\n";
+        // ANSI: end LineBreak and single-column table rule width.
+        render("ansi", ast! { Plain[s("x") LineBreak] }) => "x\n\x1b[0m\x1b]8;;\x1b\\\n";
+    }
 
     // ICML: table body Para uses TablePar > Paragraph.
     let icml = render(
         "icml",
         vec![simple_table(
             vec![],
-            vec![Block::Plain(vec![s("h")])],
-            vec![Block::Para(vec![s("x")])],
+            ast! { Plain[s("h")] },
+            ast! { Para[s("x")] },
         )],
     );
     assert!(
@@ -1292,14 +1022,7 @@ fn tail_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
 #[test]
 fn ansi_code_joins_its_words_with_one_space() {
     let visible = |code: &str| {
-        let doc = Pandoc {
-            blocks: vec![Block::Para(vec![
-                Inline::Str("x".into()),
-                Inline::code(Attr::default(), code.into()),
-                Inline::Str("y".into()),
-            ])],
-            ..Pandoc::default()
-        };
+        let doc = doc! { Para["x" (Inline::code(Attr::default(), code.into())) "y"] };
         let bytes = write(
             "ansi",
             &doc,
@@ -1330,13 +1053,7 @@ fn ansi_code_joins_its_words_with_one_space() {
 #[test]
 fn icml_writes_each_str_of_math_as_one_run() {
     let contents = |tex: &str| {
-        let doc = Pandoc {
-            blocks: vec![Block::Para(vec![Inline::Math(
-                weavon_ast::MathType::InlineMath,
-                tex.into(),
-            )])],
-            ..Pandoc::default()
-        };
+        let doc = doc! { Para[(Inline::Math(weavon_ast::MathType::InlineMath, tex.into()))] };
         let bytes = write(
             "icml",
             &doc,
@@ -1361,15 +1078,12 @@ fn icml_writes_each_str_of_math_as_one_run() {
 #[test]
 fn bbcode_line_blocks_preserve_interior_blank_lines() {
     let s = |text: &str| vec![Inline::Str(text.into())];
-    let cases = [
-        (
-            vec![s("a"), vec![], s("b"), vec![], vec![], s("c")],
-            "a\n\nb\n\n\nc",
-        ),
-        (vec![vec![], s("a"), vec![]], "\na"),
-        (vec![s("a"), vec![], vec![]], "a"),
-        (vec![vec![]], ""),
-    ];
+    let cases = rows! {
+        vec![s("a"), vec![], s("b"), vec![], vec![], s("c")] => "a\n\nb\n\n\nc";
+        vec![vec![], s("a"), vec![]] => "\na";
+        vec![s("a"), vec![], vec![]] => "a";
+        vec![vec![]] => "";
+    };
     for format in [
         "bbcode",
         "bbcode_fluxbb",
@@ -1433,14 +1147,7 @@ fn icml_scales_png_phys_and_jpeg_cm_density() {
                 contents: bytes,
             },
         );
-        let doc = Pandoc {
-            blocks: vec![Block::Para(vec![Inline::image(
-                Attr::default(),
-                Vec::new(),
-                Target::new(name, ""),
-            )])],
-            ..Pandoc::default()
-        };
+        let doc = doc! { Para[Image[] -> (name, "")] };
         String::from_utf8(
             write("icml", &doc, &WriterOptions::default(), &mut context).expect("ICML output"),
         )
