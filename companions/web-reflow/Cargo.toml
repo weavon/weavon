@@ -1,0 +1,22 @@
+[package]
+name = "weavon-web-reflow"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "PDF recovery, incremental layout and export in a browser"
+
+[dependencies]
+weavon-base = { workspace = true, features = ["deflate"] }
+weavon-book.workspace = true
+weavon-flow.workspace = true
+weavon-font-subset.workspace = true
+weavon-office-io.workspace = true
+weavon-opc-kernel.workspace = true
+weavon-pdf-decompile.workspace = true
+weavon-scene-docx.workspace = true
+weavon-script-shaper.workspace = true
+
+[lints]
+workspace = true

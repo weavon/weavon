@@ -258,7 +258,7 @@ def crates_from_root_notices(root: Path) -> tuple[dict[str, set[str]], list[str]
 
         families, _ = extract_prose_licences(licence_name)
 
-        crate_matches = list(re.finditer(r"crates/([a-z0-9_-]+)(?:/[^\s`,)]*)?", where))
+        crate_matches = list(re.finditer(r"(?<!companions/)crates/([a-z0-9_-]+)(?:/[^\s`,)]*)?", where))
         for match in crate_matches:
             crate_name = match.group(1)
             suffix = where[match.end() : match.end() + 64]

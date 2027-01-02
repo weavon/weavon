@@ -1255,6 +1255,7 @@ LLMS_TXT = f"""# Weavon
 
 - [Overview]({D.SITE_URL}/) shows what Weavon is, the live browser workbench, measured parity, speed, native mode, and known limits.
 - [Playground]({D.SITE_URL}/playground.html) runs the WebAssembly module in the browser.
+- [PDF editor]({D.SITE_URL}/pdf-reflow.html) opens a PDF, reflows the page as you edit its text, and saves a PDF or DOCX copy without an upload.
 - [Benchmarks]({D.SITE_URL}/benchmarks.html) has all 11 v{MV} workloads against Pandoc {MP} on macOS, Linux, and Windows, the PDF engine results, SVG plots, and the method.
 - [Compatibility]({D.SITE_URL}/dashboard.html) gives the status of each format, extension, option, and deliberate difference.
 - [Proof]({D.SITE_URL}/proof.html) links each conformance, speed, and memory number to its result file and to the command that writes it, and shows the checks that have no run yet as pending.

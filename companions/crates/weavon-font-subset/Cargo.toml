@@ -1,0 +1,17 @@
+[package]
+name = "weavon-font-subset"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OpenType subsets, static instances and PDF font maps"
+
+[dependencies]
+weavon-base.workspace = true
+
+[dev-dependencies]
+weavon-script-shaper.workspace = true
+
+[lints]
+workspace = true

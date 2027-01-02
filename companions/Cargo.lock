@@ -94,6 +94,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-font-subset"
+version = "0.4.0"
+dependencies = [
+ "weavon-base",
+ "weavon-script-shaper",
+]
+
+[[package]]
 name = "weavon-ixbrl"
 version = "0.3.3"
 
@@ -186,6 +194,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-pdf-decompile"
+version = "0.4.0"
+dependencies = [
+ "weavon-base",
+ "weavon-flow",
+ "weavon-table-split",
+]
+
+[[package]]
 name = "weavon-press-service"
 version = "0.4.0"
 dependencies = [
@@ -236,12 +253,23 @@ name = "weavon-scene-docx"
 version = "0.3.3"
 
 [[package]]
+name = "weavon-script-shaper"
+version = "0.4.0"
+dependencies = [
+ "weavon-base",
+]
+
+[[package]]
 name = "weavon-smt"
 version = "0.4.0"
 dependencies = [
  "weavon-base",
  "weavon-proof-check",
 ]
+
+[[package]]
+name = "weavon-table-split"
+version = "0.1.0"
 
 [[package]]
 name = "weavon-tex-semantic"
@@ -267,6 +295,21 @@ name = "weavon-vector-raster"
 version = "0.4.0"
 dependencies = [
  "weavon-base",
+]
+
+[[package]]
+name = "weavon-web-reflow"
+version = "0.4.0"
+dependencies = [
+ "weavon-base",
+ "weavon-book",
+ "weavon-flow",
+ "weavon-font-subset",
+ "weavon-office-io",
+ "weavon-opc-kernel",
+ "weavon-pdf-decompile",
+ "weavon-scene-docx",
+ "weavon-script-shaper",
 ]
 
 [[package]]

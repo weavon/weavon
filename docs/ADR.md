@@ -1957,3 +1957,29 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   a conversion slower, but it does not change an output. When Rust stabilizes
   `#[optimize]`, each mark loses its condition, and the plan of ADR 36 to join
   the split crates applies.
+
+## ADR 52: The PDF editor of the website is a companion (2027-01-02)
+
+- **Context.** The website has an editor that recovers the text of a PDF, lays
+  it out again after each key press, and saves PDF and DOCX files. It needs a
+  text shaper, a font subsetter, and a large font that the `weavon` program does
+  not use.
+- **Decision.** The engine `weavon-web-reflow` and its libraries are members of
+  the `companions/` workspace. The core crates do not depend on them, and
+  `companions/tests/isolation.py` checks that the program has none of their
+  code, fonts, or tables. The Pages workflow builds the engine with
+  `tools/site/stage_reflow.py`, so Git holds no module.
+- **Network.** The page has a Content Security Policy with `connect-src 'none'`.
+  The workers that read a document come from `blob:` URLs and inherit the
+  policy. A separate worker downloads the engine and the samples, and it never
+  gets a document.
+- **Reuse.** Arimo comes from `weavon-data`. DejaVu Sans adds the mathematical
+  and Arabic characters. The sample paper has the CC BY 4.0 licence and shows
+  two columns and equations.
+- **Alternatives.** The module of the playground could hold the editor, but
+  each visitor of the playground would download the fonts and the shaper. One
+  HTML file with the module inside works without a server, but a browser cannot
+  cache the module separately or compile it during the download.
+- **Consequences.** The module is built at level `"s"`. At level `"z"` it is a
+  little smaller, but an edit takes four times as long. A change of
+  `companions/` starts a deploy of the website.

@@ -1,6 +1,6 @@
 # Weavon privacy policy
 
-Last updated 1 January 2027.
+Last updated 2 January 2027.
 
 Weavon converts documents on your own computer. The converter on [weavon.org](https://weavon.org/) runs inside your browser.
 
@@ -74,7 +74,7 @@ GitHub Pages hosts [weavon.org](https://weavon.org/). When you visit the site, G
 
 Our site code sets no cookies and loads no analytics or advertising scripts. It uses local browser storage only to remember your color theme and selected install tab, and you can clear both in your browser settings.
 
-Both the homepage converter and the [playground](https://weavon.org/playground.html) run inside your browser using WebAssembly. They do not upload your documents for conversion, and files that you download stay on your device until you remove them.
+The homepage converter, the [playground](https://weavon.org/playground.html), and the [PDF editor](https://weavon.org/pdf-reflow.html) run inside your browser using WebAssembly. They do not upload your documents, and files that you download stay on your device until you remove them.
 
 ## Downloads and support
 

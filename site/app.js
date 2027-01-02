@@ -145,6 +145,7 @@ const PALETTE_PAGES = [
   ["./dashboard.html", "Compatibility"],
   ["./proof.html", "Proof"],
   ["./install.html", "Install"],
+  ["./pdf-reflow.html", "PDF editor", "reflow offline pdf"],
   ["./pandoc-rust.html", "Pandoc in Rust"],
   ["./weavon-vs-carta.html", "Weavon vs Carta"],
   ["./weavon-vs-ferrodoc.html", "Weavon vs ferrodoc"],
@@ -181,7 +182,12 @@ function setupPalette() {
   const sourcePages = pal.dataset.pages ? JSON.parse(pal.dataset.pages) : PALETTE_PAGES;
   const pages = sourcePages
     .filter(([href]) => (href === "./" ? "index.html" : href.replace("./", "")) !== here)
-    .map(([href, label]) => ({ t: label, g: "Pages", f: () => { location.href = href; } }));
+    .map(([href, label, terms = ""]) => ({
+      t: label,
+      q: `${label} ${terms}`.toLowerCase(),
+      g: "Pages",
+      f: () => { location.href = href; },
+    }));
   const go = (el) => el.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
   const sections = document.body.classList.contains("home")
     ? []
@@ -197,7 +203,7 @@ function setupPalette() {
   const render = () => {
     const q = input.value.trim().toLowerCase();
     const words = q.split(/\s+/).filter(Boolean);
-    items = all().filter((c) => words.every((w) => c.t.toLowerCase().includes(w)));
+    items = all().filter((c) => words.every((w) => (c.q || c.t.toLowerCase()).includes(w)));
     selected = Math.min(selected, Math.max(0, items.length - 1));
     const rows = [];
     let group = null;

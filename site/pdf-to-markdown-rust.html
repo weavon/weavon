@@ -79,6 +79,7 @@ weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl</code><
 <p class="prose">For scans, install the signed OCR pack or supply a program that reads a one-page PDF and writes text. To use Tesseract, install Poppler and Tesseract and save the <a href="https://github.com/weavon/weavon/blob/main/docs/NATIVE_FEATURES.md#weavon-extract---ocr">PDF adapter</a> as <code>ocr-tesseract.sh</code>.</p>
 <pre><code>weavon extract scan.pdf --ocr "sh ./ocr-tesseract.sh" -o scan.md</code></pre>
 <p class="prose">Use the same command for DOCX, PPTX, HTML, EPUB and LaTeX. Add <code>--allow-network</code> to read a remote URL.</p>
+<p class="prose">To change the text of a PDF instead, open the <a href="./pdf-reflow.html">PDF editor in your browser</a>. It runs on your device and saves PDF and DOCX files.</p>
 </section>
 <section id="limits" aria-labelledby="limits-title">
 <h2 id="limits-title">Known limits for PDF extraction</h2>

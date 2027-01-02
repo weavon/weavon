@@ -1,0 +1,11 @@
+[package]
+name = "weavon-table-split"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Table grids from positioned PDF text and ruled lines"
+
+[lints]
+workspace = true

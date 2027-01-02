@@ -1,0 +1,51 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F0 4 0 R /F1 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Length 1263 >>
+stream
+BT /F1 24 Tf 52 725 Td (Robin Ellis) Tj ET
+BT /F0 11 Tf 52 696 Td (Transport planner     Bristol, UK     robin@example.org) Tj ET
+BT /F1 15 Tf 52 646 Td (Profile) Tj ET
+BT /F0 11 Tf 52 617 Td (I design bus routes and walking connections for cities on the coast. My work combines) Tj ET
+BT /F0 11 Tf 52 601 Td (passenger interviews with timetable data to identify journeys that take too long.) Tj ET
+BT /F1 15 Tf 52 545 Td (Experience) Tj ET
+BT /F1 12 Tf 52 515 Td (Route planner, West Quay Transit) Tj ET
+BT /F0 11 Tf 52 491 Td (Redesigned the evening service with drivers and dispatchers. The revised timetable cut) Tj ET
+BT /F0 11 Tf 52 475 Td (the wait at the ferry terminal by nine minutes without adding a bus.) Tj ET
+BT /F1 12 Tf 52 418 Td (Research assistant, City Mobility Lab) Tj ET
+BT /F0 11 Tf 52 393 Td (Interviewed 180 passengers and mapped the walking routes between the railway station) Tj ET
+BT /F0 11 Tf 52 377 Td (and the waterfront. The city used the results to move two stops.) Tj ET
+BT /F1 15 Tf 52 312 Td (Education) Tj ET
+BT /F0 11 Tf 52 283 Td (MSc Transport Planning, University of Leeds) Tj ET
+BT /F1 15 Tf 52 224 Td (Tools and languages) Tj ET
+BT /F0 11 Tf 52 195 Td (QGIS, Python, SQL and timetable analysis. English and French.) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000348 00000 n 
+0000000450 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1765
+%%EOF

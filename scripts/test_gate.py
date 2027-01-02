@@ -411,7 +411,7 @@ class WorkflowAuditTests(GateTestCase):
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
         reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 45\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
-        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
+        reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 20\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
 
     def test_planted_fault_gate_step_turned_off_by_if_fails(self) -> None:
@@ -1882,6 +1882,27 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             reason = gate.check_site_wasm(gate.GateContext(root=root, profile="pages"))
             reason = self.assertFails(reason)
             self.assertIn("WebAssembly", reason)
+
+    @planted_fault("site-reflow")
+    def test_site_reflow_rejects_a_module_with_imports_and_a_changed_sample(self) -> None:
+        run = gate.CHECKS_BY_NAME["site-reflow"].run
+        with tempfile.TemporaryDirectory(prefix="weavon-site-") as tmp:
+            ctx = gate.GateContext(root=Path(tmp), profile="pages")
+            for folder in ("site/wasm", "site/samples", "companions/web-reflow/samples"):
+                (ctx.root / folder).mkdir(parents=True)
+            self.assertFails(run(ctx))
+            for name in ("agreement", "paper", "resume"):
+                for folder in ("site/samples", "companions/web-reflow/samples"):
+                    (ctx.root / folder / f"{name}.pdf").write_bytes(name.encode())
+            module = ctx.root / "site/wasm/reflow.wasm"
+            empty = b"\0asm\1\0\0\0"
+            module.write_bytes(empty)
+            self.assertPasses(run(ctx))
+            module.write_bytes(empty + b"\2\7\1\1a\1b\0\0")
+            self.assertFails(run(ctx))
+            module.write_bytes(empty)
+            (ctx.root / "site/samples/paper.pdf").write_bytes(b"other")
+            self.assertFails(run(ctx))
 
     def test_issues_tidy_fails_on_seeded_unmoved_closed_row(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-issues-") as tmp:

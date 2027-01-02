@@ -6971,6 +6971,72 @@
       "text": "/// parser of the checker fits its nodes into one megabyte. Each window builds its",
       "class": "not-a-fact",
       "reason": "This is the size of the proof checker window."
+    },
+    {
+      "path": "companions/crates/weavon-font-subset/README.md",
+      "text": "Set `request.variations.insert(*b\"wght\", 700 << 16)` for a weight axis. Coordinates use signed 16.16 design units. Missing axes take the font default. The instancer clamps values to the font's range. Check `report.coordinates` for the values it used.",
+      "class": "not-a-fact",
+      "reason": "The digits name a fixed-point number format."
+    },
+    {
+      "path": "companions/crates/weavon-font-subset/README.md",
+      "text": "Colour support covers `sbix` images and their duplicate and flip records, CBDT formats 17 through 19 with CBLC, COLR version 0 layers, CPAL palettes and uncompressed UTF-8 SVG documents. A selected COLR version 1 paint or a compressed SVG document that needs new glyph IDs returns `Error::Unsupported` with its table tag. The library copies image payloads without decoding them.",
+      "class": "not-a-fact",
+      "reason": "The numbers identify bitmap formats of a font table."
+    },
+    {
+      "path": "companions/crates/weavon-font-subset/README.md",
+      "text": "`Fuel` charges work, storage and nesting. Pass one budget through the document. Budget exhaustion returns `Error::Budget`. The parser caps input at 256 MiB and recursive calls at 32 levels. Nested contextual substitutions use a separate work stack charged against the storage and step budgets. Unrepresentable offsets and numeric values return `Error::Limit`. Invalid required data can return `Invalid`, `BadGlyph` or `Cycle`. A missing required table returns `Missing`.",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the font parser."
+    },
+    {
+      "path": "companions/crates/weavon-font-subset/src/lib.rs",
+      "text": "/// Design coordinates in signed 16.16 units. Unspecified axes use the default.",
+      "class": "not-a-fact",
+      "reason": "The digits name a fixed-point number format."
+    },
+    {
+      "path": "companions/crates/weavon-pdf-decompile/src/chrome.rs",
+      "text": "/// The first number of a line such as \"Page 3 of 10\", and the line without it.",
+      "class": "not-a-fact",
+      "reason": "This is an example of a page footer."
+    },
+    {
+      "path": "companions/crates/weavon-script-shaper/tests/shaping.rs",
+      "text": "/// Every glyph is 500 units wide. Mark classes come from Unicode.",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test font."
+    },
+    {
+      "path": "companions/web-reflow/README.md",
+      "text": "- A file can have up to 32 MiB and 1,024 pages. A scanned page needs OCR first.",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
+    },
+    {
+      "path": "companions/web-reflow/README.md",
+      "text": "15 seconds for the work.",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
+    },
+    {
+      "path": "companions/web-reflow/tools/samples.py",
+      "text": "para(491,\"Redesigned the evening service with drivers and dispatchers. The revised timetable cut the wait at the ferry terminal by nine minutes without adding a bus.\")",
+      "class": "not-a-fact",
+      "reason": "This is the text of a sample document."
+    },
+    {
+      "path": "site/pdf-reflow.js",
+      "text": "note(file.size ? \"This PDF is larger than 32 MiB. Try fewer pages.\" : \"This file is empty. Choose another PDF.\", true);",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
+    },
+    {
+      "path": "tools/site/site_reflow.py",
+      "text": "<button type=\"button\" id=\"rf-choose\" class=\"rf-drop\">{DROP_ART}<strong>Open or drop a PDF</strong><span class=\"button\">Choose a file</span><small>Up to 32 MiB</small></button>",
+      "class": "not-a-fact",
+      "reason": "This is a limit of the PDF editor."
     }
   ],
   "classes": [
