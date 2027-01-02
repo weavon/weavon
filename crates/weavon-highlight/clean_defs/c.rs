@@ -11,151 +11,111 @@ macro_rules! int_suffix {
     };
 }
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    let lang = Lang::new(super::C)
+    let lang = contexts! { Lang::new(super::C)
         .additional_delims("\"'")
         .list("control flow", CONTROL_FLOW)
         .list("keywords", KEYWORDS)
-        .list("types", TYPES)
-        .context("Normal", Normal, |c| {
-            words(code(directives(c)))
-                .rule(M::Re(r"[A-Za-z_]\w*"), Normal, Stay)
-                .rule(M::Str("[["), Operator, Push("Attribute"))
-                .rule(M::AnyOf(OPERATORS), Operator, Stay)
-        })
-        .context("Include", Preprocessor, |c| {
-            directive_comments(c.rule(M::Re(HEADER), Import, Stay))
-        })
-        .context("Define", Preprocessor, |c| {
-            words(code(c.rule(M::LineContinue('\\'), Operator, Stay)))
-                .rule(M::Re(r"[uULR]\w*"), Normal, Stay)
-                .rule(M::Re(r"[A-Za-z_]\w*"), Preprocessor, Stay)
-                .rule(M::AnyOf(OPERATORS), Operator, Stay)
-                .rule(M::Char('#'), Operator, Stay)
-                .line_end(Pop(1))
-        })
-        .context("Int Suffix", Error, |c| {
-            suffix_end(c.rule(M::Re(concat!(int_suffix!(), r"\b")), BuiltIn, Stay))
-        })
-        .context("Float Suffix", Error, |c| {
-            suffix_end(c.rule(M::AnyOf("fFlL"), BuiltIn, Stay))
-        });
-    shared_contexts(lang)
-        .context("Attribute", Attribute, |c| {
-            attribute(c.rule(M::Char('"'), String, Push("String"))).rule(
-                M::AnyOf(ATTRIBUTE_OPERATORS),
-                Operator,
-                Stay,
-            )
-        })
-        .context("Line Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("String", String, string)
-        .context("Disabled", Comment, |c| {
-            disabled_strings(disabled(c.rule_with(
-                M::Re(r"#\s*(?:else|elifn?(?:def)?)\b"),
-                Preprocessor,
-                Pop(1),
-                opts().first_non_space(),
-            )))
-        })
-        .context("Disabled Block", Comment, |c| {
-            disabled_strings(disabled_block(c))
-        })
-        .build()
+        .list("types", TYPES);
+        "Normal", Normal {
+            use directives;
+            use code;
+            use words;
+            Re(r"[A-Za-z_]\w*") => Normal;
+            Str("[[") => Operator, Push("Attribute");
+            AnyOf(OPERATORS) => Operator;
+        }
+        "Include", Preprocessor { Re(HEADER) => Import; use directive_comments; }
+        "Define", Preprocessor {
+            LineContinue('\\') => Operator;
+            use code;
+            use words;
+            Re(r"[uULR]\w*") => Normal;
+            Re(r"[A-Za-z_]\w*") => Preprocessor;
+            AnyOf(OPERATORS) => Operator;
+            Char('#') => Operator;
+            end Pop(1);
+        }
+        "Int Suffix", Error { Re(concat!(int_suffix!(), r"\b")) => BuiltIn; use suffix_end; }
+        "Float Suffix", Error { AnyOf("fFlL") => BuiltIn; use suffix_end; }
+    };
+    contexts! { shared_contexts(lang);
+        "Attribute", Attribute {
+            Char('"') => String, Push("String");
+            use attribute;
+            AnyOf(ATTRIBUTE_OPERATORS) => Operator;
+        }
+        "Line Comment", Comment { Spaces => Comment; include "##Comments"; end Pop(1); }
+        "String", String { use string; }
+        "Disabled", Comment {
+            Re(r"#\s*(?:else|elifn?(?:def)?)\b") => Preprocessor, Pop(1), first_non_space;
+            use disabled;
+            use disabled_strings;
+        }
+        "Disabled Block", Comment { use disabled_block; use disabled_strings; }
+    }
+    .build()
 }
 
-#[cold]
 fn words(c: Ctx) -> Ctx {
     c.rule(M::Kw("control flow"), ControlFlow, Stay)
         .rule(M::Kw("keywords"), Keyword, Stay)
         .rule(M::Kw("types"), DataType, Stay)
 }
 
-#[cold]
 fn disabled_strings(c: Ctx) -> Ctx {
     c.rule(M::Char('"'), String, Push("String"))
 }
 
-#[cold]
 fn directives(c: Ctx) -> Ctx {
-    c.rule_with(
-        M::Re(r"#\s*if\s+0\s*$"),
-        Preprocessor,
-        Push("Disabled"),
-        opts().first_non_space(),
-    )
-    .rule_with(
-        M::Re(r"#\s*(?i:include)(?:_next)?\b\s*"),
-        Preprocessor,
-        Push("Include"),
-        opts().first_non_space(),
-    )
-    .rule_with(
-        M::Re(DEFINE),
-        Preprocessor,
-        Push("Define"),
-        opts().first_non_space(),
-    )
-    .rule_with(
-        M::Re(concat!(
-            r"#\s*(?:(?i:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)",
-            r"|define|undef|line|error|warning|pragma|embed)\b|#\s*[0-9]"
-        )),
-        Preprocessor,
-        Push("Preprocessor"),
-        opts().first_non_space(),
-    )
-    .rule_with(M::Re(r"#(?=\s*$)"), Error, Stay, opts().first_non_space())
-    .rule_with(
-        M::Re(r"#\s*"),
-        Preprocessor,
-        Push("Unknown Directive"),
-        opts().first_non_space(),
-    )
+    rules! { c;
+        Re(r"#\s*if\s+0\s*$") => Preprocessor, Push("Disabled"), first_non_space;
+        Re(r"#\s*(?i:include)(?:_next)?\b\s*") => Preprocessor, Push("Include"), first_non_space;
+        Re(DEFINE) => Preprocessor, Push("Define"), first_non_space;
+        Re(concat!(r"#\s*(?:(?i:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)", r"|define|undef|line|error|warning|pragma|embed)\b|#\s*[0-9]")) => Preprocessor, Push("Preprocessor"), first_non_space;
+        Re(r"#(?=\s*$)") => Error, Stay, first_non_space;
+        Re(r"#\s*") => Preprocessor, Push("Unknown Directive"), first_non_space;
+    }
 }
 
-#[cold]
 pub(super) fn code(c: Ctx) -> Ctx {
-    c.rule(M::Str("//"), Comment, Push("Line Comment"))
-        .rule(M::Str("/*"), Comment, Push("Block Comment"))
-        .rule(M::Re(r#"(?:u8|[uUL])?""#), String, Push("String"))
-        .rule(M::Re(r"(?:u8|[uUL])?'[^'\\]'"), Char, Stay)
-        .rule(M::Re(r"(?:u8|[uUL])?'"), Char, Push("Char"))
-        .rule(M::Re(FLOAT), Float, Push("Float Suffix"))
-        .rule(M::Re(BASE_N), BaseN, Push("Int Suffix"))
-        .rule(M::Re(DECIMAL), DecVal, Push("Int Suffix"))
+    rules! { c;
+        Str("//") => Comment, Push("Line Comment");
+        Str("/*") => Comment, Push("Block Comment");
+        Re(r#"(?:u8|[uUL])?""#) => String, Push("String");
+        Re(r"(?:u8|[uUL])?'[^'\\]'") => Char;
+        Re(r"(?:u8|[uUL])?'") => Char, Push("Char");
+        Re(FLOAT) => Float, Push("Float Suffix");
+        Re(BASE_N) => BaseN, Push("Int Suffix");
+        Re(DECIMAL) => DecVal, Push("Int Suffix");
+    }
 }
 
-#[cold]
 pub(super) fn attribute(c: Ctx) -> Ctx {
-    c.rule(M::Str("]]"), Operator, Pop(1))
-        .rule(M::Re(BASE_N), BaseN, Push("Int Suffix"))
-        .rule(M::Re(DECIMAL), DecVal, Push("Int Suffix"))
+    rules! { c;
+        Str("]]") => Operator, Pop(1);
+        Re(BASE_N) => BaseN, Push("Int Suffix");
+        Re(DECIMAL) => DecVal, Push("Int Suffix");
+    }
 }
 
-#[cold]
 pub(super) fn string(c: Ctx) -> Ctx {
-    c.rule(M::LineContinue('\\'), Operator, Stay)
-        .rule(M::Re(ESCAPE), SpecialChar, Stay)
-        .rule(M::Re(r"\\(?:[uUx][0-9A-Fa-f]*|.)"), Error, Stay)
-        .rule(M::Re(FORMAT), SpecialChar, Stay)
-        .rule(M::Char('"'), String, Pop(1))
-        .line_end(Pop(1))
+    rules! { c;
+        LineContinue('\\') => Operator;
+        Re(ESCAPE) => SpecialChar;
+        Re(r"\\(?:[uUx][0-9A-Fa-f]*|.)") => Error;
+        Re(FORMAT) => SpecialChar;
+        Char('"') => String, Pop(1);
+        end Pop(1);
+    }
 }
 
-#[cold]
 pub(super) fn suffix_end(c: Ctx) -> Ctx {
     c.rule(M::Re(r"[\w.']+"), Error, Pop(1))
         .fallthrough(Pop(1))
         .line_end(Pop(1))
 }
 
-#[cold]
 pub(super) fn disabled(c: Ctx) -> Ctx {
     nested_disabled(c.rule_with(
         M::Re(r"#\s*endif\b"),
@@ -165,7 +125,6 @@ pub(super) fn disabled(c: Ctx) -> Ctx {
     ))
 }
 
-#[cold]
 pub(super) fn disabled_block(c: Ctx) -> Ctx {
     nested_disabled(c.rule_with(
         M::Re(r"#\s*endif\b"),
@@ -175,49 +134,41 @@ pub(super) fn disabled_block(c: Ctx) -> Ctx {
     ))
 }
 
-#[cold]
 fn nested_disabled(c: Ctx) -> Ctx {
-    c.rule_with(
-        M::Re(r"#\s*if(?:n?def)?\b"),
-        Comment,
-        Push("Disabled Block"),
-        opts().first_non_space(),
-    )
-    .rule(M::Spaces, Comment, Stay)
-    .rule(M::Str("/*"), Comment, Push("Block Comment"))
-    .include("##Comments")
+    rules! { c;
+        Re(r"#\s*if(?:n?def)?\b") => Comment, Push("Disabled Block"), first_non_space;
+        Spaces => Comment;
+        Str("/*") => Comment, Push("Block Comment");
+        include "##Comments";
+    }
 }
 
-#[cold]
 pub(super) fn directive_comments(c: Ctx) -> Ctx {
-    c.rule(M::LineContinue('\\'), Operator, Stay)
-        .rule(M::Str("/*"), Comment, Push("Block Comment"))
-        .rule(M::Str("//"), Comment, Push("Line Comment"))
-        .line_end(Pop(1))
+    rules! { c;
+        LineContinue('\\') => Operator;
+        Str("/*") => Comment, Push("Block Comment");
+        Str("//") => Comment, Push("Line Comment");
+        end Pop(1);
+    }
 }
 
-#[cold]
 pub(super) fn shared_contexts(lang: Lang) -> Lang {
-    lang.context("Preprocessor", Preprocessor, directive_comments)
-        .context("Unknown Directive", Error, |c| c.line_end(Pop(1)))
-        .context("Block Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .rule(M::Str("*/"), Comment, Pop(1))
-                .include("##Comments")
-        })
-        .context("Char", Char, |c| {
-            c.rule(
-                M::Re(r#"\\(?:[abefnrtv"'?\\]|0[0-7]*|x[0-9A-Fa-f]+)"#),
-                SpecialChar,
-                PopPush(1, "Char End"),
-            )
-            .rule(M::Char('\''), Error, Pop(1))
-            .rule(M::Re("."), Char, PopPush(1, "Char End"))
-            .line_end(Pop(1))
-        })
-        .context("Char End", Error, |c| {
-            c.rule(M::Char('\''), Char, Pop(1)).line_end(Pop(1))
-        })
+    contexts! { lang;
+        "Preprocessor", Preprocessor { use directive_comments; }
+        "Unknown Directive", Error { end Pop(1); }
+        "Block Comment", Comment {
+            Spaces => Comment;
+            Str("*/") => Comment, Pop(1);
+            include "##Comments";
+        }
+        "Char", Char {
+            Re(r#"\\(?:[abefnrtv"'?\\]|0[0-7]*|x[0-9A-Fa-f]+)"#) => SpecialChar, PopPush(1, "Char End");
+            Char('\'') => Error, Pop(1);
+            Re(".") => Char, PopPush(1, "Char End");
+            end Pop(1);
+        }
+        "Char End", Error { Char('\'') => Char, Pop(1); end Pop(1); }
+    }
 }
 
 pub(super) const HEADER: &str = r#"<[^>]*>|"[^"]*""#;
@@ -246,88 +197,19 @@ pub(super) const ESCAPE: &str =
 pub(super) const FORMAT: &str =
     r"%(?:%|[-+ #0]*(?:[0-9]+|\*)?(?:\.(?:[0-9]+|\*))?(?:hh|ll|[hljztL])?[diouxXeEfFgGaAcspn%])";
 
-pub(super) const CONTROL_FLOW: &[&str] = &[
-    "break", "case", "continue", "default", "do", "else", "for", "goto", "if", "return", "switch",
-    "while",
-];
+pub(super) const CONTROL_FLOW: &str =
+    "break case continue default do else for goto if return switch while";
 
-const KEYWORDS: &[&str] = &[
-    "_Alignas",
-    "_Alignof",
-    "_Atomic",
-    "_Noreturn",
-    "_Static_assert",
-    "_Thread_local",
-    "alignas",
-    "alignof",
-    "auto",
-    "constexpr",
-    "enum",
-    "extern",
-    "false",
-    "inline",
-    "nullptr",
-    "sizeof",
-    "static_assert",
-    "struct",
-    "true",
-    "typedef",
-    "typeof",
-    "typeof_unqual",
-    "union",
-];
+const KEYWORDS: &str = "
+    _Alignas _Alignof _Atomic _Noreturn _Static_assert _Thread_local alignas alignof auto constexpr
+    enum extern false inline nullptr sizeof static_assert struct true typedef typeof typeof_unqual
+    union
+";
 
-const TYPES: &[&str] = &[
-    "FILE",
-    "_BitInt",
-    "_Bool",
-    "_Complex",
-    "_Decimal128",
-    "_Decimal32",
-    "_Decimal64",
-    "_Generic",
-    "_Imaginary",
-    "bool",
-    "char",
-    "char16_t",
-    "char32_t",
-    "complex",
-    "const",
-    "double",
-    "float",
-    "fpos_t",
-    "imaginary",
-    "int",
-    "int16_t",
-    "int32_t",
-    "int64_t",
-    "int8_t",
-    "int_fast8_t",
-    "int_least8_t",
-    "intmax_t",
-    "intptr_t",
-    "long",
-    "max_align_t",
-    "ptrdiff_t",
-    "register",
-    "restrict",
-    "short",
-    "sig_atomic_t",
-    "signed",
-    "size_t",
-    "ssize_t",
-    "static",
-    "thread_local",
-    "time_t",
-    "uint16_t",
-    "uint32_t",
-    "uint64_t",
-    "uint8_t",
-    "uintmax_t",
-    "uintptr_t",
-    "unsigned",
-    "va_list",
-    "void",
-    "volatile",
-    "wchar_t",
-];
+const TYPES: &str = "
+    FILE _BitInt _Bool _Complex _Decimal128 _Decimal32 _Decimal64 _Generic _Imaginary bool char
+    char16_t char32_t complex const double float fpos_t imaginary int int16_t int32_t int64_t int8_t
+    int_fast8_t int_least8_t intmax_t intptr_t long max_align_t ptrdiff_t register restrict short
+    sig_atomic_t signed size_t ssize_t static thread_local time_t uint16_t uint32_t uint64_t uint8_t
+    uintmax_t uintptr_t unsigned va_list void volatile wchar_t
+";

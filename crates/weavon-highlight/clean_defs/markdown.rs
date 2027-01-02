@@ -7,158 +7,117 @@ use super::{Ctx, Lang, M, Switch::*, opts};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    let lang = Lang::new(super::MARKDOWN)
+    let lang = contexts! { Lang::new(super::MARKDOWN);
         // Metadata lines at the start of the document, or front matter.
-        .context("Start", Normal, |c| {
-            c.rule(M::Re("^---$"), Comment, Push("Front Matter"))
-                .rule(M::Re(METADATA_KEY), Annotation, Push("Metadata Value"))
-                .rule_with(
-                    M::Re(CODE_LINE),
-                    Normal,
-                    Push("Document"),
-                    opts().lookahead(),
-                )
-                .fallthrough(Push("Normal Text"))
-                .line_empty(Push("Document"))
-        })
-        .context("Document", Normal, |c| {
-            c.rule(M::Re(CODE_LINE), Information, Stay)
-                .fallthrough(PopPush(1, "Normal Text"))
-        })
-        .context("Metadata Value", Comment, |c| c.line_end(Pop(1)))
-        .context("Front Matter", Comment, |c| {
-            c.rule(
-                M::Re(r"^(?:---|\.\.\.)$"),
-                Comment,
-                PopPush(1, "Normal Text"),
-            )
-            .rule(M::Re(METADATA_KEY), Annotation, Push("Metadata Value"))
-        })
-        .context("Normal Text", Normal, |c| {
-            let c = c.rule(M::Re(THEMATIC_BREAK), Normal, Stay).rule_with(
-                M::Re(LIST_MARKER),
-                Normal,
-                Push("List"),
-                opts().lookahead(),
-            );
-            block_quote(table_row(blocks(c)))
-                .include("Inline")
-                .line_empty(Push("After Empty Line"))
-        })
-        .context("After Empty Line", Normal, |c| {
-            c.rule(M::Re(CODE_LINE), Information, Stay)
-                .fallthrough(Pop(1))
-        })
-        .context("List", Normal, |c| {
-            let c = c
-                .rule(M::Re(THEMATIC_BREAK), Normal, Pop(1))
-                .rule(M::Re(r"^=+\s*$"), Normal, Stay)
-                .rule(M::Re(BULLET), SpecialString, Push("List Item"))
-                .rule(M::Re(LIST_MARKER), SpecialString, Stay)
-                .rule_with(M::Re("^#"), Normal, Pop(1), opts().lookahead());
-            block_quote(blocks(c))
-                .include("Inline")
-                .line_empty(Push("List After Empty Line"))
-        })
-        .context("List After Empty Line", Normal, |c| {
-            c.rule_with(M::Re(LIST_MARKER), Normal, Pop(1), opts().lookahead())
-                .rule_with(M::Re(r"^\S"), Normal, Pop(2), opts().lookahead())
-                .fallthrough(Pop(1))
-        })
-        .context("List Item", Normal, |c| {
-            c.rule(M::Re(r"\[(?: \](?=\s+\S)|x\](?=\s))"), Variable, Pop(1))
-                .rule_with(
-                    M::Char('|'),
-                    Normal,
-                    PopPush(1, "Table Row"),
-                    opts().lookahead(),
-                )
-                .fallthrough(Pop(1))
-                .line_end(Pop(1))
-        })
-        .context("Table Row", Normal, |c| {
-            cells(c).include("Inline").line_end(Pop(1))
-        })
+        "Start", Normal {
+            Re("^---$") => Comment, Push("Front Matter");
+            Re(METADATA_KEY) => Annotation, Push("Metadata Value");
+            Re(CODE_LINE) => Normal, Push("Document"), lookahead;
+            otherwise Push("Normal Text");
+            empty Push("Document");
+        }
+        "Document", Normal { Re(CODE_LINE) => Information; otherwise PopPush(1, "Normal Text"); }
+        "Metadata Value", Comment { end Pop(1); }
+        "Front Matter", Comment {
+            Re(r"^(?:---|\.\.\.)$") => Comment, PopPush(1, "Normal Text");
+            Re(METADATA_KEY) => Annotation, Push("Metadata Value");
+        }
+        "Normal Text", Normal {
+            Re(THEMATIC_BREAK) => Normal;
+            Re(LIST_MARKER) => Normal, Push("List"), lookahead;
+            use blocks;
+            use table_row;
+            use block_quote;
+            include "Inline";
+            empty Push("After Empty Line");
+        }
+        "After Empty Line", Normal { Re(CODE_LINE) => Information; otherwise Pop(1); }
+        "List", Normal {
+            Re(THEMATIC_BREAK) => Normal, Pop(1);
+            Re(r"^=+\s*$") => Normal;
+            Re(BULLET) => SpecialString, Push("List Item");
+            Re(LIST_MARKER) => SpecialString;
+            Re("^#") => Normal, Pop(1), lookahead;
+            use blocks;
+            use block_quote;
+            include "Inline";
+            empty Push("List After Empty Line");
+        }
+        "List After Empty Line", Normal {
+            Re(LIST_MARKER) => Normal, Pop(1), lookahead;
+            Re(r"^\S") => Normal, Pop(2), lookahead;
+            otherwise Pop(1);
+        }
+        "List Item", Normal {
+            Re(r"\[(?: \](?=\s+\S)|x\](?=\s))") => Variable, Pop(1);
+            Char('|') => Normal, PopPush(1, "Table Row"), lookahead;
+            leave Pop(1);
+        }
+        "Table Row", Normal { use cells; include "Inline"; end Pop(1); }
         // A list item ends a block quote.
-        .context("Block Quote", Attribute, |c| {
-            let c = c.rule_with(M::Re(LIST_MARKER), Normal, Pop(1), opts().lookahead());
-            text(cells(blocks(c)), Attribute)
-                .include("Inline")
-                .line_empty(PopPush(1, "After Empty Line"))
-        })
-        .context("Inline", Normal, |c| {
-            text(c, Normal)
-                .rule(M::Re("``.*?``|`[^`]+`(?!`)"), Information, Stay)
-                .rule(
-                    M::Re(r"<(?:(?:https?|ftps?|mailto):[^>\s]*|[^>\s@]+@[^>\s]+)>"),
-                    Other,
-                    Stay,
-                )
-                .rule(M::Re(IMAGE), Alert, Stay)
-                .rule(M::Re(r"\[\^[^\]]+\]"), Other, Stay)
-                .rule(M::Str("[]"), Normal, Stay)
-                .rule(M::Re(r"\[\s+\]"), Comment, Stay)
-                .rule(M::Re(r"\[(?=[^\]]*\])"), Comment, Push("Link Text"))
-                .rule(M::Str("<!--"), Comment, Push("HTML Comment"))
-                .rule(
-                    M::Re(r"<(?=[A-Za-z][\w.:-]*(?:\s|/?>|$))"),
-                    DataType,
-                    Push("Tag##HTML"),
-                )
-                .rule(M::Re("</(?=[A-Za-z])"), DataType, Push("End Tag##HTML"))
-                .rule(
-                    M::Re(r"&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z]\w*);"),
-                    DecVal,
-                    Stay,
-                )
-                .rule(M::Re(r"\\[\\`*_{}\[\]()#+\-.!|<>~]"), SpecialChar, Stay)
-        })
-        .context("Link Text", Other, |c| {
-            c.rule(M::Re(IMAGE), Alert, Stay)
-                .rule(M::Re(r"\\.|\[[^\]]*\]"), Other, Stay)
-                .rule(M::Re(r"\](?:\([^)]*\)|\[[^\]]*\])?"), Comment, Pop(1))
-        })
-        .context("HTML Comment", Comment, |c| {
-            c.rule(M::Str("-->"), Comment, Pop(1))
-        })
-        .context("Fence", Information, |c| {
-            c.dynamic().rule_with(
-                M::Re(r"^\s*%1[`~]*\s*$"),
-                Information,
-                Pop(1),
-                opts().dynamic(),
-            )
-        });
+        "Block Quote", Attribute {
+            Re(LIST_MARKER) => Normal, Pop(1), lookahead;
+            use blocks;
+            use cells;
+            use text(Attribute);
+            include "Inline";
+            empty PopPush(1, "After Empty Line");
+        }
+        "Inline", Normal {
+            use text(Normal);
+            Re("``.*?``|`[^`]+`(?!`)") => Information;
+            Re(r"<(?:(?:https?|ftps?|mailto):[^>\s]*|[^>\s@]+@[^>\s]+)>") => Other;
+            Re(IMAGE) => Alert;
+            Re(r"\[\^[^\]]+\]") => Other;
+            Str("[]") => Normal;
+            Re(r"\[\s+\]") => Comment;
+            Re(r"\[(?=[^\]]*\])") => Comment, Push("Link Text");
+            Str("<!--") => Comment, Push("HTML Comment");
+            Re(r"<(?=[A-Za-z][\w.:-]*(?:\s|/?>|$))") => DataType, Push("Tag##HTML");
+            Re("</(?=[A-Za-z])") => DataType, Push("End Tag##HTML");
+            Re(r"&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z]\w*);") => DecVal;
+            Re(r"\\[\\`*_{}\[\]()#+\-.!|<>~]") => SpecialChar;
+        }
+        "Link Text", Other {
+            Re(IMAGE) => Alert;
+            Re(r"\\.|\[[^\]]*\]") => Other;
+            Re(r"\](?:\([^)]*\)|\[[^\]]*\])?") => Comment, Pop(1);
+        }
+        "HTML Comment", Comment { Str("-->") => Comment, Pop(1); }
+        "Fence", Information { dynamic; Re(r"^\s*%1[`~]*\s*$") => Information, Pop(1), dynamic; }
+    };
     FENCES
         .iter()
         .fold(lang, |lang, (_, context, syntax)| {
-            lang.context(context, Normal, |c| {
-                let c = fence_end(c);
-                let c = if *syntax == "##Bash" {
-                    c.rule_with(
-                        M::Re(super::bash::KEEPS_FENCE),
-                        Normal,
-                        PopPush(1, "Start##Bash"),
-                        opts().lookahead(),
-                    )
-                } else {
-                    c
-                };
-                let c = c.include(syntax);
-                match fallthrough(syntax) {
-                    Some(target) => c.fallthrough(Push(target)),
-                    None if *syntax == "Normal Text" => c.line_empty(Push("After Empty Line")),
-                    None => c,
+            contexts! { lang;
+                context, Normal {
+                    use |c| {
+                        let c = fence_end(c);
+                        let c = if *syntax == "##Bash" {
+                            c.rule_with(
+                                M::Re(super::bash::KEEPS_FENCE),
+                                Normal,
+                                PopPush(1, "Start##Bash"),
+                                opts().lookahead(),
+                            )
+                        } else {
+                            c
+                        };
+                        let c = c.include(syntax);
+                        match fallthrough(syntax) {
+                            Some(target) => c.fallthrough(Push(target)),
+                            None if *syntax == "Normal Text" => c.line_empty(Push("After Empty Line")),
+                            None => c,
+                        }
+                    };
                 }
-            })
+            }
         })
         .build()
 }
 
 /// The block rules at the start of a line.
-#[cold]
 fn blocks(c: Ctx) -> Ctx {
     let c = c.rule(M::Re(r"^\s+(?=```|~~~)"), Normal, Stay);
     let c = FENCES.iter().fold(c, |c, (language, context, _)| {
@@ -185,12 +144,10 @@ fn blocks(c: Ctx) -> Ctx {
     )
 }
 
-#[cold]
 fn block_quote(c: Ctx) -> Ctx {
     c.rule(M::Re(r"^\s*>"), Attribute, Push("Block Quote"))
 }
 
-#[cold]
 fn table_row(c: Ctx) -> Ctx {
     c.rule_with(
         M::Char('|'),
@@ -200,32 +157,21 @@ fn table_row(c: Ctx) -> Ctx {
     )
 }
 
-#[cold]
 fn text(c: Ctx, attr: crate::token::TokenType) -> Ctx {
     c.rule(M::Re(r"[A-Za-z0-9]\w*"), attr, Stay)
         .rule(M::Re(EMPHASIS), attr, Stay)
 }
 
-#[cold]
 fn cells(c: Ctx) -> Ctx {
     c.rule(M::Re(r"\|(?:\s*:?-{3,}:?)?"), Preprocessor, Stay)
 }
 
-#[cold]
 fn fence_end(c: Ctx) -> Ctx {
-    c.dynamic()
-        .rule_with(
-            M::Re(r"^\s+(?=%1[`~]*\s*$)"),
-            Normal,
-            Stay,
-            opts().dynamic(),
-        )
-        .rule_with(
-            M::Re(r"%1[`~]*(?=\s*$)"),
-            Information,
-            Pop(1),
-            opts().dynamic().first_non_space(),
-        )
+    rules! { c;
+        dynamic;
+        Re(r"^\s+(?=%1[`~]*\s*$)") => Normal, Stay, dynamic;
+        Re(r"%1[`~]*(?=\s*$)") => Information, Pop(1), dynamic.first_non_space;
+    }
 }
 
 const THEMATIC_BREAK: &str = r"^\s*(?:-[ \t]*-[ \t]*-[- \t]*|\*[ \t]*\*[ \t]*\*[* \t]*)$";

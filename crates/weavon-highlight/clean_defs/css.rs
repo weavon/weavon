@@ -8,330 +8,279 @@ use super::{Ctx, Lang, M, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    let lang = Lang::new(super::CSS)
+    let lang = contexts! { Lang::new(super::CSS)
         .weak_delims("-")
         .list("colors", super::scss::COLORS)
         .list("functions", FUNCTIONS)
         .list("media features", MEDIA_FEATURES)
-        .list("media operators", &["and", "not", "only"])
-        .list("media types", MEDIA_TYPES)
-        .list("properties", PROPERTIES)
-        .list("value keywords", VALUE_KEYWORDS)
-        .list("values", VALUES)
-        .context("Normal", Normal, |c| c.include("Base"))
-        .context("Base", Normal, |c| {
-            comments(c)
-                .include("At Rules")
-                .rule(M::Char('{'), Normal, Push("Rule"))
-                .rule(M::Char('}'), Normal, Stay)
-                .include("Selector Rules")
-        });
+        .list("media operators", "and not only")
+        .list("media types", "all print screen speech")
+        .list("properties", &[super::scss::COMMON_PROPERTIES, PROPERTIES].join(" "))
+        .list("value keywords", "auto inherit initial revert revert-layer unset")
+        .list("values", &[super::scss::VALUES, VALUES].join(" "));
+        "Normal", Normal { include "Base"; }
+        "Base", Normal {
+            use comments;
+            include "At Rules";
+            Char('{') => Normal, Push("Rule");
+            Char('}') => Normal;
+            include "Selector Rules";
+        }
+    };
     let lang = selector_contexts(lang);
     let lang = value_contexts(lang);
     at_rule_contexts(lang).unit().build()
 }
 
 fn selector_contexts(lang: Lang) -> Lang {
-    lang
+    contexts! { lang;
         // The selector context that `Mustache/Handlebars (HTML)` pushes: it
         // ends before the `{` of its block, which the includer opens.
-        .context("Selector", Normal, |c| {
-            comments(c)
-                .rule_with(M::Char('{'), Normal, Pop(1), super::opts().lookahead())
-                .rule(M::Char('}'), Normal, Pop(1))
-                .include("At Rules")
-                .include("Selector Rules")
-        })
+        "Selector", Normal {
+            use comments;
+            Char('{') => Normal, Pop(1), lookahead;
+            Char('}') => Normal, Pop(1);
+            include "At Rules";
+            include "Selector Rules";
+        }
         // A selector in a block: its `{` opens a block, and its `}` also
         // ends the enclosing block.
-        .context("Nested Selector", Normal, |c| {
-            comments(c)
-                .rule(M::Char('{'), Normal, PopPush(1, "Rule"))
-                .rule(M::Char('}'), Normal, Pop(2))
-                .rule(M::Re(r"@[\w-]+"), Import, Stay)
-                .include("Selector Rules")
-        })
-        .context("At Rules", Normal, |c| {
-            c.rule(
-                M::Re(r"@(?:media|import|supports|container)\b"),
-                Import,
-                Push("Media Query"),
-            )
-            .rule(
-                M::Re(r"@(?:font-face|page)\b"),
-                Import,
-                Push("At Declarations"),
-            )
-            .rule(M::Re(r"@keyframes\b"), Import, Push("Keyframes Name"))
-            .rule(M::Re(r"@[\w-]*"), Import, Push("At Rule"))
-        })
-        .context("Selector Rules", Normal, |c| {
-            c.rule(M::Re(r"\.[\w-]+"), Function, Stay)
-                .rule(M::Re(r"#[\w-]+"), Preprocessor, Stay)
-                .rule(M::Re(r":nth-[\w-]*\("), Information, Push("Nth"))
-                .rule(
-                    M::Re(r"::?[\w-]+\("),
-                    Information,
-                    Push("Selector Parentheses"),
-                )
-                .rule(M::Str(":lang("), Information, Push("Lang"))
-                .rule(M::Re(r"::?[\w-]*"), Information, Stay)
-                .rule(M::Char('('), Information, Push("Selector Parentheses"))
-                .rule(M::Char('['), Extension, Push("SelectorAttr"))
-                .rule(M::AnyOf(">+~,*&|"), Operator, Stay)
-        })
-        .context("Selector Parentheses", Normal, |c| {
-            c.rule(M::Char(')'), Information, Pop(1))
-                .rule_with(M::AnyOf("{}"), Normal, Pop(1), super::opts().lookahead())
-                .include("Selector Rules")
-        })
+        "Nested Selector", Normal {
+            use comments;
+            Char('{') => Normal, PopPush(1, "Rule");
+            Char('}') => Normal, Pop(2);
+            Re(r"@[\w-]+") => Import;
+            include "Selector Rules";
+        }
+        "At Rules", Normal {
+            Re(r"@(?:media|import|supports|container)\b") => Import, Push("Media Query");
+            Re(r"@(?:font-face|page)\b") => Import, Push("At Declarations");
+            Re(r"@keyframes\b") => Import, Push("Keyframes Name");
+            Re(r"@[\w-]*") => Import, Push("At Rule");
+        }
+        "Selector Rules", Normal {
+            Re(r"\.[\w-]+") => Function;
+            Re(r"#[\w-]+") => Preprocessor;
+            Re(r":nth-[\w-]*\(") => Information, Push("Nth");
+            Re(r"::?[\w-]+\(") => Information, Push("Selector Parentheses");
+            Str(":lang(") => Information, Push("Lang");
+            Re(r"::?[\w-]*") => Information;
+            Char('(') => Information, Push("Selector Parentheses");
+            Char('[') => Extension, Push("SelectorAttr");
+            AnyOf(">+~,*&|") => Operator;
+        }
+        "Selector Parentheses", Normal {
+            Char(')') => Information, Pop(1);
+            AnyOf("{}") => Normal, Pop(1), lookahead;
+            include "Selector Rules";
+        }
         // The argument of `:nth-child()` and the like: `An+B` and
         // `of` with a selector.
-        .context("Nth", Normal, |c| {
-            c.rule(M::Char(')'), Information, Pop(1))
-                .rule(M::AnyOf("+-"), Operator, Stay)
-                .rule(M::Re("[0-9]+"), DecVal, Stay)
-                .rule(M::Re(r"n\b"), DataType, Stay)
-                .rule(M::Re(r"of\b"), Keyword, Stay)
-                .rule(M::Re(r"[a-z]+\b"), DecVal, Stay)
-                .include("Selector Rules")
-        })
-        .context("Lang", Normal, |c| {
-            c.rule(M::Char(')'), Information, Pop(1))
-                .rule(M::Re(r"[^)\s]+"), String, Stay)
-        })
-        .context("SelectorAttr", SpecialString, |c| {
-            c.rule(M::Char(']'), Extension, Pop(1))
-                .rule(M::Re("[~|^$*]?="), Operator, Push("Attribute Value"))
-                .rule(M::Re(r"[^\]~|^$*=-]+"), SpecialString, Stay)
-        })
-        .context("Attribute Value", Normal, |c| {
-            c.rule(M::Re(QUOTED_VALUE), String, PopPush(1, "Attribute Flags"))
-                .rule(M::Re(r"[^\s\]]+\s*"), String, PopPush(1, "Attribute Flags"))
-                .rule(M::Spaces, Normal, PopPush(1, "Attribute Value After Space"))
-                .fallthrough(Pop(1))
-        })
+        "Nth", Normal {
+            Char(')') => Information, Pop(1);
+            AnyOf("+-") => Operator;
+            Re("[0-9]+") => DecVal;
+            Re(r"n\b") => DataType;
+            Re(r"of\b") => Keyword;
+            Re(r"[a-z]+\b") => DecVal;
+            include "Selector Rules";
+        }
+        "Lang", Normal { Char(')') => Information, Pop(1); Re(r"[^)\s]+") => String; }
+        "SelectorAttr", SpecialString {
+            Char(']') => Extension, Pop(1);
+            Re("[~|^$*]?=") => Operator, Push("Attribute Value");
+            Re(r"[^\]~|^$*=-]+") => SpecialString;
+        }
+        "Attribute Value", Normal {
+            Re(QUOTED_VALUE) => String, PopPush(1, "Attribute Flags");
+            Re(r"[^\s\]]+\s*") => String, PopPush(1, "Attribute Flags");
+            Spaces => Normal, PopPush(1, "Attribute Value After Space");
+            otherwise Pop(1);
+        }
         // A value without quotes after white space ends the selector.
-        .context("Attribute Value After Space", Normal, |c| {
-            c.rule(M::Re(QUOTED_VALUE), String, PopPush(1, "Attribute Flags"))
-                .rule(M::Re(r"[^\s\]]+\s*"), String, Pop(2))
-                .fallthrough(Pop(1))
-        })
-        .context("Attribute Flags", Normal, |c| {
-            c.rule(M::Re("[A-Za-z]"), Operator, Stay)
-                .rule(M::Char(']'), Extension, Pop(2))
-                .fallthrough(Pop(1))
-        })
+        "Attribute Value After Space", Normal {
+            Re(QUOTED_VALUE) => String, PopPush(1, "Attribute Flags");
+            Re(r"[^\s\]]+\s*") => String, Pop(2);
+            otherwise Pop(1);
+        }
+        "Attribute Flags", Normal {
+            Re("[A-Za-z]") => Operator;
+            Char(']') => Extension, Pop(2);
+            otherwise Pop(1);
+        }
+    }
 }
 
 fn value_contexts(lang: Lang) -> Lang {
-    lang.context("Rule", Normal, |c| {
-        comments(c)
-            .rule(M::Re(r"--[\w-]+"), Variable, Push("Colon"))
-            .rule(
-                M::Re(r"-(?:webkit|moz|ms|o)-[\w-]*"),
-                Keyword,
-                Push("Colon"),
-            )
-            .rule(M::KwI("properties"), Keyword, Push("Colon"))
-            .rule(M::Re(r"[\w-]+"), Normal, Push("Colon"))
-            .rule(M::Char('}'), Normal, Pop(1))
-            .include("At Rules")
-            .rule_with(
-                M::Re(r"[&>+~*,.#\[:]"),
-                Normal,
-                Push("Nested Selector"),
-                super::opts().lookahead(),
-            )
-    })
-    .context("Colon", Normal, |c| {
-        comments(c.rule(M::Spaces, Normal, Stay))
-            .rule(M::Char(':'), Char, PopPush(1, "Value"))
-            .fallthrough(Pop(1))
-    })
-    // A value ends at `;` or before the `}` of the block.
-    .context("Value", Normal, |c| {
-        c.rule(M::Char(';'), Operator, Pop(1))
-            .rule_with(M::Char('}'), Normal, Pop(1), super::opts().lookahead())
-            .include("Value Rules")
-    })
-    .context("Value Rules", Normal, |c| {
-        number(
-            comments(c)
-                .rule(M::Char('"'), String, Push("Double Quoted"))
-                .rule(M::Char('\''), String, Push("Single Quoted"))
-                .rule(M::Re("!(?:important)?"), Attribute, Stay)
-                .rule(M::Re(HEX_COLOR), Constant, Stay),
-        )
-        .rule_with(
-            M::Re(r"[\w-]+\("),
-            Normal,
-            Push("Function Name"),
-            super::opts().lookahead(),
-        )
-        .rule(M::Char('('), Function, Push("Arguments"))
-        .rule(M::KwI("colors"), Constant, Stay)
-        .rule(M::KwI("value keywords"), BuiltIn, Stay)
-        .rule(M::KwI("values"), DecVal, Stay)
-        .rule(
-            M::Re(r"[-+]?[0-9]+\.[\w.-]+|[uU]\+[0-9A-Fa-f-]+|[\w-]+\s*"),
-            DecVal,
-            Stay,
-        )
-        .rule(M::Char(','), Operator, Stay)
-    })
-    .context("Function Name", Normal, |c| {
-        c.rule(M::Str("url("), Function, PopPush(1, "Url"))
-            .rule(M::Str("var("), Function, PopPush(1, "Var"))
-            .rule(M::Str("env("), Function, PopPush(1, "Env"))
-            .rule(M::Str("calc("), Function, PopPush(1, "Calc"))
-            .rule(M::KwI("functions"), Function, PopPush(1, "Function Open"))
-            .rule(M::Re(r"[\w-]+"), Normal, PopPush(1, "Function Open"))
-    })
-    .context("Function Open", Normal, |c| {
-        c.rule(M::Char('('), Function, PopPush(1, "Arguments"))
-            .fallthrough(Pop(1))
-    })
-    .context("Arguments", Normal, |c| {
-        c.rule(M::Char(')'), Function, Pop(1))
-            .rule(M::AnyOf(";{"), Error, Pop(2))
-            .include("Value Rules")
-    })
-    // Only `calc()` has operators.
-    .context("Calc", Normal, |c| {
-        c.rule(M::Char(')'), Function, Pop(1))
-            .rule(M::Char('('), Normal, Push("Calc Parentheses"))
-            .rule(M::Re(r"[+*/]|-(?=\s)"), Operator, Stay)
-            .include("Value Rules")
-    })
-    .context("Calc Parentheses", Normal, |c| {
-        c.rule(M::Char(')'), Normal, Pop(1))
-            .rule(M::Char('('), Normal, Push("Calc Parentheses"))
-            .rule(M::Re(r"[+*/]|-(?=\s)"), Operator, Stay)
-            .include("Value Rules")
-    })
-    .context("Url", Normal, |c| {
-        c.rule(M::Char(')'), Function, Pop(1))
-            .rule(M::Re(r#""[^"]*"?|'[^']*'?"#), String, Stay)
-            .rule(M::Re(r#"[^\s)"'][^)]*"#), String, Stay)
-    })
-    .context("Var", Normal, |c| {
-        c.rule(M::Char(')'), Function, Pop(1))
-            .rule(M::Re(r"--[\w-]*"), Variable, Stay)
-            .rule(M::AnyOf(";{"), Error, Pop(2))
-            .include("Value Rules")
-    })
-    .context("Env", Normal, |c| {
-        c.rule(M::Char(')'), Function, Pop(1)).rule(
-            M::Re(r"[\w-]+"),
-            Normal,
-            PopPush(1, "Arguments"),
-        )
-    })
-    .context("Double Quoted", String, |c| {
-        escapes(c)
-            .rule(M::Char('"'), String, Pop(1))
-            .line_end(Pop(1))
-    })
-    .context("Single Quoted", String, |c| {
-        escapes(c)
-            .rule(M::Char('\''), String, Pop(1))
-            .line_end(Pop(1))
-    })
-    .context("Comment", Comment, |c| {
-        c.rule(M::Spaces, Comment, Stay)
-            .rule(M::Str("*/"), Comment, Pop(1))
-            .include("##Comments")
-    })
+    contexts! { lang;
+        "Rule", Normal {
+            use comments;
+            Re(r"--[\w-]+") => Variable, Push("Colon");
+            Re(r"-(?:webkit|moz|ms|o)-[\w-]*") => Keyword, Push("Colon");
+            KwI("properties") => Keyword, Push("Colon");
+            Re(r"[\w-]+") => Normal, Push("Colon");
+            Char('}') => Normal, Pop(1);
+            include "At Rules";
+            Re(r"[&>+~*,.#\[:]") => Normal, Push("Nested Selector"), lookahead;
+        }
+        "Colon", Normal {
+            Spaces => Normal;
+            use comments;
+            Char(':') => Char, PopPush(1, "Value");
+            otherwise Pop(1);
+        }
+        // A value ends at `;` or before the `}` of the block.
+        "Value", Normal {
+            Char(';') => Operator, Pop(1);
+            Char('}') => Normal, Pop(1), lookahead;
+            include "Value Rules";
+        }
+        "Value Rules", Normal {
+            use comments;
+            Char('"') => String, Push("Double Quoted");
+            Char('\'') => String, Push("Single Quoted");
+            Re("!(?:important)?") => Attribute;
+            Re(HEX_COLOR) => Constant;
+            use number;
+            Re(r"[\w-]+\(") => Normal, Push("Function Name"), lookahead;
+            Char('(') => Function, Push("Arguments");
+            words_i "colors" Constant, "value keywords" BuiltIn, "values" DecVal;
+            Re(r"[-+]?[0-9]+\.[\w.-]+|[uU]\+[0-9A-Fa-f-]+|[\w-]+\s*") => DecVal;
+            Char(',') => Operator;
+        }
+        "Function Name", Normal {
+            Str("url(") => Function, PopPush(1, "Url");
+            Str("var(") => Function, PopPush(1, "Var");
+            Str("env(") => Function, PopPush(1, "Env");
+            Str("calc(") => Function, PopPush(1, "Calc");
+            KwI("functions") => Function, PopPush(1, "Function Open");
+            Re(r"[\w-]+") => Normal, PopPush(1, "Function Open");
+        }
+        "Function Open", Normal {
+            Char('(') => Function, PopPush(1, "Arguments");
+            otherwise Pop(1);
+        }
+        "Arguments", Normal {
+            Char(')') => Function, Pop(1);
+            AnyOf(";{") => Error, Pop(2);
+            include "Value Rules";
+        }
+        // Only `calc()` has operators.
+        "Calc", Normal {
+            Char(')') => Function, Pop(1);
+            Char('(') => Normal, Push("Calc Parentheses");
+            Re(r"[+*/]|-(?=\s)") => Operator;
+            include "Value Rules";
+        }
+        "Calc Parentheses", Normal {
+            Char(')') => Normal, Pop(1);
+            Char('(') => Normal, Push("Calc Parentheses");
+            Re(r"[+*/]|-(?=\s)") => Operator;
+            include "Value Rules";
+        }
+        "Url", Normal {
+            Char(')') => Function, Pop(1);
+            Re(r#""[^"]*"?|'[^']*'?"#) => String;
+            Re(r#"[^\s)"'][^)]*"#) => String;
+        }
+        "Var", Normal {
+            Char(')') => Function, Pop(1);
+            Re(r"--[\w-]*") => Variable;
+            AnyOf(";{") => Error, Pop(2);
+            include "Value Rules";
+        }
+        "Env", Normal {
+            Char(')') => Function, Pop(1);
+            Re(r"[\w-]+") => Normal, PopPush(1, "Arguments");
+        }
+        "Double Quoted", String { use escapes; Char('"') => String, Pop(1); end Pop(1); }
+        "Single Quoted", String { use escapes; Char('\'') => String, Pop(1); end Pop(1); }
+        "Comment", Comment {
+            Spaces => Comment;
+            Str("*/") => Comment, Pop(1);
+            include "##Comments";
+        }
+    }
 }
 
 fn at_rule_contexts(lang: Lang) -> Lang {
-    lang
+    contexts! { lang;
         // `@media`, `@import`, `@supports`, `@container`: a media query,
         // then a block of top-level rules.
-        .context("Media Query", Normal, |c| {
-            comments(c)
-                .rule(M::Char(';'), Operator, Pop(1))
-                .rule(M::Char('{'), Normal, PopPush(1, "Block"))
-                .rule(M::Char('"'), String, Push("Double Quoted"))
-                .rule(M::Char('\''), String, Push("Single Quoted"))
-                .rule(M::Str("url("), Function, Push("Url"))
-                .rule(M::KwI("media operators"), Keyword, Stay)
-                .rule(M::KwI("media types"), Annotation, Stay)
-                .rule(M::Char('('), Function, Push("Media Feature"))
-        })
-        .context("Media Feature", Normal, |c| {
-            c.rule(M::Char(')'), Function, Pop(1))
-                .rule(M::Char('('), Function, Push("Media Feature"))
-                .rule(M::KwI("media features"), Keyword, Push("Feature Colon"))
-                .rule(M::KwI("properties"), Keyword, Push("Feature Colon"))
-                .rule(M::KwI("media operators"), Keyword, Stay)
-                .rule(M::AnyOf("<>="), Operator, Stay)
-                .rule(M::Char(':'), Char, Push("Feature Value"))
-                .include("Value Rules")
-        })
-        .context("Feature Colon", Normal, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char(':'), Char, PopPush(1, "Feature Value"))
-                .fallthrough(Pop(1))
-        })
-        .context("Feature Value", Normal, |c| {
-            c.rule(M::Char(')'), Function, Pop(2))
-                .rule(M::AnyOf(";{"), Error, Pop(3))
-                .rule(M::Re(r"hover\b"), Keyword, Stay)
-                .include("Value Rules")
-        })
-        .context("Block", Normal, |c| {
-            c.rule(M::Char('}'), Normal, Pop(1)).include("Base")
-        })
+        "Media Query", Normal {
+            use comments;
+            Char(';') => Operator, Pop(1);
+            Char('{') => Normal, PopPush(1, "Block");
+            Char('"') => String, Push("Double Quoted");
+            Char('\'') => String, Push("Single Quoted");
+            Str("url(") => Function, Push("Url");
+            words_i "media operators" Keyword, "media types" Annotation;
+            Char('(') => Function, Push("Media Feature");
+        }
+        "Media Feature", Normal {
+            Char(')') => Function, Pop(1);
+            Char('(') => Function, Push("Media Feature");
+            KwI("media features") => Keyword, Push("Feature Colon");
+            KwI("properties") => Keyword, Push("Feature Colon");
+            words_i "media operators" Keyword;
+            AnyOf("<>=") => Operator;
+            Char(':') => Char, Push("Feature Value");
+            include "Value Rules";
+        }
+        "Feature Colon", Normal {
+            Spaces => Normal;
+            Char(':') => Char, PopPush(1, "Feature Value");
+            otherwise Pop(1);
+        }
+        "Feature Value", Normal {
+            Char(')') => Function, Pop(2);
+            AnyOf(";{") => Error, Pop(3);
+            Re(r"hover\b") => Keyword;
+            include "Value Rules";
+        }
+        "Block", Normal { Char('}') => Normal, Pop(1); include "Base"; }
         // `@font-face` and `@page`: declarations.
-        .context("At Declarations", Normal, |c| {
-            c.rule(M::Char('{'), Normal, PopPush(1, "Rule"))
-                .rule(M::Char(';'), Operator, Pop(1))
-                .include("Selector Rules")
-        })
-        .context("Keyframes Name", Normal, |c| {
-            c.rule(M::Char('{'), Normal, PopPush(1, "Keyframes")).rule(
-                M::Char(';'),
-                Operator,
-                Pop(1),
-            )
-        })
-        .context("Keyframes", Normal, |c| {
-            comments(c)
-                .rule(M::Char('}'), Normal, Pop(1))
-                .rule(M::Char('{'), Normal, Push("Rule"))
-                .rule(M::Re(r"(?:from|to)\b|[0-9]+(?:\.[0-9]+)?%"), DecVal, Stay)
-                .rule(M::Char(','), Operator, Stay)
-        })
+        "At Declarations", Normal {
+            Char('{') => Normal, PopPush(1, "Rule");
+            Char(';') => Operator, Pop(1);
+            include "Selector Rules";
+        }
+        "Keyframes Name", Normal {
+            Char('{') => Normal, PopPush(1, "Keyframes");
+            Char(';') => Operator, Pop(1);
+        }
+        "Keyframes", Normal {
+            use comments;
+            Char('}') => Normal, Pop(1);
+            Char('{') => Normal, Push("Rule");
+            Re(r"(?:from|to)\b|[0-9]+(?:\.[0-9]+)?%") => DecVal;
+            Char(',') => Operator;
+        }
         // Other at-rules continue with the selector rules.
-        .context("At Rule", Normal, |c| {
-            c.rule(M::Char(';'), Operator, Pop(1))
-                .rule(M::Char('{'), Normal, PopPush(1, "Rule"))
-                .rule(M::Char('"'), String, Push("Double Quoted"))
-                .rule(M::Char('\''), String, Push("Single Quoted"))
-                .rule(M::Str("url("), Function, Push("Url"))
-                .rule(M::Char('('), Function, Push("Media Feature"))
-                .include("Selector")
-        })
+        "At Rule", Normal {
+            Char(';') => Operator, Pop(1);
+            Char('{') => Normal, PopPush(1, "Rule");
+            Char('"') => String, Push("Double Quoted");
+            Char('\'') => String, Push("Single Quoted");
+            Str("url(") => Function, Push("Url");
+            Char('(') => Function, Push("Media Feature");
+            include "Selector";
+        }
+    }
 }
 
 /// A `/* */` comment; `//` is an error to the end of the line.
-#[cold]
 fn comments(c: Ctx) -> Ctx {
     c.rule(M::Str("/*"), Comment, Push("Comment"))
         .rule(M::Re("//.*"), Error, Stay)
 }
 
-#[cold]
 fn escapes(c: Ctx) -> Ctx {
     c.rule(M::Re(r"\\(?:[0-9A-Fa-f]{1,6}|.)"), SpecialChar, Stay)
 }
 
 /// A number before a word delimiter, and its unit.
-#[cold]
 fn number(c: Ctx) -> Ctx {
     c.rule(M::Re(NUMBER), DecVal, Push("Unit"))
 }
@@ -339,9 +288,9 @@ fn number(c: Ctx) -> Ctx {
 impl Lang {
     /// The context of the unit after a number.
     fn unit(self) -> Lang {
-        self.context("Unit", Normal, |c| {
-            c.rule(M::Re(UNIT), DataType, Pop(1)).fallthrough(Pop(1))
-        })
+        contexts! { self;
+            "Unit", Normal { Re(UNIT) => DataType, Pop(1); otherwise Pop(1); }
+        }
     }
 }
 
@@ -362,158 +311,26 @@ const HEX_COLOR: &str = "#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4}|[0-9A-
 /// A quoted value of an attribute selector, with the white space after it.
 const QUOTED_VALUE: &str = r#"(?:"[^"]*"|'[^']*')\s*"#;
 
-const FUNCTIONS: &[&str] = &[
-    "abs",
-    "acos",
-    "annotation",
-    "asin",
-    "atan",
-    "atan2",
-    "attr",
-    "blur",
-    "brightness",
-    "calc",
-    "character-variant",
-    "circle",
-    "clamp",
-    "color",
-    "color-mix",
-    "conic-gradient",
-    "contrast",
-    "cos",
-    "counter",
-    "counters",
-    "cross-fade",
-    "device-cmyk",
-    "drop-shadow",
-    "ellipse",
-    "env",
-    "exp",
-    "fit-content",
-    "format",
-    "grayscale",
-    "hsl",
-    "hsla",
-    "hue-rotate",
-    "hwb",
-    "hypot",
-    "image",
-    "image-set",
-    "inset",
-    "invert",
-    "lab",
-    "lch",
-    "linear-gradient",
-    "local",
-    "log",
-    "matrix",
-    "matrix3d",
-    "max",
-    "min",
-    "minmax",
-    "mod",
-    "oklab",
-    "oklch",
-    "opacity",
-    "ornaments",
-    "paint",
-    "path",
-    "perspective",
-    "polygon",
-    "pow",
-    "radial-gradient",
-    "rem",
-    "repeat",
-    "repeating-conic-gradient",
-    "repeating-linear-gradient",
-    "repeating-radial-gradient",
-    "rgb",
-    "rgba",
-    "rotate",
-    "rotate3d",
-    "rotateX",
-    "rotateY",
-    "rotateZ",
-    "round",
-    "saturate",
-    "scale",
-    "scale3d",
-    "scaleX",
-    "scaleY",
-    "scaleZ",
-    "sepia",
-    "sign",
-    "sin",
-    "skew",
-    "skewX",
-    "skewY",
-    "sqrt",
-    "styleset",
-    "stylistic",
-    "swash",
-    "symbols",
-    "tan",
-    "tech",
-    "translate",
-    "translate3d",
-    "translateX",
-    "translateY",
-    "translateZ",
-    "url",
-    "var",
-];
+const FUNCTIONS: &str = "
+    abs acos annotation asin atan atan2 attr blur brightness calc character-variant circle clamp
+    color color-mix conic-gradient contrast cos counter counters cross-fade device-cmyk drop-shadow
+    ellipse env exp fit-content format grayscale hsl hsla hue-rotate hwb hypot image image-set inset
+    invert lab lch linear-gradient local log matrix matrix3d max min minmax mod oklab oklch opacity
+    ornaments paint path perspective polygon pow radial-gradient rem repeat repeating-conic-gradient
+    repeating-linear-gradient repeating-radial-gradient rgb rgba rotate rotate3d rotateX rotateY
+    rotateZ round saturate scale scale3d scaleX scaleY scaleZ sepia sign sin skew skewX skewY sqrt
+    styleset stylistic swash symbols tan tech translate translate3d translateX translateY translateZ
+    url var
+";
 
-const MEDIA_FEATURES: &[&str] = &[
-    "-webkit-device-pixel-ratio",
-    "any-hover",
-    "any-pointer",
-    "aspect-ratio",
-    "color",
-    "color-gamut",
-    "color-index",
-    "display-mode",
-    "dynamic-range",
-    "forced-colors",
-    "grid",
-    "height",
-    "hover",
-    "inverted-colors",
-    "max-height",
-    "max-width",
-    "min-height",
-    "min-width",
-    "monochrome",
-    "orientation",
-    "overflow-block",
-    "overflow-inline",
-    "pointer",
-    "prefers-color-scheme",
-    "prefers-contrast",
-    "prefers-reduced-motion",
-    "resolution",
-    "scripting",
-    "update",
-    "video-dynamic-range",
-    "width",
-];
+const MEDIA_FEATURES: &str = "
+    -webkit-device-pixel-ratio any-hover any-pointer aspect-ratio color color-gamut color-index
+    display-mode dynamic-range forced-colors grid height hover inverted-colors max-height max-width
+    min-height min-width monochrome orientation overflow-block overflow-inline pointer
+    prefers-color-scheme prefers-contrast prefers-reduced-motion resolution scripting update
+    video-dynamic-range width
+";
 
-const MEDIA_TYPES: &[&str] = &["all", "print", "screen", "speech"];
+const PROPERTIES: &str = "font-synthesis-position page-orientation size-adjust";
 
-pub(super) const PROPERTIES: &[&str] = &super::scss::merge_words::<439>(
-    super::scss::COMMON_PROPERTIES,
-    &["font-synthesis-position", "page-orientation", "size-adjust"],
-);
-
-const VALUE_KEYWORDS: &[&str] = &[
-    "auto",
-    "inherit",
-    "initial",
-    "revert",
-    "revert-layer",
-    "unset",
-];
-
-pub(super) const VALUES: &[&str] = &super::scss::merge_words::<381>(
-    super::scss::VALUES,
-    &["false", "fit-content", "max-content", "true"],
-);
+const VALUES: &str = "false fit-content max-content true";

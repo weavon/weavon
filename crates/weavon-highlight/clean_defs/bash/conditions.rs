@@ -1,7 +1,7 @@
 //! The conditions `[ ... ]` and `[[ ... ]]`.
 
 use super::{SEPARATOR, words};
-use crate::clean_defs::{Ctx, Lang, M, Switch::*, opts};
+use crate::clean_defs::{Ctx, Lang, M, Switch::*};
 use crate::token::TokenType::*;
 
 pub(super) fn contexts(lang: Lang) -> Lang {
@@ -60,7 +60,6 @@ pub(super) const DOUBLE_TEST: Test = Test {
     word_to_end: "Double Test Word To End",
 };
 
-#[cold]
 fn test_contexts(lang: Lang, t: &'static Test) -> Lang {
     // In `[[ ... ]]`, `-f x` is an operand, so `[[ -f x -a y ]]` has no error.
     let after_unary = if t.double {
@@ -68,96 +67,78 @@ fn test_contexts(lang: Lang, t: &'static Test) -> Lang {
     } else {
         t.word_to_end
     };
-    lang.context(t.start, Normal, move |c| {
-        test_shared(c, t)
-            .rule(
-                M::Re(concat!("!", word_end!())),
-                Other,
-                PopPush(1, t.after_not),
-            )
-            .rule(M::Re(TEST_UNARY), Other, PopPush(1, t.unary_operand))
-            .fallthrough(PopPush(1, t.word_to_after_operand))
-    })
-    .context(t.after_not, Normal, move |c| {
-        test_shared(c, t)
-            .rule(M::Re(TEST_UNARY), Other, PopPush(1, t.unary_operand))
-            .fallthrough(PopPush(1, t.word_to_after_operand))
-    })
-    .context(t.unary_operand, Normal, move |c| {
-        test_shared(c, t).fallthrough(PopPush(1, after_unary))
-    })
-    .context(t.after_operand, Normal, move |c| {
-        let c = if t.double {
-            c.rule(M::Str("=~"), Other, Push("Test Regex Start")).rule(
-                M::Re(DOUBLE_TEST_BINARY),
-                Other,
-                PopPush(1, t.second_operand),
-            )
-        } else {
-            c.rule(M::Re(TEST_BINARY), Other, PopPush(1, t.second_operand))
-        };
-        test_shared(c, t).fallthrough(PopPush(1, t.word_to_second_operand))
-    })
-    .context(t.second_operand, Normal, move |c| {
-        test_shared(c, t).fallthrough(PopPush(1, t.word_to_end))
-    })
-    .context(t.end, Normal, move |c| {
-        let c = test_close(c, t);
-        let c = if t.double {
-            c.rule(M::Re(r"&&|\|\|"), Keyword, PopPush(1, t.start))
-                .rule(M::Char(')'), Operator, Stay)
-        } else {
-            c.rule(
-                M::Re(concat!("-[ao]", word_end!())),
-                Other,
-                PopPush(1, t.start),
-            )
-        };
-        c.rule(M::Re(r"\S+"), Error, Pop(1)).line_end(Pop(1))
-    })
-    .context(t.word_to_after_operand, Normal, move |c| {
-        test_word(c, t.after_operand)
-    })
-    .context(t.word_to_second_operand, Normal, move |c| {
-        test_word(c, t.second_operand)
-    })
-    .context(t.word_to_end, Normal, move |c| test_word(c, t.end))
+    contexts! { lang;
+        t.start, Normal {
+            use test_shared(t);
+            Re(concat!("!", word_end!())) => Other, PopPush(1, t.after_not);
+            Re(TEST_UNARY) => Other, PopPush(1, t.unary_operand);
+            otherwise PopPush(1, t.word_to_after_operand);
+        }
+        t.after_not, Normal {
+            use test_shared(t);
+            Re(TEST_UNARY) => Other, PopPush(1, t.unary_operand);
+            otherwise PopPush(1, t.word_to_after_operand);
+        }
+        t.unary_operand, Normal { use test_shared(t); otherwise PopPush(1, after_unary); }
+        t.after_operand, Normal {
+            if t.double => {
+                Str("=~") => Other, Push("Test Regex Start");
+                Re(DOUBLE_TEST_BINARY) => Other, PopPush(1, t.second_operand);
+            } else {
+                Re(TEST_BINARY) => Other, PopPush(1, t.second_operand);
+            };
+            use test_shared(t);
+            otherwise PopPush(1, t.word_to_second_operand);
+        }
+        t.second_operand, Normal { use test_shared(t); otherwise PopPush(1, t.word_to_end); }
+        t.end, Normal {
+            use test_close(t);
+            if t.double => {
+                Re(r"&&|\|\|") => Keyword, PopPush(1, t.start);
+                Char(')') => Operator;
+            } else {
+                Re(concat!("-[ao]", word_end!())) => Other, PopPush(1, t.start);
+            };
+            Re(r"\S+") => Error, Pop(1);
+            end Pop(1);
+        }
+        t.word_to_after_operand, Normal { use test_word(t.after_operand); }
+        t.word_to_second_operand, Normal { use test_word(t.second_operand); }
+        t.word_to_end, Normal { use test_word(t.end); }
+    }
 }
 
-#[cold]
 fn test_shared(c: Ctx, t: &'static Test) -> Ctx {
-    let c = test_close(c, t);
-    if t.double {
-        c.rule(M::Re(r"&&|\|\|"), Keyword, PopPush(1, t.start))
-            .rule(M::Char('('), Operator, PopPush(1, t.after_not))
-            .rule(M::Char(')'), Operator, Stay)
-    } else {
-        c.rule(M::AnyOf("()<>"), Error, Stay)
-            .rule(M::Re(SEPARATOR), Keyword, Pop(1))
+    rules! { c;
+        use test_close(t);
+        if t.double => {
+            Re(r"&&|\|\|") => Keyword, PopPush(1, t.start);
+            Char('(') => Operator, PopPush(1, t.after_not);
+            Char(')') => Operator;
+        } else {
+            AnyOf("()<>") => Error;
+            Re(SEPARATOR) => Keyword, Pop(1);
+        };
+        end Pop(1);
     }
-    .line_end(Pop(1))
 }
 
-#[cold]
 fn test_close(c: Ctx, t: &'static Test) -> Ctx {
-    let c = c.rule(M::Spaces, Normal, Stay);
-    if t.double {
-        c.rule(M::Re(concat!(r"\]\]", word_end!())), Keyword, Pop(1))
-    } else {
-        c.rule(M::Re(concat!(r"\]", word_end!())), BuiltIn, Pop(1))
+    rules! { c;
+        Spaces => Normal;
+        if t.double => {
+            Re(concat!(r"\]\]", word_end!())) => Keyword, Pop(1);
+        } else {
+            Re(concat!(r"\]", word_end!())) => BuiltIn, Pop(1);
+        };
     }
 }
 
-#[cold]
 fn test_word(c: Ctx, next: &'static str) -> Ctx {
-    words(
-        c.rule_with(
-            M::Re(r"[\s;|&<>()]"),
-            Normal,
-            PopPush(1, next),
-            opts().lookahead(),
-        )
-        .rule(M::Char('`'), Keyword, Push("Backtick")),
-    )
-    .line_end(Pop(1))
+    rules! { c;
+        Re(r"[\s;|&<>()]") => Normal, PopPush(1, next), lookahead;
+        Char('`') => Keyword, Push("Backtick");
+        use words;
+        end Pop(1);
+    }
 }

@@ -3,37 +3,33 @@
 //! track line (`>` at column 0) or a line between `\begin{code}` and
 //! `\end{code}`, and uses the Haskell contexts.
 
-use super::{Lang, M, Switch::*, opts};
+use super::{Lang, M, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::LITERATE_HASKELL)
-        .context("text", Normal, |c| {
-            c.rule_with(M::Char('>'), Other, Push("bird"), opts().column(0))
-                .rule(
-                    M::Re(r"^\\begin\{(?:code|spec)\}"),
-                    Normal,
-                    Push("latex code"),
-                )
-        })
-        .context("bird", Normal, |c| {
-            c.rule(M::Str("{-#"), Other, Push("Pragma##Haskell"))
-                .rule(M::Char2('{', '-'), Comment, Push("bird comment"))
-                .include("code##Haskell")
-                .line_end(Pop(1))
-        })
+    contexts! { Lang::new(super::LITERATE_HASKELL);
+        "text", Normal {
+            Char('>') => Other, Push("bird"), column(0);
+            Re(r"^\\begin\{(?:code|spec)\}") => Normal, Push("latex code");
+        }
+        "bird", Normal {
+            Str("{-#") => Other, Push("Pragma##Haskell");
+            Char2('{', '-') => Comment, Push("bird comment");
+            include "code##Haskell";
+            end Pop(1);
+        }
         // A comment of bird track code does not nest. It goes on over text
         // lines, which stay plain.
-        .context("bird comment", Comment, |c| {
-            c.rule_with(M::Char('>'), Other, Stay, opts().column(0))
-                .rule(M::Re("^.*"), Normal, Stay)
-                .rule(M::Char2('-', '}'), Comment, Pop(1))
-        })
-        .context("latex code", Normal, |c| {
-            c.rule(M::Re(r"^\\end\{(?:code|spec)\}"), Normal, Pop(1))
-                .include("code##Haskell")
-        })
-        .build()
+        "bird comment", Comment {
+            Char('>') => Other, Stay, column(0);
+            Re("^.*") => Normal;
+            Char2('-', '}') => Comment, Pop(1);
+        }
+        "latex code", Normal {
+            Re(r"^\\end\{(?:code|spec)\}") => Normal, Pop(1);
+            include "code##Haskell";
+        }
+    }
+    .build()
 }

@@ -3,210 +3,158 @@
 //! `Mermaid` and `Org Mode` include the start context and fall through to
 //! `Lvl0Text`.
 
-use super::{Ctx, Lang, M, Switch, Switch::*, opts};
+use super::{Ctx, Lang, M, Switch, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::YAML)
-        .context("Normal", Attribute, |c| {
-            c.rule(M::Re("^%.*"), Preprocessor, Stay)
-                .rule(M::Re("^--- +(?=[|>])"), Preprocessor, Push("Line Header"))
-                .rule(M::Re(r"^---(?:[ \t]|$)"), Preprocessor, Push("Value"))
-                .rule(M::Re(r"^\.\.\.$"), Comment, Push("End"))
-                .rule_with(
-                    M::Re(COLLECTION),
-                    Attribute,
-                    Push("Collection"),
-                    opts().lookahead(),
-                )
-                .include("Collection Rules")
-                .include("Scalar Rules")
-                .fallthrough(Push("Lvl0Text"))
-        })
+    contexts! { Lang::new(super::YAML);
+        "Normal", Attribute {
+            Re("^%.*") => Preprocessor;
+            Re("^--- +(?=[|>])") => Preprocessor, Push("Line Header");
+            Re(r"^---(?:[ \t]|$)") => Preprocessor, Push("Value");
+            Re(r"^\.\.\.$") => Comment, Push("End");
+            Re(COLLECTION) => Attribute, Push("Collection"), lookahead;
+            include "Collection Rules";
+            include "Scalar Rules";
+            otherwise Push("Lvl0Text");
+        }
         // A block collection lasts to the next document marker, to a flow
         // collection at column 0 or to text that it does not match; an
         // includer then handles that text.
-        .context("Collection", Attribute, |c| {
-            c.rule_with(
-                M::Re(r"^(?:---(?:[ \t]|$)|\.\.\.$|[\[{])"),
-                Attribute,
-                Pop(1),
-                opts().lookahead(),
-            )
-            .include("Collection Rules")
-            .fallthrough(Pop(1))
-        })
-        .context("Collection Rules", Attribute, |c| {
-            c.rule(M::Re("^\t+"), Alert, Push("Plain"))
-                .rule(M::Re("\t+"), Alert, Stay)
-                .rule(M::Spaces, Attribute, Stay)
-                .rule(M::Re("#.*"), Comment, Stay)
-                .rule(M::Re(r"-(?:[ \t]|$)"), Keyword, Stay)
-                .rule(M::Re(r"\?(?: |$)"), Keyword, Push("Complex Key"))
-                .rule(M::Re(r":(?: |$)"), Keyword, Push("Value"))
-                .rule(M::Re(PROPERTY), Other, Stay)
-                .rule(M::Re(KEY), Function, Push("Key Colon"))
-                .rule(M::Char('['), Keyword, Push("Flow Sequence Start"))
-                .rule(M::Char('{'), Keyword, Push("Flow Mapping Start"))
-                .rule_with(
-                    M::AnyOf("\"'"),
-                    Attribute,
-                    Push("After Quoted"),
-                    opts().lookahead(),
-                )
-        })
-        .context("Scalar Rules", Attribute, |c| {
-            scalars(c, &BLOCK_SCALARS, Push("Plain"))
-                .rule_with(
-                    M::AnyOf("|>"),
-                    Char,
-                    Push("Line Header"),
-                    opts().first_non_space().lookahead(),
-                )
-                .rule(M::Re(BLOCK_HEADER), Char, Push("Block Header"))
-                .rule(M::AnyOf("]}"), Error, Push("Plain"))
-                .rule(M::Char('%'), Error, Push("Plain"))
-        })
-        .context("Lvl0Text", Attribute, |c| plain(c).line_end(Pop(1)))
-        .context("End", Error, |c| c)
-        .context("Complex Key", Function, |c| {
-            quoted(c)
-                .rule(M::Re(r"-(?: |$)"), Keyword, Stay)
-                .rule(M::Re(r":(?: |$)"), Keyword, PopPush(1, "Value"))
-                .rule(M::Re(BLOCK_HEADER), Char, PopPush(1, "Block Header"))
-                .rule(M::Re(PROPERTY), Other, Stay)
-                .rule(M::Spaces, Attribute, Stay)
-                .rule(M::Re("#.*"), Comment, Stay)
-                .rule(M::Char('['), Keyword, Push("Flow Sequence Start"))
-                .rule(M::Char('{'), Keyword, Push("Flow Mapping Start"))
-                .rule(M::Re(r"[^:](?:[^:]|:(?! |$))*"), Function, Stay)
-                .line_end(Pop(1))
-        })
-        .context("Key Colon", Attribute, |c| {
-            c.rule(M::Char(':'), Keyword, PopPush(1, "Value"))
-        })
+        "Collection", Attribute {
+            Re(r"^(?:---(?:[ \t]|$)|\.\.\.$|[\[{])") => Attribute, Pop(1), lookahead;
+            include "Collection Rules";
+            otherwise Pop(1);
+        }
+        "Collection Rules", Attribute {
+            Re("^\t+") => Alert, Push("Plain");
+            Re("\t+") => Alert;
+            Spaces => Attribute;
+            Re("#.*") => Comment;
+            Re(r"-(?:[ \t]|$)") => Keyword;
+            Re(r"\?(?: |$)") => Keyword, Push("Complex Key");
+            Re(r":(?: |$)") => Keyword, Push("Value");
+            Re(PROPERTY) => Other;
+            Re(KEY) => Function, Push("Key Colon");
+            Char('[') => Keyword, Push("Flow Sequence Start");
+            Char('{') => Keyword, Push("Flow Mapping Start");
+            AnyOf("\"'") => Attribute, Push("After Quoted"), lookahead;
+        }
+        "Scalar Rules", Attribute {
+            use scalars(&BLOCK_SCALARS, Push("Plain"));
+            AnyOf("|>") => Char, Push("Line Header"), first_non_space.lookahead;
+            Re(BLOCK_HEADER) => Char, Push("Block Header");
+            AnyOf("]}") => Error, Push("Plain");
+            Char('%') => Error, Push("Plain");
+        }
+        "Lvl0Text", Attribute { use plain; end Pop(1); }
+        "End", Error {  }
+        "Complex Key", Function {
+            use quoted;
+            Re(r"-(?: |$)") => Keyword;
+            Re(r":(?: |$)") => Keyword, PopPush(1, "Value");
+            Re(BLOCK_HEADER) => Char, PopPush(1, "Block Header");
+            Re(PROPERTY) => Other;
+            Spaces => Attribute;
+            Re("#.*") => Comment;
+            Char('[') => Keyword, Push("Flow Sequence Start");
+            Char('{') => Keyword, Push("Flow Mapping Start");
+            Re(r"[^:](?:[^:]|:(?! |$))*") => Function;
+            end Pop(1);
+        }
+        "Key Colon", Attribute { Char(':') => Keyword, PopPush(1, "Value"); }
         // The start of a block value.
-        .context("Value", Attribute, |c| {
-            value(
-                c.rule(M::Re(r":(?: |$)"), Error, PopPush(1, "After Quoted"))
-                    .rule(M::Re(r"-(?: |$)"), Keyword, Stay),
-            )
-        })
-        .context("After Quoted", Attribute, |c| {
-            value(
-                c.rule(M::Re(r":(?: |$)"), Keyword, PopPush(1, "Value"))
-                    .rule(M::Re(BLOCK_HEADER), Char, PopPush(1, "Line Header End")),
-            )
-        })
-        .context("Plain", Attribute, |c| plain(c).line_end(Pop(1)))
-        .context("Block Header", Char, |c| header_end(c).line_end(Pop(1)))
+        "Value", Attribute {
+            Re(r":(?: |$)") => Error, PopPush(1, "After Quoted");
+            Re(r"-(?: |$)") => Keyword;
+            use value;
+        }
+        "After Quoted", Attribute {
+            Re(r":(?: |$)") => Keyword, PopPush(1, "Value");
+            Re(BLOCK_HEADER) => Char, PopPush(1, "Line Header End");
+            use value;
+        }
+        "Plain", Attribute { use plain; end Pop(1); }
+        "Block Header", Char { use header_end; end Pop(1); }
         // The first line below an indicator that starts its line has no type
         // when it is indented.
-        .context("Line Header", Char, |c| {
-            c.rule(M::Re(BLOCK_HEADER), Char, PopPush(1, "Line Header End"))
-        })
-        .context("Line Header End", Char, |c| {
-            header_end(c).line_end(PopPush(1, "First Line"))
-        })
-        .context("First Line", Normal, |c| {
-            c.rule(M::Re("^[ \t]+.*"), Normal, Pop(1))
-                .fallthrough(Pop(1))
-        })
-        .context("Flow Sequence Start", Attribute, |c| {
-            let c = scalars(flow_start(c), &FLOW_SCALARS, PopPush(1, "Flow Sequence"));
-            c.rule(M::Re("[|>][-+0-9]*|%"), Error, Stay)
-                .rule(M::Char('}'), Error, Stay)
-                .rule(M::Char(']'), Keyword, Pop(1))
-                .fallthrough(PopPush(1, "Flow Sequence"))
-        })
-        .context("Flow Sequence", Attribute, |c| {
-            flow_plain(c, "Flow Sequence Start")
-                .rule(M::Char('}'), Error, Stay)
-                .rule(M::Char(']'), Keyword, Pop(1))
-        })
-        .context("Flow Mapping Start", Attribute, |c| {
-            flow_start(c)
-                .rule(M::Re("[|>][-+0-9]*|%"), Error, Stay)
-                .rule(M::Char(']'), Error, Stay)
-                .rule(M::Char('}'), Keyword, Pop(1))
-                .fallthrough(PopPush(1, "Flow Mapping"))
-        })
-        .context("Flow Mapping", Attribute, |c| {
-            flow_plain(c, "Flow Mapping Start")
-                .rule(M::Char(']'), Error, Stay)
-                .rule(M::Char('}'), Keyword, Pop(1))
-        })
-        .context("Flow Value Start", Attribute, |c| {
-            let c = c
-                .rule(M::Spaces, Function, Stay)
-                .rule(M::Re(PROPERTY), Other, Stay)
-                .rule_with(
-                    M::AnyOf("\"'[{"),
-                    Attribute,
-                    PopPush(1, "Flow Value End"),
-                    opts().lookahead(),
-                );
-            scalars(c, &FLOW_SCALARS, PopPush(1, "Flow Value End"))
-                .rule(M::Re("[|>][-+0-9]*"), Error, Stay)
-                .rule(M::Str("- "), Error, Stay)
-                .fallthrough(PopPush(1, "Flow Value"))
-        })
-        .context("Flow Value End", Attribute, |c| {
-            quoted(quoted_keys(
-                c.rule(M::Spaces, Attribute, Stay)
-                    .rule(M::Re("#.*"), Comment, Stay),
-                "Double Quoted Value Key",
-                "Single Quoted Value Key",
-            ))
-            .rule(M::Char('['), Keyword, Push("Flow Sequence Start"))
-            .rule(M::Char('{'), Keyword, Push("Flow Mapping Start"))
-            .rule(M::Re(FLOW_KEY), Function, PopPush(1, "Flow Value Colon"))
-            .fallthrough(PopPush(1, "Flow Value"))
-        })
-        .context("Flow Value", Attribute, |c| {
-            c.rule_with(
-                M::AnyOf("[{"),
-                Attribute,
-                PopPush(1, "Flow Value End"),
-                opts().lookahead(),
-            )
-            .rule(M::Re(r"^[ \t]+"), Attribute, Stay)
-            .rule(M::Re(r"[ \t]+#.*"), Comment, PopPush(1, "Flow Value End"))
-            .rule(M::Re(FLOW_ERROR), Error, PopPush(1, "Flow Value Start"))
-            .rule_with(M::AnyOf(",]}"), Attribute, Pop(1), opts().lookahead())
-        })
-        .context("Double Quoted", String, |c| {
-            c.rule(M::Re(ESCAPE), SpecialChar, Stay)
-                .rule(M::Re(BAD_ESCAPE), Error, Stay)
-                .rule(M::Char('"'), String, Pop(1))
-        })
-        .context("Double Quoted Key", Function, |c| {
-            double_quoted_key(c, PopPush(1, "Flow Value Colon"))
-        })
-        .context("Single Quoted Key", Function, |c| {
-            single_quoted_key(c, PopPush(1, "Flow Value Colon"))
-        })
-        .context("Double Quoted Value Key", Function, |c| {
-            double_quoted_key(c, PopPush(2, "Flow Value Colon"))
-        })
-        .context("Single Quoted Value Key", Function, |c| {
-            single_quoted_key(c, PopPush(2, "Flow Value Colon"))
-        })
-        .context("Flow Value Colon", Attribute, |c| {
-            c.rule(M::Char(':'), Keyword, PopPush(1, "Flow Value Start"))
-                .fallthrough(PopPush(1, "Flow Value"))
-                .line_end(PopPush(1, "Flow Value"))
-        })
-        .context("Single Quoted", String, |c| {
-            c.rule(M::Str("''"), SpecialChar, Stay)
-                .rule(M::Char('\''), String, Pop(1))
-        })
-        .build()
+        "Line Header", Char { Re(BLOCK_HEADER) => Char, PopPush(1, "Line Header End"); }
+        "Line Header End", Char { use header_end; end PopPush(1, "First Line"); }
+        "First Line", Normal { Re("^[ \t]+.*") => Normal, Pop(1); otherwise Pop(1); }
+        "Flow Sequence Start", Attribute {
+            use flow_start;
+            use scalars(&FLOW_SCALARS, PopPush(1, "Flow Sequence"));
+            Re("[|>][-+0-9]*|%") => Error;
+            Char('}') => Error;
+            Char(']') => Keyword, Pop(1);
+            otherwise PopPush(1, "Flow Sequence");
+        }
+        "Flow Sequence", Attribute {
+            use flow_plain("Flow Sequence Start");
+            Char('}') => Error;
+            Char(']') => Keyword, Pop(1);
+        }
+        "Flow Mapping Start", Attribute {
+            use flow_start;
+            Re("[|>][-+0-9]*|%") => Error;
+            Char(']') => Error;
+            Char('}') => Keyword, Pop(1);
+            otherwise PopPush(1, "Flow Mapping");
+        }
+        "Flow Mapping", Attribute {
+            use flow_plain("Flow Mapping Start");
+            Char(']') => Error;
+            Char('}') => Keyword, Pop(1);
+        }
+        "Flow Value Start", Attribute {
+            Spaces => Function;
+            Re(PROPERTY) => Other;
+            AnyOf("\"'[{") => Attribute, PopPush(1, "Flow Value End"), lookahead;
+            use scalars(&FLOW_SCALARS, PopPush(1, "Flow Value End"));
+            Re("[|>][-+0-9]*") => Error;
+            Str("- ") => Error;
+            otherwise PopPush(1, "Flow Value");
+        }
+        "Flow Value End", Attribute {
+            Spaces => Attribute;
+            Re("#.*") => Comment;
+            use quoted_keys("Double Quoted Value Key", "Single Quoted Value Key");
+            use quoted;
+            Char('[') => Keyword, Push("Flow Sequence Start");
+            Char('{') => Keyword, Push("Flow Mapping Start");
+            Re(FLOW_KEY) => Function, PopPush(1, "Flow Value Colon");
+            otherwise PopPush(1, "Flow Value");
+        }
+        "Flow Value", Attribute {
+            AnyOf("[{") => Attribute, PopPush(1, "Flow Value End"), lookahead;
+            Re(r"^[ \t]+") => Attribute;
+            Re(r"[ \t]+#.*") => Comment, PopPush(1, "Flow Value End");
+            Re(FLOW_ERROR) => Error, PopPush(1, "Flow Value Start");
+            AnyOf(",]}") => Attribute, Pop(1), lookahead;
+        }
+        "Double Quoted", String {
+            Re(ESCAPE) => SpecialChar;
+            Re(BAD_ESCAPE) => Error;
+            Char('"') => String, Pop(1);
+        }
+        "Double Quoted Key", Function { use double_quoted_key(PopPush(1, "Flow Value Colon")); }
+        "Single Quoted Key", Function { use single_quoted_key(PopPush(1, "Flow Value Colon")); }
+        "Double Quoted Value Key", Function {
+            use double_quoted_key(PopPush(2, "Flow Value Colon"));
+        }
+        "Single Quoted Value Key", Function {
+            use single_quoted_key(PopPush(2, "Flow Value Colon"));
+        }
+        "Flow Value Colon", Attribute {
+            Char(':') => Keyword, PopPush(1, "Flow Value Start");
+            leave PopPush(1, "Flow Value");
+        }
+        "Single Quoted", String { Str("''") => SpecialChar; Char('\'') => String, Pop(1); }
+    }
+    .build()
 }
 
-#[cold]
 fn header_end(c: Ctx) -> Ctx {
     c.rule(M::Re("#.*"), Comment, Stay)
         .rule(M::Re(r"\S+"), Error, Stay)
@@ -214,7 +162,6 @@ fn header_end(c: Ctx) -> Ctx {
 
 /// The rules of a plain scalar: `: ` is an error, and ` #` starts a
 /// comment.
-#[cold]
 fn plain(c: Ctx) -> Ctx {
     c.rule(M::Re(r"[ \t]+#.*"), Comment, Stay).rule(
         M::Re(r":(?:[ \t]|$)"),
@@ -223,7 +170,6 @@ fn plain(c: Ctx) -> Ctx {
     )
 }
 
-#[cold]
 fn quoted(c: Ctx) -> Ctx {
     c.rule(M::Char('"'), String, Push("Double Quoted")).rule(
         M::Char('\''),
@@ -232,55 +178,52 @@ fn quoted(c: Ctx) -> Ctx {
     )
 }
 
-#[cold]
 fn value(c: Ctx) -> Ctx {
-    let c = c
-        .rule(M::Spaces, Attribute, Stay)
-        .rule(M::Re("#.*"), Comment, Stay);
-    quoted(scalars(c, &BLOCK_SCALARS, PopPush(1, "Plain")))
-        .rule(M::Re(PROPERTY), Other, Stay)
-        .rule(M::Re(BLOCK_HEADER), Char, PopPush(1, "Block Header"))
-        .rule(M::Char('['), Keyword, Push("Flow Sequence Start"))
-        .rule(M::Char('{'), Keyword, Push("Flow Mapping Start"))
-        .rule(M::AnyOf("]}"), Error, PopPush(1, "Plain"))
-        .rule(M::Char('%'), Error, PopPush(1, "Plain"))
-        .fallthrough(PopPush(1, "Plain"))
-        .line_end(Pop(1))
+    rules! { c;
+        Spaces => Attribute;
+        Re("#.*") => Comment;
+        use scalars(&BLOCK_SCALARS, PopPush(1, "Plain"));
+        use quoted;
+        Re(PROPERTY) => Other;
+        Re(BLOCK_HEADER) => Char, PopPush(1, "Block Header");
+        Char('[') => Keyword, Push("Flow Sequence Start");
+        Char('{') => Keyword, Push("Flow Mapping Start");
+        AnyOf("]}") => Error, PopPush(1, "Plain");
+        Char('%') => Error, PopPush(1, "Plain");
+        otherwise PopPush(1, "Plain");
+        end Pop(1);
+    }
 }
 
-#[cold]
 fn flow_start(c: Ctx) -> Ctx {
-    let c = c
-        .rule(M::Spaces, Attribute, Stay)
-        .rule(M::Re("#.*"), Comment, Stay)
-        .rule(M::Str("- "), Error, Stay)
-        .rule(M::Str("? "), Keyword, Stay)
-        .rule(M::Re(r":(?: |$)"), Keyword, Push("Flow Value"))
-        .rule(M::Re(PROPERTY), Other, Stay);
-    quoted(quoted_keys(c, "Double Quoted Key", "Single Quoted Key"))
-        .rule(M::Char('['), Keyword, Push("Flow Sequence Start"))
-        .rule(M::Char('{'), Keyword, Push("Flow Mapping Start"))
-        .rule(M::Re(FLOW_KEY), Function, Push("Flow Value Colon"))
-        .rule(M::Char(','), Keyword, Stay)
+    rules! { c;
+        Spaces => Attribute;
+        Re("#.*") => Comment;
+        Str("- ") => Error;
+        Str("? ") => Keyword;
+        Re(r":(?: |$)") => Keyword, Push("Flow Value");
+        Re(PROPERTY) => Other;
+        use quoted_keys("Double Quoted Key", "Single Quoted Key");
+        use quoted;
+        Char('[') => Keyword, Push("Flow Sequence Start");
+        Char('{') => Keyword, Push("Flow Mapping Start");
+        Re(FLOW_KEY) => Function, Push("Flow Value Colon");
+        Char(',') => Keyword;
+    }
 }
 
-#[cold]
 fn flow_plain(c: Ctx, start: &'static str) -> Ctx {
-    c.rule(M::Re(r"^[ \t]+"), Attribute, Stay)
-        .rule(M::Re(r"[ \t]+#.*"), Comment, PopPush(1, start))
-        .rule(M::Re(FLOW_ERROR), Error, Push("Flow Value Start"))
-        .rule(M::Char(','), Keyword, PopPush(1, start))
-        .rule_with(
-            M::AnyOf("[{"),
-            Attribute,
-            PopPush(1, start),
-            opts().lookahead(),
-        )
+    rules! { c;
+        Re(r"^[ \t]+") => Attribute;
+        Re(r"[ \t]+#.*") => Comment, PopPush(1, start);
+        Re(FLOW_ERROR) => Error, Push("Flow Value Start");
+        Char(',') => Keyword, PopPush(1, start);
+        AnyOf("[{") => Attribute, PopPush(1, start), lookahead;
+    }
 }
 
 /// A quoted scalar before `:` in a flow collection is a key: the quotes,
 /// the text and the spaces after it are a function.
-#[cold]
 fn quoted_keys(c: Ctx, double: &'static str, single: &'static str) -> Ctx {
     c.rule(
         M::Re(r#""(?=(?:[^"\\]|\\.)*"[ \t]*:)"#),
@@ -290,14 +233,14 @@ fn quoted_keys(c: Ctx, double: &'static str, single: &'static str) -> Ctx {
     .rule(M::Re(r"'(?=(?:[^']|'')*'[ \t]*:)"), Function, Push(single))
 }
 
-#[cold]
 fn double_quoted_key(c: Ctx, close: Switch) -> Ctx {
-    c.rule(M::Re(ESCAPE), SpecialChar, Stay)
-        .rule(M::Re(BAD_ESCAPE), Error, Stay)
-        .rule(M::Re(r#""[ \t]*"#), Function, close)
+    rules! { c;
+        Re(ESCAPE) => SpecialChar;
+        Re(BAD_ESCAPE) => Error;
+        Re(r#""[ \t]*"#) => Function, close;
+    }
 }
 
-#[cold]
 fn single_quoted_key(c: Ctx, close: Switch) -> Ctx {
     c.rule(M::Str("''"), SpecialChar, Stay)
         .rule(M::Re(r"'[ \t]*"), Function, close)
@@ -305,7 +248,6 @@ fn single_quoted_key(c: Ctx, close: Switch) -> Ctx {
 
 /// The scalars with a type: each pattern ends with the look-ahead of the
 /// end of a whole value.
-#[cold]
 fn scalars(c: Ctx, patterns: &[&'static str; 4], then: Switch) -> Ctx {
     let [bool_null, float, date, int] = *patterns;
     c.rule(M::Re(bool_null), Char, then)

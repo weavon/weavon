@@ -29,22 +29,18 @@ enum Dialect {
 /// The extensions of the SQL languages.
 pub(super) const EXTENSIONS: &[&str] = &["*.sql", "*.ddl", "*.DDL"];
 
-#[cold]
 pub(crate) fn sql() -> Syntax {
     family(super::SQL, Dialect::Standard)
 }
 
-#[cold]
 pub(crate) fn mysql() -> Syntax {
     family(super::MYSQL, Dialect::MySql)
 }
 
-#[cold]
 pub(crate) fn postgresql() -> Syntax {
     family(super::POSTGRESQL, Dialect::PostgreSql)
 }
 
-#[cold]
 fn family(language: super::Language, dialect: Dialect) -> Syntax {
     let (keywords, control_flow, functions, types) = match dialect {
         Dialect::Standard => (SQL_KEYWORDS, SQL_CONTROL_FLOW, SQL_FUNCTIONS, SQL_TYPES),
@@ -61,99 +57,79 @@ fn family(language: super::Language, dialect: Dialect) -> Syntax {
             POSTGRESQL_TYPES,
         ),
     };
-    let lang = Lang::new(language)
+    let lang = contexts! { Lang::new(language)
         .list("keywords", keywords)
         .list("control flow", control_flow)
         .list("functions", functions)
-        .list("types", types)
-        .context("Normal", Normal, |c| normal(c, dialect))
-        .context("Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("Block Comment", Comment, |c| {
-            let c = if dialect == Dialect::PostgreSql {
-                c.rule(M::Str("/*"), Comment, Push("Block Comment"))
-            } else {
-                c
-            };
-            c.rule(M::Spaces, Comment, Stay)
-                .rule(M::Str("*/"), Comment, Pop(1))
-                .include("##Comments")
-        })
+        .list("types", types);
+        "Normal", Normal { use normal(dialect); }
+        "Comment", Comment { Spaces => Comment; include "##Comments"; end Pop(1); }
+        "Block Comment", Comment {
+            if dialect == Dialect::PostgreSql => { Str("/*") => Comment, Push("Block Comment"); };
+            Spaces => Comment;
+            Str("*/") => Comment, Pop(1);
+            include "##Comments";
+        }
         // A line that starts with `@` runs a script in SQL*Plus.
-        .context("Script", Other, |c| c.line_end(Pop(1)))
-        .context("Call", Normal, |c| {
-            c.rule(M::KwI("functions"), Function, Pop(1))
-                .rule(M::Re(r"[A-Za-z_][\w$]*"), Normal, Pop(1))
-                .fallthrough(Pop(1))
-        });
+        "Script", Other { end Pop(1); }
+        "Call", Normal {
+            KwI("functions") => Function, Pop(1);
+            Re(r"[A-Za-z_][\w$]*") => Normal, Pop(1);
+            otherwise Pop(1);
+        }
+    };
     let lang = match dialect {
-        Dialect::Standard => lang
-            .context("String", String, |c| {
-                c.rule(M::Re(r#"\\[nrtbafv0\\"]"#), Char, Stay)
-                    .rule(M::Str("''"), Char, Stay)
-                    .rule(M::Char('\''), String, Pop(1))
-            })
-            .context("Identifier", Other, |c| {
-                c.rule(M::Char('"'), Other, Pop(1))
-                    .rule(M::Re(r#"\\[nrtbafv0\\"]"#), Char, Stay)
-                    .line_end(Pop(1))
-            }),
-        Dialect::MySql => lang
-            .context("String", String, |c| {
-                c.rule(M::Re(r#"\\[nrtbafv0\\"']"#), Char, Stay)
-                    .rule(M::Str("''"), String, Stay)
-                    .rule(M::Char('\''), String, Pop(1))
-            })
-            .context("Double String", String, |c| {
-                c.rule(M::Re(r#"\\[nrtbafv0\\"']"#), Char, Stay)
-                    .rule(M::Str("\"\""), String, Stay)
-                    .rule(M::Char('"'), String, Pop(1))
-            })
-            .context("Backtick String", String, |c| {
-                c.rule(M::Char('`'), String, Pop(1))
-            }),
-        Dialect::PostgreSql => lang
-            .context("String", VerbatimString, |c| {
-                c.rule(M::Str("''"), Char, Stay)
-                    .rule(M::Char('\''), String, Pop(1))
-            })
-            .context("Escape String", String, |c| {
-                c.rule(M::Re(r"\\."), Char, Stay)
-                    .rule(M::Str("''"), Char, Stay)
-                    .rule(M::Char('\''), String, Pop(1))
-            })
-            .context("Identifier", Other, |c| {
-                c.rule(M::Str("\"\""), Char, Stay)
-                    .rule(M::Char('"'), Other, Pop(1))
-            })
+        Dialect::Standard => contexts! { lang;
+            "String", String {
+                Re(r#"\\[nrtbafv0\\"]"#) => Char;
+                Str("''") => Char;
+                Char('\'') => String, Pop(1);
+            }
+            "Identifier", Other {
+                Char('"') => Other, Pop(1);
+                Re(r#"\\[nrtbafv0\\"]"#) => Char;
+                end Pop(1);
+            }
+        },
+        Dialect::MySql => contexts! { lang;
+            "String", String {
+                Re(r#"\\[nrtbafv0\\"']"#) => Char;
+                Str("''") => String;
+                Char('\'') => String, Pop(1);
+            }
+            "Double String", String {
+                Re(r#"\\[nrtbafv0\\"']"#) => Char;
+                Str("\"\"") => String;
+                Char('"') => String, Pop(1);
+            }
+            "Backtick String", String { Char('`') => String, Pop(1); }
+        },
+        Dialect::PostgreSql => contexts! { lang;
+            "String", VerbatimString { Str("''") => Char; Char('\'') => String, Pop(1); }
+            "Escape String", String {
+                Re(r"\\.") => Char;
+                Str("''") => Char;
+                Char('\'') => String, Pop(1);
+            }
+            "Identifier", Other { Str("\"\"") => Char; Char('"') => Other, Pop(1); }
             // The body of a function: code between two equal tags.
-            .context("Dollar Body Start", Normal, |c| {
-                c.rule(M::Spaces, Normal, Stay)
-                    .rule(
-                        M::Re(r"\$([A-Za-z_]\w*|)\$"),
-                        Function,
-                        PopPush(1, "Dollar Body"),
-                    )
-                    .fallthrough(Pop(1))
-            })
-            .context("Dollar Body", Normal, |c| {
-                c.dynamic()
-                    .rule_with(M::Re(r"\$%1\$"), Function, Pop(1), opts().dynamic())
-                    .include("Normal")
-            })
+            "Dollar Body Start", Normal {
+                Spaces => Normal;
+                Re(r"\$([A-Za-z_]\w*|)\$") => Function, PopPush(1, "Dollar Body");
+                otherwise Pop(1);
+            }
+            "Dollar Body", Normal {
+                dynamic;
+                Re(r"\$%1\$") => Function, Pop(1), dynamic;
+                include "Normal";
+            }
             // `$tag$ ... $tag$`: the end tag is the start tag.
-            .context("Dollar String", VerbatimString, |c| {
-                c.dynamic()
-                    .rule_with(M::Re(r"\$%1\$"), Operator, Pop(1), opts().dynamic())
-            }),
+            "Dollar String", VerbatimString { dynamic; Re(r"\$%1\$") => Operator, Pop(1), dynamic; }
+        },
     };
     lang.build()
 }
 
-#[cold]
 fn normal(c: Ctx, dialect: Dialect) -> Ctx {
     let c = c
         .rule(M::Re("^@.*"), Other, Stay)

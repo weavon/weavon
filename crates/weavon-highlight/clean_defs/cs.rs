@@ -15,146 +15,64 @@ macro_rules! name {
     };
 }
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::CS)
+    contexts! { Lang::new(super::CS)
         .list("keywords", KEYWORDS)
-        .list("types", TYPES)
-        .context("Normal", Normal, |c| {
-            c.rule(M::Str("///"), Comment, Push("Doc Comment"))
-                .rule(M::Str("//"), Comment, Push("Comment"))
-                .rule(M::Str("/*"), Comment, Push("Block Comment"))
-                .rule_with(
-                    M::Re(r"#\s*(?:region|endregion)\b.*"),
-                    DecVal,
-                    Stay,
-                    super::opts().first_non_space(),
-                )
-                .rule_with(
-                    M::Re(r"#(?:if|elif|else|endif|define|undef|error|warning|line)\b"),
-                    Keyword,
-                    Stay,
-                    super::opts().first_non_space(),
-                )
-                .rule(M::Char('"'), String, Push("String"))
-                .rule(M::Re(r"'(?:\\.|[^'\\])'"), Char, Stay)
-                .rule(M::Re(r"(?:get|set)\b(?=\s*(?:[;{]|=>))"), Keyword, Stay)
-                .rule(M::Re(r"yield\b(?=\s+(?:return|break)\b)"), Keyword, Stay)
-                .rule(M::Kw("keywords"), Keyword, Stay)
-                .rule(M::Kw("types"), DataType, Stay)
-                .rule(M::Re(concat!(name!(), r"(?=\s*\()")), Function, Stay)
-                .rule(M::Re(name!()), Normal, Stay)
-                .rule(
-                    M::Re(r"(?:[0-9]*\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.)[fFdDmM]?|[0-9]+[fFmM]"),
-                    Float,
-                    Stay,
-                )
-                .rule(M::Re("0[xX][0-9A-Fa-f]+"), BaseN, Stay)
-                .rule(M::Re("[0-9]+(?:[uU][lL]?|[lL][uU]?)?"), DecVal, Stay)
-                .rule(M::Char('.'), Operator, Push("Member"))
-                .rule(M::AnyOf("+-*/%&|^!~<>=?:;,()[]{}"), Operator, Stay)
-        })
+        .list("types", TYPES);
+        "Normal", Normal {
+            Str("///") => Comment, Push("Doc Comment");
+            Str("//") => Comment, Push("Comment");
+            Str("/*") => Comment, Push("Block Comment");
+            Re(r"#\s*(?:region|endregion)\b.*") => DecVal, Stay, first_non_space;
+            Re(r"#(?:if|elif|else|endif|define|undef|error|warning|line)\b") => Keyword, Stay, first_non_space;
+            Char('"') => String, Push("String");
+            Re(r"'(?:\\.|[^'\\])'") => Char;
+            Re(r"(?:get|set)\b(?=\s*(?:[;{]|=>))") => Keyword;
+            Re(r"yield\b(?=\s+(?:return|break)\b)") => Keyword;
+            words "keywords" Keyword, "types" DataType;
+            Re(concat!(name!(), r"(?=\s*\()")) => Function;
+            Re(name!()) => Normal;
+            Re(r"(?:[0-9]*\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.)[fFdDmM]?|[0-9]+[fFmM]") => Float;
+            Re("0[xX][0-9A-Fa-f]+") => BaseN;
+            Re("[0-9]+(?:[uU][lL]?|[lL][uU]?)?") => DecVal;
+            Char('.') => Operator, Push("Member");
+            AnyOf("+-*/%&|^!~<>=?:;,()[]{}") => Operator;
+        }
         // After `.`: a name is a function.
-        .context("Member", Normal, |c| {
-            c.rule(M::Char('.'), Operator, Stay)
-                .rule(M::Re(name!()), Function, Pop(1))
-                .fallthrough(Pop(1))
-                .line_end(Pop(1))
-        })
-        .context("Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("Block Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .rule(M::Str("*/"), Comment, Pop(1))
-                .include("##Comments")
-        })
+        "Member", Normal { Char('.') => Operator; Re(name!()) => Function, Pop(1); leave Pop(1); }
+        "Comment", Comment { Spaces => Comment; include "##Comments"; end Pop(1); }
+        "Block Comment", Comment {
+            Spaces => Comment;
+            Str("*/") => Comment, Pop(1);
+            include "##Comments";
+        }
         // XML documentation: tags are keywords.
-        .context("Doc Comment", Comment, |c| {
-            c.rule(M::Spaces, Comment, Stay)
-                .rule(M::Re(r"</?[\w.:-]+"), Keyword, Push("Doc Tag"))
-                .include("##Comments")
-                .line_end(Pop(1))
-        })
-        .context("Doc Tag", Normal, |c| {
-            c.rule(M::Re(r"/?>"), Keyword, Pop(1))
-                .rule(M::Re(r"\s*[\w.:-]+\s*="), Other, Stay)
-                .rule(M::Re(r#""[^"]*"|'[^']*'"#), DataType, Stay)
-                .line_end(Pop(1))
-        })
-        .context("String", String, |c| {
-            c.rule(M::Re(r"\\."), SpecialChar, Stay)
-                .rule(M::Char('"'), String, Pop(1))
-                .line_end(Pop(1))
-        })
+        "Doc Comment", Comment {
+            Spaces => Comment;
+            Re(r"</?[\w.:-]+") => Keyword, Push("Doc Tag");
+            include "##Comments";
+            end Pop(1);
+        }
+        "Doc Tag", Normal {
+            Re(r"/?>") => Keyword, Pop(1);
+            Re(r"\s*[\w.:-]+\s*=") => Other;
+            Re(r#""[^"]*"|'[^']*'"#) => DataType;
+            end Pop(1);
+        }
+        "String", String { Re(r"\\.") => SpecialChar; Char('"') => String, Pop(1); end Pop(1); }
+    }
         .build()
 }
 
-const KEYWORDS: &[&str] = &[
-    "abstract",
-    "as",
-    "base",
-    "break",
-    "case",
-    "catch",
-    "checked",
-    "class",
-    "continue",
-    "default",
-    "delegate",
-    "do",
-    "else",
-    "enum",
-    "event",
-    "explicit",
-    "extern",
-    "false",
-    "finally",
-    "fixed",
-    "for",
-    "foreach",
-    "goto",
-    "if",
-    "implicit",
-    "in",
-    "interface",
-    "internal",
-    "is",
-    "lock",
-    "namespace",
-    "new",
-    "null",
-    "operator",
-    "out",
-    "override",
-    "params",
-    "private",
-    "protected",
-    "public",
-    "readonly",
-    "ref",
-    "return",
-    "sealed",
-    "sizeof",
-    "stackalloc",
-    "static",
-    "struct",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typeof",
-    "unchecked",
-    "unsafe",
-    "using",
-    "virtual",
-    "while",
-];
+const KEYWORDS: &str = "
+    abstract as base break case catch checked class continue default delegate do else enum event
+    explicit extern false finally fixed for foreach goto if implicit in interface internal is lock
+    namespace new null operator out override params private protected public readonly ref return
+    sealed sizeof stackalloc static struct switch this throw true try typeof unchecked unsafe using
+    virtual while
+";
 
-const TYPES: &[&str] = &[
-    "bool", "byte", "char", "const", "decimal", "double", "float", "int", "long", "object",
-    "sbyte", "short", "string", "uint", "ulong", "ushort", "var", "void",
-];
+const TYPES: &str = "
+    bool byte char const decimal double float int long object sbyte short string uint ulong ushort
+    var void
+";

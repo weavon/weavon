@@ -4,40 +4,34 @@ use super::{Lang, M, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::DIFF)
-        .context("Normal", Normal, |c| {
-            c.rule(M::Re(r"^diff(?:\s.*|$)"), Keyword, Push("Unified Diff"))
-                .rule(M::Re(r"^Only in [^:]+:.*"), Keyword, Stay)
-                .rule(M::Re(r"^\*{3} [0-9,]+ \*{4}.*"), DataType, Stay)
-                .rule(M::Re(r"^\*{3,}$"), DataType, Stay)
-                .rule(M::Re(r"^\*{3} .*"), Keyword, Push("Context Diff"))
-                .include("Headers")
-                .rule(M::Re(r"^--- .*"), Keyword, Stay)
-                .include("Changes")
-        })
-        .context("Unified Diff", Normal, |c| {
-            c.rule(M::Re(r"^index .*"), Normal, Stay)
-                .rule(M::Re(r"^--- .*"), DataType, Pop(1))
-                .fallthrough(Pop(1))
-        })
-        .context("Headers", Normal, |c| {
-            c.rule(M::Re(r"^(?:\+\+\+|@@).*"), DataType, Stay).rule(
-                M::Re(r"^\d+(?:,\d+)?[acd]\d+(?:,\d+)?$"),
-                DataType,
-                Stay,
-            )
-        })
-        .context("Context Diff", Normal, |c| {
-            c.rule(M::Re(r"^--- .*"), Keyword, Pop(1))
-                .include("Headers")
-                .include("Changes")
-                .fallthrough(Pop(1))
-        })
-        .context("Changes", Normal, |c| {
-            c.rule(M::Re(r"^[+>].*"), Variable, Stay)
-                .rule(M::Re(r"^[-!<].*"), String, Stay)
-        })
-        .build()
+    contexts! { Lang::new(super::DIFF);
+        "Normal", Normal {
+            Re(r"^diff(?:\s.*|$)") => Keyword, Push("Unified Diff");
+            Re(r"^Only in [^:]+:.*") => Keyword;
+            Re(r"^\*{3} [0-9,]+ \*{4}.*") => DataType;
+            Re(r"^\*{3,}$") => DataType;
+            Re(r"^\*{3} .*") => Keyword, Push("Context Diff");
+            include "Headers";
+            Re(r"^--- .*") => Keyword;
+            include "Changes";
+        }
+        "Unified Diff", Normal {
+            Re(r"^index .*") => Normal;
+            Re(r"^--- .*") => DataType, Pop(1);
+            otherwise Pop(1);
+        }
+        "Headers", Normal {
+            Re(r"^(?:\+\+\+|@@).*") => DataType;
+            Re(r"^\d+(?:,\d+)?[acd]\d+(?:,\d+)?$") => DataType;
+        }
+        "Context Diff", Normal {
+            Re(r"^--- .*") => Keyword, Pop(1);
+            include "Headers";
+            include "Changes";
+            otherwise Pop(1);
+        }
+        "Changes", Normal { Re(r"^[+>].*") => Variable; Re(r"^[-!<].*") => String; }
+    }
+    .build()
 }

@@ -5,64 +5,51 @@ use super::{Ctx, Lang, M, Switch::*};
 use crate::syntax::Syntax;
 use crate::token::TokenType::*;
 
-#[cold]
 pub(crate) fn syntax() -> Syntax {
-    Lang::new(super::JSON)
-        .list("constants", &["false", "null", "true"])
-        .context("Normal", Error, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char('{'), Function, Push("Object"))
-                .rule(M::Char('['), Other, Push("Array"))
-                .include("Literal")
-        })
-        .context("Object", Error, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char('"'), DataType, Push("Key"))
-                .rule(M::Char(':'), Function, Push("Value"))
-                .rule(M::Char('}'), Function, Pop(1))
-        })
-        .context("Value", Error, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char(','), Function, Pop(1))
-                .rule(M::Char('}'), Function, Pop(2))
-                .rule(M::Char('{'), Function, Push("Object"))
-                .rule(M::Char('['), Other, Push("Array"))
-                .include("Literal")
-        })
-        .context("Array", Error, |c| {
-            c.rule(M::Spaces, Normal, Stay)
-                .rule(M::Char(','), Other, Stay)
-                .rule(M::Char(']'), Other, Pop(1))
-                .rule(M::Char('{'), Function, Push("Object"))
-                .rule(M::Char('['), Other, Push("Array"))
-                .include("Literal")
-        })
-        .context("Literal", Error, |c| {
-            c.rule(M::Char('"'), String, Push("String"))
-                .rule(M::Kw("constants"), Keyword, Stay)
-                .rule(
-                    M::Re(r"-?(?:0|[1-9][0-9]*)\.[0-9]+(?:[eE][-+]?[0-9]+)?"),
-                    Float,
-                    Stay,
-                )
-                .rule(M::Re(r"-?0\w+"), Error, Stay)
-                .rule(
-                    M::Re(r"-?(?:0|[1-9][0-9]*)(?:[eE][-+]?[0-9]+)?"),
-                    DecVal,
-                    Stay,
-                )
-        })
-        .context("String", String, |c| {
-            escapes(c).rule(M::Char('"'), String, Pop(1))
-        })
-        .context("Key", DataType, |c| {
-            escapes(c).rule(M::Char('"'), DataType, Pop(1))
-        })
-        .build()
+    contexts! { Lang::new(super::JSON)
+        .list("constants", "false null true");
+        "Normal", Error {
+            Spaces => Normal;
+            Char('{') => Function, Push("Object");
+            Char('[') => Other, Push("Array");
+            include "Literal";
+        }
+        "Object", Error {
+            Spaces => Normal;
+            Char('"') => DataType, Push("Key");
+            Char(':') => Function, Push("Value");
+            Char('}') => Function, Pop(1);
+        }
+        "Value", Error {
+            Spaces => Normal;
+            Char(',') => Function, Pop(1);
+            Char('}') => Function, Pop(2);
+            Char('{') => Function, Push("Object");
+            Char('[') => Other, Push("Array");
+            include "Literal";
+        }
+        "Array", Error {
+            Spaces => Normal;
+            Char(',') => Other;
+            Char(']') => Other, Pop(1);
+            Char('{') => Function, Push("Object");
+            Char('[') => Other, Push("Array");
+            include "Literal";
+        }
+        "Literal", Error {
+            Char('"') => String, Push("String");
+            words "constants" Keyword;
+            Re(r"-?(?:0|[1-9][0-9]*)\.[0-9]+(?:[eE][-+]?[0-9]+)?") => Float;
+            Re(r"-?0\w+") => Error;
+            Re(r"-?(?:0|[1-9][0-9]*)(?:[eE][-+]?[0-9]+)?") => DecVal;
+        }
+        "String", String { use escapes; Char('"') => String, Pop(1); }
+        "Key", DataType { use escapes; Char('"') => DataType, Pop(1); }
+    }
+    .build()
 }
 
 /// The escapes of a string or a key: `\u` takes four word characters.
-#[cold]
 fn escapes(c: Ctx) -> Ctx {
     c.rule(M::Re(r#"\\(?:["\\/bfnrt]|u\w{4})"#), Char, Stay)
         .rule(M::Re(r"\\(?:u\w{0,3}|.)?"), Error, Stay)
