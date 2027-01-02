@@ -54,6 +54,7 @@ HOST_EXEMPT_CRATES = frozenset(
         "weavon-harness",
         "weavon-lua",
         "weavon-server",
+        "weavon-testkit",
         "weavon-wasm",
         "weavon-wasm-filter",
     }
@@ -83,13 +84,13 @@ STDERR_WRITE_ALLOW = {
     ("crates/weavon-cli/src/memory.rs", "watch"): "the watcher writes the stop mark or a report that terminal_text made before, with no allocation, then ends the process",
     ("crates/weavon-lua/src/filter.rs", "run_scoped_op"): "a script of full mode writes its warning unchanged, as in Pandoc",
 }
-STDERR_WRITE_EXEMPT = ("crates/weavon-harness/",)
+STDERR_WRITE_EXEMPT = ("crates/weavon-harness/", "crates/weavon-testkit/")
 APPLE_DOUBLE_ALLOW = {
     ("crates/weavon/src/importers/mod.rs", "is_ignored_archive_entry"): "the native-only importers -f notion and -f confluence skip the macOS metadata of an export archive",
     ("crates/weavon-harness/src/cases.rs", "is_sidecar"): "the conformance harness lists its own case files and skips the AppleDouble copies of a checkout on an exFAT drive",
     ("crates/weavon-highlight/src/registry.rs", "definition_files"): "Registry::load_dir has no caller in the program, only in the replay test of weavon-highlight",
 }
-PROCESS_START_EXEMPT = ("crates/weavon-core/src/context/", "crates/weavon-core/src/context.rs", "crates/weavon-harness/")
+PROCESS_START_EXEMPT = ("crates/weavon-core/src/context/", "crates/weavon-core/src/context.rs", "crates/weavon-harness/", "crates/weavon-testkit/")
 TOOL_SCRIPT_SUFFIXES = {".py", ".sh", ".js", ".mjs", ".ts", ".rb", ".pl"}
 TOOL_DATA_DIRS = {"fixtures", "data", "cases", "golden", "expected", "results", "inputs", "__pycache__", "node_modules"}
 READER_SUFFIXES = {".py", ".sh", ".js", ".mjs", ".ts", ".rb", ".pl", ".md", ".yml", ".yaml", ".toml", ".rs", ".json"}

@@ -8,43 +8,17 @@
 
 use std::env;
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
 
-use serde_json::Value;
 use weavon_ast::{MetaValue, Pandoc, json};
 use weavon_citeproc::filter::{Hooks, process_citations};
 use weavon_core::{
     Context, NativeHost, Reader, ReaderOptions, Sources, Verbosity, Writer, WriterOptions,
 };
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn env_path(key: &str) -> PathBuf {
-    PathBuf::from(env::var_os(key).unwrap_or_else(|| {
-        panic!("Set {key} in the environment (for example WEAVON_ORACLE_PANDOC)")
-    }))
-}
-
-fn oracle(args: &[&str], input: &str, cwd: &Path) -> Output {
-    let mut child = Command::new(env_path("WEAVON_ORACLE_PANDOC"))
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let result = child.stdin.take().unwrap().write_all(input.as_bytes());
-    let out = child.wait_with_output().unwrap();
-    if let Err(error) = result {
-        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-    }
-    out
-}
+use weavon_testkit::parity::{
+    self, CommandCase, assert_no_failures, assert_replay, command_cases, env_path, json_difference,
+    oracle, oracle_document, recorded_cases, root, suite_dir,
+};
 
 fn read(input: &str, format: &str) -> weavon_core::Result<Pandoc> {
     let Reader::Text(reader) = weavon_bibtex::reader(format).unwrap() else {
@@ -71,39 +45,6 @@ fn write(doc: &Pandoc, format: &str) -> weavon_core::Result<String> {
         .map(|s| s.into_string())
 }
 
-fn first_diff(actual: &Value, expected: &Value, path: &str) -> Option<String> {
-    match (actual, expected) {
-        (Value::Object(a), Value::Object(b)) => {
-            for key in a.keys().chain(b.keys().filter(|key| !a.contains_key(*key))) {
-                if let Some(diff) =
-                    first_diff(&actual[key], &expected[key], &format!("{path}.{key}"))
-                {
-                    return Some(diff);
-                }
-            }
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            for (index, (a, b)) in a.iter().zip(b).enumerate() {
-                if let Some(diff) = first_diff(a, b, &format!("{path}[{index}]")) {
-                    return Some(diff);
-                }
-            }
-            if a.len() != b.len() {
-                return Some(format!("{path} count: {} != {}", a.len(), b.len()));
-            }
-        }
-        _ if actual != expected => return Some(format!("{path}: {actual} != {expected}")),
-        _ => {}
-    }
-    None
-}
-
-fn compare(actual: &str, expected: &[u8]) -> Option<String> {
-    let actual: Value = serde_json::from_str(actual).unwrap();
-    let expected: Value = serde_json::from_slice(expected).unwrap();
-    first_diff(&actual, &expected, "")
-}
-
 fn check_read(input: &str, format: &str, target: &str, cwd: &Path) -> Option<String> {
     let output = oracle(&["-f", format, "-t", target, "-s"], input, cwd);
     match read(input, format) {
@@ -113,7 +54,10 @@ fn check_read(input: &str, format: &str, target: &str, cwd: &Path) -> Option<Str
             } else {
                 json::to_json(&doc)
             };
-            compare(&text, &output.stdout)
+            json_difference(
+                &serde_json::from_slice(&output.stdout).unwrap(),
+                &serde_json::from_str(&text).unwrap(),
+            )
         }
         Err(error) if Some(error.exit_code()) == output.status.code() => {
             (format!("{error}\n").as_bytes() != output.stderr)
@@ -123,86 +67,34 @@ fn check_read(input: &str, format: &str, target: &str, cwd: &Path) -> Option<Str
     }
 }
 
-fn report(group: &str, count: usize, failures: Vec<String>) {
-    eprintln!("{group}: {}/{count}", count - failures.len());
-    for failure in &failures {
-        eprintln!("{failure}");
-    }
-    assert!(failures.is_empty());
-}
-
-fn discover() -> (PathBuf, Vec<Value>) {
-    let suite = env_path("WEAVON_PANDOC_SRC").join("test");
-    let result = Command::new("python3")
-        .args([
-            "-B",
-            "-c",
-            r##"
-import json, re, shlex, sys
-sys.path.insert(0, "tools/pandoc-testsuite")
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[1], found)
-formats = re.compile(r"(?<![\w-])(biblatex|bibtex|ris)(?![\w-])")
-bib_file = re.compile(r"\.bib(?:tex|latex)?\b")
-print(json.dumps([
-    [case.id, shlex.split(case.command)[1:], case.stdin]
-    for case in found.cases
-    if formats.search(case.command)
-    or ("cite" in case.id and bib_file.search(case.command + case.stdin))
-]))
-"##,
-        ])
-        .arg(&suite)
-        .current_dir(root())
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+fn discover() -> Vec<CommandCase> {
+    let cases = command_cases(
+        r#"re.search(r"(?<![\w-])(biblatex|bibtex|ris)(?![\w-])", case.command)
+        or ("cite" in case.id and re.search(r"\.bib(?:tex|latex)?\b", case.command + case.stdin))"#,
     );
-    let cases: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(cases.len(), 145);
-    (suite, cases)
-}
-
-fn args(case: &Value) -> Vec<&str> {
-    case[1]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_str().unwrap())
-        .collect()
-}
-
-fn option<'a>(args: &[&'a str], key: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|pair| pair[0] == key)
-        .map(|pair| pair[1])
+    cases
 }
 
 fn parse_markdown(input: &str, cwd: &Path) -> Pandoc {
-    let output = oracle(&["-f", "markdown", "-t", "json"], input, cwd);
-    assert!(output.status.success());
-    json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    oracle_document("markdown", input, cwd).unwrap()
 }
 
 #[test]
 #[ignore = "requires the Pandoc executable and command fixtures"]
 fn bibliography_commands() {
-    let (suite, cases) = discover();
+    let (suite, cases) = (suite_dir(), discover());
     let mut count = 0;
     let mut failures = Vec::new();
     for case in &cases {
-        let args = args(case);
+        let args = case.args();
         if args.contains(&"--citeproc") {
             continue;
         }
         count += 1;
-        let input = case[2].as_str().unwrap();
-        let from = option(&args, "-f").unwrap_or("markdown");
-        let to = option(&args, "-t").unwrap();
+        let input = case.stdin.as_str();
+        let from = case.option("-f").unwrap_or("markdown");
+        let to = case.option("-t").unwrap();
         let mismatch = if matches!(to, "bibtex" | "biblatex") {
             let expected = oracle(&args, input, &suite);
             assert!(expected.status.success());
@@ -230,11 +122,11 @@ fn bibliography_commands() {
             )
         };
         if let Some(mismatch) = mismatch {
-            failures.push(format!("{} {mismatch}", case[0]));
+            failures.push(format!("{} {mismatch}", case.id));
         }
     }
     assert_eq!(count, 140);
-    report("Command cases", count, failures);
+    assert_no_failures("Command cases", count, &failures);
 }
 
 #[test]
@@ -253,31 +145,13 @@ fn corpus() {
             failures.push(format!("{name} {diff}"));
         }
     }
-    report("Corpus", 4, failures);
+    assert_no_failures("Corpus", 4, &failures);
 }
 
 #[test]
 #[ignore = "requires the Pandoc executable and the RIS conformance fixtures"]
 fn ris_conformance() {
-    let output = Command::new("python3")
-        .args([
-            "-B",
-            "-c",
-            r##"
-import json, tomllib
-with open("conformance/cases/reader-baseline/ris.toml", "rb") as source:
-    cases = tomllib.load(source)["case"]
-with open("conformance/expected/reader-baseline/ris.json") as source:
-    units = json.load(source)["units"]
-print(json.dumps([(case["id"], case["input"], units[case["id"] + "#read"]) for case in cases]))
-"##,
-        ])
-        .current_dir(root())
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let cases: Vec<(String, String, Value)> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(cases.len(), 40);
+    let cases = recorded_cases("ris");
     let mut failures = Vec::new();
     for (id, input, recorded) in cases {
         let fresh = oracle(&["-f", "ris", "-t", "json"], &input, &root());
@@ -290,13 +164,13 @@ print(json.dumps([(case["id"], case["input"], units[case["id"] + "#read"]) for c
             failures.push(format!("{id} {diff}"));
         }
     }
-    report("RIS conformance units", 40, failures);
+    assert_no_failures("RIS conformance units", 40, &failures);
 }
 
 #[test]
 #[ignore = "requires the Pandoc executable, command fixtures and citation style data"]
 fn citation_commands() {
-    let (suite, cases) = discover();
+    let (suite, cases) = (suite_dir(), discover());
     let data = env::var("WEAVON_CITEPROC_DATA").unwrap_or_else(|_| {
         env_path("WEAVON_ENV")
             .join("research/csl-locales")
@@ -306,14 +180,14 @@ fn citation_commands() {
     let mut count = 0;
     let mut failures = Vec::new();
     for case in &cases {
-        let args = args(case);
+        let args = case.args();
         if !args.contains(&"--citeproc") {
             continue;
         }
         count += 1;
-        let input = case[2].as_str().unwrap();
+        let input = case.stdin.as_str();
         let mut doc = parse_markdown(input, &suite);
-        if let Some(style) = option(&args, "--csl") {
+        if let Some(style) = case.option("--csl") {
             doc.meta.insert("csl", MetaValue::MetaString(style.into()));
         }
         let expected = oracle(&args, input, &suite);
@@ -341,7 +215,7 @@ fn citation_commands() {
             Ok(()) => {
                 let actual = oracle(
                     &["-f", "json", "-t", "markdown-citations"],
-                    &json::to_json(&doc),
+                    json::to_json(&doc),
                     &suite,
                 );
                 assert!(actual.status.success());
@@ -352,7 +226,7 @@ fn citation_commands() {
                     .map(weavon_core::LogMessage::render)
                     .collect::<String>();
                 if warnings.as_bytes() != expected.stderr {
-                    failures.push(format!("{} warning text differs", case[0]));
+                    failures.push(format!("{} warning text differs", case.id));
                     continue;
                 }
                 if actual.stdout != expected.stdout {
@@ -361,17 +235,17 @@ fn citation_commands() {
                     let diff = actual.lines().zip(expected.lines()).find(|(a, b)| a != b);
                     failures.push(format!(
                         "{} {diff:?} ({} vs {} lines)",
-                        case[0],
+                        case.id,
                         actual.lines().count(),
                         expected.lines().count()
                     ));
                 }
             }
-            Err(error) => failures.push(format!("{} {error}", case[0])),
+            Err(error) => failures.push(format!("{} {error}", case.id)),
         }
     }
     assert_eq!(count, 5);
-    report("Citation command Markdown output", count, failures);
+    assert_no_failures("Citation command Markdown output", count, &failures);
 }
 
 #[test]
@@ -510,7 +384,7 @@ fn syntax_and_type_probes() {
             failures.push(format!("{label}: {diff}"));
         }
     }
-    report("Syntax and type probes", count, failures);
+    assert_no_failures("Syntax and type probes", count, &failures);
 }
 
 #[test]
@@ -560,93 +434,26 @@ fn writer_date_and_name_probes() {
             ));
         }
     }
-    report("Writer date and name probes", 2, failures);
-}
-
-fn python(script: &str, argument: &Path) -> Value {
-    let result = Command::new("python3")
-        .args(["-B", "-c", script])
-        .arg(argument)
-        .current_dir(root())
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    serde_json::from_slice(&result.stdout).unwrap()
-}
-
-fn replay(format: &str) {
-    let cases = root().join(format!("conformance/cases/reader-baseline/{format}.toml"));
-    let expected = root().join(format!(
-        "conformance/expected/reader-baseline/{format}.json"
-    ));
-    let cases = python(
-        r#"
-import json, sys, tomllib
-with open(sys.argv[1], "rb") as source:
-    print(json.dumps(tomllib.load(source)["case"]))
-"#,
-        &cases,
-    );
-    let expected: Value = serde_json::from_slice(&fs::read(expected).unwrap()).unwrap();
-    let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 40);
-    assert_eq!(expected["units"].as_object().unwrap().len(), cases.len());
-    let mut failures = Vec::new();
-    for case in cases {
-        let id = case["id"].as_str().unwrap();
-        let unit = &expected["units"][format!("{id}#read")];
-        if let Some(diff) = check(
-            case["input"].as_str().unwrap(),
-            format,
-            unit["exit"].as_i64().unwrap() as i32,
-            unit["stdout"].as_str().unwrap().as_bytes(),
-            unit["stderr"].as_str().unwrap().as_bytes(),
-        ) {
-            failures.push(format!("{id} {diff}"));
-        }
-    }
-    report(format, cases.len(), failures);
-}
-
-fn check(input: &str, format: &str, exit: i32, stdout: &[u8], stderr: &[u8]) -> Option<String> {
-    match read(input, format) {
-        Ok(doc) if exit == 0 && stderr.is_empty() => compare(&json::to_json(&doc), stdout),
-        Err(error) if error.exit_code() == exit && stdout.is_empty() => {
-            (format!("{error}\n").as_bytes() != stderr)
-                .then(|| format!("{error} != {}", String::from_utf8_lossy(stderr)))
-        }
-        Ok(_) => Some(format!("Weavon returned a document. Oracle exit {exit}")),
-        Err(error) => Some(format!(
-            "{error} (exit {}) vs oracle exit {exit}",
-            error.exit_code()
-        )),
-    }
+    assert_no_failures("Writer date and name probes", 2, &failures);
 }
 
 #[test]
 #[ignore = "requires the conformance fixtures"]
 fn endnote_conformance() {
-    replay("endnotexml");
+    assert_replay(read, "endnotexml");
 }
 
 #[test]
 #[ignore = "requires the Pandoc executable and the EndNote fixture"]
 fn endnote_old_fixture() {
-    let suite = env_path("WEAVON_PANDOC_SRC").join("test");
+    let suite = suite_dir();
     let input = fs::read_to_string(suite.join("endnotexml-reader.xml")).unwrap();
     let native = fs::read_to_string(suite.join("endnotexml-reader.native")).unwrap();
     let expected = oracle(&["-f", "native", "-t", "json"], &native, &suite);
     assert!(expected.status.success());
     assert!(expected.stderr.is_empty());
-    let mut failures = Vec::new();
-    if let Some(diff) = check(&input, "endnotexml", 0, &expected.stdout, &[]) {
-        failures.push(diff);
-    }
-    report("EndNote old fixture", 1, failures);
+    let diff = parity::check_read(read, "endnotexml", &input, 0, &expected.stdout, &[]);
+    assert_eq!(diff, None);
     assert!(check_read(&input, "endnotexml", "csljson", &suite).is_none());
 }
 

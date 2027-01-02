@@ -8,9 +8,8 @@
 )]
 
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::Output;
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::{Pandoc, json};
@@ -20,70 +19,27 @@ use weavon_core::{
 };
 use weavon_tail_writers::{reader, writer};
 use weavon_templates::{Template, Val};
+use weavon_testkit::parity::{
+    self, assert_version, oracle_command, success, suite_dir, text_difference,
+};
 
-struct Oracle {
-    pandoc: PathBuf,
-    suite: PathBuf,
-}
-
-impl Oracle {
-    fn new() -> Self {
-        let pandoc = PathBuf::from(
-            std::env::var_os("WEAVON_ORACLE_PANDOC")
-                .expect("Set WEAVON_ORACLE_PANDOC to the Pandoc executable."),
-        );
-        let suite = PathBuf::from(
-            std::env::var_os("WEAVON_PANDOC_SRC")
-                .expect("Set WEAVON_PANDOC_SRC and WEAVON_ORACLE_PANDOC."),
-        )
-        .join("test");
-        assert_eq!(
-            run(&pandoc, &suite, &["--version"], b"")
-                .stdout
-                .split(|byte| *byte == b'\n')
-                .next(),
-            Some(format!("pandoc {}", weavon_core::PANDOC_VERSION).as_bytes())
-        );
-        Self { pandoc, suite }
-    }
-
-    fn run(&self, args: &[&str], input: &[u8]) -> Output {
-        run(&self.pandoc, &self.suite, args, input)
-    }
-
-    fn ast(&self, format: &str, input: &[u8], standalone: bool) -> Pandoc {
-        let mut args = vec!["-f", format, "-t", "json"];
-        if standalone {
-            args.push("-s");
-        }
-        let output = self.run(&args, input);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
-    }
-
-    fn file(&self, name: &str) -> Vec<u8> {
-        assert!(!name.ends_with(".hs"));
-        std::fs::read(self.suite.join(name)).unwrap()
-    }
-}
-
-fn run(program: &Path, dir: &Path, args: &[&str], input: &[u8]) -> Output {
-    let mut task = Command::new(program)
-        .args(args)
-        .current_dir(dir)
+fn run(args: &[&str], input: &[u8]) -> Output {
+    let mut command = oracle_command(args, &suite_dir());
+    command
         .env("SOURCE_DATE_EPOCH", "1700000000")
-        .env("TZ", "UTC")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    task.stdin.take().unwrap().write_all(input).unwrap();
-    task.wait_with_output().unwrap()
+        .env("TZ", "UTC");
+    parity::run(&mut command, input)
+}
+
+fn ast(format: &str, input: &[u8], standalone: bool) -> Pandoc {
+    let mut args = vec!["-f", format, "-t", "json"];
+    args.extend(standalone.then_some("-s"));
+    json::from_json(&success(run(&args, input)).unwrap()).unwrap()
+}
+
+fn file(name: &str) -> Vec<u8> {
+    assert!(!name.ends_with(".hs"));
+    std::fs::read(suite_dir().join(name)).unwrap()
 }
 
 fn load_template(format: &str) -> Template {
@@ -97,14 +53,9 @@ fn load_template(format: &str) -> Template {
     .unwrap()
 }
 
-fn write_format(
-    oracle: &Oracle,
-    format: &str,
-    doc: &Pandoc,
-    options: &WriterOptions,
-) -> Result<Vec<u8>, String> {
+fn write_format(format: &str, doc: &Pandoc, options: &WriterOptions) -> Result<Vec<u8>, String> {
     let mut context = Context::native();
-    context.state.resource_path = vec![oracle.suite.display().to_string().into()];
+    context.state.resource_path = vec![suite_dir().display().to_string().into()];
     let output = writer(format)
         .unwrap()
         .write(doc, options, &mut context)
@@ -114,34 +65,6 @@ fn write_format(
         bytes.push(b'\n');
     }
     Ok(bytes)
-}
-
-fn first_difference(actual: &[u8], expected: &[u8]) -> Option<String> {
-    if actual == expected {
-        return None;
-    }
-    let expected = String::from_utf8_lossy(expected);
-    let actual = String::from_utf8_lossy(actual);
-    let mut actual_lines = actual.split('\n');
-    let mut expected_lines = expected.split('\n');
-    let mut line = 1usize;
-    loop {
-        let a = actual_lines.next();
-        let e = expected_lines.next();
-        if a != e {
-            let shorten =
-                |text: Option<&str>| text.map(|line| line.chars().take(220).collect::<String>());
-            return Some(format!(
-                "line {line}: expected {:?}, got {:?}",
-                shorten(e),
-                shorten(a)
-            ));
-        }
-        if a.is_none() {
-            return Some("different output bytes".into());
-        }
-        line += 1;
-    }
 }
 
 #[derive(Default)]
@@ -172,7 +95,7 @@ impl Counts {
             format,
             name,
             match actual {
-                Ok(actual) => first_difference(&actual, expected),
+                Ok(actual) => text_difference(expected, actual),
                 Err(error) => Some(error),
             },
         );
@@ -193,13 +116,13 @@ impl Counts {
     }
 }
 
-fn old_cases(oracle: &Oracle, counts: &mut Counts) {
+fn old_cases(counts: &mut Counts) {
     for format in ["bbcode", "context", "icml", "texinfo"] {
         for (name, input, standalone) in [
             (format!("writer.{format}"), "testsuite.native", true),
             (format!("tables.{format}"), "tables.native", false),
         ] {
-            let doc = oracle.ast("native", &oracle.file(input), standalone);
+            let doc = ast("native", &file(input), standalone);
             let mut options = WriterOptions::default();
             options.columns = 80;
             options.template = standalone.then(|| load_template(format));
@@ -207,64 +130,37 @@ fn old_cases(oracle: &Oracle, counts: &mut Counts) {
             counts.compare(
                 format,
                 &name,
-                write_format(oracle, format, &doc, &options),
-                &oracle.file(&name),
+                write_format(format, &doc, &options),
+                &file(&name),
             );
         }
     }
-    let doc = oracle.ast("markdown", &oracle.file("ansi-test.txt"), false);
+    let doc = ast("markdown", &file("ansi-test.txt"), false);
     counts.compare(
         "ansi",
         "ansi-test.ansi",
-        write_format(oracle, "ansi", &doc, &WriterOptions::default()),
-        &oracle.file("ansi-test.ansi"),
+        write_format("ansi", &doc, &WriterOptions::default()),
+        &file("ansi-test.ansi"),
     );
-    let doc = oracle.ast("native", &oracle.file("writers-lang-and-dir.native"), true);
+    let doc = ast("native", &file("writers-lang-and-dir.native"), true);
     let mut options = WriterOptions::default();
     options.template = Some(load_template("context"));
     counts.compare(
         "context",
         "writers-lang-and-dir.context",
-        write_format(oracle, "context", &doc, &options),
-        &oracle.file("writers-lang-and-dir.context"),
+        write_format("context", &doc, &options),
+        &file("writers-lang-and-dir.context"),
     );
 }
 
-fn command_cases(oracle: &Oracle, counts: &mut Counts) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let script = r#"
-import json, shlex, sys
-sys.path.insert(0, sys.argv[1])
-from suite import Discovery, discover_commands
-discovery = Discovery()
-discover_commands(sys.argv[2], discovery)
-json.dump([(case.id, shlex.split(case.command), case.stdin)
-           for case in discovery.cases], sys.stdout)
-"#;
-    let output = run(
-        Path::new("python3"),
-        &root,
-        &[
-            "-B",
-            "-c",
-            script,
-            root.join("tools/pandoc-testsuite").to_str().unwrap(),
-            oracle.suite.to_str().unwrap(),
-        ],
-        b"",
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let cases: Vec<(String, Vec<String>, String)> = serde_json::from_slice(&output.stdout).unwrap();
-    for (name, argv, input) in cases {
+fn command_cases(counts: &mut Counts) {
+    for case in parity::command_cases("True") {
+        let (name, input) = (&case.id, &case.stdin);
         let mut from = "markdown";
         let mut to = "";
         let mut options = WriterOptions::default();
         let mut standalone = false;
-        let mut args = argv.iter().skip(1);
+        let mut args = case.args.iter();
         let mut unknown = Vec::new();
         while let Some(arg) = args.next() {
             let (key, attached) = arg
@@ -313,16 +209,15 @@ json.dump([(case.id, shlex.split(case.command), case.stdin)
         if !unknown.is_empty() {
             counts.check(
                 &format,
-                &name,
+                name,
                 Some(format!("unhandled arguments {unknown:?}")),
             );
             continue;
         }
         options.extensions = FormatSpec::parse(to).extensions().unwrap();
         options.template = standalone.then(|| load_template(&format));
-        let doc = oracle.ast(from, input.as_bytes(), standalone);
-        let argv: Vec<_> = argv.iter().skip(1).map(String::as_str).collect();
-        let expected = oracle.run(&argv, input.as_bytes());
+        let doc = ast(from, input.as_bytes(), standalone);
+        let expected = run(&case.args(), input.as_bytes());
         assert!(
             expected.status.success(),
             "{name}: {}",
@@ -330,8 +225,8 @@ json.dump([(case.id, shlex.split(case.command), case.stdin)
         );
         counts.compare(
             &format,
-            &name,
-            write_format(oracle, &format, &doc, &options),
+            name,
+            write_format(&format, &doc, &options),
             &expected.stdout,
         );
     }
@@ -345,9 +240,9 @@ fn caption(value: &str) -> CaptionPosition {
     }
 }
 
-fn original_cases(oracle: &Oracle, counts: &mut Counts) {
+fn original_cases(counts: &mut Counts) {
     let markdown = b"# Example\n\n**Strong**, *italic*, and `code`.\n";
-    let doc = oracle.ast("markdown", markdown, false);
+    let doc = ast("markdown", markdown, false);
     for format in [
         "ansi",
         "bbcode",
@@ -361,25 +256,25 @@ fn original_cases(oracle: &Oracle, counts: &mut Counts) {
         "texinfo",
         "xml",
     ] {
-        let reference = oracle.run(&["-t", format], markdown);
+        let reference = run(&["-t", format], markdown);
         assert!(reference.status.success());
         counts.compare(
             format,
             "original format sample",
-            write_format(oracle, format, &doc, &WriterOptions::default()),
+            write_format(format, &doc, &WriterOptions::default()),
             &reference.stdout,
         );
     }
 
     let source = b"---\ntitle: Guide\n---\n\nBefore.\n\n# One\n\n[Two](#two).\n\n# Two\n\nH~2~O.\n";
-    let doc = oracle.ast("markdown", source, true);
-    let reference = oracle.run(&["-t", "xml", "-s"], source);
+    let doc = ast("markdown", source, true);
+    let reference = run(&["-t", "xml", "-s"], source);
     let mut options = WriterOptions::default();
     options.template = Some(load_template("xml"));
     counts.compare(
         "xml",
         "standalone",
-        write_format(oracle, "xml", &doc, &options),
+        write_format("xml", &doc, &options),
         &reference.stdout,
     );
     let Some(Reader::Text(reader)) = reader("xml") else {
@@ -393,16 +288,15 @@ fn original_cases(oracle: &Oracle, counts: &mut Counts) {
             &mut Context::pure(),
         )
         .unwrap();
-    let expected = oracle.ast("xml", &reference.stdout, true);
+    let expected = ast("xml", &reference.stdout, true);
     counts.check(
         "xml",
         "round trip",
         (actual != expected).then(|| "different abstract syntax trees".into()),
     );
 
-    let reference = oracle.run(&["-t", "chunkedhtml"], source);
+    let reference = run(&["-t", "chunkedhtml"], source);
     compare_zip(
-        oracle,
         counts,
         "section links",
         reference,
@@ -412,7 +306,6 @@ fn original_cases(oracle: &Oracle, counts: &mut Counts) {
 }
 
 fn compare_zip(
-    oracle: &Oracle,
     counts: &mut Counts,
     name: &str,
     reference: Output,
@@ -420,7 +313,7 @@ fn compare_zip(
     options: &WriterOptions,
 ) {
     assert!(reference.status.success());
-    let actual = write_format(oracle, "chunkedhtml", doc, options);
+    let actual = write_format("chunkedhtml", doc, options);
     let difference = match actual {
         Ok(bytes) => {
             let mut a =
@@ -456,7 +349,7 @@ fn compare_zip(
     counts.check("chunkedhtml", name, difference);
 }
 
-fn file_cases(oracle: &Oracle, counts: &mut Counts) {
+fn file_cases(counts: &mut Counts) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let input = std::fs::read(root.join("conformance/fixtures/files/sample-cell.json")).unwrap();
     let doc = json::from_json(std::str::from_utf8(&input).unwrap()).unwrap();
@@ -475,29 +368,22 @@ fn file_cases(oracle: &Oracle, counts: &mut Counts) {
         "xml",
         "chunkedhtml",
     ] {
-        let reference = oracle.run(&["-f", "json", "-t", format], &input);
+        let reference = run(&["-f", "json", "-t", format], &input);
         assert!(reference.status.success());
         if format == "chunkedhtml" {
-            compare_zip(
-                oracle,
-                counts,
-                "file fixture entries",
-                reference,
-                &doc,
-                &options,
-            );
+            compare_zip(counts, "file fixture entries", reference, &doc, &options);
         } else {
             counts.compare(
                 format,
                 "file fixture",
-                write_format(oracle, format, &doc, &options),
+                write_format(format, &doc, &options),
                 &reference.stdout,
             );
         }
     }
 
     let input = b"# Start\n\n![Alt](lalune.jpg){width=40%}\n\nH~2~O, `code`, ~~strike~~.\n\n- Item\n\n---\n\n| A | B |\n|-|-|\n| C | D |\n";
-    let doc = oracle.ast("markdown", input, false);
+    let doc = ast("markdown", input, false);
     for format in [
         "bbcode",
         "bbcode_fluxbb",
@@ -506,19 +392,19 @@ fn file_cases(oracle: &Oracle, counts: &mut Counts) {
         "bbcode_steam",
         "bbcode_xenforo",
     ] {
-        let reference = oracle.run(&["-t", format, "-s"], input);
+        let reference = run(&["-t", format, "-s"], input);
         let mut options = WriterOptions::default();
         options.template = Some(load_template(format));
         counts.compare(
             format,
             "dialect features",
-            write_format(oracle, format, &doc, &options),
+            write_format(format, &doc, &options),
             &reference.stdout,
         );
     }
 }
 
-fn review_cases(oracle: &Oracle, counts: &mut Counts) {
+fn review_cases(counts: &mut Counts) {
     for (name, from, to, standalone, input) in [
         (
             "Str content and literal whitespace",
@@ -606,21 +492,16 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
         ),
     ] {
         let input = input.as_bytes();
-        let doc = oracle.ast(from, input, standalone);
+        let doc = ast(from, input, standalone);
         let mut args = vec!["-f", from, "-t", to];
         let mut options = WriterOptions::default();
         if standalone {
             args.push("-s");
             options.template = Some(load_template(to));
         }
-        let expected = oracle.run(&args, input);
+        let expected = run(&args, input);
         assert!(expected.status.success(), "{name}: {:?}", expected.stderr);
-        counts.compare(
-            to,
-            name,
-            write_format(oracle, to, &doc, &options),
-            &expected.stdout,
-        );
+        counts.compare(to, name, write_format(to, &doc, &options), &expected.stdout);
     }
 
     let Some(Reader::Text(xml)) = reader("xml") else {
@@ -643,7 +524,7 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
                 &mut Context::pure(),
             )
             .unwrap();
-        let expected = oracle.ast("xml", input.as_bytes(), true);
+        let expected = ast("xml", input.as_bytes(), true);
         counts.check(
             "xml",
             name,
@@ -658,7 +539,7 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
                 &mut Context::pure(),
             )
             .unwrap_err();
-        let expected = oracle.run(&["-f", "xml", "-t", "native"], input.as_bytes());
+        let expected = run(&["-f", "xml", "-t", "native"], input.as_bytes());
         assert_eq!(Some(error.exit_code()), expected.status.code());
         counts.compare(
             "xml",
@@ -669,12 +550,11 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
     }
 
     let source = b"# A\n\n![s](/etc/hosts)\n\n![r](http://127.0.0.1:9/x.png)\n\n![p](sub/../../nothere.gif)\n\n![d](data:image/png;base64,iVBORw0KGgo=)\n";
-    let doc = oracle.ast("markdown", source, true);
+    let doc = ast("markdown", source, true);
     compare_zip(
-        oracle,
         counts,
         "unsafe image targets",
-        oracle.run(&["-t", "chunkedhtml"], source),
+        run(&["-t", "chunkedhtml"], source),
         &doc,
         &WriterOptions::default(),
     );
@@ -683,7 +563,7 @@ fn review_cases(oracle: &Oracle, counts: &mut Counts) {
 #[test]
 #[ignore = "requires the Pandoc 3.14 executable"]
 fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
-    let oracle = Oracle::new();
+    assert_version();
     let mut counts = Counts::default();
     let input = br#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
     for (name, metadata, variables, toc) in [
@@ -733,7 +613,7 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
         for value in metadata {
             args.extend(["-M", value]);
         }
-        let output = oracle.run(&args, input);
+        let output = run(&args, input);
         assert!(output.status.success());
         let doc = json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
 
@@ -754,14 +634,7 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
         for value in &variable_args {
             args.extend(["-V", value]);
         }
-        compare_zip(
-            &oracle,
-            &mut counts,
-            name,
-            oracle.run(&args, input),
-            &doc,
-            &options,
-        );
+        compare_zip(&mut counts, name, run(&args, input), &doc, &options);
     }
 
     for (name, source, toc) in [
@@ -773,21 +646,14 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
             false,
         ),
     ] {
-        let doc = oracle.ast("markdown", source, true);
+        let doc = ast("markdown", source, true);
         let mut args = vec!["-f", "markdown", "-t", "chunkedhtml"];
         if toc {
             args.push("--toc");
         }
         let mut options = WriterOptions::default();
         options.table_of_contents = toc;
-        compare_zip(
-            &oracle,
-            &mut counts,
-            name,
-            oracle.run(&args, source),
-            &doc,
-            &options,
-        );
+        compare_zip(&mut counts, name, run(&args, source), &doc, &options);
     }
     counts.finish();
 }
@@ -795,9 +661,9 @@ fn chunked_html_default_template_and_table_of_contents_match_pandoc() {
 #[test]
 #[ignore = "requires the Pandoc 3.14 executable"]
 fn ansi_standalone_title_block_matches_pandoc() {
-    let oracle = Oracle::new();
+    assert_version();
     let input = b"% A Title\n% Ann Author; Bob Writer\n% 2024-01-02\n\nBody.\n";
-    let doc = oracle.ast("markdown", input, true);
+    let doc = ast("markdown", input, true);
     let template = load_template("ansi");
     for (wrap, wrap_text) in [
         ("auto", WrapOption::WrapAuto),
@@ -807,7 +673,7 @@ fn ansi_standalone_title_block_matches_pandoc() {
         options.template = Some(template.clone());
         options.columns = 24;
         options.wrap_text = wrap_text;
-        let expected = oracle.run(
+        let expected = run(
             &[
                 "-f",
                 "markdown",
@@ -827,27 +693,27 @@ fn ansi_standalone_title_block_matches_pandoc() {
             .write(&doc, &options, &mut Context::native())
             .unwrap()
             .into_bytes();
-        assert_eq!(first_difference(&actual, &expected.stdout), None, "{wrap}");
+        assert_eq!(text_difference(&expected.stdout, &actual), None, "{wrap}");
     }
 }
 
 #[test]
 #[ignore = "requires the Pandoc 3.14 executable and non-Haskell fixtures"]
 fn pandoc_parity() {
-    let oracle = Oracle::new();
+    assert_version();
     let mut counts = Counts::default();
-    old_cases(&oracle, &mut counts);
-    command_cases(&oracle, &mut counts);
-    original_cases(&oracle, &mut counts);
-    file_cases(&oracle, &mut counts);
-    review_cases(&oracle, &mut counts);
+    old_cases(&mut counts);
+    command_cases(&mut counts);
+    original_cases(&mut counts);
+    file_cases(&mut counts);
+    review_cases(&mut counts);
     counts.finish();
 }
 
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn wave_10_tail_writer_regressions() {
-    let oracle = Oracle::new();
+    assert_version();
     let cases = [
         ("markdown", "ansi", "-N", "# A\n\n## B\n\n# C {-}\n"),
         (
@@ -869,7 +735,7 @@ fn wave_10_tail_writer_regressions() {
         ("markdown", "context", "-s", "~~~python\nprint(3)\n~~~"),
     ];
     for (from, to, flag, input) in cases {
-        let ast = oracle.run(&["-f", from, "-t", "json"], input.as_bytes());
+        let ast = run(&["-f", from, "-t", "json"], input.as_bytes());
         assert!(ast.status.success());
         let doc = weavon_ast::json::from_json(std::str::from_utf8(&ast.stdout).unwrap()).unwrap();
         let mut options = WriterOptions::default();
@@ -880,10 +746,10 @@ fn wave_10_tail_writer_regressions() {
         if flag == "--wrap=none" {
             options.wrap_text = weavon_core::WrapOption::WrapNone;
         }
-        let actual = write_format(&oracle, to, &doc, &options).unwrap();
-        let expected = oracle.run(&["-f", from, "-t", to, flag], input.as_bytes());
+        let actual = write_format(to, &doc, &options).unwrap();
+        let expected = run(&["-f", from, "-t", to, flag], input.as_bytes());
         assert!(expected.status.success());
-        let difference = first_difference(&actual, &expected.stdout);
+        let difference = text_difference(&expected.stdout, &actual);
         assert!(difference.is_none(), "{to}: {difference:?}");
     }
 }
@@ -891,11 +757,11 @@ fn wave_10_tail_writer_regressions() {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn context_csl_references() {
-    let oracle = Oracle::new();
+    assert_version();
     let input = b"# Head\n\nStart.\n\n::: {#refs .references .csl-bib-body}\n::: {#ref-one .csl-entry}\nFirst reference.\n:::\n:::\n";
-    let doc = oracle.ast("markdown", input, false);
-    let actual = write_format(&oracle, "context", &doc, &WriterOptions::default()).unwrap();
-    let expected = oracle.run(&["-t", "context"], input);
+    let doc = ast("markdown", input, false);
+    let actual = write_format("context", &doc, &WriterOptions::default()).unwrap();
+    let expected = run(&["-t", "context"], input);
     assert!(expected.status.success());
     assert_eq!(actual, expected.stdout);
 }

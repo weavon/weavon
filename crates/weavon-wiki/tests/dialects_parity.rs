@@ -7,13 +7,12 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 
 use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{Context, FormatSpec, Reader, ReaderOptions, Sources, WriterOptions};
+use weavon_testkit::parity::{document_difference, oracle, success, suite_dir, text_difference};
 
 const READERS: [&str; 3] = ["tikiwiki", "twiki", "vimwiki"];
 const WRITERS: [&str; 2] = ["xwiki", "zimwiki"];
@@ -116,59 +115,14 @@ fn reader_baselines() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-struct Oracle {
-    path: PathBuf,
-    fixtures: PathBuf,
+fn run(args: &[&str], input: &str) -> String {
+    let output = oracle(args, input, &suite_dir());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    success(output).expect("Run the oracle")
 }
 
-impl Oracle {
-    fn from_env() -> Self {
-        let fixtures = PathBuf::from(
-            std::env::var_os("WEAVON_PANDOC_SRC")
-                .expect("Set WEAVON_PANDOC_SRC and WEAVON_ORACLE_PANDOC"),
-        )
-        .join("test");
-        let path = std::env::var_os("WEAVON_ORACLE_PANDOC")
-            .expect("Set WEAVON_ORACLE_PANDOC to the Pandoc executable")
-            .into();
-        Self { path, fixtures }
-    }
-
-    fn run(&self, args: &[&str], input: &str) -> String {
-        let mut child = Command::new(&self.path)
-            .args(args)
-            .current_dir(&self.fixtures)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("Start oracle");
-        let mut stdin = child.stdin.take().expect("Open oracle stdin");
-        let output = std::thread::scope(|scope| {
-            scope.spawn(move || {
-                stdin
-                    .write_all(input.as_bytes())
-                    .expect("Write oracle input")
-            });
-            child.wait_with_output().expect("Read oracle output")
-        });
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            output.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).expect("Decode oracle output")
-    }
-
-    fn native(&self, source: &str) -> Pandoc {
-        json::from_json(&self.run(&["-f", "native", "-t", "json"], source))
-            .expect("Decode reference AST")
-    }
+fn native(source: &str) -> Pandoc {
+    json::from_json(&run(&["-f", "native", "-t", "json"], source)).expect("Decode reference AST")
 }
 
 fn command_cases(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
@@ -187,78 +141,33 @@ fn command_cases(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
     })
 }
 
-fn diff<T: PartialEq + std::fmt::Debug>(actual: &[T], expected: &[T]) -> String {
-    use std::fmt::Write as _;
-    let mut matches = vec![vec![0u16; expected.len() + 1]; actual.len() + 1];
-    for i in (0..actual.len()).rev() {
-        for j in (0..expected.len()).rev() {
-            matches[i][j] = if actual[i] == expected[j] {
-                1 + matches[i + 1][j + 1]
-            } else {
-                matches[i + 1][j].max(matches[i][j + 1])
-            };
-        }
-    }
-    let (mut i, mut j) = (0, 0);
-    let mut result = String::new();
-    while i < actual.len() || j < expected.len() {
-        if actual
-            .get(i)
-            .zip(expected.get(j))
-            .is_some_and(|(a, b)| a == b)
-        {
-            i += 1;
-            j += 1;
-        } else if j == expected.len() || i < actual.len() && matches[i + 1][j] >= matches[i][j + 1]
-        {
-            let _ = writeln!(result, " got {i} (want {j}): {:?}", actual[i]);
-            i += 1;
-        } else {
-            let _ = writeln!(result, "want {j} (got {i}): {:?}", expected[j]);
-            j += 1;
-        }
-    }
-    result
-}
-
 #[test]
 #[ignore = "Uses the upstream reference fixtures and Pandoc oracle"]
 fn reader_oracle() {
-    let oracle = Oracle::from_env();
     let mut failures = Vec::new();
     for (format, suffix) in [
         ("tikiwiki", "tikiwiki"),
         ("twiki", "twiki"),
         ("vimwiki", "wiki"),
     ] {
-        let input = load(oracle.fixtures.join(format!("{format}-reader.{suffix}")));
-        let expected = oracle.native(&load(
-            oracle.fixtures.join(format!("{format}-reader.native")),
-        ));
+        let input = load(suite_dir().join(format!("{format}-reader.{suffix}")));
+        let expected = native(&load(suite_dir().join(format!("{format}-reader.native"))));
         let actual = read(format, &input, &mut Context::pure()).expect("Read wiki fixture");
         let pass = actual == expected;
         eprintln!("{format} old {}/1", usize::from(pass));
         if !pass {
-            if actual.meta != expected.meta {
-                failures.push(format!(
-                    "{format} metadata: {:?} != {:?}",
-                    actual.meta, expected.meta
-                ));
-            }
-            failures.push(format!(
-                "{format}\n{}",
-                diff(&actual.blocks, &expected.blocks)
-            ));
+            let difference = document_difference(&json::to_json(&expected), &actual);
+            failures.push(format!("{format} {difference:?}"));
         }
     }
     let mut commands = 0;
-    let fixture = load(oracle.fixtures.join("command/4722.md"));
+    let fixture = load(suite_dir().join("command/4722.md"));
     assert_eq!(command_cases(&fixture).count(), 2);
     for (command, input, expected) in command_cases(&fixture) {
         assert_eq!(command, "-f tikiwiki -t native");
         let actual =
             read("tikiwiki", input, &mut Context::pure()).expect("Read TikiWiki command input");
-        if actual == oracle.native(expected) {
+        if actual == native(expected) {
             commands += 1;
         } else {
             failures.push(format!("TikiWiki command differs for {input:?}"));
@@ -271,7 +180,6 @@ fn reader_oracle() {
 #[test]
 #[ignore = "Uses the upstream reference fixtures and Pandoc oracle"]
 fn writer_oracle() {
-    let oracle = Oracle::from_env();
     let mut failures = Vec::new();
     for format in WRITERS {
         let mut old = 0;
@@ -279,8 +187,8 @@ fn writer_oracle() {
             ("testsuite.native", "writer", true),
             ("tables.native", "tables", false),
         ] {
-            let source = load(oracle.fixtures.join(input));
-            let doc = oracle.native(&source);
+            let source = load(suite_dir().join(input));
+            let doc = native(&source);
             let mut args = vec![
                 "-f",
                 "native",
@@ -293,29 +201,24 @@ fn writer_oracle() {
             if standalone {
                 args.push("-s");
             }
-            let expected = load(oracle.fixtures.join(format!("{expected}.{format}")));
-            assert_eq!(oracle.run(&args, &source), expected);
+            let expected = load(suite_dir().join(format!("{expected}.{format}")));
+            assert_eq!(run(&args, &source), expected);
             let actual =
                 write(format, &doc, standalone, &mut Context::pure()).expect("Write wiki fixture");
             if actual == expected {
                 old += 1;
             } else {
-                failures.push(format!(
-                    "{format}/{input}\n{}",
-                    diff(
-                        &actual.split('\n').collect::<Vec<_>>(),
-                        &expected.split('\n').collect::<Vec<_>>()
-                    )
-                ));
+                let difference = text_difference(&expected, &actual);
+                failures.push(format!("{format}/{input} {difference:?}"));
             }
         }
         eprintln!("{format} old {old}/2");
-        let fixture = load(oracle.fixtures.join(format!("command/figures-{format}.md")));
+        let fixture = load(suite_dir().join(format!("command/figures-{format}.md")));
         assert_eq!(command_cases(&fixture).count(), 1);
         for (command, input, expected) in command_cases(&fixture) {
             assert_eq!(command, format!("-f native -t {format}"));
-            assert_eq!(oracle.run(&["-f", "native", "-t", format], input), expected);
-            let actual = write(format, &oracle.native(input), false, &mut Context::pure())
+            assert_eq!(run(&["-f", "native", "-t", format], input), expected);
+            let actual = write(format, &native(input), false, &mut Context::pure())
                 .expect("Write wiki command input");
             eprintln!("{format} command {}/1", usize::from(actual == expected));
             if actual != expected {

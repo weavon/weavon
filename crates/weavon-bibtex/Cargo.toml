@@ -21,6 +21,7 @@ weavon-layout = { workspace = true }
 weavon-templates = { workspace = true }
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 serde_json = { workspace = true }
 
 [lints]

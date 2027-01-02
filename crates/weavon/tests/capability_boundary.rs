@@ -29,6 +29,7 @@ const OWNERS: &[(&str, &str)] = &[
     ("weavon-cli/", "the program"),
     ("weavon-harness/", "the conformance test program"),
     ("weavon-server/", "the server program"),
+    ("weavon-testkit/", "checks that only tests use"),
     (
         "weavon-core/src/context/access.rs",
         "the access check of the native host",
@@ -99,6 +100,7 @@ const NO_CLIPPY_RULE: &[&str] = &[
     "weavon-harness",
     "weavon-lua",
     "weavon-server",
+    "weavon-testkit",
 ];
 
 fn crates_dir() -> PathBuf {

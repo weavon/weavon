@@ -6,144 +6,102 @@
 )]
 
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
 
 use weavon_core::{
     Context, HighlightMethod, HtmlMathMethod, Output, ReferenceLocation, WriterOptions,
 };
 use weavon_templates::{Template, Val};
+use weavon_testkit::parity::{
+    assert_version, oracle_document, oracle_text, suite_dir, text_difference,
+};
 
 const FORMATS: [&str; 5] = ["revealjs", "slidy", "dzslides", "slideous", "s5"];
 const LOCAL_REVEAL: &str = "./reveal.js";
 const MATHJAX: &str = "https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js";
 
-struct Oracle {
-    exe: String,
-    fixtures: String,
+fn compare(format: &str, source: &str, from: &str, args: &[&str]) -> (String, String) {
+    let mut target_args = vec!["-f", from, "-t", format];
+    target_args.extend_from_slice(args);
+    if format == "revealjs" {
+        target_args.extend(["-V", "revealjs-url=./reveal.js"]);
+    }
+    let expected = oracle_text(&target_args, source, &suite_dir()).unwrap();
+    let doc = oracle_document(from, source, &suite_dir()).unwrap();
+    let mut options = WriterOptions::default();
+    if format == "revealjs" {
+        options
+            .variables
+            .insert("revealjs-url", Val::text(LOCAL_REVEAL));
+    }
+    let iter = args.iter().copied();
+    let mut custom = None;
+    let mut standalone = false;
+    for arg in iter {
+        match arg {
+            "-s" | "--standalone" => standalone = true,
+            "-i" | "--incremental" => options.incremental = true,
+            "-N" | "--number-sections" => options.number_sections = true,
+            "--toc" => options.table_of_contents = true,
+            "--section-divs" => options.section_divs = true,
+            "--reference-location=section" => {
+                options.reference_location = ReferenceLocation::EndOfSection;
+            }
+            "--mathjax" => options.html_math_method = HtmlMathMethod::MathJax(MATHJAX.into()),
+            _ if arg.starts_with("-V") => {
+                let (key, value) = arg[2..].split_once('=').unwrap();
+                options.variables.insert(key, Val::text(value));
+            }
+            "--syntax-highlighting=idiomatic" => {
+                options.highlight_method = HighlightMethod::Idiomatic;
+                options.highlight_style = None;
+            }
+            _ if arg.starts_with("--id-prefix=") => options.identifier_prefix = arg[12..].into(),
+            _ if arg.starts_with("--slide-level=") => {
+                options.slide_level = Some(arg[14..].parse().unwrap())
+            }
+            _ if arg.starts_with("--template=") => {
+                standalone = true;
+                custom = Some(&arg[11..]);
+            }
+            _ => panic!("Unexpected test option {arg}"),
+        }
+    }
+    if standalone {
+        let (path, source) = match custom {
+            Some(path) => (path.to_owned(), read_fixture(path)),
+            None => (
+                format!("default.{format}"),
+                weavon_data::default_template(format).unwrap().to_owned(),
+            ),
+        };
+        let partial = |name: &str| {
+            weavon_data::data_file(&format!("templates/{name}"))
+                .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
+                .ok_or_else(|| format!("Missing template partial {name}"))
+        };
+        options.template = Some(Template::compile(&path, &source, 64, &mut { partial }).unwrap());
+        if doc.meta.get("title").is_none() {
+            options.variables.insert("pagetitle", Val::text("Untitled"));
+        }
+    }
+    let writer = weavon_html::writer(format).unwrap();
+    let Output::Text(mut actual) = writer.write(&doc, &options, &mut Context::pure()).unwrap()
+    else {
+        panic!("The slide writer must return text.");
+    };
+    if !actual.ends_with('\n') && !actual.is_empty() {
+        actual.push('\n');
+    }
+    (actual.into_string(), expected)
 }
 
-impl Oracle {
-    fn new() -> Self {
-        let oracle = Self {
-            exe: std::env::var("WEAVON_ORACLE_PANDOC").unwrap(),
-            fixtures: format!("{}/test", std::env::var("WEAVON_PANDOC_SRC").unwrap()),
-        };
-        assert!(
-            oracle
-                .run(&["--version"], "")
-                .starts_with(&format!("pandoc {}\n", weavon_core::PANDOC_VERSION))
-        );
-        oracle
-    }
+fn read_fixture(path: &str) -> String {
+    std::fs::read_to_string(suite_dir().join(path)).unwrap()
+}
 
-    fn run(&self, args: &[&str], input: &str) -> String {
-        let mut child = Command::new(&self.exe)
-            .args(args)
-            .current_dir(&self.fixtures)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn compare(&self, format: &str, source: &str, from: &str, args: &[&str]) -> (String, String) {
-        let mut target_args = vec!["-f", from, "-t", format];
-        target_args.extend_from_slice(args);
-        if format == "revealjs" {
-            target_args.extend(["-V", "revealjs-url=./reveal.js"]);
-        }
-        let expected = self.run(&target_args, source);
-        let json = self.run(&["-f", from, "-t", "json"], source);
-        let doc = weavon_ast::json::from_json(&json).unwrap();
-        let mut options = WriterOptions::default();
-        if format == "revealjs" {
-            options
-                .variables
-                .insert("revealjs-url", Val::text(LOCAL_REVEAL));
-        }
-        let iter = args.iter().copied();
-        let mut custom = None;
-        let mut standalone = false;
-        for arg in iter {
-            match arg {
-                "-s" | "--standalone" => standalone = true,
-                "-i" | "--incremental" => options.incremental = true,
-                "-N" | "--number-sections" => options.number_sections = true,
-                "--toc" => options.table_of_contents = true,
-                "--section-divs" => options.section_divs = true,
-                "--reference-location=section" => {
-                    options.reference_location = ReferenceLocation::EndOfSection;
-                }
-                "--mathjax" => options.html_math_method = HtmlMathMethod::MathJax(MATHJAX.into()),
-                _ if arg.starts_with("-V") => {
-                    let (key, value) = arg[2..].split_once('=').unwrap();
-                    options.variables.insert(key, Val::text(value));
-                }
-                "--syntax-highlighting=idiomatic" => {
-                    options.highlight_method = HighlightMethod::Idiomatic;
-                    options.highlight_style = None;
-                }
-                _ if arg.starts_with("--id-prefix=") => {
-                    options.identifier_prefix = arg[12..].into()
-                }
-                _ if arg.starts_with("--slide-level=") => {
-                    options.slide_level = Some(arg[14..].parse().unwrap())
-                }
-                _ if arg.starts_with("--template=") => {
-                    standalone = true;
-                    custom = Some(&arg[11..]);
-                }
-                _ => panic!("Unexpected test option {arg}"),
-            }
-        }
-        if standalone {
-            let (path, source) = match custom {
-                Some(path) => (path.to_owned(), self.read_fixture(path)),
-                None => (
-                    format!("default.{format}"),
-                    weavon_data::default_template(format).unwrap().to_owned(),
-                ),
-            };
-            let partial = |name: &str| {
-                weavon_data::data_file(&format!("templates/{name}"))
-                    .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
-                    .ok_or_else(|| format!("Missing template partial {name}"))
-            };
-            options.template =
-                Some(Template::compile(&path, &source, 64, &mut { partial }).unwrap());
-            if doc.meta.get("title").is_none() {
-                options.variables.insert("pagetitle", Val::text("Untitled"));
-            }
-        }
-        let writer = weavon_html::writer(format).unwrap();
-        let Output::Text(mut actual) = writer.write(&doc, &options, &mut Context::pure()).unwrap()
-        else {
-            panic!("The slide writer must return text.");
-        };
-        if !actual.ends_with('\n') && !actual.is_empty() {
-            actual.push('\n');
-        }
-        (actual.into_string(), expected)
-    }
-
-    fn read_fixture(&self, path: &str) -> String {
-        std::fs::read_to_string(Path::new(&self.fixtures).join(path)).unwrap()
+fn record(failures: &mut Vec<String>, label: &str, actual: &str, expected: &str) {
+    if let Some(difference) = text_difference(expected, actual) {
+        failures.push(format!("{label}: {difference}"));
     }
 }
 
@@ -159,30 +117,11 @@ fn command_format(command: &str) -> Option<&'static str> {
     })
 }
 
-fn record(failures: &mut Vec<String>, label: &str, actual: &str, expected: &str) {
-    if actual == expected {
-        return;
-    }
-    let lines = actual.lines().zip(expected.lines());
-    let first = lines.enumerate().find(|(_, (a, b))| a != b);
-    let detail = first.map_or_else(
-        || {
-            format!(
-                "Byte lengths differ: {} versus {}",
-                actual.len(),
-                expected.len()
-            )
-        },
-        |(idx, (a, b))| format!("Line {}\nActual   {a:?}\nExpected {b:?}", idx + 1),
-    );
-    failures.push(format!("{label}\n{detail}"));
-}
-
 #[test]
 #[ignore = "Needs the Pandoc 3.14 executable and test fixtures"]
 fn command_cases_match_the_oracle() {
-    let oracle = Oracle::new();
-    let dir = Path::new(&oracle.fixtures).join("command");
+    assert_version();
+    let dir = suite_dir().join("command");
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -225,7 +164,7 @@ fn command_cases_match_the_oracle() {
                     args
                 }
             };
-            let (actual, expected) = oracle.compare(format, source, "markdown", &args);
+            let (actual, expected) = compare(format, source, "markdown", &args);
             let label = format!("{name} case {}", index + 1);
             // The command harness ignores outer whitespace in recorded results.
             record(
@@ -247,15 +186,15 @@ fn command_cases_match_the_oracle() {
 #[test]
 #[ignore = "Needs the Pandoc 3.14 executable and S5 fixtures"]
 fn both_s5_standalone_fixtures_match() {
-    let oracle = Oracle::new();
-    let source = oracle.read_fixture("s5.native");
+    assert_version();
+    let source = read_fixture("s5.native");
     let mut failures = Vec::new();
     for (name, args) in [
         ("s5-basic.html", &["-s"][..]),
         ("s5-fancy.html", &["-s", "-i", "--mathjax"][..]),
     ] {
-        let (actual, expected) = oracle.compare("s5", &source, "native", args);
-        let fixture = oracle.read_fixture(name);
+        let (actual, expected) = compare("s5", &source, "native", args);
+        let fixture = read_fixture(name);
         record(&mut failures, name, &actual, &expected);
         record(&mut failures, &format!("{name} fixture"), &actual, &fixture);
     }
@@ -347,7 +286,7 @@ A pause in notes.
 <p>Raw slide markup</p>
 ```
 "#;
-    let oracle = Oracle::new();
+    assert_version();
     let mut failures = Vec::new();
     let mut cases = 0;
     for format in FORMATS {
@@ -408,7 +347,7 @@ A pause in notes.
                 &["--slide-level=2"][..],
             ),
         ] {
-            let (actual, expected) = oracle.compare(format, source, "markdown", args);
+            let (actual, expected) = compare(format, source, "markdown", args);
             record(
                 &mut failures,
                 &format!("{format} {label}"),
@@ -428,7 +367,7 @@ A pause in notes.
             "::: {#pre .x wrapper=1 data-detail=\"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\"}\n``` {.python}\nx\n```\n:::\n",
         ),
     ] {
-        let (actual, expected) = oracle.compare(
+        let (actual, expected) = compare(
             "revealjs",
             source,
             "markdown",

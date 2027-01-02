@@ -8,51 +8,25 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::Output;
 
-use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, Reader, ReaderOptions, Source, Sources, WrapOption, WriterOptions,
 };
+use weavon_testkit::parity::{
+    command_cases, env_path, oracle, oracle_document, suite_dir, text_difference,
+};
 
 const FORMATS: [&str; 4] = ["mediawiki", "dokuwiki", "jira", "creole"];
 
-struct Oracle {
-    path: PathBuf,
-    fixtures: PathBuf,
+fn ast(format: &str, input: &str) -> Pandoc {
+    oracle_document(format, input, &suite_dir()).expect("decode oracle JSON")
 }
 
-impl Oracle {
-    fn run(&self, args: &[&str], input: &str) -> Output {
-        let mut child = Command::new(&self.path)
-            .current_dir(&self.fixtures)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the Pandoc oracle");
-        let mut stdin = child.stdin.take().expect("open oracle input");
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                let _ = stdin.write_all(input.as_bytes());
-            });
-            child.wait_with_output().expect("read oracle output")
-        })
-    }
-
-    fn ast(&self, format: &str, input: &str) -> Pandoc {
-        let output = self.run(&["-f", format, "-t", "json"], input);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        json::from_json(&String::from_utf8_lossy(&output.stdout)).expect("decode oracle JSON")
-    }
+fn run(args: &[&str], input: &str) -> Output {
+    oracle(args, input, &suite_dir())
 }
 
 fn read(format: &str, name: &str, text: &str) -> weavon_core::Result<Pandoc> {
@@ -116,31 +90,13 @@ fn record(
     if actual == expected {
         *passed += 1;
     } else {
-        let offset = actual
-            .as_bytes()
-            .iter()
-            .zip(expected.as_bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let snippet = |text: &str| {
-            String::from_utf8_lossy(
-                &text.as_bytes()[offset.saturating_sub(35)..(offset + 110).min(text.len())],
-            )
-            .into_owned()
-        };
-        eprintln!(
-            "{group}/{id} differs at byte {offset}\n  want {:?}\n  got  {:?}",
-            snippet(expected),
-            snippet(actual)
-        );
-        panic!("Unexpected wiki difference in {group}/{id}");
+        let difference = text_difference(expected, actual).unwrap_or_default();
+        panic!("{group}/{id}: {difference}");
     }
 }
 
-fn corpus(oracle: &Oracle, report: &mut Report) {
-    let root = PathBuf::from(
-        std::env::var_os("WEAVON_CORPUS").expect("Set WEAVON_CORPUS and WEAVON_ORACLE_PANDOC"),
-    );
+fn corpus(report: &mut Report) {
+    let root = env_path("WEAVON_CORPUS");
     let mut files: Vec<_> = fs::read_dir(root)
         .expect("list wiki corpus")
         .map(|entry| entry.expect("read corpus entry").path())
@@ -158,7 +114,7 @@ fn corpus(oracle: &Oracle, report: &mut Report) {
             continue;
         };
         let path = file.to_str().expect("UTF-8 corpus path");
-        let expected = oracle.run(&["-f", format, "-t", "json", path], "");
+        let expected = run(&["-f", format, "-t", "json", path], "");
         let text = from_file(&file);
         let actual = read(format, path, &text);
         let expected = if expected.status.success() {
@@ -185,7 +141,7 @@ fn corpus(oracle: &Oracle, report: &mut Report) {
     }
 }
 
-fn old(oracle: &Oracle, report: &mut Report) {
+fn old(report: &mut Report) {
     for (format, input, expected) in [
         (
             "mediawiki",
@@ -195,8 +151,8 @@ fn old(oracle: &Oracle, report: &mut Report) {
         ("jira", "jira-reader.jira", "jira-reader.native"),
         ("creole", "creole-reader.txt", "creole-reader.native"),
     ] {
-        let input = from_file(&oracle.fixtures.join(input));
-        let expected = oracle.ast("native", &from_file(&oracle.fixtures.join(expected)));
+        let input = from_file(&suite_dir().join(input));
+        let expected = ast("native", &from_file(&suite_dir().join(expected)));
         let actual =
             read(format, "", &input).map_or_else(|err| err.to_string(), |doc| json::to_json(&doc));
         record(
@@ -285,9 +241,9 @@ fn old(oracle: &Oracle, report: &mut Report) {
         ),
     ];
     for (format, id, input, expected, standalone) in cases {
-        let doc = oracle.ast("native", &from_file(&oracle.fixtures.join(input)));
+        let doc = ast("native", &from_file(&suite_dir().join(input)));
         let actual = write(format, &doc, standalone, WrapOption::WrapAuto);
-        let expected = from_file(&oracle.fixtures.join(expected));
+        let expected = from_file(&suite_dir().join(expected));
         record(report, format, "old", id, &actual, &expected);
     }
     for (id, file) in [
@@ -295,11 +251,11 @@ fn old(oracle: &Oracle, report: &mut Report) {
         ("inline_formatting", "dokuwiki_inline_formatting"),
         ("multiblock table", "dokuwiki_multiblock_table"),
     ] {
-        let doc = oracle.ast(
+        let doc = ast(
             "native",
-            &from_file(&oracle.fixtures.join(format!("{file}.native"))),
+            &from_file(&suite_dir().join(format!("{file}.native"))),
         );
-        let input = from_file(&oracle.fixtures.join(format!("{file}.dokuwiki")));
+        let input = from_file(&suite_dir().join(format!("{file}.dokuwiki")));
         let (actual, expected) = if id == "external images" {
             (
                 read("dokuwiki", "", &input)
@@ -313,55 +269,23 @@ fn old(oracle: &Oracle, report: &mut Report) {
     }
 }
 
-fn commands(oracle: &Oracle, report: &mut Report) {
-    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let discovery = Command::new("python3")
-        .args([
-            "-B",
-            "-c",
-            r#"
-import json, re, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[2], found)
-wiki = re.compile(r"\b(mediawiki|dokuwiki|jira|creole)\b", re.I)
-print(json.dumps([vars(case) for case in found.cases if wiki.search(case.command)]))
-"#,
-        ])
-        .arg(tools)
-        .arg(&oracle.fixtures)
-        .output()
-        .expect("discover wiki command fixtures");
-    assert!(
-        discovery.status.success(),
-        "{}",
-        String::from_utf8_lossy(&discovery.stderr)
-    );
-    let cases: Vec<Value> =
-        serde_json::from_slice(&discovery.stdout).expect("decode command fixtures");
+fn commands(report: &mut Report) {
+    let filter = r"re.search(r'\b(mediawiki|dokuwiki|jira|creole)\b', case.command, re.I)";
+    let cases = command_cases(filter);
     assert_eq!(cases.len(), 64);
     for case in cases {
-        let field = |name: &str| case[name].as_str().expect("command fixture field");
-        let command = field("command");
-        let args: Vec<_> = command.split_whitespace().collect();
-        let argument = |short, default| {
-            args.windows(2)
-                .find_map(|pair| (pair[0] == short).then_some(pair[1]))
-                .unwrap_or(default)
-        };
-        let from = argument("-f", "markdown");
-        let to = argument("-t", "html");
+        let (args, input) = (case.args(), case.stdin.as_str());
+        let from = case.option("-f").unwrap_or("markdown");
+        let to = case.option("-t").unwrap_or("html");
         let wiki = |spec: &str| {
             FORMATS
                 .into_iter()
                 .find(|format| FormatSpec::parse(spec).name == *format)
         };
-        let input = field("stdin");
         let document = if wiki(from).is_some() {
             read(from, "", input)
         } else {
-            Ok(oracle.ast(from, input))
+            Ok(ast(from, input))
         };
         let actual = match document {
             Err(error) => error.to_string(),
@@ -374,7 +298,7 @@ print(json.dumps([vars(case) for case in found.cases if wiki.search(case.command
                 write(to, &doc, args.contains(&"-s"), wrapping)
             }
             Ok(doc) => {
-                let output = oracle.run(&["-f", "json", "-t", to], &json::to_json(&doc));
+                let output = run(&["-f", "json", "-t", to], &json::to_json(&doc));
                 assert!(
                     output.status.success(),
                     "{}",
@@ -387,9 +311,9 @@ print(json.dumps([vars(case) for case in found.cases if wiki.search(case.command
             report,
             wiki(from).or_else(|| wiki(to)).expect("wiki command"),
             "command",
-            field("id"),
+            &case.id,
             &actual,
-            field("expected"),
+            &case.expected,
         );
     }
 }
@@ -397,21 +321,10 @@ print(json.dumps([vars(case) for case in found.cases if wiki.search(case.command
 #[test]
 #[ignore = "Requires the installed Pandoc oracle, fixtures, and corpus"]
 fn oracle_parity() {
-    let oracle = Oracle {
-        path: PathBuf::from(
-            std::env::var_os("WEAVON_ORACLE_PANDOC")
-                .expect("Set WEAVON_ORACLE_PANDOC to the Pandoc executable"),
-        ),
-        fixtures: PathBuf::from(
-            std::env::var_os("WEAVON_PANDOC_SRC")
-                .expect("Set WEAVON_PANDOC_SRC and WEAVON_ORACLE_PANDOC"),
-        )
-        .join("test"),
-    };
     let mut report = Report::new();
-    corpus(&oracle, &mut report);
-    old(&oracle, &mut report);
-    commands(&oracle, &mut report);
+    corpus(&mut report);
+    old(&mut report);
+    commands(&mut report);
     for format in FORMATS {
         for group in ["corpus", "old", "command"] {
             let (passed, count) = report
@@ -431,13 +344,6 @@ fn oracle_parity() {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn wave_10_wiki_regressions() {
-    let oracle = Oracle {
-        path: PathBuf::from(
-            std::env::var_os("WEAVON_ORACLE_PANDOC")
-                .expect("Set WEAVON_ORACLE_PANDOC to the Pandoc executable"),
-        ),
-        fixtures: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-    };
     let table = concat!(
         "<table><thead><tr><th rowspan='2'>Long</th><th>B</th></tr>",
         "<tr><th>C</th></tr></thead><tbody><tr><td colspan='2'>wide</td></tr></tbody></table>"
@@ -486,27 +392,20 @@ fn wave_10_wiki_regressions() {
         ("markdown", "dokuwiki", images),
         ("markdown", "dokuwiki", "![a](a.png){width=10em}"),
     ]) {
-        let doc = oracle.ast(from, input);
-        let output = oracle.run(&["-f", from, "-t", to, "--wrap=none"], input);
+        let doc = ast(from, input);
+        let output = run(&["-f", from, "-t", to, "--wrap=none"], input);
         assert!(output.status.success());
         let expected = String::from_utf8(output.stdout).unwrap();
         let actual = write(to, &doc, false, WrapOption::WrapNone);
         assert_eq!(actual, expected, "{to}: {input}");
     }
     let input = "||H1||H2||H3||\n||Row|x|y|\n|a|b|c|\n";
-    assert_eq!(read("jira", "", input).unwrap(), oracle.ast("jira", input));
+    assert_eq!(read("jira", "", input).unwrap(), ast("jira", input));
 }
 
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn medium_wiki_cases() {
-    let oracle = Oracle {
-        path: PathBuf::from(
-            std::env::var_os("WEAVON_ORACLE_PANDOC")
-                .expect("Set WEAVON_ORACLE_PANDOC to the Pandoc executable."),
-        ),
-        fixtures: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-    };
     for (format, input) in [
         (
             "dokuwiki",
@@ -529,7 +428,7 @@ fn medium_wiki_cases() {
     ] {
         assert_eq!(
             read(format, "", input).unwrap(),
-            oracle.ast(format, input),
+            ast(format, input),
             "{format}: {input}"
         );
     }
@@ -566,8 +465,8 @@ fn medium_wiki_cases() {
             "[]{} [text]{}\n\n::: {#refs .references .csl-bib-body entry-spacing=1 line-spacing=2}\nText.\n:::",
         ),
     ] {
-        let doc = oracle.ast(from, input);
-        let output = oracle.run(&["-f", from, "-t", format, "--wrap=none"], input);
+        let doc = ast(from, input);
+        let output = run(&["-f", from, "-t", format, "--wrap=none"], input);
         assert!(output.status.success());
         assert_eq!(
             write(format, &doc, false, WrapOption::WrapNone),

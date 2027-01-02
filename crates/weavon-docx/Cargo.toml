@@ -23,6 +23,7 @@ weavon-templates = { workspace = true }
 weavon-vector = { workspace = true }
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 weavon-markdown = { workspace = true }
 weavon-markdown-writer = { workspace = true }
 

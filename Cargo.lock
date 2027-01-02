@@ -843,6 +843,7 @@ dependencies = [
  "weavon-layout",
  "weavon-native",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -877,6 +878,7 @@ dependencies = [
  "weavon-latex-reader",
  "weavon-layout",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1030,6 +1032,7 @@ dependencies = [
  "weavon-data",
  "weavon-layout",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1048,6 +1051,7 @@ dependencies = [
  "weavon-math",
  "weavon-scene",
  "weavon-templates",
+ "weavon-testkit",
  "weavon-vector",
 ]
 
@@ -1076,6 +1080,7 @@ dependencies = [
  "weavon-html-reader",
  "weavon-tagsoup",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1118,6 +1123,7 @@ dependencies = [
  "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1142,6 +1148,7 @@ dependencies = [
  "weavon-math",
  "weavon-native",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1200,6 +1207,7 @@ dependencies = [
  "weavon-data",
  "weavon-markdown",
  "weavon-markdown-writer",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1275,6 +1283,7 @@ dependencies = [
  "weavon-markdown",
  "weavon-markdown-writer",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1369,6 +1378,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1385,6 +1395,7 @@ dependencies = [
  "weavon-highlight",
  "weavon-math",
  "weavon-scene",
+ "weavon-testkit",
  "weavon-vector",
 ]
 
@@ -1407,6 +1418,7 @@ dependencies = [
  "weavon-layout",
  "weavon-native",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1442,6 +1454,7 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-data",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1456,6 +1469,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1468,6 +1482,7 @@ dependencies = [
  "weavon-layout",
  "weavon-native",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1483,6 +1498,7 @@ dependencies = [
  "weavon-math",
  "weavon-native",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1523,6 +1539,7 @@ dependencies = [
  "serde_json",
  "weavon-ast",
  "weavon-core",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1557,6 +1574,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1567,6 +1585,18 @@ dependencies = [
  "weavon-ast",
  "weavon-data",
  "weavon-layout",
+]
+
+[[package]]
+name = "weavon-testkit"
+version = "0.3.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
 ]
 
 [[package]]
@@ -1607,6 +1637,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1665,6 +1696,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1679,6 +1711,7 @@ dependencies = [
  "weavon-layout",
  "weavon-math",
  "weavon-templates",
+ "weavon-testkit",
 ]
 
 [[package]]

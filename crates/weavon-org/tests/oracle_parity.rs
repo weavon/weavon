@@ -2,41 +2,20 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{
     Context, Reader, ReaderOptions, Sources, Writer, WriterOptions, default_extensions,
 };
 use weavon_templates::Template;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use weavon_testkit::parity::{
+    TestResult, document_difference, oracle_text, passes, suite_dir, text_difference,
+};
 
 fn oracle(args: &[&str], input: &str) -> TestResult<String> {
-    let mut child = Command::new(env::var("WEAVON_ORACLE_PANDOC")?)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut pipe = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("Missing oracle stdin."))?;
-    let result = std::thread::scope(|scope| {
-        let send = scope.spawn(move || pipe.write_all(input.as_bytes()));
-        let result = child.wait_with_output();
-        send.join()
-            .map_err(|_| io::Error::other("Oracle input thread stopped."))??;
-        result
-    })?;
-    if !result.status.success() {
-        return Err(io::Error::other(String::from_utf8_lossy(&result.stderr).into_owned()).into());
-    }
-    Ok(String::from_utf8(result.stdout)?)
+    oracle_text(args, input, Path::new("."))
 }
 
 fn read_org(input: &str, smart: bool, context: &mut Context) -> TestResult<Pandoc> {
@@ -97,89 +76,23 @@ fn write_org_with_wrap(
     Ok(text)
 }
 
-fn difference(expected: &Value, actual: &Value, path: &str) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    match (expected, actual) {
-        (Value::Array(a), Value::Array(b)) => {
-            for (i, (left, right)) in a.iter().zip(b).enumerate() {
-                if let Some(diff) = difference(left, right, &format!("{path}[{i}]")) {
-                    return Some(diff);
-                }
-            }
-            Some(format!(
-                "{path} has {} items. Expected {}.",
-                b.len(),
-                a.len()
-            ))
-        }
-        (Value::Object(a), Value::Object(b)) if a.keys().eq(b.keys()) => {
-            let diff = a
-                .iter()
-                .find_map(|(key, left)| difference(left, &b[key], &format!("{path}.{key}")));
-            if a.get("t") != b.get("t") {
-                return diff.map(|diff| {
-                    format!(
-                        "{diff} Context expected {} and got {}.",
-                        brief(&expected.to_string()),
-                        brief(&actual.to_string())
-                    )
-                });
-            }
-            diff
-        }
-        _ => Some(format!(
-            "{path} expected {} and got {}.",
-            brief(&expected.to_string()),
-            brief(&actual.to_string())
-        )),
-    }
-}
-
-fn brief(text: &str) -> String {
-    text.chars().take(210).collect()
+fn check_writer(name: &str, expected: &str, doc: &Pandoc, standalone: bool) -> TestResult<bool> {
+    let actual = write_org(doc, standalone)?;
+    Ok(passes(name, text_difference(expected, actual)))
 }
 
 fn check_reader(name: &str, input: &str) -> TestResult<(bool, Pandoc, Pandoc)> {
     let expected = oracle(&["-f", "org", "-t", "json"], input)?;
     let actual = read_org(input, false, &mut Context::pure())?;
-    let fix = json::to_json(&actual);
-    let diff = difference(
-        &serde_json::from_str(&expected)?,
-        &serde_json::from_str(&fix)?,
-        "$",
-    );
-    if let Some(diff) = &diff {
-        eprintln!("{name} reader {diff}");
-    }
-    Ok((diff.is_none(), json::from_json(&expected)?, actual))
-}
-
-fn check_writer(name: &str, expected: &str, doc: &Pandoc, standalone: bool) -> TestResult<bool> {
-    let actual = write_org(doc, standalone)?;
-    if actual == expected {
-        return Ok(true);
-    }
-    let mismatch = expected
-        .split('\n')
-        .zip(actual.split('\n'))
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| expected.split('\n').count().min(actual.split('\n').count()));
-    eprintln!(
-        "{name} writer line {} expected {:?} and got {:?}.",
-        mismatch + 1,
-        expected.split('\n').nth(mismatch),
-        actual.split('\n').nth(mismatch),
-    );
-    Ok(false)
+    let passed = passes(name, document_difference(&expected, &actual));
+    Ok((passed, json::from_json(&expected)?, actual))
 }
 
 #[test]
 #[ignore = "Requires the sourced Weavon environment and the Pandoc 3.14 oracle."]
 fn oracle_parity() -> TestResult {
     let corpus = env::var("WEAVON_CORPUS")?;
-    let fixtures = Path::new(&env::var("WEAVON_PANDOC_SRC")?).join("test");
+    let fixtures = suite_dir();
     let mut documents = fs::read_dir(&corpus)?.collect::<io::Result<Vec<_>>>()?;
     documents.retain(|file| {
         file.file_name()

@@ -19,7 +19,7 @@ output with the output of Weavon.
   any person or agent to read, translate, or copy Pandoc's Haskell source,
   Pandoc test files, or copyleft data to write Weavon code or tests.
 - The `weavon` program never starts Pandoc. Only `crates/weavon-harness`,
-  `tools/`, and test suites run the oracle. The stored oracle results in
+  `crates/weavon-testkit`, `tools/`, and test suites run the oracle. The stored oracle results in
   `conformance/expected/` let the tests run without Pandoc.
 - Some optional tools read a local Pandoc checkout that `WEAVON_PANDOC_SRC`
   names, and use its files only as black-box input or as the manual. None of
@@ -104,8 +104,8 @@ CI, and releases. `scripts/gate.sh` runs the local profile, and
 - **`clean-spec`** fails on a file that starts with a copyleft licence header,
   or with the header of a project whose code Weavon never copies.
 - **`no-oracle-call`** fails when Rust code in `crates/` refers to the Pandoc
-  oracle. It skips `weavon-harness` and the `tests`, `fuzz`, and `benches`
-  folders.
+  oracle. It skips `weavon-harness`, `weavon-testkit`, and the `tests`, `fuzz`, and
+  `benches` folders.
 - **`record-labels`** and **`oracle-stamps`** check that each stored oracle
   result names the Pandoc version that `spec/inventory/oracle.json` declares.
   The `oracle-sha256` step of `tools/measure/gate.py` fails when the SHA-256

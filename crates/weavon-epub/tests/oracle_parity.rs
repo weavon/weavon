@@ -6,38 +6,28 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Target};
 use weavon_core::{Context, FormatSpec, PureHost, Reader, ReaderOptions, WriterOptions};
+use weavon_testkit::parity::{
+    document_difference, oracle_command, passes, root, run, success_bytes,
+};
 
 fn oracle(args: &[&str], stdin: &[u8]) -> Vec<u8> {
-    let mut child = Command::new(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", "1700000000")
+    let mut command = oracle_command(args, &root());
+    command.env("SOURCE_DATE_EPOCH", "1700000000");
+    command
         .env("LC_ALL", "de_DE.UTF-8")
-        .env("LANG", "en_US.UTF-8")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(move || input.write_all(stdin));
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        writer.join().unwrap().unwrap();
-        output.stdout
-    })
+        .env("LANG", "en_US.UTF-8");
+    success_bytes(run(&mut command, stdin))
+}
+
+fn compare(label: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
+    let expected = weavon_ast::json::to_json(expected);
+    passes(label, document_difference(&expected, actual))
 }
 
 fn read_epub(bytes: &[u8]) -> Pandoc {
@@ -47,55 +37,6 @@ fn read_epub(bytes: &[u8]) -> Pandoc {
     let mut options = ReaderOptions::default();
     options.extensions = FormatSpec::parse("epub").extensions().unwrap();
     reader.read(bytes, &options, &mut Context::pure()).unwrap()
-}
-
-fn compare(label: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
-    let mut pass = true;
-    if actual.meta != expected.meta {
-        for key in actual
-            .meta
-            .0
-            .keys()
-            .chain(expected.meta.0.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            if actual.meta.get(key) != expected.meta.get(key) {
-                eprintln!(
-                    "{label} metadata {key}: actual {:.500?}, expected {:.500?}",
-                    actual.meta.get(key),
-                    expected.meta.get(key)
-                );
-            }
-        }
-        pass = false;
-    }
-    if actual.blocks != expected.blocks {
-        eprintln!(
-            "{label} block count: actual {}, expected {}",
-            actual.blocks.len(),
-            expected.blocks.len()
-        );
-        for (index, (a, b)) in actual.blocks.iter().zip(&expected.blocks).enumerate() {
-            if a != b {
-                let (a, b) = (format!("{a:?}"), format!("{b:?}"));
-                let pos = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
-                let display = |s: &str| {
-                    String::from_utf8_lossy(
-                        &s.as_bytes()[pos.saturating_sub(90)..s.len().min(pos + 260)],
-                    )
-                    .into_owned()
-                };
-                eprintln!(
-                    "{label} block {index}: actual {}, expected {}",
-                    display(&a),
-                    display(&b)
-                );
-                break;
-            }
-        }
-        pass = false;
-    }
-    pass
 }
 
 fn read_oracle(bytes: &[u8]) -> Pandoc {
@@ -630,13 +571,10 @@ fn epub_commands() {
 }
 
 fn oracle_in(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .current_dir(dir)
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", "1700000000")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+    run(
+        oracle_command(args, dir).env("SOURCE_DATE_EPOCH", "1700000000"),
+        "",
+    )
 }
 
 #[test]

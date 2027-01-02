@@ -1,8 +1,7 @@
 //! Compares JATS display formulas with stored results of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
-use std::process::{Command, Stdio};
-
 use weavon_core::{Context, Reader, ReaderOptions, Sources};
+use weavon_testkit::parity::{oracle_text, root};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -47,25 +46,9 @@ fn compat_display_formulas_match_the_stored_pandoc_results() -> TestResult {
 #[test]
 #[ignore = "Requires the Pandoc oracle."]
 fn the_stored_results_match_the_oracle() -> TestResult {
-    use std::io::Write as _;
-    let oracle = std::env::var_os("WEAVON_ORACLE_PANDOC").ok_or("no oracle path")?;
     for (input, expected) in cases()? {
-        let mut child = Command::new(&oracle)
-            .args(["-f", "jats", "-t", "json"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        child
-            .stdin
-            .take()
-            .ok_or("no input pipe")?
-            .write_all(input.as_bytes())?;
-        let output = child.wait_with_output()?;
-        assert_eq!(
-            String::from_utf8(output.stdout)?.trim_end(),
-            expected,
-            "{input}"
-        );
+        let output = oracle_text(&["-f", "jats", "-t", "json"], &input, &root())?;
+        assert_eq!(output.trim_end(), expected, "{input}");
     }
     Ok(())
 }

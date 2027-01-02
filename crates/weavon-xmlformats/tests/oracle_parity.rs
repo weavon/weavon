@@ -1,183 +1,111 @@
 //! Compares the XML formats with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> without loading Haskell sources.
 
-use std::{
-    env, fs,
-    io::{self, Write},
-    path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-};
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed step stops the test with a panic"
+)]
 
-use serde_json::Value;
+use std::{fs, io, path::Path, process::Output};
+
 use weavon_ast::{Pandoc, json};
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_templates::Template;
+use weavon_testkit::parity::{
+    TestResult, command_cases, env_path, json_difference, oracle, oracle_document, recorded_cases,
+    suite_dir, text_difference,
+};
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-struct Oracle {
-    bin: PathBuf,
-    suite: PathBuf,
-    repo: PathBuf,
+fn run(args: &[&str], input: &[u8]) -> Output {
+    oracle(args, input, &suite_dir())
 }
 
-impl Oracle {
-    fn new() -> TestResult<Self> {
-        Ok(Self {
-            bin: env::var_os("WEAVON_ORACLE_PANDOC")
-                .ok_or_else(|| io::Error::other("Missing oracle path."))?
-                .into(),
-            suite: PathBuf::from(env::var("WEAVON_PANDOC_SRC")?).join("test"),
-            repo: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-        })
-    }
+fn read_json(format: &str, input: &[u8]) -> TestResult<Pandoc> {
+    oracle_document(format, input, &suite_dir())
+}
 
-    fn run(&self, args: &[&str], input: &[u8]) -> TestResult<Output> {
-        let mut child = Command::new(&self.bin)
-            .args(args)
-            .current_dir(&self.suite)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("Missing oracle input pipe."))?;
-        Ok(std::thread::scope(|scope| {
-            let send = scope.spawn(move || stdin.write_all(input));
-            let output = child.wait_with_output();
-            match send.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) if error.kind() == io::ErrorKind::BrokenPipe => {}
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err(io::Error::other("Oracle input thread stopped.")),
+fn read_case(format: &str, input: &str, quiet: bool) -> TestResult<Option<String>> {
+    let expected = run(&["-f", format, "-t", "json"], input.as_bytes());
+    let (actual_exit, actual, stderr) = read(format, input, quiet)?;
+    Ok(compare_reader(&expected, actual_exit, &actual, &stderr))
+}
+
+fn write_case(from: &str, format: &str, input: &[u8], args: &[&str]) -> TestResult<Option<String>> {
+    let doc = read_json(from, input)?;
+    let mut command = vec!["-f", "json", "-t", format];
+    command.extend(args);
+    let output = run(&command, json::to_json(&doc).as_bytes());
+    compare_write(&doc, format, args, &output)
+}
+
+fn compare_write(
+    doc: &Pandoc,
+    format: &str,
+    args: &[&str],
+    output: &Output,
+) -> TestResult<Option<String>> {
+    let mut options = WriterOptions::default();
+    options.extensions = weavon_core::default_extensions(format);
+    options.prefer_ascii = args.contains(&"--ascii");
+    options.wrap_text = if args.contains(&"--wrap=preserve") {
+        WrapOption::WrapPreserve
+    } else if args.contains(&"--wrap=none") {
+        WrapOption::WrapNone
+    } else {
+        WrapOption::WrapAuto
+    };
+    if args.contains(&"-s") && format != "fb2" {
+        let source = weavon_data::default_template(format)
+            .ok_or_else(|| io::Error::other("Missing template."))?;
+        options.template = Some(Template::compile(
+            &format!("default.{format}"),
+            source,
+            128,
+            &mut |name| {
+                let filename = Path::new(name)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(name);
+                let filename = filename
+                    .trim_end_matches(".jats_archiving")
+                    .trim_end_matches(".jats_publishing");
+                let candidates = [format!("templates/{name}"), format!("templates/{filename}")];
+                candidates
+                    .iter()
+                    .find_map(|candidate| weavon_data::data_file(candidate))
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                    .ok_or_else(|| io::Error::other(format!("Missing template partial {name}.")))
+            },
+        )?);
+    }
+    let writer =
+        weavon_xmlformats::writer(format).ok_or_else(|| io::Error::other("Missing writer."))?;
+    let mut context = Context::native();
+    context.state.resource_path = vec![weavon_ast::Text::new(
+        suite_dir().to_string_lossy().as_ref(),
+    )];
+    let (exit, actual, err) = match writer.write(doc, &options, &mut context) {
+        Ok(output) => {
+            let mut text = output.into_bytes();
+            if !text.ends_with(b"\n") {
+                text.push(b'\n');
             }
-            output
-        })?)
-    }
-
-    fn json(&self, format: &str, input: &[u8]) -> TestResult<Pandoc> {
-        let result = self.run(&["-f", format, "-t", "json"], input)?;
-        if !result.status.success() {
-            return Err(
-                io::Error::other(String::from_utf8_lossy(&result.stderr).into_owned()).into(),
-            );
+            (0, text, log(&context))
         }
-        Ok(json::from_json(std::str::from_utf8(&result.stdout)?)?)
+        Err(error) => (error.exit_code(), Vec::new(), format!("{error}\n")),
+    };
+    if output.status.code() != Some(exit) || output.stderr != err.as_bytes() {
+        return Ok(Some(format!(
+            "exit {exit}, expected {:?}; stderr {err:?}, expected {:?}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
-
-    fn read_case(&self, format: &str, input: &str, quiet: bool) -> TestResult<Option<String>> {
-        let expected = self.run(&["-f", format, "-t", "json"], input.as_bytes())?;
-        let (actual_exit, actual, stderr) = read(format, input, quiet)?;
-        Ok(compare_reader(&expected, actual_exit, &actual, &stderr))
-    }
-
-    fn write_case(
-        &self,
-        from: &str,
-        format: &str,
-        input: &[u8],
-        args: &[&str],
-    ) -> TestResult<Option<String>> {
-        let doc = self.json(from, input)?;
-        let mut command = vec!["-f", "json", "-t", format];
-        command.extend(args);
-        let output = self.run(&command, json::to_json(&doc).as_bytes())?;
-        self.compare_write(&doc, format, args, &output)
-    }
-
-    fn compare_write(
-        &self,
-        doc: &Pandoc,
-        format: &str,
-        args: &[&str],
-        output: &Output,
-    ) -> TestResult<Option<String>> {
-        let mut options = WriterOptions::default();
-        options.extensions = weavon_core::default_extensions(format);
-        options.prefer_ascii = args.contains(&"--ascii");
-        options.wrap_text = if args.contains(&"--wrap=preserve") {
-            WrapOption::WrapPreserve
-        } else if args.contains(&"--wrap=none") {
-            WrapOption::WrapNone
-        } else {
-            WrapOption::WrapAuto
-        };
-        if args.contains(&"-s") && format != "fb2" {
-            let source = weavon_data::default_template(format)
-                .ok_or_else(|| io::Error::other("Missing template."))?;
-            options.template = Some(Template::compile(
-                &format!("default.{format}"),
-                source,
-                128,
-                &mut |name| {
-                    let filename = Path::new(name)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(name);
-                    let filename = filename
-                        .trim_end_matches(".jats_archiving")
-                        .trim_end_matches(".jats_publishing");
-                    let candidates = [format!("templates/{name}"), format!("templates/{filename}")];
-                    candidates
-                        .iter()
-                        .find_map(|candidate| weavon_data::data_file(candidate))
-                        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-                        .ok_or_else(|| {
-                            io::Error::other(format!("Missing template partial {name}."))
-                        })
-                },
-            )?);
-        }
-        let writer =
-            weavon_xmlformats::writer(format).ok_or_else(|| io::Error::other("Missing writer."))?;
-        let mut context = Context::native();
-        context.state.resource_path =
-            vec![weavon_ast::Text::new(self.suite.to_string_lossy().as_ref())];
-        let (exit, actual, err) = match writer.write(doc, &options, &mut context) {
-            Ok(output) => {
-                let mut text = output.into_bytes();
-                if !text.ends_with(b"\n") {
-                    text.push(b'\n');
-                }
-                (0, text, log(&context))
-            }
-            Err(error) => (error.exit_code(), Vec::new(), format!("{error}\n")),
-        };
-        if output.status.code() != Some(exit) || output.stderr != err.as_bytes() {
-            return Ok(Some(format!(
-                "exit {exit}, expected {:?}; stderr {err:?}, expected {:?}",
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr)
-            )));
-        }
-        if output.stdout != actual {
-            let index = output
-                .stdout
-                .iter()
-                .zip(&actual)
-                .position(|(x, y)| x != y)
-                .unwrap_or(output.stdout.len().min(actual.len()));
-            let excerpt = |bytes: &[u8]| {
-                String::from_utf8_lossy(
-                    &bytes[index.saturating_sub(28)..bytes.len().min(index + 80)],
-                )
-                .into_owned()
-            };
-            return Ok(Some(format!(
-                "byte {index}: actual {:?}, expected {:?}",
-                excerpt(&actual),
-                excerpt(&output.stdout)
-            )));
-        }
-        Ok(None)
-    }
+    Ok(text_difference(&output.stdout, &actual))
 }
 
 #[test]
 #[ignore = "Requires the external command fixtures and Pandoc 3.14 oracle."]
 fn wave9_xmlformats() -> TestResult {
-    let oracle = Oracle::new()?;
     let readers = [
         "10594.md#1",
         "5885.md#1",
@@ -199,44 +127,17 @@ fn wave9_xmlformats() -> TestResult {
         "ascii.md#5",
         "ascii.md#6",
     ];
-    let commands = Command::new("python3")
-        .args([
-            "-B",
-            "-c",
-            r#"
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[2], found)
-wanted = {'command/' + name for name in sys.argv[3:]}
-print(json.dumps([vars(case) for case in found.cases if case.id in wanted]))
-"#,
-        ])
-        .arg(oracle.repo.join("tools/pandoc-testsuite"))
-        .arg(&oracle.suite)
-        .args(readers)
-        .args(writers)
-        .output()?;
-    if !commands.status.success() {
-        return Err(
-            io::Error::other(String::from_utf8_lossy(&commands.stderr).into_owned()).into(),
-        );
-    }
+    let wanted = readers.iter().chain(&writers);
+    let wanted: Vec<String> = wanted.map(|id| format!("command/{id}")).collect();
+    let cases = command_cases(&format!("case.id in {wanted:?}"));
     let mut reader_report = Report::default();
     let mut writer_report = Report::default();
-    for case in serde_json::from_slice::<Vec<Value>>(&commands.stdout)? {
-        let id = case["id"].as_str().unwrap_or_default();
-        let input = case["stdin"].as_str().unwrap_or_default();
-        let command = case["command"].as_str().unwrap_or_default();
-        let args: Vec<_> = command.split_whitespace().skip(1).collect();
-        let option = |flag| {
-            args.windows(2)
-                .find(|pair| pair[0] == flag)
-                .map(|pair| pair[1])
-        };
-        let from = option("-f").unwrap_or("markdown");
-        let to = option("-t").ok_or_else(|| io::Error::other("Missing output format."))?;
+    for case in &cases {
+        let (id, input, args) = (case.id.as_str(), case.stdin.as_str(), case.args());
+        let from = case.option("-f").unwrap_or("markdown");
+        let to = case
+            .option("-t")
+            .ok_or_else(|| io::Error::other("Missing output format."))?;
         let flags: Vec<_> = args
             .iter()
             .copied()
@@ -254,7 +155,7 @@ print(json.dumps([vars(case) for case in found.cases if case.id in wanted]))
                     if quiet {
                         json_args.push("--quiet");
                     }
-                    let expected = oracle.run(&json_args, input.as_bytes())?;
+                    let expected = run(&json_args, input.as_bytes());
                     let (exit, actual, stderr) = read(from, input, quiet)?;
                     if (flags.contains(&"-s")
                         || expected.status.code() != Some(exit)
@@ -263,10 +164,10 @@ print(json.dumps([vars(case) for case in found.cases if case.id in wanted]))
                     {
                         return Ok(Some(diff));
                     }
-                    let expected = oracle.run(&args, input.as_bytes())?;
+                    let expected = run(&args, input.as_bytes());
                     let mut render = vec!["-f", "json", "-t", to];
                     render.extend(flags);
-                    let actual = oracle.run(&render, &actual)?;
+                    let actual = run(&render, &actual);
                     Ok(
                         (!actual.status.success() || actual.stdout != expected.stdout).then(|| {
                             format!(
@@ -282,9 +183,9 @@ print(json.dumps([vars(case) for case in found.cases if case.id in wanted]))
             writer_report.record(
                 id,
                 (|| {
-                    let expected = oracle.run(&args, input.as_bytes())?;
-                    let doc = oracle.json(from, input.as_bytes())?;
-                    oracle.compare_write(&doc, to, &flags, &expected)
+                    let expected = run(&args, input.as_bytes());
+                    let doc = read_json(from, input.as_bytes())?;
+                    compare_write(&doc, to, &flags, &expected)
                 })(),
             );
         }
@@ -295,7 +196,7 @@ print(json.dumps([vars(case) for case in found.cases if case.id in wanted]))
     let mut ids = Report::default();
     let input = b"# Title {#a:b}\n\n[Label]{#c.d} [See](#a:b) ![](a.png){#g:h}\n";
     for format in ["jats_archiving", "jats_publishing", "jats_articleauthoring"] {
-        ids.record(format, oracle.write_case("markdown", format, input, &[]));
+        ids.record(format, write_case("markdown", format, input, &[]));
     }
     ids.finish("JATS XML identifiers", 3);
     Ok(())
@@ -345,70 +246,10 @@ fn compare_reader(
     if actual_exit != 0 {
         return (actual != expected.stdout).then(|| "Different output on failure.".into());
     }
-    compare_json(&expected.stdout, actual)
-}
-
-fn compare_json(expected: &[u8], actual: &[u8]) -> Option<String> {
-    let expected = serde_json::from_slice::<Value>(expected);
-    let actual = serde_json::from_slice::<Value>(actual);
-    match (expected, actual) {
-        (Ok(expected), Ok(actual)) => difference(&expected, &actual, "$".into()),
-        (expected, actual) => Some(format!(
-            "Expected JSON status: {:?}. Actual JSON status: {:?}.",
-            expected.err(),
-            actual.err()
-        )),
-    }
-}
-
-fn difference(expected: &Value, actual: &Value, path: String) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    match (expected, actual) {
-        (Value::Array(x), Value::Array(y)) => {
-            for (index, (left, right)) in x.iter().zip(y).enumerate() {
-                if let Some(diff) = difference(left, right, format!("{path}[{index}]")) {
-                    return Some(diff);
-                }
-            }
-            Some(format!(
-                "{path} length {} vs {}. Extra items: {}",
-                y.len(),
-                x.len(),
-                truncate(&format!("{:?} / {:?}", y.get(x.len()), x.get(y.len())))
-            ))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            for (key, right) in y {
-                if let Some(left) = x.get(key) {
-                    if let Some(diff) = difference(left, right, format!("{path}.{key}")) {
-                        return Some(diff);
-                    }
-                } else {
-                    return Some(format!(
-                        "{path}.{key} is extra: {}",
-                        truncate(&right.to_string())
-                    ));
-                }
-            }
-            Some(format!(
-                "{path} lacks fields {:?}",
-                x.keys()
-                    .filter(|key| !y.contains_key(*key))
-                    .collect::<Vec<_>>()
-            ))
-        }
-        _ => Some(format!(
-            "{path}: actual {}, expected {}",
-            truncate(&actual.to_string()),
-            truncate(&expected.to_string())
-        )),
-    }
-}
-
-fn truncate(text: &str) -> String {
-    text.chars().take(240).collect()
+    json_difference(
+        &serde_json::from_slice(&expected.stdout).unwrap(),
+        &serde_json::from_slice(actual).unwrap(),
+    )
 }
 
 #[derive(Default)]
@@ -441,40 +282,19 @@ impl Report {
 #[test]
 #[ignore = "Requires external Pandoc fixtures and oracle."]
 fn testsuite() -> TestResult {
-    let oracle = Oracle::new()?;
-    let commands = Command::new("python3").args(["-B", "-c", r#"
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[2], found)
-wanted = ('docbook-bibliography.md', 'figures-jats.md', 'jats-figure-alt-text.md', 'figures-fb2.md')
-print(json.dumps([vars(case) for case in found.cases if any('/' + name + '#' in case.id for name in wanted)]))
-"#]).arg(oracle.repo.join("tools/pandoc-testsuite")).arg(&oracle.suite).output()?;
-    if !commands.status.success() {
-        return Err(
-            io::Error::other(String::from_utf8_lossy(&commands.stderr).into_owned()).into(),
-        );
-    }
+    let cases = command_cases(
+        "case.id.split('/')[-1].split('#')[0] in (
+            'docbook-bibliography.md', 'figures-jats.md', 'jats-figure-alt-text.md', 'figures-fb2.md')",
+    );
     let mut report = Report::default();
-    for case in serde_json::from_slice::<Vec<Value>>(&commands.stdout)? {
-        let id = case["id"].as_str().unwrap_or_default();
-        let input = case["stdin"].as_str().unwrap_or_default();
-        let command = case["command"].as_str().unwrap_or_default();
-        let parts: Vec<_> = command.split_whitespace().collect();
-        let option = |flag| {
-            parts
-                .windows(2)
-                .find(|pair| pair[0] == flag)
-                .map(|pair| pair[1])
-                .unwrap_or_default()
-        };
-        let from = option("-f");
-        let to = option("-t");
+    for case in &cases {
+        let (id, input) = (case.id.as_str(), case.stdin.as_str());
+        let from = case.option("-f").unwrap_or_default();
+        let to = case.option("-t").unwrap_or_default();
         let result = if to == "native" {
-            oracle.read_case(from, input, parts.contains(&"--quiet"))
+            read_case(from, input, case.args().contains(&"--quiet"))
         } else {
-            oracle.write_case(from, to, input.as_bytes(), &[])
+            write_case(from, to, input.as_bytes(), &[])
         };
         report.record(id, result);
     }
@@ -502,8 +322,8 @@ print(json.dumps([vars(case) for case in found.cases if any('/' + name + '#' in 
         ),
     ] {
         for file in files {
-            let input = fs::read_to_string(oracle.suite.join(file))?;
-            report.record(file, oracle.read_case(format, &input, false));
+            let input = fs::read_to_string(suite_dir().join(file))?;
+            report.record(file, read_case(format, &input, false));
         }
     }
     for format in [
@@ -515,19 +335,16 @@ print(json.dumps([vars(case) for case in found.cases if any('/' + name + '#' in 
         "tei",
     ] {
         for (file, args) in [("writer.native", &["-s"][..]), ("tables.native", &[][..])] {
-            let input = fs::read(oracle.suite.join(file))?;
+            let input = fs::read(suite_dir().join(file))?;
             report.record(
                 &format!("{format}/{file}"),
-                oracle.write_case("native", format, &input, args),
+                write_case("native", format, &input, args),
             );
         }
     }
     for file in ["nordics", "planets", "students"] {
-        let input = fs::read(oracle.suite.join(format!("tables/{file}.native")))?;
-        report.record(
-            file,
-            oracle.write_case("native", "jats_archiving", &input, &[]),
-        );
+        let input = fs::read(suite_dir().join(format!("tables/{file}.native")))?;
+        report.record(file, write_case("native", "jats_archiving", &input, &[]));
     }
     for (name, from, file, args) in [
         (
@@ -549,10 +366,10 @@ print(json.dumps([vars(case) for case in found.cases if any('/' + name + '#' in 
         ("testsuite", "native", "writer.native", &[][..]),
         ("titles", "markdown", "fb2/titles.markdown", &[][..]),
     ] {
-        let input = fs::read(oracle.suite.join(file))?;
+        let input = fs::read(suite_dir().join(file))?;
         report.record(
             &format!("fb2/{name}"),
-            oracle.write_case(from, "fb2", &input, args),
+            write_case(from, "fb2", &input, args),
         );
     }
     report.finish("Testsuite", 38);
@@ -562,8 +379,7 @@ print(json.dumps([vars(case) for case in found.cases if any('/' + name + '#' in 
 #[test]
 #[ignore = "Requires the external corpus and oracle."]
 fn corpus() -> TestResult {
-    let oracle = Oracle::new()?;
-    let path = PathBuf::from(env::var("WEAVON_CORPUS")?);
+    let path = env_path("WEAVON_CORPUS");
     let mut report = Report::default();
     for entry in fs::read_dir(path)? {
         let path = entry?.path();
@@ -581,7 +397,7 @@ fn corpus() -> TestResult {
             continue;
         };
         let input = fs::read_to_string(&path)?;
-        report.record(name, oracle.read_case(format, &input, false));
+        report.record(name, read_case(format, &input, false));
     }
     report.finish("Corpus", 12);
     Ok(())
@@ -590,34 +406,12 @@ fn corpus() -> TestResult {
 #[test]
 #[ignore = "Requires the BITS conformance fixtures and oracle."]
 fn bits() -> TestResult {
-    let oracle = Oracle::new()?;
-    let fixtures = fs::read_to_string(
-        oracle
-            .repo
-            .join("conformance/cases/reader-baseline/bits.toml"),
-    )?;
-    let expected: Value = serde_json::from_slice(&fs::read(
-        oracle
-            .repo
-            .join("conformance/expected/reader-baseline/bits.json"),
-    )?)?;
     let mut report = Report::default();
-    for case in fixtures.split("[[case]]").skip(1) {
-        let id = case
-            .lines()
-            .find_map(|line| line.strip_prefix("id = \"")?.strip_suffix('"'))
-            .ok_or_else(|| io::Error::other("Missing case ID."))?;
-        let (_, body) = case
-            .split_once("input = '''\n")
-            .ok_or_else(|| io::Error::other("Missing case input."))?;
-        let (input, _) = body
-            .split_once("'''")
-            .ok_or_else(|| io::Error::other("Missing case input delimiter."))?;
-        let stored = &expected["units"][format!("{id}#read")];
+    for (id, input, stored) in &recorded_cases("bits") {
         report.record(
             id,
             (|| {
-                let result = oracle.run(&["-f", "bits", "-t", "json"], input.as_bytes())?;
+                let result = run(&["-f", "bits", "-t", "json"], input.as_bytes());
                 let (exit, actual, stderr) = read("bits", input, false)?;
                 if stored["exit"].as_i64() != Some(i64::from(exit))
                     || stored["stderr"].as_str() != Some(&stderr)
@@ -627,9 +421,9 @@ fn bits() -> TestResult {
                     )));
                 }
                 Ok(compare_reader(&result, exit, &actual, &stderr).or_else(|| {
-                    compare_json(
-                        stored["stdout"].as_str().unwrap_or_default().as_bytes(),
-                        &actual,
+                    json_difference(
+                        &serde_json::from_str(stored["stdout"].as_str().unwrap()).unwrap(),
+                        &serde_json::from_slice(&actual).unwrap(),
                     )
                 }))
             })(),
@@ -642,7 +436,6 @@ fn bits() -> TestResult {
 #[test]
 #[ignore = "Requires the Pandoc oracle."]
 fn docbook_review_cases() -> TestResult {
-    let oracle = Oracle::new()?;
     let mut report = Report::default();
     for tag in [
         "note",
@@ -666,7 +459,7 @@ fn docbook_review_cases() -> TestResult {
         "substeps",
     ] {
         let xml = format!("<para>a<{tag}><para>n</para></{tag}>b</para>");
-        report.record(tag, oracle.read_case("docbook", &xml, false));
+        report.record(tag, read_case("docbook", &xml, false));
     }
     for (id, xml) in [
         (
@@ -694,7 +487,7 @@ fn docbook_review_cases() -> TestResult {
             "<info><authorgroup><author><firstname>J</firstname><surname>D</surname></author></authorgroup><author><personname><firstname>K</firstname><surname>B</surname></personname></author></info>",
         ),
     ] {
-        report.record(id, oracle.read_case("docbook", xml, false));
+        report.record(id, read_case("docbook", xml, false));
     }
     report.finish("DocBook review cases", 25);
     Ok(())
@@ -703,11 +496,10 @@ fn docbook_review_cases() -> TestResult {
 #[test]
 #[ignore = "Requires the Pandoc oracle."]
 fn docbook_link_roles_follow_classes() -> TestResult {
-    let oracle = Oracle::new()?;
     let input = b"<https://a.test> [https://b.test](https://b.test) [label](https://c.test){.uri}";
     for format in ["docbook4", "docbook5"] {
         assert_eq!(
-            oracle.write_case("markdown", format, input, &[])?,
+            write_case("markdown", format, input, &[])?,
             None,
             "{format}"
         );

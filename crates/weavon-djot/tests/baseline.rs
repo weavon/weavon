@@ -1,110 +1,17 @@
 //! Baseline conversion tests.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "a failed step stops the test with a panic"
-)]
-
-use std::path::Path;
-
-use serde_json::Value;
-use weavon_ast::json;
-use weavon_core::{
-    Context, FormatSpec, Output, Reader, ReaderOptions, Sources, Verbosity, WriterOptions,
-};
 use weavon_djot::{reader, writer};
-
-fn expected(category: &str, suite: &str) -> Value {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/expected");
-    let text =
-        std::fs::read_to_string(directory.join(category).join(format!("{suite}.json"))).unwrap();
-    serde_json::from_str(&text).unwrap()
-}
-
-fn warnings(context: &Context) -> String {
-    context
-        .log()
-        .iter()
-        .filter(|message| message.level() <= Verbosity::default())
-        .map(weavon_core::LogMessage::render)
-        .collect()
-}
-
-fn check_reader(format: &str, case: &str, input: &str) {
-    let Reader::Text(read) = reader(format).unwrap() else {
-        panic!("Expected a text reader.");
-    };
-    let mut options = ReaderOptions::default();
-    options.extensions = FormatSpec::parse(format).extensions().unwrap();
-    let mut context = Context::pure();
-    let doc = read
-        .read(&Sources::from_text(input), &options, &mut context)
-        .unwrap();
-    let expected_doc = expected("reader-baseline", format);
-    let recorded = &expected_doc["units"][format!("{case}#read")];
-    let expected_output = recorded["stdout"].as_str().unwrap();
-    assert_eq!(doc, json::from_json(expected_output).unwrap());
-    assert_eq!(recorded["exit"], 0);
-    assert_eq!(recorded["stderr"], warnings(&context));
-}
-
-fn check_writer(category: &str, suite: &str, format: &str) {
-    let expected_doc = expected(category, suite);
-    let units = expected_doc["units"].as_object().unwrap();
-    let mut checked = 0;
-    let mut failures = Vec::new();
-    for (id, recorded) in units {
-        let Some((case, target)) = id.split_once("#write:") else {
-            continue;
-        };
-        let spec = FormatSpec::parse(target);
-        if spec.name != format {
-            continue;
-        }
-        let ast = units[&format!("{case}#read")]["stdout"].as_str().unwrap();
-        let doc = json::from_json(ast).unwrap();
-        let mut options = WriterOptions::default();
-        options.extensions = spec.extensions().unwrap();
-        let mut context = Context::pure();
-        let Output::Text(mut actual) = writer(format)
-            .unwrap()
-            .write(&doc, &options, &mut context)
-            .unwrap()
-        else {
-            panic!("Expected text output.");
-        };
-        if options.template.is_none() && !actual.ends_with('\n') {
-            actual.push('\n');
-        }
-        let expected_output = recorded["stdout"].as_str().unwrap();
-        assert_eq!(recorded["exit"], 0, "{id}");
-        assert_eq!(recorded["stderr"], warnings(&context), "{id}");
-        let end_to_end = &units[&format!("{case}#e2e:{target}")];
-        assert_eq!(recorded["stdout"], end_to_end["stdout"], "{id}");
-        assert_eq!(recorded["exit"], end_to_end["exit"], "{id}");
-        assert_eq!(recorded["stderr"], end_to_end["stderr"], "{id}");
-        if actual != expected_output {
-            failures.push(format!(
-                "{suite}/{id}
-EXPECTED {expected_output:?}
-ACTUAL   {actual:?}"
-            ));
-        }
-        checked += 1;
-    }
-    assert!(checked > 0, "{suite}/{format}");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
+use weavon_testkit::format_tests::{assert_reads_recorded, assert_writes_recorded};
 
 #[test]
 fn write_djot() {
-    check_writer("writer-baseline", "wave3-4", "djot");
+    assert_writes_recorded(writer, "writer-baseline", "wave3-4", "djot");
 }
 
 #[test]
 fn read_djot_unordered_list() {
-    check_reader(
+    assert_reads_recorded(
+        reader,
         "djot",
         "unordered-list",
         r#"- Sled

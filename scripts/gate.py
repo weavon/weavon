@@ -575,7 +575,7 @@ def check_no_oracle_call(ctx: GateContext) -> Result:
         if (
             path.suffix != ".rs"
             or path.name.startswith("._")
-            or any(part in {"weavon-harness", "tests", "fuzz", "benches"} for part in path.parts)
+            or any(part in {"weavon-harness", "weavon-testkit", "tests", "fuzz", "benches"} for part in path.parts)
         ):
             continue
         full_path = root / path

@@ -10,11 +10,8 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::process::Command;
 
 use serde_json::Value;
 use weavon_archive::opc::{parse_relationships, rels_part_for, resolve_target};
@@ -22,107 +19,25 @@ use weavon_archive::xml::{XmlDoc, XmlElement, XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::json;
 use weavon_core::{Context, Reader, ReaderOptions, Writer, WriterOptions};
+use weavon_testkit::parity::{
+    assert_version, env_path, json_difference, oracle_command, root, run, success_bytes, suite_dir,
+};
 
 const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
-fn env_path(key: &str) -> PathBuf {
-    env::var_os(key)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("Set {key} before running the oracle tests"))
+fn convert(command: &mut Command, input: &[u8]) -> Vec<u8> {
+    let output = run(command.env("SOURCE_DATE_EPOCH", "1700000000"), input);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{command:?}");
+    success_bytes(output)
 }
 
 fn oracle(args: &[&str], input: &[u8]) -> Vec<u8> {
-    convert(&env_path("WEAVON_ORACLE_PANDOC"), args, input)
-}
-
-fn convert(program: &Path, args: &[&str], input: &[u8]) -> Vec<u8> {
-    let mut child = Command::new(program)
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", "1700000000")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start conversion process");
-    let mut stdin = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    thread::scope(|threads| {
-        let writer = threads.spawn(move || stdin.write_all(input));
-        let output = threads.spawn(move || drain(stdout));
-        let errors = threads.spawn(move || drain(stderr));
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if std::env::var_os("WEAVON_TIMING").is_some()
-                && started.elapsed() > Duration::from_secs(30)
-            {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("Conversion timed out for {args:?}");
-            }
-            thread::sleep(Duration::from_millis(10));
-        };
-        let stderr = errors.join().unwrap();
-        assert!(
-            status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&stderr)
-        );
-        writer.join().unwrap().unwrap();
-        assert!(
-            stderr.is_empty(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&stderr)
-        );
-        output.join().unwrap()
-    })
-}
-
-fn drain(mut pipe: impl Read) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    pipe.read_to_end(&mut bytes).unwrap();
-    bytes
-}
-
-fn version() {
-    let version = oracle(&["--version"], b"");
-    assert_eq!(
-        String::from_utf8_lossy(&version).lines().next(),
-        Some(format!("pandoc {}", weavon_core::PANDOC_VERSION).as_str())
-    );
+    convert(&mut oracle_command(args, &root()), input)
 }
 
 fn compare(path: &str, actual: &Value, expected: &Value) {
-    if actual == expected {
-        return;
-    }
-    match (actual, expected) {
-        (Value::Array(a), Value::Array(e)) if a.len() == e.len() => {
-            for (index, (a, e)) in a.iter().zip(e).enumerate() {
-                compare(&format!("{path}[{index}]"), a, e);
-            }
-        }
-        (Value::Object(a), Value::Object(e)) if a.keys().eq(e.keys()) => {
-            for (key, value) in a {
-                compare(&format!("{path}.{key}"), value, &e[key]);
-            }
-        }
-        (Value::Array(a), Value::Array(e)) => {
-            let same = a.iter().zip(e).take_while(|(a, e)| a == e).count();
-            panic!(
-                "{path} has {} entries, expected {}. At {same}, actual: {:?}, expected: {:?}",
-                a.len(),
-                e.len(),
-                a.get(same),
-                e.get(same)
-            );
-        }
-        _ => panic!("{path}: actual {actual}, expected {expected}"),
-    }
+    assert_eq!(json_difference(expected, actual), None, "{path}");
 }
 
 fn actual_reader(format: &str, bytes: &[u8]) -> (Value, Context) {
@@ -138,11 +53,9 @@ fn actual_reader(format: &str, bytes: &[u8]) -> (Value, Context) {
 }
 
 fn readers(format: &str, corpus: &[&str]) {
-    version();
+    assert_version();
     let data = env_path("WEAVON_CORPUS");
-    let fixture = env_path("WEAVON_PANDOC_SRC")
-        .join("test")
-        .join(format!("{format}-reader/basic.{format}"));
+    let fixture = suite_dir().join(format!("{format}-reader/basic.{format}"));
     for path in corpus.iter().map(|file| data.join(file)).chain([fixture]) {
         let bytes = fs::read(&path).unwrap();
         let expected =
@@ -305,7 +218,7 @@ fn slide_structure(bytes: &[u8]) -> (String, Vec<(String, Vec<String>)>) {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle and test tree"]
 fn pptx_writer() {
-    version();
+    assert_version();
     let tree = env_path("WEAVON_PANDOC_SRC").join("test");
     let fixture =
         fs::read_to_string(tree.join("command/pptx-table-content-same-slide.md")).unwrap();
@@ -366,7 +279,7 @@ fn pptx_writer() {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle"]
 fn pptx_adjacent_runs() {
-    version();
+    assert_version();
     let deck = oracle(
         &["-f", "markdown", "-t", "pptx"],
         b"# Slide\n\nSee [site](https://e.org) and **bold** text.\n\n**W**ord.\n",
@@ -381,7 +294,7 @@ fn pptx_adjacent_runs() {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle"]
 fn xlsx_number_and_shared_string_lexemes() {
-    version();
+    assert_version();
     const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     const RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -472,7 +385,7 @@ fn xlsx_number_and_shared_string_lexemes() {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle and the writer-baseline reference"]
 fn pptx_reference_shape_id_parity() {
-    version();
+    assert_version();
     let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../conformance/fixtures/writer-baseline/reference.pptx");
     let reference_arg = format!("--reference-doc={}", reference.display());
@@ -527,7 +440,7 @@ fn pptx_reference_shape_id_parity() {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle, writer-baseline fixtures, and WEAVON_TEST_NATIVE_READER"]
 fn pptx_reference_writer_baseline() {
-    version();
+    assert_version();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = repo.join("conformance/fixtures/writer-baseline/reference.pptx");
     let reference_arg = format!("--reference-doc={}", reference.display());
@@ -553,8 +466,7 @@ fn pptx_reference_writer_baseline() {
             .0;
         let ast = oracle(&["-f", "native", "-t", "json"], native.as_bytes());
         let native_ast = convert(
-            &native_reader,
-            &["-f", "native", "-t", "json"],
+            Command::new(&native_reader).args(["-f", "native", "-t", "json"]),
             native.as_bytes(),
         );
         for (unit, format, input, writer_ast) in [
@@ -628,7 +540,7 @@ fn compare_pptx_entries(id: &str, actual: &[u8], expected: &[u8]) {
 #[test]
 #[ignore = "requires the Pandoc 3.14 oracle and the writer-baseline reference"]
 fn pptx_shared_reference_matches_for_metadata_title_slide() {
-    version();
+    assert_version();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = repo.join("conformance/fixtures/writer-baseline/reference.pptx");
     let reference_arg = format!("--reference-doc={}", reference.display());

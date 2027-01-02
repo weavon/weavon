@@ -6,72 +6,31 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
-use serde_json::Value;
 use weavon_ast::Pandoc;
 use weavon_core::{Context, FormatSpec, Reader, ReaderOptions, Source, Sources, WriterOptions};
 use weavon_templates::{Template, Val};
+use weavon_testkit::parity::{
+    assert_version, command_cases, document_difference, env_path, oracle, oracle_document, passes,
+    recorded_cases, suite_dir, text_difference,
+};
 
-struct Oracle {
-    binary: PathBuf,
-    suite: PathBuf,
-    repo: PathBuf,
+fn run(flags: &[&str], input: &str) -> Output {
+    oracle(flags, input, &suite_dir())
 }
 
-impl Oracle {
-    fn new() -> Self {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let oracle = Self {
-            binary: env_path("WEAVON_ORACLE_PANDOC"),
-            suite: env_path("WEAVON_PANDOC_SRC").join("test"),
-            repo,
-        };
-        let version = oracle.run(&["--version"], "");
-        assert!(
-            String::from_utf8_lossy(&version.stdout)
-                .starts_with(&format!("pandoc {}\n", weavon_core::PANDOC_VERSION))
-        );
-        oracle
-    }
-
-    fn run(&self, flags: &[&str], input: &str) -> Output {
-        let mut process = Command::new(&self.binary)
-            .args(flags)
-            .current_dir(&self.suite)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = process.stdin.take().unwrap();
-        std::thread::scope(|scope| {
-            let send = scope.spawn(move || stdin.write_all(input.as_bytes()));
-            let output = process.wait_with_output().unwrap();
-            if output.status.success() {
-                send.join().unwrap().unwrap();
-            }
-            output
-        })
-    }
-
-    fn json(&self, format: &str, input: &str) -> Pandoc {
-        let output = self.run(&["-f", format, "-t", "json"], input);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        weavon_ast::json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
-    }
+fn document(format: &str, input: &str) -> Pandoc {
+    oracle_document(format, input, &suite_dir()).unwrap()
 }
 
-fn env_path(key: &str) -> PathBuf {
-    PathBuf::from(
-        std::env::var_os(key).unwrap_or_else(|| panic!("Set {key} before running this test.")),
-    )
+fn compare_text(name: &str, actual: &str, expected: &str) -> bool {
+    passes(name, text_difference(expected, actual))
+}
+
+fn compare_doc(name: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
+    let expected = weavon_ast::json::to_json(expected);
+    passes(name, document_difference(&expected, actual))
 }
 
 fn read(format: &str, text: &str, name: &str, ctx: &mut Context) -> weavon_core::Result<Pandoc> {
@@ -133,91 +92,23 @@ fn write(format: &str, doc: &Pandoc, flags: &[&str]) -> String {
     }
 }
 
-fn compare_text(name: &str, actual: &str, expected: &str) -> bool {
-    if actual == expected {
-        return true;
-    }
-    let offset = actual
-        .bytes()
-        .zip(expected.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let snippet = |text: &str| {
-        String::from_utf8_lossy(
-            &text.as_bytes()[offset.saturating_sub(60)..text.len().min(offset + 180)],
-        )
-        .into_owned()
-    };
-    eprintln!(
-        "{name}, first difference at byte {offset}\n  Actual {:?}\nExpected {:?}",
-        snippet(actual),
-        snippet(expected)
-    );
-    false
-}
-
-fn compare_doc(name: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
-    if actual == expected {
-        return true;
-    }
-    for (index, (a, b)) in actual.blocks.iter().zip(&expected.blocks).enumerate() {
-        if a != b {
-            let a = weavon_ast::json::value_to_json(a);
-            let b = weavon_ast::json::value_to_json(b);
-            return compare_text(&format!("{name}, block {index}"), &a, &b);
-        }
-    }
-    compare_text(
-        name,
-        &weavon_ast::json::to_json(actual),
-        &weavon_ast::json::to_json(expected),
-    )
-}
-
-fn commands(oracle: &Oracle) -> (usize, usize) {
-    let script = r#"
-import json, shlex, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[2], found)
-formats = {'man', 'mdoc', 'ms'}
-for case in found.cases:
-    command = shlex.split(case.command)
-    if not command or command[0] != 'pandoc' or '|' in command:
-        continue
-    def option(flag, default):
-        return command[command.index(flag) + 1] if flag in command else default
-    source = option('-f', 'markdown')
-    target = option('-t', 'html')
-    if source.split('+')[0].split('-')[0] in formats or target in formats:
-        print(json.dumps([case.id, command[1:], source, target, case.stdin, case.expected]))
-"#;
-    let output = Command::new("python3")
-        .args(["-B", "-c", script])
-        .arg(oracle.repo.join("tools/pandoc-testsuite"))
-        .arg(&oracle.suite)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+fn commands() -> (usize, usize) {
+    let formats = r#"("man", "mdoc", "ms")"#;
+    let option = |flag| format!(r#"(args[args.index("{flag}") + 1] if "{flag}" in args else "")"#);
+    let (from, to) = (option("-f"), option("-t"));
+    let cases = command_cases(&format!(
+        r#"args and args[0] == "pandoc" and "|" not in args
+        and (re.split("[+-]", {from})[0] in {formats} or {to} in {formats})"#
+    ));
     let mut matched = 0;
     let mut total = 0;
-    for line in std::str::from_utf8(&output.stdout).unwrap().lines() {
-        let (name, command, from, to, input, golden): (
-            String,
-            Vec<String>,
-            String,
-            String,
-            String,
-            String,
-        ) = serde_json::from_str(line).unwrap();
+    for case in &cases {
+        let (name, input, golden) = (&case.id, &case.stdin, &case.expected);
+        let from = case.option("-f").unwrap_or("markdown");
+        let to = case.option("-t").unwrap_or("html");
         total += 1;
-        let flags = command.iter().map(String::as_str).collect::<Vec<_>>();
-        let expected = oracle.run(&flags, &input);
+        let flags = case.args();
+        let expected = run(&flags, input);
         assert!(expected.status.success(), "{name}");
         let expected = std::str::from_utf8(&expected.stdout).unwrap();
         assert_eq!(
@@ -225,15 +116,11 @@ for case in found.cases:
             golden.trim_end_matches('\n'),
             "{name}"
         );
-        let passed = if matches!(to.as_str(), "man" | "ms") {
-            compare_text(
-                &name,
-                &write(&to, &oracle.json(&from, &input), &flags),
-                expected,
-            )
+        let passed = if matches!(to, "man" | "ms") {
+            compare_text(name, &write(to, &document(from, input), &flags), expected)
         } else {
-            match read(&from, &input, "", &mut Context::pure()) {
-                Ok(doc) => compare_doc(&name, &doc, &oracle.json(&from, &input)),
+            match read(from, input, "", &mut Context::pure()) {
+                Ok(doc) => compare_doc(name, &doc, &document(from, input)),
                 Err(err) => {
                     eprintln!("{name}: {err}");
                     false
@@ -245,11 +132,11 @@ for case in found.cases:
     (matched, total)
 }
 
-fn legacy(oracle: &Oracle) -> usize {
+fn legacy() -> usize {
     let mut passed = 0;
-    let input = fs::read_to_string(oracle.suite.join("man-reader.man")).unwrap();
-    let expected = fs::read_to_string(oracle.suite.join("man-reader.native")).unwrap();
-    let expected = oracle.json("native", &expected);
+    let input = fs::read_to_string(suite_dir().join("man-reader.man")).unwrap();
+    let expected = fs::read_to_string(suite_dir().join("man-reader.native")).unwrap();
+    let expected = document("native", &expected);
     let actual = read("man", &input, "", &mut Context::pure()).unwrap();
     passed += usize::from(compare_doc("old/man/reader", &actual, &expected));
     for (format, input, target, standalone) in [
@@ -265,15 +152,15 @@ fn legacy(oracle: &Oracle) -> usize {
                 flags.push("-Vpdf-engine=pdfroff");
             }
         }
-        let input = fs::read_to_string(oracle.suite.join(input)).unwrap();
-        let expected = fs::read_to_string(oracle.suite.join(target)).unwrap();
-        let actual = write(format, &oracle.json("native", &input), &flags);
+        let input = fs::read_to_string(suite_dir().join(input)).unwrap();
+        let expected = fs::read_to_string(suite_dir().join(target)).unwrap();
+        let actual = write(format, &document("native", &input), &flags);
         passed += usize::from(compare_text(target, &actual, &expected));
     }
     passed
 }
 
-fn corpus(oracle: &Oracle) -> usize {
+fn corpus() -> usize {
     let corpus = env_path("WEAVON_CORPUS");
     let mut passed = 0;
     for name in [
@@ -295,7 +182,7 @@ fn corpus(oracle: &Oracle) -> usize {
         } else {
             "mdoc"
         };
-        let expected = oracle.run(&["-f", format, "-t", "json", path], "");
+        let expected = run(&["-f", format, "-t", "json", path], "");
         let input = fs::read_to_string(path).unwrap();
         let mut ctx = Context::pure();
         let actual = read(format, &input, path, &mut ctx);
@@ -334,43 +221,10 @@ fn corpus(oracle: &Oracle) -> usize {
     passed
 }
 
-fn conformance(oracle: &Oracle) -> usize {
-    let output = Command::new("python3")
-        .args([
-            "-B",
-            "-c",
-            "
-import json, sys, tomllib
-with open(sys.argv[1], 'rb') as handle:
-    print(json.dumps(tomllib.load(handle)['case']))
-",
-        ])
-        .arg(
-            oracle
-                .repo
-                .join("conformance/cases/reader-baseline/mdoc.toml"),
-        )
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let cases: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
-    let expected: Value = serde_json::from_slice(
-        &fs::read(
-            oracle
-                .repo
-                .join("conformance/expected/reader-baseline/mdoc.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(cases.len(), 40);
+fn conformance() -> usize {
     let mut exact = 0;
-    for case in cases {
-        let id = case["id"].as_str().unwrap();
-        let key = format!("{id}#read");
-        let input = case["input"].as_str().unwrap();
-        let reference = &expected["units"][&key];
-        let output = oracle.run(&["-f", "mdoc", "-t", "json"], input);
+    for (id, input, reference) in &recorded_cases("mdoc") {
+        let output = run(&["-f", "mdoc", "-t", "json"], input);
         assert_eq!(
             output.status.code(),
             Some(reference["exit"].as_i64().unwrap() as i32),
@@ -398,25 +252,25 @@ with open(sys.argv[1], 'rb') as handle:
 #[test]
 #[ignore = "Requires the Pandoc oracle, its text fixtures, and the local corpus."]
 fn oracle_parity() {
-    let oracle = Oracle::new();
-    let (commands, count) = commands(&oracle);
+    assert_version();
+    let (commands, count) = commands();
     assert_eq!(count, 29);
-    let legacy = legacy(&oracle);
-    let corpus = corpus(&oracle);
-    let mdoc = conformance(&oracle);
+    let legacy = legacy();
+    let corpus = corpus();
+    let mdoc = conformance();
     eprintln!(
         "Testsuite {}/34 ({commands}/29 commands and {legacy}/5 legacy fixtures)",
         commands + legacy
     );
     eprintln!("Corpus {corpus}/10");
     eprintln!("Mdoc conformance {mdoc}/40 exact");
-    check_man_regressions(&oracle);
-    check_ms_highlighting(&oracle);
-    check_synopsis_subsection(&oracle);
+    check_man_regressions();
+    check_ms_highlighting();
+    check_synopsis_subsection();
     assert_eq!((commands, legacy, corpus, mdoc), (29, 5, 10, 40));
 }
 
-fn check_man_regressions(oracle: &Oracle) {
+fn check_man_regressions() {
     let page = "one line of text\n".repeat(300);
     let mut host = weavon_core::PureHost::default();
     host.files
@@ -427,7 +281,7 @@ fn check_man_regressions(oracle: &Oracle) {
     assert!(compare_doc(
         "man include stub",
         &actual,
-        &oracle.json("man", &page)
+        &document("man", &page)
     ));
 
     let input = ".TH X 1\n.TS\nc c\nl l.\nA\tB\n1\t2\n.TE\n";
@@ -435,35 +289,35 @@ fn check_man_regressions(oracle: &Oracle) {
     assert!(compare_doc(
         "man multiline tbl format",
         &actual,
-        &oracle.json("man", input)
+        &document("man", input)
     ));
 }
 
-fn check_ms_highlighting(oracle: &Oracle) {
+fn check_ms_highlighting() {
     let flags = ["-s", "-Vpandoc-version="];
     let input = "A value of $x^2$.\n\n```rust\nlet n = 1;\n```\n";
-    let expected = oracle.run(&["-t", "ms", flags[0], flags[1]], input);
+    let expected = run(&["-t", "ms", flags[0], flags[1]], input);
     assert!(expected.status.success() && expected.stderr.is_empty());
     assert!(compare_text(
         "ms with math and syntax highlighting",
-        &write("ms", &oracle.json("markdown", input), &flags),
+        &write("ms", &document("markdown", input), &flags),
         std::str::from_utf8(&expected.stdout).unwrap(),
     ));
 
     // The default registry highlights Python, as the oracle does.
     let input = "```python\nprint(1)\n```\n";
-    let expected = oracle.run(&["-t", "ms"], input);
+    let expected = run(&["-t", "ms"], input);
     assert!(expected.status.success() && expected.stderr.is_empty());
     assert!(compare_text(
         "ms with Python highlighting",
-        &write("ms", &oracle.json("markdown", input), &[]),
+        &write("ms", &document("markdown", input), &[]),
         std::str::from_utf8(&expected.stdout).unwrap(),
     ));
 }
 
-fn check_synopsis_subsection(oracle: &Oracle) {
+fn check_synopsis_subsection() {
     let input = ".Sh SYNOPSIS\n.Nm x\n.Ss Sub\ntext\n";
-    let expected = oracle.run(&["-f", "mdoc", "-t", "json"], input);
+    let expected = run(&["-f", "mdoc", "-t", "json"], input);
     assert_eq!(expected.status.code(), Some(64));
     assert!(expected.stdout.is_empty());
     let error = read("mdoc", input, "", &mut Context::pure()).unwrap_err();
@@ -475,7 +329,7 @@ fn check_synopsis_subsection(oracle: &Oracle) {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn predefined_strings_and_spanned_tables() {
-    let oracle = Oracle::new();
+    assert_version();
     let source = concat!(
         ".TH X 1\n.PP\n",
         r#"Say \*(lqhi\*(rq and \*(Tm and \*[lq]x\*[rq] \*R. [\*S] [\*(HF]"#,
@@ -484,7 +338,7 @@ fn predefined_strings_and_spanned_tables() {
         "\n",
     );
     let actual = read("man", source, "", &mut Context::pure()).unwrap();
-    assert_eq!(actual, oracle.json("man", source));
+    assert_eq!(actual, document("man", source));
 
     let source = concat!(
         "<table><thead><tr><th rowspan='2'>A</th><th>B</th></tr>",
@@ -492,9 +346,9 @@ fn predefined_strings_and_spanned_tables() {
         "<tr><td colspan='2'><p>one</p><p>two</p></td></tr>",
         "</tbody></table>"
     );
-    let doc = oracle.json("html", source);
+    let doc = document("html", source);
     for format in ["man", "ms"] {
-        let output = oracle.run(&["-f", "html", "-t", format], source);
+        let output = run(&["-f", "html", "-t", format], source);
         assert!(output.status.success());
         let expected = String::from_utf8(output.stdout).unwrap();
         assert!(compare_text(format, &write(format, &doc, &[]), &expected));
@@ -504,7 +358,7 @@ fn predefined_strings_and_spanned_tables() {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn medium_highlighting_and_ms_bibliography() {
-    let oracle = Oracle::new();
+    assert_version();
     for (finding, format, input) in [
         (
             "M1 man block",
@@ -528,8 +382,8 @@ fn medium_highlighting_and_ms_bibliography() {
             ),
         ),
     ] {
-        let doc = oracle.json("markdown", input);
-        let expected = oracle.run(&["-t", format], input);
+        let doc = document("markdown", input);
+        let expected = run(&["-t", format], input);
         assert!(expected.status.success());
         assert!(compare_text(
             finding,

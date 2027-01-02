@@ -23,6 +23,7 @@ weavon-scene = { workspace = true }
 weavon-buildutil.workspace = true
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 serde_json = { workspace = true }
 weavon-align = { workspace = true }
 
