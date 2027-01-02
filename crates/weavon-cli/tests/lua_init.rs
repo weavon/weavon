@@ -5,7 +5,6 @@
 #![cfg(feature = "lua")]
 #![allow(clippy::unwrap_used, reason = "a failed step stops the test")]
 
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use weavon_testkit::folder::Folder;
@@ -261,7 +260,7 @@ fn an_init_lua_that_cannot_be_read_gives_the_error_of_the_oracle() {
         "reader.lua",
         "function Reader(input) return pandoc.Pandoc({}) end\n",
     );
-    let init = PathBuf::from(work.path("dd/init.lua"));
+    let init = std::path::PathBuf::from(work.path("dd/init.lua"));
     std::fs::set_permissions(&init, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read(&init).is_ok() {
         return;

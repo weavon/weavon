@@ -6,7 +6,7 @@
     reason = "a broken fixture of the test stops the test"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use weavon_testkit::folder::Folder;
