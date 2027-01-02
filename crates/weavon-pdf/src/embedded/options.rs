@@ -276,17 +276,12 @@ pub fn embedded_font_meta_text(value: &MetaValue) -> String {
                 {
                     out.push_str(&b.1);
                 }
-                Inline::Emph(c)
-                | Inline::Underline(c)
-                | Inline::Strong(c)
-                | Inline::Strikeout(c)
-                | Inline::Superscript(c)
-                | Inline::Subscript(c)
-                | Inline::SmallCaps(c) => push_inlines(c, out),
-                Inline::Span(b) => push_inlines(&b.1, out),
-                Inline::Link(b) | Inline::Image(b) => push_inlines(&b.1, out),
-                Inline::Cite(b) => push_inlines(&b.1, out),
-                other => out.push_str(&stringify(std::slice::from_ref(other))),
+                other => match other.children() {
+                    Some(content) if !matches!(other, Inline::Quoted(..)) => {
+                        push_inlines(content, out);
+                    }
+                    _ => out.push_str(&stringify(std::slice::from_ref(other))),
+                },
             }
         }
     }

@@ -3,7 +3,7 @@
 //! and drops deep trees with [`weavon_ast::drop_deep`].
 
 use crate::gather::{Gather as _, Put as _};
-use weavon_ast::{Block, Inline, MetaValue, Pandoc, Row};
+use weavon_ast::{Block, Inline, MetaValue, Pandoc, Part};
 
 use crate::markup::TooDeep;
 
@@ -53,97 +53,21 @@ fn check(mut pending: Vec<(Node<'_>, usize)>, max_depth: usize) -> Result<(), To
 }
 
 fn push_children<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
-    let inlines = |parts: &'a [Inline], out: &mut Vec<Node<'a>>| {
-        out.extend(parts.iter().map(Node::Inline));
-    };
-    let blocks = |parts: &'a [Block], out: &mut Vec<Node<'a>>| {
-        out.extend(parts.iter().map(Node::Block));
-    };
-    let rows = |rows: &'a [Row], out: &mut Vec<Node<'a>>| {
-        for row in rows {
-            for cell in &row.cells {
-                out.extend(cell.content.iter().map(Node::Block));
-            }
+    let mut push = |part: Part<'a>| match part {
+        Part::Inlines(parts) | Part::ShortCaption(parts) => {
+            out.extend(parts.iter().map(Node::Inline));
         }
+        Part::Blocks(parts) | Part::Caption(parts) => out.extend(parts.iter().map(Node::Block)),
     };
     match node {
+        Node::Inline(inline) => inline.each_part(&mut push),
+        Node::Block(block) => block.each_part(&mut push),
         Node::Meta(value) => match value {
             MetaValue::MetaMap(map) => out.put_all(map.values().map(Node::Meta)),
             MetaValue::MetaList(list) => out.put_all(list.iter().map(Node::Meta)),
-            MetaValue::MetaInlines(parts) => inlines(parts, out),
-            MetaValue::MetaBlocks(parts) => blocks(parts, out),
+            MetaValue::MetaInlines(parts) => push(Part::Inlines(parts)),
+            MetaValue::MetaBlocks(parts) => push(Part::Blocks(parts)),
             MetaValue::MetaBool(_) | MetaValue::MetaString(_) => {}
-        },
-        Node::Inline(inline) => match inline {
-            Inline::Emph(parts)
-            | Inline::Underline(parts)
-            | Inline::Strong(parts)
-            | Inline::Strikeout(parts)
-            | Inline::Superscript(parts)
-            | Inline::Subscript(parts)
-            | Inline::SmallCaps(parts)
-            | Inline::Quoted(_, parts) => inlines(parts, out),
-            Inline::Link(b) | Inline::Image(b) => inlines(&b.1, out),
-            Inline::Span(b) => inlines(&b.1, out),
-            Inline::Cite(b) => {
-                inlines(&b.1, out);
-                for citation in &b.0 {
-                    inlines(&citation.prefix, out);
-                    inlines(&citation.suffix, out);
-                }
-            }
-            Inline::Note(parts) => blocks(parts, out),
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => {}
-        },
-        Node::Block(block) => match block {
-            Block::Plain(parts) | Block::Para(parts) => {
-                inlines(parts, out);
-            }
-            Block::Header(b) => {
-                inlines(&b.2, out);
-            }
-            Block::LineBlock(lines) => lines.iter().for_each(|line| inlines(line, out)),
-            Block::BlockQuote(parts) => blocks(parts, out),
-            Block::Div(b) => blocks(&b.1, out),
-            Block::BulletList(items) => {
-                items.iter().for_each(|item| blocks(item, out));
-            }
-            Block::OrderedList(b) => {
-                b.1.iter().for_each(|item| blocks(item, out));
-            }
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    inlines(term, out);
-                    definitions.iter().for_each(|d| blocks(d, out));
-                }
-            }
-            Block::Figure(b) => {
-                let (_, caption, parts) = &**b;
-                if let Some(short) = &caption.short {
-                    inlines(short, out);
-                }
-                blocks(&caption.long, out);
-                blocks(parts, out);
-            }
-            Block::Table(table) => {
-                if let Some(short) = &table.caption.short {
-                    inlines(short, out);
-                }
-                blocks(&table.caption.long, out);
-                rows(&table.head.rows, out);
-                for body in &table.bodies {
-                    rows(&body.head, out);
-                    rows(&body.body, out);
-                }
-                rows(&table.foot.rows, out);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
         },
     }
 }

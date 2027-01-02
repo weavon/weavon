@@ -153,27 +153,10 @@ fn pair(open: &str, close: &str, content: Doc) -> Doc {
         + literal(weavon_data::concat3("[/", close, "]"))
 }
 
-fn content(item: &Inline) -> &[Inline] {
-    match item {
-        Inline::Emph(xs)
-        | Inline::Underline(xs)
-        | Inline::Strong(xs)
-        | Inline::Strikeout(xs)
-        | Inline::Superscript(xs)
-        | Inline::Subscript(xs)
-        | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => xs,
-        Inline::Cite(b) => &b.1,
-        Inline::Link(b) | Inline::Image(b) => &b.1,
-        Inline::Span(b) => &b.1,
-        _ => &[],
-    }
-}
-
 fn has_line_break(items: &[Inline]) -> bool {
-    items
-        .iter()
-        .any(|item| matches!(item, Inline::LineBreak) || has_line_break(content(item)))
+    items.iter().any(|item| {
+        matches!(item, Inline::LineBreak) || has_line_break(item.children().unwrap_or_default())
+    })
 }
 
 fn min_stringify_len(items: &[Inline]) -> usize {
@@ -181,7 +164,7 @@ fn min_stringify_len(items: &[Inline]) -> usize {
         Inline::Str(text) | Inline::Math(_, text) => text.len(),
         Inline::Code(b) => b.1.len(),
         Inline::Space | Inline::SoftBreak | Inline::LineBreak => 1,
-        _ => min_stringify_len(content(item)),
+        _ => min_stringify_len(item.children().unwrap_or_default()),
     });
     lens.sum()
 }

@@ -111,26 +111,19 @@ impl TextStart {
                 continue;
             };
             let (start, content, end) = match inline {
-                Inline::Emph(v)
-                | Inline::Underline(v)
-                | Inline::Strong(v)
-                | Inline::Strikeout(v)
-                | Inline::Superscript(v)
-                | Inline::Subscript(v)
-                | Inline::SmallCaps(v) => ("", v, ""),
-                Inline::Quoted(QuoteType::SingleQuote, v) => ("\u{2018}", v, "\u{2019}"),
-                Inline::Quoted(QuoteType::DoubleQuote, v) => ("\u{201c}", v, "\u{201d}"),
-                Inline::Span(b) => ("", &b.1, ""),
-                Inline::Cite(b) => ("", &b.1, ""),
-                Inline::Link(b) | Inline::Image(b) => ("", &b.1, ""),
+                Inline::Quoted(QuoteType::SingleQuote, v) => ("\u{2018}", v.as_slice(), "\u{2019}"),
+                Inline::Quoted(QuoteType::DoubleQuote, v) => ("\u{201c}", v.as_slice(), "\u{201d}"),
                 Inline::Str(text) => {
                     self.push_collapsed(text);
                     continue;
                 }
-                leaf => {
-                    self.push_collapsed(&stringify(slice::from_ref(leaf)));
-                    continue;
-                }
+                other => match other.children() {
+                    Some(content) => ("", content, ""),
+                    None => {
+                        self.push_collapsed(&stringify(slice::from_ref(other)));
+                        continue;
+                    }
+                },
             };
             self.push_collapsed(start);
             open.push((content.iter(), end));

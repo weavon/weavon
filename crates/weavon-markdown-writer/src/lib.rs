@@ -40,7 +40,7 @@ pub use uri::autolink_label;
 
 use std::time::Instant;
 
-use weavon_ast::{Attr, Block, Inline, Pandoc, SortCold as _, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Pandoc, Part, SortCold as _, Target, Text};
 use weavon_core::{
     CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
     WrapOption, Writer, WriterOptions,
@@ -839,6 +839,15 @@ enum Level<'t> {
     Inlines(&'t [Inline]),
 }
 
+impl<'t> From<Part<'t>> for Level<'t> {
+    fn from(part: Part<'t>) -> Self {
+        match part {
+            Part::Inlines(text) | Part::ShortCaption(text) => Level::Inlines(text),
+            Part::Blocks(blocks) | Part::Caption(blocks) => Level::Blocks(blocks),
+        }
+    }
+}
+
 /// A part directly below a list: a list, a note with its content, the level
 /// of a heading, or a hard line break.
 enum Child<'t> {
@@ -859,103 +868,18 @@ fn for_each_child<'t>(level: Level<'t>, child: &mut dyn FnMut(Child<'t>)) {
     match level {
         Level::Blocks(list) => {
             for block in list {
-                match block {
-                    Block::Plain(inlines) | Block::Para(inlines) => {
-                        child(Child::Level(Level::Inlines(inlines)));
-                    }
-                    Block::Header(b) => {
-                        let (level, _, inlines) = &**b;
-                        child(Child::Heading(*level));
-                        child(Child::Level(Level::Inlines(inlines)));
-                    }
-                    Block::LineBlock(lines) => {
-                        for line in lines {
-                            child(Child::Level(Level::Inlines(line)));
-                        }
-                    }
-                    Block::BlockQuote(inner) => {
-                        child(Child::Level(Level::Blocks(inner)));
-                    }
-                    Block::Div(b) => {
-                        let (_, inner) = &**b;
-                        child(Child::Level(Level::Blocks(inner)));
-                    }
-                    Block::BulletList(items) => {
-                        for item in items {
-                            child(Child::Level(Level::Blocks(item)));
-                        }
-                    }
-                    Block::OrderedList(b) => {
-                        let (_, items) = &**b;
-                        for item in items {
-                            child(Child::Level(Level::Blocks(item)));
-                        }
-                    }
-                    Block::DefinitionList(items) => {
-                        for (term, definitions) in items {
-                            child(Child::Level(Level::Inlines(term)));
-                            for definition in definitions {
-                                child(Child::Level(Level::Blocks(definition)));
-                            }
-                        }
-                    }
-                    Block::Figure(b) => {
-                        let (_, caption, inner) = &**b;
-                        child(Child::Level(Level::Blocks(&caption.long)));
-                        if let Some(short) = &caption.short {
-                            child(Child::Level(Level::Inlines(short)));
-                        }
-                        child(Child::Level(Level::Blocks(inner)));
-                    }
-                    Block::Table(table) => {
-                        child(Child::Level(Level::Blocks(&table.caption.long)));
-                        if let Some(short) = &table.caption.short {
-                            child(Child::Level(Level::Inlines(short)));
-                        }
-                        let rows = table.rows();
-                        for cell in rows.flat_map(|row| &row.cells) {
-                            child(Child::Level(Level::Blocks(&cell.content)));
-                        }
-                    }
-                    Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
+                if let Block::Header(b) = block {
+                    child(Child::Heading(b.0));
                 }
+                block.each_part(&mut |part| child(Child::Level(part.into())));
             }
         }
         Level::Inlines(list) => {
             for inline in list {
                 match inline {
-                    Inline::Emph(inner)
-                    | Inline::Underline(inner)
-                    | Inline::Strong(inner)
-                    | Inline::Strikeout(inner)
-                    | Inline::Superscript(inner)
-                    | Inline::Subscript(inner)
-                    | Inline::SmallCaps(inner)
-                    | Inline::Quoted(_, inner) => child(Child::Level(Level::Inlines(inner))),
-                    Inline::Span(b) => {
-                        let (_, inner) = &**b;
-                        child(Child::Level(Level::Inlines(inner)))
-                    }
-                    Inline::Link(b) | Inline::Image(b) => {
-                        let (_, inner, _) = &**b;
-                        child(Child::Level(Level::Inlines(inner)))
-                    }
-                    Inline::Cite(b) => {
-                        let (citations, inner) = &**b;
-                        child(Child::Level(Level::Inlines(inner)));
-                        for citation in citations {
-                            child(Child::Level(Level::Inlines(&citation.prefix)));
-                            child(Child::Level(Level::Inlines(&citation.suffix)));
-                        }
-                    }
                     Inline::Note(inner) => child(Child::Note(inline, inner)),
                     Inline::LineBreak => child(Child::LineBreak),
-                    Inline::Str(_)
-                    | Inline::Space
-                    | Inline::SoftBreak
-                    | Inline::Code(..)
-                    | Inline::Math(..)
-                    | Inline::RawInline(..) => {}
+                    _ => inline.each_part(&mut |part| child(Child::Level(part.into()))),
                 }
             }
         }

@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Row, Target};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, PartMut, Target};
 use weavon_core::shared::{stringify, text_from, text_owned};
 use weavon_core::{LogMessage, SourcePos};
 
@@ -162,62 +162,19 @@ impl Resolver<'_, '_> {
                 continue;
             }
             match &mut block {
-                Block::Para(ils) | Block::Plain(ils) => self.inlines(ils, depth)?,
-                Block::Header(b) => self.inlines(&mut b.2, depth)?,
                 Block::CodeBlock(b) => self.charge(b.1.len())?,
                 Block::RawBlock(b) => self.charge(b.1.len())?,
-                Block::LineBlock(lines) => {
-                    for line in lines {
-                        self.inlines(line, depth)?;
+                _ => block.try_each_part_mut(&mut |part| match part {
+                    PartMut::Inlines(text) => self.inlines(text, depth),
+                    PartMut::Blocks(blocks) | PartMut::Caption(blocks) => {
+                        self.blocks(blocks, depth + 1)
                     }
-                }
-                Block::BlockQuote(blocks) => self.blocks(blocks, depth + 1)?,
-                Block::Div(b) => self.blocks(&mut b.1, depth + 1)?,
-                Block::Figure(b) => {
-                    self.blocks(&mut b.1.long, depth + 1)?;
-                    self.blocks(&mut b.2, depth + 1)?;
-                }
-                Block::BulletList(items) => {
-                    for item in items {
-                        self.blocks(item, depth + 1)?;
-                    }
-                }
-                Block::OrderedList(b) => {
-                    for item in &mut b.1 {
-                        self.blocks(item, depth + 1)?;
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (term, definitions) in items {
-                        self.inlines(term, depth)?;
-                        for definition in definitions {
-                            self.blocks(definition, depth + 1)?;
-                        }
-                    }
-                }
-                Block::Table(table) => {
-                    self.blocks(&mut table.caption.long, depth + 1)?;
-                    self.rows(&mut table.head.rows, depth + 1)?;
-                    for body in &mut table.bodies {
-                        self.rows(&mut body.head, depth + 1)?;
-                        self.rows(&mut body.body, depth + 1)?;
-                    }
-                    self.rows(&mut table.foot.rows, depth + 1)?;
-                }
-                Block::HorizontalRule => {}
+                    PartMut::ShortCaption(_) => Ok(()),
+                })?,
             }
             out.push(block);
         }
         *blocks = out;
-        Ok(())
-    }
-
-    fn rows(&mut self, rows: &mut [Row], depth: usize) -> Result<()> {
-        for row in rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, depth)?;
-            }
-        }
         Ok(())
     }
 
@@ -366,19 +323,12 @@ impl Resolver<'_, '_> {
             Inline::Str(s) | Inline::Math(_, s) => self.charge(s.len())?,
             Inline::Code(b) => self.charge(b.1.len())?,
             Inline::RawInline(b) => self.charge(b.1.len())?,
-            Inline::Emph(ils)
-            | Inline::Underline(ils)
-            | Inline::Strong(ils)
-            | Inline::Strikeout(ils)
-            | Inline::Superscript(ils)
-            | Inline::Subscript(ils)
-            | Inline::SmallCaps(ils)
-            | Inline::Quoted(_, ils) => self.resolve_inlines(ils, depth + 1, resolve_references)?,
-            Inline::Span(b) => self.resolve_inlines(&mut b.1, depth + 1, resolve_references)?,
-            Inline::Image(b) | Inline::Link(b) => {
-                self.resolve_inlines(&mut b.1, depth + 1, resolve_references)?
+            Inline::Cite(_) => {}
+            _ => {
+                if let Some(content) = inline.children_mut() {
+                    self.resolve_inlines(content, depth + 1, resolve_references)?;
+                }
             }
-            _ => {}
         }
         Ok(())
     }

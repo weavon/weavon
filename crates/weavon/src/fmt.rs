@@ -16,7 +16,7 @@ mod tables;
 use weavon_ast::callout::{Callout, CalloutCollapse};
 use weavon_ast::source::NodePath;
 use weavon_ast::walk::{self, VisitorMut, walk_blocks_mut, walk_inlines_mut};
-use weavon_ast::{Block, Format, Inline, ListNumberStyle, Meta, Pandoc};
+use weavon_ast::{Block, Format, Inline, ListNumberStyle, Meta, Pandoc, PartMut};
 use weavon_core::shared::block_kind_name;
 use weavon_core::{
     Context, Diagnostic, Error, Extension, FormatId, ReaderOptions, Result, WrapOption,
@@ -432,27 +432,12 @@ fn separate_adjacent_raw_blocks(blocks: &mut [Block]) {
                 text.push('\n');
                 b.1 = text.into_text();
             }
-            Block::BlockQuote(inner) => separate_adjacent_raw_blocks(inner),
-            Block::Div(div) => separate_adjacent_raw_blocks(&mut div.1),
-            Block::Figure(fig) => separate_adjacent_raw_blocks(&mut fig.2),
-            Block::BulletList(items) => {
-                for item in items {
-                    separate_adjacent_raw_blocks(item);
+            Block::Table(_) => {}
+            other => other.each_part_mut(&mut |part| {
+                if let PartMut::Blocks(blocks) = part {
+                    separate_adjacent_raw_blocks(blocks);
                 }
-            }
-            Block::OrderedList(list) => {
-                for item in &mut list.1 {
-                    separate_adjacent_raw_blocks(item);
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (_, defs) in items {
-                    for def in defs {
-                        separate_adjacent_raw_blocks(def);
-                    }
-                }
-            }
-            _ => {}
+            }),
         }
     }
 }

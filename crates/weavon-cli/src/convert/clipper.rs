@@ -535,14 +535,7 @@ fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
         }
 
         fn block(&mut self, block: &mut Block) {
-            match block {
-                Block::CodeBlock(b) => strip_remote_attrs(&mut b.0),
-                Block::Header(b) => strip_remote_attrs(&mut b.1),
-                Block::Div(b) => strip_remote_attrs(&mut b.0),
-                Block::Figure(b) => strip_remote_attrs(&mut b.0),
-                Block::Table(table) => strip_table_remote_attrs(table),
-                _ => {}
-            }
+            block.each_attr_mut(&mut strip_remote_attrs);
         }
 
         fn inlines(&mut self, inlines: &mut Vec<Inline>) {
@@ -568,38 +561,16 @@ fn neutralize_unstored_images(doc: &mut Pandoc, context: &Context) {
                         }
                         strip_remote_attrs(&mut img.0);
                     }
-                    Some(Inline::Span(b)) => strip_remote_attrs(&mut b.0),
-                    Some(Inline::Code(b)) => strip_remote_attrs(&mut b.0),
-                    Some(Inline::Link(b)) => strip_remote_attrs(&mut b.0),
-                    _ => {}
+                    other => other
+                        .and_then(Inline::attr_mut)
+                        .into_iter()
+                        .for_each(strip_remote_attrs),
                 }
                 i += 1;
             }
         }
     }
     walk::walk_mut(doc, &mut StripUnstored { context });
-}
-
-fn strip_rows_remote_attrs(rows: &mut [weavon::ast::Row]) {
-    for row in rows {
-        strip_remote_attrs(&mut row.attr);
-        for cell in &mut row.cells {
-            strip_remote_attrs(&mut cell.attr);
-        }
-    }
-}
-
-fn strip_table_remote_attrs(table: &mut weavon::ast::Table) {
-    strip_remote_attrs(&mut table.attr);
-    strip_remote_attrs(&mut table.head.attr);
-    strip_rows_remote_attrs(&mut table.head.rows);
-    for body in &mut table.bodies {
-        strip_remote_attrs(&mut body.attr);
-        strip_rows_remote_attrs(&mut body.head);
-        strip_rows_remote_attrs(&mut body.body);
-    }
-    strip_remote_attrs(&mut table.foot.attr);
-    strip_rows_remote_attrs(&mut table.foot.rows);
 }
 
 fn is_html_raw_format(format: &str) -> bool {

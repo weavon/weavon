@@ -179,48 +179,17 @@ fn estimate_capacity(inlines: &[Inline], depth: usize) -> usize {
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => 1,
             Inline::RawInline(b) if is_html_break(b) => 1,
             Inline::RawInline(..) | Inline::Note(_) => 0,
-            Inline::Span(b) => {
-                let (attr, content) = &**b;
-                if let Some(alias) = emoji_alias(attr) {
-                    alias.len().max(if depth < 4 {
-                        estimate_capacity(content, depth + 1)
-                    } else {
-                        0
-                    })
-                } else if depth < 4 {
-                    estimate_capacity(content, depth + 1)
-                } else {
-                    content.len().saturating_mul(6)
-                }
-            }
-            Inline::Quoted(_, content)
-            | Inline::Emph(content)
-            | Inline::Underline(content)
-            | Inline::Strong(content)
-            | Inline::Strikeout(content)
-            | Inline::Superscript(content)
-            | Inline::Subscript(content)
-            | Inline::SmallCaps(content) => {
-                if depth < 4 {
-                    estimate_capacity(content, depth + 1)
-                } else {
-                    content.len().saturating_mul(6)
-                }
-            }
-            Inline::Cite(b) => {
-                let (_, content) = &**b;
-                if depth < 4 {
-                    estimate_capacity(content, depth + 1)
-                } else {
-                    content.len().saturating_mul(6)
-                }
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, content, _) = &**b;
-                if depth < 4 {
-                    estimate_capacity(content, depth + 1)
-                } else {
-                    content.len().saturating_mul(6)
+            _ => {
+                let content = inline.children().unwrap_or_default();
+                let inner = match depth {
+                    0..4 => estimate_capacity(content, depth + 1),
+                    _ => content.len().saturating_mul(6),
+                };
+                match inline {
+                    Inline::Span(b) => emoji_alias(&b.0).map_or(inner, |alias| {
+                        alias.len().max(if depth < 4 { inner } else { 0 })
+                    }),
+                    _ => inner,
                 }
             }
         });
@@ -448,16 +417,7 @@ fn feed_inline<'a>(inline: &'a Inline, purpose: Purpose, sink: &mut dyn IdSink) 
             Some(alias) => sink.push_str(alias),
             None => return &b.1,
         },
-        Inline::Quoted(_, content)
-        | Inline::Emph(content)
-        | Inline::Underline(content)
-        | Inline::Strong(content)
-        | Inline::Strikeout(content)
-        | Inline::Superscript(content)
-        | Inline::Subscript(content)
-        | Inline::SmallCaps(content) => return content,
-        Inline::Cite(b) => return &b.1,
-        Inline::Link(b) | Inline::Image(b) => return &b.1,
+        _ => return inline.children().unwrap_or_default(),
     }
     &[]
 }
@@ -499,27 +459,8 @@ fn is_shallow_ascii_inlines(inlines: &[Inline], depth: usize) -> bool {
                     }
                 }
             }
-            Inline::Quoted(_, content)
-            | Inline::Emph(content)
-            | Inline::Underline(content)
-            | Inline::Strong(content)
-            | Inline::Strikeout(content)
-            | Inline::Superscript(content)
-            | Inline::Subscript(content)
-            | Inline::SmallCaps(content) => {
-                if !is_shallow_ascii_inlines(content, depth + 1) {
-                    return false;
-                }
-            }
-            Inline::Cite(b) => {
-                let (_, content) = &**b;
-                if !is_shallow_ascii_inlines(content, depth + 1) {
-                    return false;
-                }
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, content, _) = &**b;
-                if !is_shallow_ascii_inlines(content, depth + 1) {
+            _ => {
+                if !is_shallow_ascii_inlines(inline.children().unwrap_or_default(), depth + 1) {
                     return false;
                 }
             }

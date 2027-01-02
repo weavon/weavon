@@ -497,31 +497,13 @@ fn note_bodies_from<'a>(
                 note += 1;
             }
             other => {
-                if let Some(children) = inline_children(other) {
+                if let Some(children) = other.children() {
                     stack.push(children.iter());
                 }
             }
         }
     }
     note
-}
-
-/// The child inlines of an inline, with no `Note` body.
-pub fn inline_children(inline: &Inline) -> Option<&[Inline]> {
-    match inline {
-        Inline::Emph(c)
-        | Inline::Underline(c)
-        | Inline::Strong(c)
-        | Inline::Strikeout(c)
-        | Inline::Superscript(c)
-        | Inline::Subscript(c)
-        | Inline::SmallCaps(c)
-        | Inline::Quoted(_, c) => Some(c),
-        Inline::Cite(b) => Some(&b.1),
-        Inline::Link(b) | Inline::Image(b) => Some(&b.1),
-        Inline::Span(b) => Some(&b.1),
-        _ => None,
-    }
 }
 
 fn own_hash(node: &TreeNode<'_>, state: &mut KeyHasher) {

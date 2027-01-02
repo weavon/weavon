@@ -6,7 +6,7 @@ use crate::lists::CollectVec as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
-use weavon::ast::{Block, Inline, Pandoc};
+use weavon::ast::{Block, Inline, Pandoc, Part as AstPart};
 use weavon::locator::{BlockNo, Locator, Part};
 use weavon::parts::Pieces;
 use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, shared::stringify};
@@ -398,27 +398,15 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
 
 /// Returns the blocks inside a block.
 fn children(block: &Block) -> Vec<&Block> {
-    match block {
-        Block::BlockQuote(blocks) => blocks.iter().collect_vec(),
-        Block::Div(b) => {
-            let (_, blocks) = &**b;
-            blocks.iter().collect_vec()
-        }
-        Block::BulletList(items) => items.iter().flatten().collect_vec(),
-        Block::OrderedList(b) => {
-            let (_, items) = &**b;
-            items.iter().flatten().collect_vec()
-        }
-        Block::DefinitionList(items) => items
-            .iter()
-            .flat_map(|(_, definitions)| definitions.iter().flatten())
-            .collect_vec(),
-        Block::Figure(b) => {
-            let (_, _, blocks) = &**b;
-            blocks.iter().collect_vec()
-        }
-        _ => Vec::new(),
+    let mut children = Vec::new();
+    if !matches!(block, Block::Table(_)) {
+        block.each_part(&mut |part| {
+            if let AstPart::Blocks(blocks) = part {
+                children.extend(blocks);
+            }
+        });
     }
+    children
 }
 
 #[inline(never)]

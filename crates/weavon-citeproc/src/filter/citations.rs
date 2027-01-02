@@ -1,5 +1,6 @@
 use super::*;
 use crate::gather::Put as _;
+use weavon_ast::PartMut;
 use weavon_ast::SortColdFn as _;
 use weavon_core::shared::{text_from, text_owned};
 
@@ -143,69 +144,13 @@ fn visit_blocks(blocks: &mut [Block], note_location: NoteLocation, f: Visitor) {
     }
 }
 
-fn visit_rows(rows: &mut [weavon_ast::Row], note_location: NoteLocation, f: Visitor) {
-    for row in rows {
-        for cell in &mut row.cells {
-            visit_blocks(&mut cell.content, note_location, f);
-        }
-    }
-}
-
-fn visit_caption(caption: &mut weavon_ast::Caption, note_location: NoteLocation, f: Visitor) {
-    if let Some(short) = &mut caption.short {
-        visit_inlines(short, note_location.without_start(), f);
-    }
-    visit_blocks(&mut caption.long, note_location, f);
-}
-
 fn visit_block(block: &mut Block, note_location: NoteLocation, f: Visitor) {
-    match block {
-        Block::Plain(parts) | Block::Para(parts) => {
+    block.each_part_mut(&mut |part| match part {
+        PartMut::Inlines(parts) | PartMut::ShortCaption(parts) => {
             visit_inlines(parts, note_location.without_start(), f);
         }
-        Block::Header(b) => {
-            visit_inlines(&mut b.2, note_location.without_start(), f);
-        }
-        Block::LineBlock(lines) => {
-            for line in lines {
-                visit_inlines(line, note_location.without_start(), f);
-            }
-        }
-        Block::BlockQuote(parts) => visit_blocks(parts, note_location, f),
-        Block::Div(b) => visit_blocks(&mut b.1, note_location, f),
-        Block::BulletList(items) => {
-            for item in items {
-                visit_blocks(item, note_location, f);
-            }
-        }
-        Block::OrderedList(b) => {
-            for item in &mut b.1 {
-                visit_blocks(item, note_location, f);
-            }
-        }
-        Block::DefinitionList(items) => {
-            for (term, definitions) in items {
-                visit_inlines(term, note_location.without_start(), f);
-                for definition in definitions {
-                    visit_blocks(definition, note_location, f);
-                }
-            }
-        }
-        Block::Figure(b) => {
-            visit_caption(&mut b.1, note_location, f);
-            visit_blocks(&mut b.2, note_location, f);
-        }
-        Block::Table(table) => {
-            visit_caption(&mut table.caption, note_location, f);
-            visit_rows(&mut table.head.rows, note_location, f);
-            for body in &mut table.bodies {
-                visit_rows(&mut body.head, note_location, f);
-                visit_rows(&mut body.body, note_location, f);
-            }
-            visit_rows(&mut table.foot.rows, note_location, f);
-        }
-        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-    }
+        PartMut::Blocks(parts) | PartMut::Caption(parts) => visit_blocks(parts, note_location, f),
+    });
 }
 
 fn visit_inlines(inlines: &mut [Inline], note_location: NoteLocation, f: Visitor) {
@@ -231,7 +176,7 @@ fn visit_inlines(inlines: &mut [Inline], note_location: NoteLocation, f: Visitor
             }
             Inline::Str(_) | Inline::Space => {}
             inline => {
-                if let Some(parts) = crate::output::children_mut(inline) {
+                if let Some(parts) = inline.children_mut() {
                     visit_inlines(parts, note_location.without_start(), f);
                 }
             }

@@ -1,7 +1,7 @@
 //! Reads the HTML of a Notion export.
 
 use weavon_ast::callout::CalloutKind;
-use weavon_ast::{Attr, Block, Cell, Meta, Pandoc, Text};
+use weavon_ast::{Attr, Block, Cell, Meta, Pandoc, PartMut, Text};
 use weavon_core::shared::stringify;
 use weavon_core::{Context, ReaderOptions, Result};
 use weavon_tagsoup::{BorrowedTokenKind, escape_into, render_close, render_open};
@@ -43,45 +43,11 @@ fn cleanup_notion_html_blocks(blocks: &mut Vec<Block>, inside_callout: bool) {
                     continue;
                 }
             }
-            Block::BlockQuote(inner) => cleanup_notion_html_blocks(inner, inside_callout),
-            Block::BulletList(items) => {
-                for item in items {
-                    cleanup_notion_html_blocks(item, inside_callout);
+            other => other.each_part_mut(&mut |part| {
+                if let PartMut::Blocks(blocks) = part {
+                    cleanup_notion_html_blocks(blocks, inside_callout);
                 }
-            }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    cleanup_notion_html_blocks(item, inside_callout);
-                }
-            }
-            Block::DefinitionList(defs) => {
-                for (_, def_blocks) in defs {
-                    for item in def_blocks {
-                        cleanup_notion_html_blocks(item, inside_callout);
-                    }
-                }
-            }
-            Block::Figure(b) => cleanup_notion_html_blocks(&mut b.2, inside_callout),
-            Block::Table(table) => {
-                for row in &mut table.head.rows {
-                    for cell in &mut row.cells {
-                        cleanup_notion_html_blocks(&mut cell.content, inside_callout);
-                    }
-                }
-                for body in &mut table.bodies {
-                    for row in body.head.iter_mut().chain(body.body.iter_mut()) {
-                        for cell in &mut row.cells {
-                            cleanup_notion_html_blocks(&mut cell.content, inside_callout);
-                        }
-                    }
-                }
-                for row in &mut table.foot.rows {
-                    for cell in &mut row.cells {
-                        cleanup_notion_html_blocks(&mut cell.content, inside_callout);
-                    }
-                }
-            }
-            _ => {}
+            }),
         }
         cleaned.push(block);
     }

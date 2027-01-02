@@ -23,16 +23,12 @@ pub(crate) fn block(attr: Attr, block: Block, exact: bool) -> Block {
         return block;
     }
     let mut block = block;
-    let old = match &mut block {
-        Block::CodeBlock(b) => &mut b.0,
-        Block::Header(b) => &mut b.1,
-        Block::Div(b) => &mut b.0,
-        Block::Figure(b) => &mut b.0,
-        Block::Table(table) => {
-            merge(&mut table.attr, attr);
-            return block;
-        }
-        _ => return Block::div(wrapper(attr, exact), vec![block]),
+    if let Block::Table(table) = &mut block {
+        merge(&mut table.attr, attr);
+        return block;
+    }
+    let Some(old) = block.attr_mut() else {
+        return Block::div(wrapper(attr, exact), vec![block]);
     };
     let mut attr = attr;
     merge(&mut attr, std::mem::take(old));

@@ -27,7 +27,7 @@ mod text;
 use weavon_archive::xml::{DomCharge, XmlBudget};
 use weavon_ast::SortCold as _;
 
-use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc, PartMut, Text};
 use weavon_core::shared::FastIdentifierSet;
 use weavon_core::{
     Context, Error, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos, Sources,
@@ -423,78 +423,24 @@ fn replace_note_refs_in_blocks(
         if *remaining == 0 {
             return;
         }
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                replace_note_refs_in_inlines(inlines, table, remaining, missing);
-            }
-            Block::LineBlock(lines) => {
-                for line in lines {
-                    replace_note_refs_in_inlines(line, table, remaining, missing);
-                }
-            }
-            Block::Header(b) => {
-                replace_note_refs_in_inlines(&mut b.2, table, remaining, missing);
-            }
-            Block::BlockQuote(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, missing);
-            }
-            Block::Div(b) => {
-                replace_note_refs_in_blocks(&mut b.1, table, remaining, missing);
-            }
-            Block::BulletList(items) => {
-                for item in items {
-                    replace_note_refs_in_blocks(item, table, remaining, missing);
-                }
-            }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    replace_note_refs_in_blocks(item, table, remaining, missing);
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (term, defs) in items {
-                    replace_note_refs_in_inlines(term, table, remaining, missing);
-                    for def in defs {
-                        replace_note_refs_in_blocks(def, table, remaining, missing);
-                    }
-                }
-            }
-            Block::Table(t) => {
-                if let Some(short) = &mut t.caption.short {
-                    replace_note_refs_in_inlines(short, table, remaining, missing);
-                }
-                replace_note_refs_in_blocks(&mut t.caption.long, table, remaining, missing);
-                for row in &mut t.head.rows {
-                    for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
-                    }
-                }
-                for body in &mut t.bodies {
-                    for row in body.head.iter_mut().chain(body.body.iter_mut()) {
-                        for cell in &mut row.cells {
-                            replace_note_refs_in_blocks(
-                                &mut cell.content,
-                                table,
-                                remaining,
-                                missing,
-                            );
-                        }
-                    }
-                }
-                for row in &mut t.foot.rows {
-                    for cell in &mut row.cells {
-                        replace_note_refs_in_blocks(&mut cell.content, table, remaining, missing);
-                    }
-                }
-            }
-            Block::Figure(b) => {
-                if let Some(short) = &mut b.1.short {
-                    replace_note_refs_in_inlines(short, table, remaining, missing);
-                }
-                replace_note_refs_in_blocks(&mut b.1.long, table, remaining, missing);
-                replace_note_refs_in_blocks(&mut b.2, table, remaining, missing);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
+        block.each_part_mut(&mut |part| {
+            replace_note_refs_in_part(part, table, remaining, missing);
+        });
+    }
+}
+
+fn replace_note_refs_in_part(
+    part: PartMut<'_>,
+    table: &mut NoteTable,
+    remaining: &mut usize,
+    missing: &mut Vec<Text>,
+) {
+    match part {
+        PartMut::Inlines(text) | PartMut::ShortCaption(text) => {
+            replace_note_refs_in_inlines(text, table, remaining, missing);
+        }
+        PartMut::Blocks(blocks) | PartMut::Caption(blocks) => {
+            replace_note_refs_in_blocks(blocks, table, remaining, missing);
         }
     }
 }
@@ -510,12 +456,6 @@ fn replace_note_refs_in_inlines(
             return;
         }
         match inline {
-            Inline::Str(_)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Code(_)
-            | Inline::Math(..) => {}
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
                 *remaining -= 1;
                 let content = match table.by_id.get(&b.1).copied() {
@@ -530,33 +470,9 @@ fn replace_note_refs_in_inlines(
                 };
                 *inline = Inline::Note(content);
             }
-            Inline::RawInline(_) => {}
-            Inline::Emph(inner)
-            | Inline::Underline(inner)
-            | Inline::Strong(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-            | Inline::SmallCaps(inner)
-            | Inline::Quoted(_, inner) => {
-                replace_note_refs_in_inlines(inner, table, remaining, missing);
-            }
-            Inline::Span(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
-            }
-            Inline::Cite(b) => {
-                for c in &mut b.0 {
-                    replace_note_refs_in_inlines(&mut c.prefix, table, remaining, missing);
-                    replace_note_refs_in_inlines(&mut c.suffix, table, remaining, missing);
-                }
-                replace_note_refs_in_inlines(&mut b.1, table, remaining, missing);
-            }
-            Inline::Note(inner) => {
-                replace_note_refs_in_blocks(inner, table, remaining, missing);
-            }
+            _ => inline.each_part_mut(&mut |part| {
+                replace_note_refs_in_part(part, table, remaining, missing);
+            }),
         }
     }
 }
@@ -566,54 +482,11 @@ fn replace_note_refs_in_inlines(
 /// puts the notes in, no inline of the tree holds blocks.
 fn walk_blocks_only(blocks: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
     for block in blocks {
-        match block {
-            Block::BlockQuote(inner) => walk_blocks_only(inner, f),
-            Block::Div(b) => {
-                let (_, inner) = &mut **b;
-                walk_blocks_only(inner, f)
+        block.each_part_mut(&mut |part| {
+            if let PartMut::Blocks(blocks) | PartMut::Caption(blocks) = part {
+                walk_blocks_only(blocks, f);
             }
-            Block::BulletList(items) => {
-                for item in items {
-                    walk_blocks_only(item, f);
-                }
-            }
-            Block::OrderedList(b) => {
-                let (_, items) = &mut **b;
-                for item in items {
-                    walk_blocks_only(item, f);
-                }
-            }
-            Block::DefinitionList(items) => {
-                for definition in items.iter_mut().flat_map(|(_, definitions)| definitions) {
-                    walk_blocks_only(definition, f);
-                }
-            }
-            Block::Table(table) => {
-                walk_blocks_only(&mut table.caption.long, f);
-                let bodies = table.bodies.iter_mut();
-                let rows = table
-                    .head
-                    .rows
-                    .iter_mut()
-                    .chain(bodies.flat_map(|body| body.head.iter_mut().chain(body.body.iter_mut())))
-                    .chain(table.foot.rows.iter_mut());
-                for cell in rows.flat_map(|row| row.cells.iter_mut()) {
-                    walk_blocks_only(&mut cell.content, f);
-                }
-            }
-            Block::Figure(b) => {
-                let (_, caption, inner) = &mut **b;
-                walk_blocks_only(&mut caption.long, f);
-                walk_blocks_only(inner, f);
-            }
-            Block::Plain(_)
-            | Block::Para(_)
-            | Block::LineBlock(_)
-            | Block::CodeBlock(..)
-            | Block::RawBlock(..)
-            | Block::Header(..)
-            | Block::HorizontalRule => {}
-        }
+        });
         f(block);
     }
 }

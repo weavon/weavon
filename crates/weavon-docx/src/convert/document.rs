@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Table, Text};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, PartMut, Text};
 use weavon_core::shared::auto_identifier;
 use weavon_core::{Extension, Extensions, ReaderOptions};
 
@@ -80,72 +80,17 @@ pub(super) fn extract_metadata(blocks: &mut Vec<Block>, keep_heading_edges: bool
 /// paragraph, also in nested blocks. Headings keep them when
 /// `keep_heading_edges` is true (<!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode).
 pub(super) fn trim_all_block_edges(blocks: &mut [Block], keep_heading_edges: bool) {
-    for block in blocks.iter_mut() {
+    for block in blocks {
         match block {
-            Block::Para(inls) | Block::Plain(inls) => {
-                trim_para_edges_in_place(inls);
-            }
-            Block::Header(b) => {
-                if !keep_heading_edges {
-                    let (_, _, inls) = &mut **b;
-                    trim_para_edges_in_place(inls);
+            Block::Header(_) if keep_heading_edges => {}
+            Block::LineBlock(_) => {}
+            _ => block.each_part_mut(&mut |part| match part {
+                PartMut::Inlines(text) => trim_para_edges_in_place(text),
+                PartMut::Blocks(blocks) | PartMut::Caption(blocks) => {
+                    trim_all_block_edges(blocks, keep_heading_edges);
                 }
-            }
-            Block::BlockQuote(bs) => trim_all_block_edges(bs, keep_heading_edges),
-            Block::Div(b) => {
-                let (_, bs) = &mut **b;
-                trim_all_block_edges(bs, keep_heading_edges)
-            }
-            Block::Figure(b) => {
-                let (_, cap, bs) = &mut **b;
-                trim_all_block_edges(&mut cap.long, keep_heading_edges);
-                trim_all_block_edges(bs, keep_heading_edges);
-            }
-            Block::BulletList(items) => {
-                for item in items {
-                    trim_all_block_edges(item, keep_heading_edges);
-                }
-            }
-            Block::OrderedList(b) => {
-                let (_, items) = &mut **b;
-                for item in items {
-                    trim_all_block_edges(item, keep_heading_edges);
-                }
-            }
-            Block::DefinitionList(entries) => {
-                for (term, defs) in entries {
-                    trim_para_edges_in_place(term);
-                    for def in defs {
-                        trim_all_block_edges(def, keep_heading_edges);
-                    }
-                }
-            }
-            Block::Table(table) => {
-                trim_all_block_edges(&mut table.caption.long, keep_heading_edges);
-                for row in &mut table.head.rows {
-                    for cell in &mut row.cells {
-                        trim_all_block_edges(&mut cell.content, keep_heading_edges);
-                    }
-                }
-                for body in &mut table.bodies {
-                    for row in &mut body.head {
-                        for cell in &mut row.cells {
-                            trim_all_block_edges(&mut cell.content, keep_heading_edges);
-                        }
-                    }
-                    for row in &mut body.body {
-                        for cell in &mut row.cells {
-                            trim_all_block_edges(&mut cell.content, keep_heading_edges);
-                        }
-                    }
-                }
-                for row in &mut table.foot.rows {
-                    for cell in &mut row.cells {
-                        trim_all_block_edges(&mut cell.content, keep_heading_edges);
-                    }
-                }
-            }
-            _ => {}
+                PartMut::ShortCaption(_) => {}
+            }),
         }
     }
 }
@@ -350,17 +295,12 @@ fn strip_anchors(inlines: &mut Vec<Inline>, keep: Option<&HashSet<Text>>, out: &
             return false;
         }
         match inl {
-            Inline::Emph(v)
-            | Inline::Strong(v)
-            | Inline::Underline(v)
-            | Inline::Strikeout(v)
-            | Inline::Superscript(v)
-            | Inline::Subscript(v)
-            | Inline::SmallCaps(v)
-            | Inline::Quoted(_, v) => strip_anchors(v, keep, out),
-            Inline::Link(b) => strip_anchors(&mut b.1, keep, out),
-            Inline::Span(b) => strip_anchors(&mut b.1, keep, out),
-            _ => {}
+            Inline::Cite(_) | Inline::Image(_) => {}
+            _ => {
+                if let Some(content) = inl.children_mut() {
+                    strip_anchors(content, keep, out);
+                }
+            }
         }
         true
     });

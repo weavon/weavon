@@ -3,7 +3,7 @@
 use std::io;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{Block, Inline, MetaValue};
+use weavon_ast::{Block, Inline, MetaValue, PartMut};
 use weavon_core::shared::json::{Escapes, push_string};
 use weavon_core::shared::{percent_bytes, percent_encode};
 use weavon_core::{Host, PathKind};
@@ -31,25 +31,6 @@ fn push_inlines(out: &mut String, inlines: &[Inline]) {
                 out.push_str(text);
             }
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-            Inline::Emph(children)
-            | Inline::Underline(children)
-            | Inline::Strong(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children)
-            | Inline::SmallCaps(children) => push_inlines(out, children),
-            Inline::Cite(b) => {
-                let (_, children) = &**b;
-                push_inlines(out, children)
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, children, _) = &**b;
-                push_inlines(out, children)
-            }
-            Inline::Span(b) => {
-                let (_, children) = &**b;
-                push_inlines(out, children)
-            }
             Inline::Quoted(quote, children) => {
                 let mark = match quote {
                     weavon_ast::QuoteType::SingleQuote => '\'',
@@ -60,6 +41,7 @@ fn push_inlines(out: &mut String, inlines: &[Inline]) {
                 out.push(mark);
             }
             Inline::RawInline(_) | Inline::Note(_) => {}
+            _ => push_inlines(out, inline.children().unwrap_or_default()),
         }
     }
 }
@@ -143,53 +125,13 @@ pub(crate) fn meta_text(value: &MetaValue) -> Option<String> {
 
 /// Returns each list of blocks directly inside a block, for a change.
 pub(crate) fn child_block_lists_mut(block: &mut Block) -> Vec<&mut Vec<Block>> {
-    match block {
-        Block::BlockQuote(children) => vec![children],
-        Block::Div(b) => {
-            let (_, children) = &mut **b;
-            vec![children]
+    let mut lists = Vec::new();
+    block.each_part_mut(&mut |part| {
+        if let PartMut::Blocks(blocks) | PartMut::Caption(blocks) = part {
+            lists.push(blocks);
         }
-        Block::Figure(b) => {
-            let (_, caption, children) = &mut **b;
-            vec![&mut caption.long, children]
-        }
-        Block::BulletList(items) => items.iter_mut().collect(),
-        Block::OrderedList(b) => {
-            let (_, items) = &mut **b;
-            items.iter_mut().collect()
-        }
-        Block::DefinitionList(items) => items
-            .iter_mut()
-            .flat_map(|(_, defs)| defs.iter_mut())
-            .collect(),
-        Block::Table(table) => {
-            let mut lists: Vec<&mut Vec<Block>> = vec![&mut table.caption.long];
-            let rows = table
-                .head
-                .rows
-                .iter_mut()
-                .chain(
-                    table
-                        .bodies
-                        .iter_mut()
-                        .flat_map(|body| body.head.iter_mut().chain(body.body.iter_mut())),
-                )
-                .chain(table.foot.rows.iter_mut());
-            for row in rows {
-                for cell in &mut row.cells {
-                    lists.push(&mut cell.content);
-                }
-            }
-            lists
-        }
-        Block::Plain(_)
-        | Block::Para(_)
-        | Block::LineBlock(_)
-        | Block::CodeBlock(_)
-        | Block::RawBlock(_)
-        | Block::Header(_)
-        | Block::HorizontalRule => Vec::new(),
-    }
+    });
+    lists
 }
 
 /// Appends a JSON string. It escapes each control character, also U+007F to

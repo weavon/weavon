@@ -314,21 +314,7 @@ fn push_inline<'a>(
             stack.push(Node::Literal(close));
             push_inlines(content, stack);
         }
-        Inline::Emph(content)
-        | Inline::Underline(content)
-        | Inline::Strong(content)
-        | Inline::Strikeout(content)
-        | Inline::Superscript(content)
-        | Inline::Subscript(content)
-        | Inline::SmallCaps(content) => push_inlines(content, stack),
-        Inline::Cite(b) => {
-            let (_, content) = &**b;
-            push_inlines(content, stack)
-        }
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, content, _) = &**b;
-            push_inlines(content, stack)
-        }
+        _ => push_inlines(inline.children().unwrap_or_default(), stack),
     }
 }
 

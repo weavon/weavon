@@ -316,17 +316,8 @@ pub(crate) fn plain(inlines: &[Inline]) -> String {
             Inline::Str(text) => out.push_str(text),
             Inline::Code(b) => out.push_str(&b.1),
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
-            Inline::Emph(inner)
-            | Inline::Strong(inner)
-            | Inline::Underline(inner)
-            | Inline::Strikeout(inner)
-            | Inline::Superscript(inner)
-            | Inline::Subscript(inner)
-            | Inline::SmallCaps(inner)
-            | Inline::Quoted(_, inner) => out.push_str(&plain(inner)),
-            Inline::Span(b) => out.push_str(&plain(&b.1)),
-            Inline::Link(b) => out.push_str(&plain(&b.1)),
-            _ => {}
+            Inline::Cite(_) | Inline::Image(_) => {}
+            _ => out.push_str(&plain(inline.children().unwrap_or_default())),
         }
     }
     out

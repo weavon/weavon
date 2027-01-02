@@ -404,18 +404,9 @@ fn is_tight(items: &[Vec<Block>]) -> bool {
 pub(super) fn may_have_hard_break(inline: &Inline) -> bool {
     match inline {
         Inline::LineBreak | Inline::Math(..) | Inline::Image(_) => true,
-        Inline::Emph(items)
-        | Inline::Underline(items)
-        | Inline::Strong(items)
-        | Inline::Strikeout(items)
-        | Inline::Superscript(items)
-        | Inline::Subscript(items)
-        | Inline::SmallCaps(items)
-        | Inline::Quoted(_, items) => items.iter().any(may_have_hard_break),
-        Inline::Cite(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Link(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Span(b) => b.1.iter().any(may_have_hard_break),
-        _ => false,
+        _ => inline
+            .children()
+            .is_some_and(|content| content.iter().any(may_have_hard_break)),
     }
 }
 

@@ -767,14 +767,6 @@ fn bookmark_collect(inlines: &[Inline], remaining: usize, out: &mut String) {
                     out.push(')');
                 }
             }
-            Inline::Emph(v)
-            | Inline::Underline(v)
-            | Inline::Strong(v)
-            | Inline::Strikeout(v)
-            | Inline::SmallCaps(v) => bookmark_collect(v, next, out),
-            Inline::Span(b) => bookmark_collect(&b.1, next, out),
-            Inline::Cite(b) => bookmark_collect(&b.1, next, out),
-            Inline::Link(b) | Inline::Image(b) => bookmark_collect(&b.1, next, out),
             Inline::Quoted(kind, v) => {
                 let (open, close) = match kind {
                     weavon_ast::QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
@@ -785,7 +777,10 @@ fn bookmark_collect(inlines: &[Inline], remaining: usize, out: &mut String) {
                 out.push(close);
             }
             Inline::Note(_) | Inline::RawInline(_) => {}
-            other => out.push_str(&stringify(std::slice::from_ref(other))),
+            other => match other.children() {
+                Some(content) => bookmark_collect(content, next, out),
+                None => out.push_str(&stringify(std::slice::from_ref(other))),
+            },
         }
     }
 }

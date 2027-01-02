@@ -550,18 +550,7 @@ fn plain_cell_block(block: &Block) -> bool {
                     }
                 }
             }
-            Inline::Emph(items)
-            | Inline::Strong(items)
-            | Inline::Underline(items)
-            | Inline::Strikeout(items)
-            | Inline::Superscript(items)
-            | Inline::Subscript(items)
-            | Inline::SmallCaps(items)
-            | Inline::Quoted(_, items) => pending.extend(items),
-            Inline::Cite(b) => pending.extend(&b.1),
-            Inline::Link(b) | Inline::Image(b) => pending.extend(&b.1),
-            Inline::Span(b) => pending.extend(&b.1),
-            _ => {}
+            _ => pending.extend(item.children().unwrap_or_default()),
         }
     }
     true

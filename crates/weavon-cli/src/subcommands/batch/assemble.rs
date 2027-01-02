@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::Result;
+use weavon::ast::PartMut;
 use weavon::shared::IntoText;
 
 /// What a book build lets its documents reach.
@@ -409,21 +410,10 @@ fn run_cached_citeproc(
 pub(super) fn strip_speaker_notes(blocks: &mut Vec<Block>) {
     blocks.retain(|block| !matches!(block, Block::Div(b) if b.0.has_class("notes")));
     for block in blocks {
-        match block {
-            Block::Div(b) => strip_speaker_notes(&mut b.1),
-            Block::BlockQuote(children) => strip_speaker_notes(children),
-            Block::BulletList(items) => {
-                for item in items {
-                    strip_speaker_notes(item);
-                }
+        block.each_part_mut(&mut |part| {
+            if let PartMut::Blocks(blocks) | PartMut::Caption(blocks) = part {
+                strip_speaker_notes(blocks);
             }
-            Block::OrderedList(b) => {
-                for item in &mut b.1 {
-                    strip_speaker_notes(item);
-                }
-            }
-            Block::Figure(b) => strip_speaker_notes(&mut b.2),
-            _ => {}
-        }
+        });
     }
 }

@@ -41,23 +41,11 @@ fn convert_quotes(
                 parts.insert_at(0, Inline::Str(weavon_core::shared::text_from(open)));
                 parts.push(Inline::Str(weavon_core::shared::text_from(close)));
             }
-            Inline::Span(..)
-            | Inline::Quoted(..)
-            | Inline::SmallCaps(_)
-            | Inline::Superscript(_)
-            | Inline::Subscript(_)
-            | Inline::Emph(_)
-            | Inline::Underline(_)
-            | Inline::Strong(_)
-            | Inline::Strikeout(_)
-            | Inline::Cite(..)
-            | Inline::Link(..)
-            | Inline::Image(..) => {
-                if let Some(parts) = children_mut(inline) {
+            _ => {
+                if let Some(parts) = inline.children_mut() {
                     convert_quotes(parts, outer_level, outer, inner);
                 }
             }
-            _ => {}
         }
     }
 }
@@ -79,7 +67,7 @@ pub(super) fn move_punctuation_inside_quotes(mut inlines: Vec<Inline>) -> Vec<In
 /// `walk go`: the rule on each nested list of inlines, the innermost first.
 fn walk_lists(inlines: &mut [Inline]) {
     for inline in inlines.iter_mut() {
-        if let Some(parts) = children_mut(inline) {
+        if let Some(parts) = inline.children_mut() {
             walk_lists(parts);
             *parts = move_after_quotes(std::mem::take(parts));
         }

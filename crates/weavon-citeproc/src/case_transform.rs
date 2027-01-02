@@ -190,7 +190,7 @@ fn str_text(inline: &Inline) -> String {
         // `query` also reaches the text of a note; CSL output has no notes.
         if let Inline::Str(text) = inline {
             out.push_str(text);
-        } else if let Some(parts) = crate::output::children(inline) {
+        } else if let Some(parts) = inline.children() {
             pending.extend(parts.iter().rev());
         }
     }

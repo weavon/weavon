@@ -831,17 +831,8 @@ fn same_row_shape(a: &Row, b: &Row) -> bool {
 
 fn inline_children(inline: &Inline) -> &[Inline] {
     match inline {
-        Inline::Emph(c)
-        | Inline::Underline(c)
-        | Inline::Strong(c)
-        | Inline::Strikeout(c)
-        | Inline::Superscript(c)
-        | Inline::Subscript(c)
-        | Inline::SmallCaps(c)
-        | Inline::Quoted(_, c) => c,
-        Inline::Span(b) => &b.1,
-        Inline::Link(b) => &b.1,
-        _ => &[],
+        Inline::Cite(_) | Inline::Image(_) => &[],
+        _ => inline.children().unwrap_or_default(),
     }
 }
 

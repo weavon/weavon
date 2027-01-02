@@ -156,25 +156,8 @@ impl AsciiId<'_> {
                         return false;
                     }
                 }
-                Inline::Quoted(_, content)
-                | Inline::Emph(content)
-                | Inline::Underline(content)
-                | Inline::Strong(content)
-                | Inline::Strikeout(content)
-                | Inline::Superscript(content)
-                | Inline::Subscript(content)
-                | Inline::SmallCaps(content) => {
-                    if !self.feed(content, depth + 1) {
-                        return false;
-                    }
-                }
-                Inline::Cite(b) => {
-                    if !self.feed(&b.1, depth + 1) {
-                        return false;
-                    }
-                }
-                Inline::Link(b) | Inline::Image(b) => {
-                    if !self.feed(&b.1, depth + 1) {
+                _ => {
+                    if !self.feed(inline.children().unwrap_or_default(), depth + 1) {
                         return false;
                     }
                 }

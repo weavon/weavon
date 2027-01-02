@@ -452,32 +452,19 @@ fn unique_name(stem: &str, end: &str, is_used: impl Fn(&str) -> bool) -> Text {
 struct Ids(HashSet<Text>);
 
 impl Ids {
-    fn add(&mut self, attr: &Attr) {
-        if !attr.id.is_empty() {
-            self.0.insert(attr.id.clone());
-        }
+    fn add(&mut self, attr: Option<&Attr>) {
+        let id = attr.map(|attr| &attr.id).filter(|id| !id.is_empty());
+        self.0.extend(id.cloned());
     }
 }
 
 impl Visitor for Ids {
     fn block(&mut self, block: &Block) {
-        match block {
-            Block::Header(b) => self.add(&b.1),
-            Block::Div(b) => self.add(&b.0),
-            Block::CodeBlock(b) => self.add(&b.0),
-            Block::Figure(b) => self.add(&b.0),
-            Block::Table(table) => self.add(&table.attr),
-            _ => {}
-        }
+        self.add(block.attr());
     }
 
     fn inline(&mut self, inline: &Inline) {
-        match inline {
-            Inline::Span(b) => self.add(&b.0),
-            Inline::Code(b) => self.add(&b.0),
-            Inline::Link(b) | Inline::Image(b) => self.add(&b.0),
-            _ => {}
-        }
+        self.add(inline.attr());
     }
 }
 
@@ -504,13 +491,8 @@ impl Renames {
 
 impl VisitorMut for Renames {
     fn block(&mut self, block: &mut Block) {
-        match block {
-            Block::Header(b) => self.attr(&mut b.1),
-            Block::Div(b) => self.attr(&mut b.0),
-            Block::CodeBlock(b) => self.attr(&mut b.0),
-            Block::Figure(b) => self.attr(&mut b.0),
-            Block::Table(table) => self.attr(&mut table.attr),
-            _ => {}
+        if let Some(attr) = block.attr_mut() {
+            self.attr(attr);
         }
     }
 

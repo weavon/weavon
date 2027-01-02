@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::mem::take;
 
-use crate::{Block, Caption, Citation, Inline, Meta, MetaValue, Pandoc, Row, Table};
+use crate::{Block, Inline, Meta, MetaValue, Pandoc, PartMut};
 
 /// The time at which a [`TryVisitorMut`] sees a node, relative to its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -216,25 +216,7 @@ impl Node for Block {
         &mut self,
         walker: &mut Walker<'_, V>,
     ) -> Result<(), WalkError<V::Error>> {
-        match self {
-            Block::Plain(inlines) | Block::Para(inlines) => walker.list(inlines),
-            Block::Header(b) => walker.list(&mut b.2),
-            Block::LineBlock(lines) => lines.iter_mut().try_for_each(|line| walker.list(line)),
-            Block::BlockQuote(blocks) => walker.list(blocks),
-            Block::Div(b) => walker.list(&mut b.1),
-            Block::OrderedList(b) => b.1.iter_mut().try_for_each(|item| walker.list(item)),
-            Block::BulletList(items) => items.iter_mut().try_for_each(|item| walker.list(item)),
-            Block::DefinitionList(items) => items.iter_mut().try_for_each(|(term, defs)| {
-                walker.list(term)?;
-                defs.iter_mut().try_for_each(|d| walker.list(d))
-            }),
-            Block::Table(table) => walker.table(table),
-            Block::Figure(b) => {
-                walker.caption(&mut b.1)?;
-                walker.list(&mut b.2)
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => Ok(()),
-        }
+        self.try_each_part_mut(&mut |part| walker.part(part))
     }
 }
 
@@ -251,30 +233,7 @@ impl Node for Inline {
         &mut self,
         walker: &mut Walker<'_, V>,
     ) -> Result<(), WalkError<V::Error>> {
-        match self {
-            Inline::Emph(inlines)
-            | Inline::Underline(inlines)
-            | Inline::Strong(inlines)
-            | Inline::Strikeout(inlines)
-            | Inline::Superscript(inlines)
-            | Inline::Subscript(inlines)
-            | Inline::SmallCaps(inlines)
-            | Inline::Quoted(_, inlines) => walker.list(inlines),
-            Inline::Link(b) | Inline::Image(b) => walker.list(&mut b.1),
-            Inline::Span(b) => walker.list(&mut b.1),
-            Inline::Cite(b) => {
-                walker.citations(&mut b.0)?;
-                walker.list(&mut b.1)
-            }
-            Inline::Note(blocks) => walker.list(blocks),
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => Ok(()),
-        }
+        self.try_each_part_mut(&mut |part| walker.part(part))
     }
 }
 
@@ -346,6 +305,13 @@ impl<'v, V: TryVisitorMut + ?Sized> Walker<'v, V> {
         Ok(())
     }
 
+    fn part(&mut self, part: PartMut<'_>) -> Result<(), WalkError<V::Error>> {
+        match part {
+            PartMut::Inlines(list) | PartMut::ShortCaption(list) => self.list(list),
+            PartMut::Blocks(list) | PartMut::Caption(list) => self.list(list),
+        }
+    }
+
     fn meta(&mut self, meta: &mut Meta) -> Result<(), WalkError<V::Error>> {
         meta.0
             .values_mut()
@@ -361,43 +327,16 @@ impl<'v, V: TryVisitorMut + ?Sized> Walker<'v, V> {
             MetaValue::MetaBool(_) | MetaValue::MetaString(_) => Ok(()),
         }
     }
-
-    fn caption(&mut self, caption: &mut Caption) -> Result<(), WalkError<V::Error>> {
-        if let Some(short) = &mut caption.short {
-            self.list(short)?;
-        }
-        self.list(&mut caption.long)
-    }
-
-    fn rows(&mut self, rows: &mut [Row]) -> Result<(), WalkError<V::Error>> {
-        rows.iter_mut()
-            .flat_map(|row| &mut row.cells)
-            .try_for_each(|cell| self.list(&mut cell.content))
-    }
-
-    fn table(&mut self, table: &mut Table) -> Result<(), WalkError<V::Error>> {
-        self.caption(&mut table.caption)?;
-        self.rows(&mut table.head.rows)?;
-        for body in &mut table.bodies {
-            self.rows(&mut body.head)?;
-            self.rows(&mut body.body)?;
-        }
-        self.rows(&mut table.foot.rows)
-    }
-
-    fn citations(&mut self, citations: &mut [Citation]) -> Result<(), WalkError<V::Error>> {
-        citations.iter_mut().try_for_each(|citation| {
-            self.list(&mut citation.prefix)?;
-            self.list(&mut citation.suffix)
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::walk::query_inlines;
-    use crate::{Attr, Cell, Citation, CitationMode, TableBody, TableFoot, TableHead, Target};
+    use crate::{
+        Attr, Caption, Cell, Citation, CitationMode, Row, Table, TableBody, TableFoot, TableHead,
+        Target,
+    };
 
     fn s(text: &str) -> Inline {
         Inline::Str(text.into())

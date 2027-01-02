@@ -6,7 +6,7 @@ use weavon_core::shared::IntoText;
 
 use weavon_ast::source::NodePath;
 use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
-use weavon_ast::{Block, ColWidth, Format, Inline, Meta, Pandoc, Table};
+use weavon_ast::{Block, ColWidth, Format, Inline, Meta, Pandoc, Part, Table};
 use weavon_core::{
     Context, Error, ReaderOptions, ReferenceLocation, Result, WrapOption, WriterOptions,
 };
@@ -183,27 +183,11 @@ pub(super) fn collect_tables_in_order(blocks: &[Block]) -> Vec<Block> {
         for block in blocks {
             match block {
                 Block::Table(_) => out.push(block.clone()),
-                Block::BlockQuote(children) => visit(children, out),
-                Block::Div(b) => visit(&b.1, out),
-                Block::BulletList(items) => {
-                    for item in items {
-                        visit(item, out);
+                _ => block.each_part(&mut |part| {
+                    if let Part::Blocks(blocks) = part {
+                        visit(blocks, out);
                     }
-                }
-                Block::OrderedList(b) => {
-                    for item in &b.1 {
-                        visit(item, out);
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (_, defs) in items {
-                        for def in defs {
-                            visit(def, out);
-                        }
-                    }
-                }
-                Block::Figure(b) => visit(&b.2, out),
-                _ => {}
+                }),
             }
         }
     }

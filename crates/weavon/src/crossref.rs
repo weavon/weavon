@@ -24,7 +24,8 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 
 use weavon_ast::{
-    Attr, Block, Caption, Citation, CitationMode, Inline, MathType, Meta, MetaValue, Pandoc, Target,
+    Attr, Block, Caption, Citation, CitationMode, Inline, MathType, Meta, MetaValue, Pandoc,
+    PartMut, Target,
 };
 use weavon_core::{Context, Diagnostic, ProgressEvent, Result, Stage};
 
@@ -678,36 +679,10 @@ impl Resolver<'_> {
     }
 
     fn block(&mut self, block: &mut Block) {
-        match block {
-            Block::Plain(inlines) | Block::Para(inlines) => {
-                self.inlines(inlines);
-            }
-            Block::Header(b) => {
-                let (_, _, inlines) = &mut **b;
-                self.inlines(inlines);
-            }
-            Block::LineBlock(lines) => lines.iter_mut().for_each(|line| self.inlines(line)),
-            Block::DefinitionList(items) => {
-                for (term, _) in items.iter_mut() {
-                    self.inlines(term);
-                }
-            }
-            Block::Table(table) => {
-                if let Some(short) = &mut table.caption.short {
-                    self.inlines(short);
-                }
-            }
-            Block::Figure(b) => {
-                let (_, caption, _) = &mut **b;
-                if let Some(short) = &mut caption.short {
-                    self.inlines(short);
-                }
-            }
-            _ => {}
-        }
-        for list in child_block_lists_mut(block) {
-            self.blocks(list);
-        }
+        block.each_part_mut(&mut |part| match part {
+            PartMut::Inlines(text) | PartMut::ShortCaption(text) => self.inlines(text),
+            PartMut::Blocks(blocks) | PartMut::Caption(blocks) => self.blocks(blocks),
+        });
     }
 
     fn inlines(&mut self, inlines: &mut Vec<Inline>) {
@@ -725,25 +700,14 @@ impl Resolver<'_> {
             }
             if let Some(inline) = inlines.get_mut(index) {
                 match inline {
-                    Inline::Emph(children)
-                    | Inline::Underline(children)
-                    | Inline::Strong(children)
-                    | Inline::Strikeout(children)
-                    | Inline::Superscript(children)
-                    | Inline::Subscript(children)
-                    | Inline::SmallCaps(children)
-                    | Inline::Quoted(_, children) => self.inlines(children),
-                    Inline::Span(b) => {
-                        let (_, children) = &mut **b;
-                        self.inlines(children)
-                    }
-                    Inline::Image(b) => {
-                        let (_, children, _) = &mut **b;
-                        self.inlines(children)
-                    }
-                    // A reference is a link, and a link cannot hold a link.
                     Inline::Note(blocks) => self.blocks(blocks),
-                    _ => {}
+                    // A reference is a link, and a link cannot hold a link.
+                    Inline::Link(_) | Inline::Cite(_) => {}
+                    _ => {
+                        if let Some(children) = inline.children_mut() {
+                            self.inlines(children);
+                        }
+                    }
                 }
             }
             index += 1;

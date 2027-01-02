@@ -22,7 +22,7 @@
 
 use std::mem::take;
 
-use crate::{Block, Caption, Citation, Inline, Meta, MetaValue, Pandoc, Row, Table};
+use crate::{Block, Caption, Inline, Meta, MetaValue, Pandoc, PartMut, Row, Table};
 
 /// A part of the tree that [`drop_deep`] can free without recursion.
 ///
@@ -106,6 +106,13 @@ impl Work {
         }
     }
 
+    fn part(&mut self, part: PartMut<'_>) {
+        match part {
+            PartMut::Inlines(list) | PartMut::ShortCaption(list) => self.inlines(list),
+            PartMut::Blocks(list) | PartMut::Caption(list) => self.blocks(list),
+        }
+    }
+
     fn metas(&mut self, values: impl IntoIterator<Item = MetaValue>) {
         for value in values {
             if !matches!(value, MetaValue::MetaBool(_) | MetaValue::MetaString(_)) {
@@ -126,13 +133,6 @@ impl Work {
             for cell in &mut row.cells {
                 self.blocks(&mut cell.content);
             }
-        }
-    }
-
-    fn citations(&mut self, citations: &mut [Citation]) {
-        for citation in citations {
-            self.inlines(&mut citation.prefix);
-            self.inlines(&mut citation.suffix);
         }
     }
 }
@@ -165,58 +165,13 @@ fn inline_has_containers(inline: &Inline) -> bool {
 
 impl Detach for Block {
     fn detach(&mut self, work: &mut Work) {
-        match self {
-            Block::Plain(inlines) | Block::Para(inlines) => work.inlines(inlines),
-            Block::Header(b) => work.inlines(&mut b.2),
-            Block::LineBlock(lines) => lines.iter_mut().for_each(|line| work.inlines(line)),
-            Block::BlockQuote(blocks) => work.blocks(blocks),
-            Block::Div(b) => work.blocks(&mut b.1),
-            Block::OrderedList(b) => b.1.iter_mut().for_each(|item| work.blocks(item)),
-            Block::BulletList(items) => {
-                items.iter_mut().for_each(|item| work.blocks(item));
-            }
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    work.inlines(term);
-                    definitions.iter_mut().for_each(|d| work.blocks(d));
-                }
-            }
-            Block::Table(table) => table.detach(work),
-            Block::Figure(b) => {
-                work.caption(&mut b.1);
-                work.blocks(&mut b.2);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        }
+        self.each_part_mut(&mut |part| work.part(part));
     }
 }
 
 impl Detach for Inline {
     fn detach(&mut self, work: &mut Work) {
-        match self {
-            Inline::Emph(inlines)
-            | Inline::Underline(inlines)
-            | Inline::Strong(inlines)
-            | Inline::Strikeout(inlines)
-            | Inline::Superscript(inlines)
-            | Inline::Subscript(inlines)
-            | Inline::SmallCaps(inlines)
-            | Inline::Quoted(_, inlines) => work.inlines(inlines),
-            Inline::Link(b) | Inline::Image(b) => work.inlines(&mut b.1),
-            Inline::Span(b) => work.inlines(&mut b.1),
-            Inline::Cite(b) => {
-                work.citations(&mut b.0);
-                work.inlines(&mut b.1);
-            }
-            Inline::Note(blocks) => work.blocks(blocks),
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => {}
-        }
+        self.each_part_mut(&mut |part| work.part(part));
     }
 }
 

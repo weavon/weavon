@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::PartMut;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::text_from;
 
@@ -338,30 +339,12 @@ impl Parser {
                         }
                     }
                 }
-                Block::BlockQuote(xs) => self.assign_header_ids_inner(xs),
-                Block::Div(b) => {
-                    let (_, xs) = &mut **b;
-                    self.assign_header_ids_inner(xs)
-                }
-                Block::BulletList(items) => {
-                    for item in items {
-                        self.assign_header_ids_inner(item);
+                Block::Table(_) | Block::Figure(_) => {}
+                _ => block.each_part_mut(&mut |part| {
+                    if let PartMut::Blocks(blocks) = part {
+                        self.assign_header_ids_inner(blocks);
                     }
-                }
-                Block::OrderedList(b) => {
-                    let (_, items) = &mut **b;
-                    for item in items {
-                        self.assign_header_ids_inner(item);
-                    }
-                }
-                Block::DefinitionList(items) => {
-                    for (_, defs) in items {
-                        for def in defs {
-                            self.assign_header_ids_inner(def);
-                        }
-                    }
-                }
-                _ => {}
+                }),
             }
         }
     }

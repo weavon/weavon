@@ -274,36 +274,15 @@ pub(super) fn release_bookmarks(inlines: &mut Vec<Inline>) {
 
 fn children(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
     match inline {
-        Inline::Emph(v)
-        | Inline::Strong(v)
-        | Inline::Underline(v)
-        | Inline::Strikeout(v)
-        | Inline::SmallCaps(v)
-        | Inline::Superscript(v)
-        | Inline::Subscript(v) => Some(v),
-        Inline::Span(b) => Some(&mut b.1),
-        Inline::Cite(b) => Some(&mut b.1),
-        Inline::Link(b) => Some(&mut b.1),
-        _ => None,
+        Inline::Quoted(..) | Inline::Image(_) => None,
+        _ => inline.children_mut(),
     }
 }
 
 fn depth(inline: &Inline) -> usize {
-    let content = match inline {
-        Inline::Emph(v)
-        | Inline::Strong(v)
-        | Inline::Underline(v)
-        | Inline::Strikeout(v)
-        | Inline::SmallCaps(v)
-        | Inline::Superscript(v)
-        | Inline::Subscript(v)
-        | Inline::Quoted(_, v) => v,
-        Inline::Span(b) => &b.1,
-        Inline::Cite(b) => &b.1,
-        Inline::Link(b) | Inline::Image(b) => &b.1,
-        _ => return 0,
-    };
-    1 + content.iter().map(depth).max().unwrap_or(0)
+    inline.children().map_or(0, |content| {
+        1 + content.iter().map(depth).max().unwrap_or(0)
+    })
 }
 
 fn is_change_span(wrapper: &Inline) -> bool {

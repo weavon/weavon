@@ -138,25 +138,6 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
                 code.push_cold(close);
                 continue;
             }
-            Inline::Emph(inner) => Inline::Emph(code_inlines(inner)),
-            Inline::Strong(inner) => Inline::Strong(code_inlines(inner)),
-            Inline::SmallCaps(inner) => Inline::SmallCaps(code_inlines(inner)),
-            Inline::Underline(inner) => Inline::Underline(code_inlines(inner)),
-            Inline::Strikeout(inner) => Inline::Strikeout(code_inlines(inner)),
-            Inline::Superscript(inner) => Inline::Superscript(code_inlines(inner)),
-            Inline::Subscript(inner) => Inline::Subscript(code_inlines(inner)),
-            Inline::Span(b) => {
-                let (attr, inner) = *b;
-                Inline::span(attr, code_inlines(inner))
-            }
-            Inline::Link(b) => {
-                let (attr, inner, target) = *b;
-                Inline::link(attr, code_inlines(inner), target)
-            }
-            Inline::Image(b) => {
-                let (attr, inner, target) = *b;
-                Inline::image(attr, code_inlines(inner), target)
-            }
             Inline::Note(blocks) => {
                 let blocks = blocks
                     .into_iter()
@@ -168,7 +149,13 @@ fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
                     .collect();
                 Inline::Note(blocks)
             }
-            other => other,
+            Inline::Cite(_) => inline,
+            mut other => {
+                if let Some(inner) = other.children_mut() {
+                    *inner = code_inlines(std::mem::take(inner));
+                }
+                other
+            }
         };
         flush_code(code, out);
         out.push(converted);

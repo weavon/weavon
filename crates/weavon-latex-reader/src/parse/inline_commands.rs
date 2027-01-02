@@ -913,29 +913,11 @@ fn change_case(
                 }
             }
             Inline::Str(text) => change(text),
-            Inline::Emph(children)
-            | Inline::Strong(children)
-            | Inline::Underline(children)
-            | Inline::Strikeout(children)
-            | Inline::Superscript(children)
-            | Inline::Subscript(children)
-            | Inline::SmallCaps(children)
-            | Inline::Quoted(_, children) => {
-                change_case(children, change, remove_protection);
+            _ => {
+                if let Some(children) = inline.children_mut() {
+                    change_case(children, change, remove_protection);
+                }
             }
-            Inline::Span(b) => {
-                let (_, children) = &mut **b;
-                change_case(children, change, remove_protection);
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, children, _) = &mut **b;
-                change_case(children, change, remove_protection);
-            }
-            Inline::Cite(b) => {
-                let (_, children) = &mut **b;
-                change_case(children, change, remove_protection);
-            }
-            _ => {}
         }
         out.push(inline);
     }

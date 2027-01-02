@@ -293,7 +293,7 @@ fn take_parts(output: &mut Output, pending: &mut Vec<Output>) {
         Output::Literal(inlines) => {
             if inlines
                 .iter()
-                .any(|inline| children(inline).is_some() || matches!(inline, Inline::Note(_)))
+                .any(|inline| inline.children().is_some() || matches!(inline, Inline::Note(_)))
             {
                 weavon_ast::drop_deep(std::mem::take(inlines));
             }
@@ -587,49 +587,6 @@ pub fn add_hyperlink(url: &str, inlines: Vec<Inline>) -> Vec<Inline> {
     ))
 }
 
-pub(crate) fn children(inline: &Inline) -> Option<&Vec<Inline>> {
-    match inline {
-        Inline::Emph(parts)
-        | Inline::Underline(parts)
-        | Inline::Strong(parts)
-        | Inline::Strikeout(parts)
-        | Inline::Superscript(parts)
-        | Inline::Subscript(parts)
-        | Inline::SmallCaps(parts)
-        | Inline::Quoted(_, parts) => Some(parts),
-        Inline::Cite(b) => {
-            let (_, parts) = &**b;
-            Some(parts)
-        }
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, parts, _) = &**b;
-            Some(parts)
-        }
-        Inline::Span(b) => {
-            let (_, parts) = &**b;
-            Some(parts)
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
-    match inline {
-        Inline::Emph(parts)
-        | Inline::Underline(parts)
-        | Inline::Strong(parts)
-        | Inline::Strikeout(parts)
-        | Inline::Superscript(parts)
-        | Inline::Subscript(parts)
-        | Inline::SmallCaps(parts)
-        | Inline::Quoted(_, parts) => Some(parts),
-        Inline::Cite(b) => Some(&mut b.1),
-        Inline::Link(b) | Inline::Image(b) => Some(&mut b.1),
-        Inline::Span(b) => Some(&mut b.1),
-        _ => None,
-    }
-}
-
 /// Checks that no inline and no block of a note is nested deeper than
 /// `max_depth`, with a heap stack.
 pub fn check_depth(inlines: &[Inline], max_depth: usize) -> Result<(), TooDeep> {
@@ -642,7 +599,7 @@ fn map_text(inlines: &mut [Inline], f: &dyn Fn(&str) -> String) {
     while let Some(inline) = pending.pop() {
         if let Inline::Str(text) = inline {
             *text = weavon_core::shared::text_owned(f(text));
-        } else if let Some(parts) = children_mut(inline) {
+        } else if let Some(parts) = inline.children_mut() {
             pending.extend(parts.iter_mut());
         }
     }
@@ -721,7 +678,7 @@ fn drop_edge(
                 }
             }
             other => {
-                if let Some(parts) = children_mut(other) {
+                if let Some(parts) = other.children_mut() {
                     drop_edge(f, parts, from_end, at_edge, changed);
                 }
             }
@@ -736,7 +693,7 @@ fn drop_edge(
 fn remove_empty_strs(inlines: &mut Vec<Inline>) {
     inlines.retain(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
     for inline in inlines.iter_mut() {
-        if let Some(parts) = children_mut(inline) {
+        if let Some(parts) = inline.children_mut() {
             remove_empty_strs(parts);
         }
     }

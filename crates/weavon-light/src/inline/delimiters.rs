@@ -581,7 +581,7 @@ impl Parser<'_> {
                         self.resolve_notes(xs, depth + 1)?;
                     }
                 }
-            } else if let Some(children) = super::children(x) {
+            } else if let Some(children) = x.children_mut() {
                 self.resolve_notes(children, depth + 1)?;
             }
         }
