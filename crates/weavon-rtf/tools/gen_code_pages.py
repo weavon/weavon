@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the packed LZMA1 RTF code-page tables in src/lexer/windows.rs."""
+"""Generate the packed LZMA1 RTF code-page tables in src/lexer/code_pages.bin."""
 
 import lzma
 import struct
@@ -71,71 +71,9 @@ def pack_tables() -> bytes:
     return struct.pack("<I", len(raw)) + coded[1:]
 
 
-def render(packed: bytes) -> str:
-    hex_lines = []
-    for start in range(0, len(packed), 16):
-        chunk = ", ".join(f"0x{byte:02x}" for byte in packed[start : start + 16])
-        hex_lines.append(f"    {chunk},")
-    packed_block = "\n".join(hex_lines)
-    return (
-        "use std::sync::LazyLock;\n"
-        "\n"
-        "pub(super) const PAGE_COUNT: usize = 11;\n"
-        "pub(super) const MAC_IDX: usize = 0;\n"
-        "pub(super) const PC_IDX: usize = 1;\n"
-        "pub(super) const PCA_IDX: usize = 2;\n"
-        "\n"
-        "const PACKED: &[u8] = &[\n"
-        f"{packed_block}\n"
-        "];\n"
-        "\n"
-        "static TABLES: LazyLock<Box<[[u16; 128]; PAGE_COUNT]>> = LazyLock::new(|| {\n"
-        "    let mut tables = Box::new([[0u16; 128]; PAGE_COUNT]);\n"
-        "    let Some(raw) = weavon_data::lzma_decompress_prefix(PACKED, PAGE_COUNT * 128 * 2) else {\n"
-        "        return tables;\n"
-        "    };\n"
-        "    if raw.len() != PAGE_COUNT * 128 * 2 {\n"
-        "        return tables;\n"
-        "    }\n"
-        "    for (page, dst) in tables.iter_mut().enumerate() {\n"
-        "        let base = page * 256;\n"
-        "        let mut acc = 0u16;\n"
-        "        for (i, slot) in dst.iter_mut().enumerate() {\n"
-        "            let v = u16::from_le_bytes([raw[base + 2 * i], raw[base + 2 * i + 1]]);\n"
-        "            *slot = if page <= PC_IDX {\n"
-        "                acc = acc.wrapping_add(v);\n"
-        "                acc\n"
-        "            } else {\n"
-        "                v\n"
-        "            };\n"
-        "        }\n"
-        "    }\n"
-        "    let pc = tables[PC_IDX];\n"
-        "    for (dst, base) in tables[PCA_IDX].iter_mut().zip(pc) {\n"
-        "        *dst = dst.wrapping_add(base);\n"
-        "    }\n"
-        "    for table in &mut tables[3..] {\n"
-        "        for (i, dst) in table.iter_mut().enumerate() {\n"
-        "            let base = if i < 32 {\n"
-        "                super::ANSI[i]\n"
-        "            } else {\n"
-        "                (128 + i) as u16\n"
-        "            };\n"
-        "            *dst = dst.wrapping_add(base);\n"
-        "        }\n"
-        "    }\n"
-        "    tables\n"
-        "});\n"
-        "\n"
-        "pub(super) fn lookup(page: usize, index: usize) -> u16 {\n"
-        "    TABLES[page][index]\n"
-        "}\n"
-    )
-
-
 def main() -> None:
-    output = Path(__file__).resolve().parents[1] / "src/lexer/windows.rs"
-    output.write_text(render(pack_tables()), encoding="utf-8", newline="\n")
+    output = Path(__file__).resolve().parents[1] / "src/lexer/code_pages.bin"
+    output.write_bytes(pack_tables())
 
 
 if __name__ == "__main__":

@@ -16,10 +16,14 @@
 //! assert_eq!(ucd::general_category_15_1('\u{1C89}'), GeneralCategory::NotAssigned);
 //! ```
 
-mod table;
-
 use std::sync::OnceLock;
-use table::{ASCII_CATS, PACKED_RUNS, RUN_COUNT};
+
+/// The number of runs of equal categories in `PACKED_RUNS`.
+const RUN_COUNT: usize = 4115;
+
+/// The category of each ASCII character. `weavon-ast/tools/ucd_table.py` writes both files.
+static ASCII_CATS: &[u8; 128] = include_bytes!("ucd/ascii.bin");
+static PACKED_RUNS: &[u8] = include_bytes!("ucd/runs.bin");
 
 /// Reads `PACKED_RUNS` in the format of `weavon-ast/tools/ucd_table.py`.
 fn decode_runs() -> Box<[u32]> {

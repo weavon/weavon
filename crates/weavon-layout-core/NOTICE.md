@@ -3,8 +3,8 @@
 This crate contains material from the projects below. Each one keeps its own
 licence. The rest of the crate has the licence `MIT OR Apache-2.0`.
 
-- The streaming layout sink, width rules, and character width table (`src/sink.rs`, `src/sink/`, `src/width.rs`, `src/tables.rs`), ported from `doclayout` 0.6 (BSD-3-Clause).
-- The first code points of the base emoji (`src/tables.rs`), from `emojis` 0.1.5 `baseEmojis` (BSD-3-Clause).
+- The streaming layout sink, width rules, and character width table (`src/sink.rs`, `src/sink/`, `src/width.rs`, `data/ranges.tsv`), ported from `doclayout` 0.6 (BSD-3-Clause).
+- The first code points of the base emoji (`data/emoji.tsv`), from `emojis` 0.1.5 `baseEmojis` (BSD-3-Clause).
 
 ## `doclayout` 0.6
 

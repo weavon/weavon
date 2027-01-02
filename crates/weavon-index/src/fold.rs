@@ -5,10 +5,9 @@ use std::sync::LazyLock;
 
 use weavon_core::shared::{canonical_decomposition, nfc, nfc_with_spans};
 
-use crate::fold_table;
-
+/// The mapping that `tools/nfkc_casefold.py` writes to `fold.bin`.
 static MAPPING: LazyLock<RangeTable> = LazyLock::new(|| {
-    let text = weavon_data::lzma_decompress_prefix(&fold_table::MAPPING, fold_table::TEXT_BYTES)
+    let text = weavon_data::lzma_decompress_prefix(include_bytes!("fold.bin"), usize::MAX)
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .unwrap_or_default();
     RangeTable::unpack(&text)

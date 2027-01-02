@@ -10,7 +10,7 @@ licence. The rest of the crate has the licence `MIT OR Apache-2.0`.
 - Also ported: the single quote rule after a bracket pair (`src/inlines.rs`, from `fixSingleQuote` of `Commonmark/Inlines.hs`) and the table row rules (`src/blocks.rs`, from `pCells` and `pipeTableBlockSpec` of `Commonmark/Extensions/PipeTable.hs`).
 - Also ported: the blank line rules of the finalizers of `listItemSpec` and `listSpec` (`src/blocks.rs`, `src/blocks/incorporate.rs`, `Commonmark/Blocks.hs`); `linkPath` (`src/inlines.rs`, `Commonmark/Extensions/Autolink.hs`); the item start and the blank line rules of `taskListItemBlockSpec` (`src/blocks.rs`, `Commonmark/Extensions/TaskList.hs`); `pEscaped`, the link destination, title and label scanners (`src/scan.rs`, `Commonmark/Inlines.hs`); the absolute bottom of `processBs` (`src/inlines.rs`, `Commonmark/Inlines.hs`).
 - The URI scheme list `crates/weavon-commonmark-cold/src/schemes.rs`: the value `schemes` of `Commonmark/Extensions/RebaseRelativePaths.hs`, `commonmark-extensions` 0.2.7.3 (BSD-3-Clause).
-- The ranges of the general categories Mn, Mc and Me in `crates/weavon-ast-core/src/ucd.rs` and `crates/weavon-ast-core/src/ucd/table.rs` (re-exported through `crates/weavon-commonmark-cold/src/marks.rs`): Unicode Character Database 16.0.0, through the Python module `unicodedata` (Unicode License v3).
+- The ranges of the general categories Mn, Mc and Me in `crates/weavon-ast-core/src/ucd.rs` and `crates/weavon-ast-core/src/ucd/runs.bin` (re-exported through `crates/weavon-commonmark-cold/src/marks.rs`): Unicode Character Database 16.0.0, through the Python module `unicodedata` (Unicode License v3).
 
 ## `commonmark-hs` (`commonmark`, `commonmark-extensions`, `commonmark-pandoc`)
 

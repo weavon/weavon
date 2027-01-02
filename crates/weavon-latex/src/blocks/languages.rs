@@ -2,8 +2,8 @@ use super::*;
 
 /// Each class with its `listings` name, without regard to the case of the class.
 fn listings_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
-    crate::lang::listings_table()
-        .split(' ')
+    crate::lang::LISTINGS
+        .lines()
         .map(|row| row.split_once('=').unwrap_or((row, row)))
 }
 

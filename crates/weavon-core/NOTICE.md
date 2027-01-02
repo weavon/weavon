@@ -1,7 +1,7 @@
 # Third-party notices for `weavon-core`
 
 This crate contains data from the projects below, in
-`src/shared/tables.rs` and `src/shared/nfc_tables.rs`. Each project keeps its own licence. The rest of the
+`src/shared/tables.rs` and `data/nfc_tables.rs`. Each project keeps its own licence. The rest of the
 crate has the licence `MIT OR Apache-2.0`.
 
 - The HTML entity table: `commonmark` 0.3.1 (BSD-3-Clause), which takes it from TagSoup (BSD-3-Clause).

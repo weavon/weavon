@@ -12,7 +12,8 @@ The files come from the Unicode Character Database 18.0.0. The measurement
   (SHA-256 c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e)
 
 Outputs:
-  - crates/weavon-core/src/shared/nfc_tables.rs: the quick-check table;
+  - crates/weavon-core/src/shared/nfc_plane_0.bin and nfc_plane_1.bin: the
+    quick-check tables;
   - crates/weavon-core/data/nfc_tables.rs: the cold tables, which `build.rs`
     compresses;
   - crates/weavon-core/tests/nfc_oracle.json: inputs and the `Str` text that
@@ -23,6 +24,7 @@ Outputs:
 import json
 import os
 import random
+import struct
 import subprocess
 import sys
 
@@ -30,7 +32,7 @@ from rust_pack import pack, span, write_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLES = os.path.join(HERE, "..", "data", "nfc_tables.rs")
-QUICK_TABLE = os.path.join(HERE, "..", "src", "shared", "nfc_tables.rs")
+QUICK_TABLE = os.path.join(HERE, "..", "src", "shared", "nfc_plane_%d.bin")
 DATA = os.path.join(HERE, "..", "tests", "nfc_oracle.json")
 PANDOC = os.environ.get("WEAVON_ORACLE_PANDOC")
 HANGUL = range(0xAC00, 0xAC00 + 11172)
@@ -122,14 +124,6 @@ def write_decompositions(out, full):
     out.write("];\n\n")
 
 
-DOCS = (
-    "/// Runs of the characters from U+0300 to U+FFFF that can change in NFC: with a\n"
-    "/// decomposition, a combining class, or a place as the second character of a\n"
-    "/// composition. `packed::in_runs` reads them.\n",
-    "\n/// The same runs for plane 1.\n",
-)
-
-
 def write_tables(classes, decompositions, pairs):
     full = {c: full_decomposition(c, decompositions) for c in decompositions}
     unsafe = set(classes) | set(full) | {second for _, second, _ in pairs}
@@ -150,18 +144,12 @@ def write_tables(classes, decompositions, pairs):
         for first, second, code in pairs:
             out.write("    (%s, %s, %s),\n" % (rust_char(first), rust_char(second), rust_char(code)))
         out.write("];\n")
-    with open(QUICK_TABLE, "w", encoding="utf-8") as out:
-        out.write("//! The quick-check table for NFC from the Unicode Character Database 18.0.0.\n")
-        out.write("//! `tools/shared_nfc.py` writes this file. Do not edit it.\n\n")
-        for plane, name in ((0, "UNSAFE"), (1, "PLANE_1_UNSAFE")):
-            rows = byte_runs(code_ranges(c & 0xFFFF for c in unsafe if c >> 16 == plane and c >= 0x300))
-            out.write(DOCS[plane])
-            out.write("pub(super) static %s: [[u8; 3]; %d] = [\n" % (name, len(rows)))
-            for low, more in rows:
-                out.write("    [0x%02X, 0x%02X, %d],\n" % (low & 0xFF, low >> 8, more))
-            out.write("];\n")
-        if code_ranges(c for c in unsafe if c >> 16 > 1) != [[0x2F800, 0x2FA1D]]:
-            sys.exit("change `is_unsafe` in nfc.rs for the characters after plane 1")
+    for plane in (0, 1):
+        rows = byte_runs(code_ranges(c & 0xFFFF for c in unsafe if c >> 16 == plane and c >= 0x300))
+        with open(QUICK_TABLE % plane, "wb") as out:
+            out.write(b"".join(struct.pack("<HB", low, more) for low, more in rows))
+    if code_ranges(c for c in unsafe if c >> 16 > 1) != [[0x2F800, 0x2FA1D]]:
+        sys.exit("change `is_unsafe` in nfc.rs for the characters after plane 1")
 
 
 def test_inputs(classes, decompositions, exclusions):

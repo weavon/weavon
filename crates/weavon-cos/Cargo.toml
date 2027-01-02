@@ -11,11 +11,15 @@ authors.workspace = true
 
 [features]
 default = ["document"]
-document = ["dep:weavon-core", "dep:flate2"]
+document = ["dep:weavon-buildutil", "dep:weavon-core", "dep:weavon-data", "dep:flate2"]
 
 [dependencies]
 weavon-core = { workspace = true, optional = true }
+weavon-data = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
+
+[build-dependencies]
+weavon-buildutil = { workspace = true, optional = true }
 
 [[test]]
 name = "cos"

@@ -10,12 +10,15 @@ mod header;
 pub use header::Version;
 
 #[cfg(feature = "document")]
-#[macro_use]
-mod cold_text;
+#[macro_use(cold, say)]
+extern crate weavon_data;
+
 #[cfg(feature = "document")]
 mod assemble;
 #[cfg(feature = "document")]
 mod cmap;
+#[cfg(feature = "document")]
+mod cold_text;
 #[cfg(feature = "document")]
 mod content;
 #[cfg(feature = "document")]
