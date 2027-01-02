@@ -13,6 +13,8 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 #[cfg(unix)]
 mod tool_path;
 
@@ -22,7 +24,7 @@ const MARKING_WRITER: &str = "function Writer(doc, opts) local f = io.open('RAN'
 
 const MARKING_READER: &str = "function Reader(input, opts) local f = io.open('RAN', 'w') f:write('x') f:close() return pandoc.Pandoc({pandoc.Para({pandoc.Str('PLANTED')})}) end\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 struct Run {
     code: i32,
@@ -32,15 +34,8 @@ struct Run {
 
 impl Work {
     fn new(name: &str, config: &str) -> Work {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-config-untrusted-{name}-{}",
-            std::process::id()
-        ));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("the old work folder is removed");
-        }
-        let config_search_stop = dir.join(".git");
-        std::fs::create_dir_all(config_search_stop).expect("the work folder is made");
+        let config_search_stop = ".git";
+        let dir = Folder::new(&format!("config-untrusted-{name}")).with(config_search_stop);
         let work = Work(dir);
         work.write("proj/weavon.yaml", config);
         work.write("proj/sub/doc.md", "hello\n");
@@ -91,12 +86,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
             stderr: String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n"),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

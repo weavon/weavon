@@ -11,6 +11,7 @@ use weavon::pack::{
     SIGNATURE_LEN, SigningKey,
 };
 use weavon::revision::Sha256Digest;
+use weavon_testkit::folder::Folder;
 
 pub(crate) const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 pub(crate) const REFUSED: i32 = 4;
@@ -146,14 +147,11 @@ pub(crate) fn plugin_index(sequence: u64, packs: &[(&str, PackKind, &[u8])]) -> 
     index_of(sequence, packs)
 }
 
-pub(crate) struct Work(pub(crate) PathBuf);
+pub(crate) struct Work(pub(crate) Folder);
 
 impl Work {
     pub(crate) fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-setup-plugin-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("from")).unwrap();
+        let dir = Folder::new(&format!("setup-plugin-{name}")).with("from");
         let work = Work(dir);
         work.trust(&[&root()]);
         work
@@ -161,7 +159,7 @@ impl Work {
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         name.split('/')
-            .fold(self.0.clone(), |path, part| path.join(part))
+            .fold(self.0.to_path_buf(), |path, part| path.join(part))
     }
 
     pub(crate) fn packs(&self) -> PathBuf {
@@ -269,12 +267,6 @@ impl Work {
             .collect();
         files.sort();
         Some(files)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

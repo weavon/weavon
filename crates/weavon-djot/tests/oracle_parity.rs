@@ -5,46 +5,26 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::{
-    env, fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::fs;
 
-use serde_json::Value;
 use weavon_ast::{Block, Pandoc, json};
 use weavon_core::{Context, FormatSpec, Reader, ReaderOptions, Sources, WriterOptions};
+use weavon_testkit::parity::{
+    self, document_difference, env_path, success, suite_dir, text_difference,
+};
 
 fn oracle(args: &[&str], input: &str) -> (String, String) {
-    let mut child = Command::new(env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .current_dir(test_dir())
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (
-        String::from_utf8(output.stdout).unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
-    )
+    let output = parity::oracle(args, input, &suite_dir());
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    (success(output).unwrap(), stderr)
 }
 
-fn test_dir() -> PathBuf {
-    PathBuf::from(env::var_os("WEAVON_PANDOC_SRC").unwrap()).join("test")
+fn ast(expected: &str, actual: &Pandoc) {
+    assert_eq!(document_difference(expected, actual), None);
+}
+
+fn equal_text(expected: &str, actual: &str) {
+    assert_eq!(text_difference(expected, actual), None);
 }
 
 fn read(input: &str, context: &mut Context) -> Pandoc {
@@ -69,71 +49,10 @@ fn write(doc: &Pandoc, options: &WriterOptions) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn check(expected: &Value, actual: &Value, path: &str) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    if expected.get("t").is_some() && expected.get("t") != actual.get("t") {
-        return Some(format!(
-            "{path}: expected {}, got {}",
-            short(&expected.to_string()),
-            short(&actual.to_string())
-        ));
-    }
-    match (expected, actual) {
-        (Value::Array(a), Value::Array(b)) => {
-            for (index, (a, b)) in a.iter().zip(b).enumerate() {
-                if let Some(diff) = check(a, b, &format!("{path}/{index}")) {
-                    return Some(diff);
-                }
-            }
-            Some(format!(
-                "{path}: lengths {} and {}.\nExpected {}\nActual {}",
-                a.len(),
-                b.len(),
-                short(&expected.to_string()),
-                short(&actual.to_string())
-            ))
-        }
-        (Value::Object(a), Value::Object(b)) => a
-            .iter()
-            .find_map(|(key, a)| check(a, &b[key], &format!("{path}/{key}")))
-            .or_else(|| Some(format!("{path}: different keys"))),
-        _ => Some(format!(
-            "{path}: expected {}, got {}",
-            short(&expected.to_string()),
-            short(&actual.to_string())
-        )),
-    }
-}
-
-fn short(value: &str) -> String {
-    value.chars().take(280).collect()
-}
-
-fn ast(expected: &str, actual: &Pandoc) {
-    let expected: Value = serde_json::from_str(expected).unwrap();
-    let actual: Value = serde_json::from_str(&json::to_json(actual)).unwrap();
-    let difference = check(&expected, &actual, "");
-    assert!(difference.is_none(), "{}", difference.unwrap_or_default());
-}
-
-fn equal_text(expected: &str, actual: &str) {
-    let differences = expected
-        .lines()
-        .zip(actual.lines())
-        .enumerate()
-        .filter(|(_, (a, b))| a != b)
-        .take(3)
-        .collect::<Vec<_>>();
-    assert!(differences.is_empty(), "{differences:?}");
-    assert_eq!(expected.len(), actual.len());
-}
-
 #[test]
 #[ignore = "Requires the Pandoc oracle and corpus"]
 fn corpus() {
-    let root = PathBuf::from(env::var_os("WEAVON_CORPUS").unwrap());
+    let root = env_path("WEAVON_CORPUS");
     let mut failures = Vec::new();
     for name in ["advanced", "cli", "corelang", "formats", "intro"] {
         let source = fs::read_to_string(root.join(format!("jaq-{name}.dj"))).unwrap();
@@ -162,14 +81,14 @@ fn corpus() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and fixtures"]
 fn fixture_reader() {
-    let input = fs::read_to_string(test_dir().join("djot-reader.djot")).unwrap();
-    let native = fs::read_to_string(test_dir().join("djot-reader.native")).unwrap();
+    let input = fs::read_to_string(suite_dir().join("djot-reader.djot")).unwrap();
+    let native = fs::read_to_string(suite_dir().join("djot-reader.native")).unwrap();
     let (expected, _) = oracle(&["-f", "native", "-t", "json"], &native);
     ast(&expected, &read(&input, &mut Context::pure()));
 }
 
 fn writer_fixture(name: &str, standalone: bool) {
-    let native = fs::read_to_string(test_dir().join(format!("{name}.native"))).unwrap();
+    let native = fs::read_to_string(suite_dir().join(format!("{name}.native"))).unwrap();
     let (json, _) = oracle(&["-f", "native", "-t", "json"], &native);
     let doc = json::from_json(&json).unwrap();
     let mut options = WriterOptions::default();
@@ -185,7 +104,7 @@ fn writer_fixture(name: &str, standalone: bool) {
             .unwrap(),
         );
     }
-    let expected = fs::read_to_string(test_dir().join(format!("{name}.djot"))).unwrap();
+    let expected = fs::read_to_string(suite_dir().join(format!("{name}.djot"))).unwrap();
     let actual = write(&doc, &options);
     equal_text(&expected, &actual);
 }
@@ -205,40 +124,18 @@ fn fixture_tables() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and command fixtures"]
 fn command_cases() {
-    let script = r#"
-import json, os, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-cases = suite.Discovery()
-suite.discover_commands(sys.argv[2], cases)
-names = {'10459.md','10984.md','11014.md','5793.md','mdoc-Bl-column.md'}
-print(json.dumps([case.__dict__ for case in cases.cases
-    if case.id.split('/')[-1].split('#')[0] in names]))
-"#;
-    let tools = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let output = Command::new("python3")
-        .args(["-B", "-c", script])
-        .arg(tools)
-        .arg(test_dir())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let cases: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let names = "'10459.md', '10984.md', '11014.md', '5793.md', 'mdoc-Bl-column.md'";
+    let cases = parity::command_cases(&format!(
+        "case.id.split('/')[-1].split('#')[0] in {{{names}}}"
+    ));
     assert_eq!(cases.len(), 7);
     let mut failed = Vec::new();
     for case in cases {
-        let id = case["id"].as_str().unwrap();
-        let command = case["command"].as_str().unwrap();
-        let input = case["stdin"].as_str().unwrap();
-        let expected = case["expected"].as_str().unwrap();
-        let args = command.split_whitespace().skip(1).collect::<Vec<_>>();
+        let (id, input, expected) = (&case.id, case.stdin.as_str(), &case.expected);
+        let args = case.args();
         let (oracle_output, stderr) = oracle(&args, input);
         assert!(stderr.is_empty());
-        assert_eq!(oracle_output, expected);
+        assert_eq!(&oracle_output, expected);
         if std::panic::catch_unwind(|| {
             let from = args[args.iter().position(|arg| *arg == "-f").unwrap() + 1];
             let to = args[args.iter().position(|arg| *arg == "-t").unwrap() + 1];

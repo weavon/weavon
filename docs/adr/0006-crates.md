@@ -82,6 +82,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-tagsoup` | 1 |  |
 | `weavon-tagsoup-core` | 1 |  |
 | `weavon-templates` | 1 |  |
+| `weavon-testkit` | 1 |  |
 | `weavon-trust` | 1 |  |
 | `weavon-typeset` | 1 |  |
 | `weavon-understand` | 1 |  |

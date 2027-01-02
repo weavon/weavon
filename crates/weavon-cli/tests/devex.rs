@@ -9,32 +9,23 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use weavon_testkit::folder::Folder;
+
 #[cfg(unix)]
 mod tool_path;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir = std::env::temp_dir().join(format!("weavon-devex-{name}-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("the old work folder is removed");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("the work folder is made");
-        Work(dir)
+        Work(Folder::new(&format!("devex-{name}")).with(".git"))
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

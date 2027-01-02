@@ -753,7 +753,7 @@ pub fn expand_diagrams_with_cache(
             },
         };
         emit_fallbacks(&kind, warnings, own_span, text, search_from, context);
-        *block = diagram_block(attr, &kind, &key, svg, options.output, context);
+        *block = drawing_block("diagram", attr, &kind, &key, svg, options.output, context);
     }
     walk_blocks_mut(&mut doc.blocks, |block| {
         visit(
@@ -868,13 +868,19 @@ pub(crate) fn find_span(
 
 /// Returns the media bag path of a drawing with a cache key.
 pub fn media_path(key: &str) -> String {
-    let prefix = prefix(key, 12);
-    weavon_ast::join_text!("media/diagram-", prefix, ".svg")
+    drawing_path("diagram", key)
 }
 
-/// Makes the block that holds a drawing. [`DiagramOutput::MediaBagSvg`]
-/// puts the drawing into the media bag of the context.
-fn diagram_block(
+/// Returns the media bag path of a drawing of a class, `diagram` or `chart`.
+pub(crate) fn drawing_path(class: &str, key: &str) -> String {
+    let prefix = prefix(key, 12);
+    weavon_ast::join_text!("media/", class, "-", prefix, ".svg")
+}
+
+/// Makes the block that holds a drawing of a class, `diagram` or `chart`.
+/// [`DiagramOutput::MediaBagSvg`] puts the drawing into the media bag of the context.
+pub(crate) fn drawing_block(
+    class: &str,
     attr: &Attr,
     kind: &str,
     key: &str,
@@ -892,7 +898,7 @@ fn diagram_block(
             return Block::div(
                 Attr {
                     id: attr.id.clone(),
-                    classes: vec![tf("diagram")],
+                    classes: vec![tf(class)],
                     attributes: Vec::new(),
                 },
                 vec![raw],
@@ -902,7 +908,7 @@ fn diagram_block(
             weavon_ast::join_text!("data:image/svg+xml;base64,", base64(svg.as_bytes()))
         }
         DiagramOutput::MediaBagSvg => {
-            let path = media_path(key);
+            let path = drawing_path(class, key);
             context.media.insert(
                 path.clone(),
                 MediaItem {
@@ -918,7 +924,7 @@ fn diagram_block(
         .iter()
         .find(|(key, _)| key == "alt")
         .map_or_else(
-            || weavon_ast::join_text!(kind, " diagram"),
+            || weavon_ast::join_text!(kind, " ", class),
             |(_, value)| value.to_string(),
         );
     Block::Para(vec![Inline::image(

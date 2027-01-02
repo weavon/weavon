@@ -6,8 +6,9 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
+
+use weavon_testkit::folder::Folder;
 
 const CJK_FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -27,15 +28,11 @@ enum Fonts {
     System,
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str, fonts: Fonts) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-pdf-fonts-{name}-{fonts:?}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = Folder::new(&format!("pdf-fonts-{name}-{fonts:?}"));
         let folder = match fonts {
             Fonts::Pack => "data/pandoc/fonts",
             Fonts::System => USER_FONTS,
@@ -82,12 +79,6 @@ impl Work {
             stderr.contains("Term 1 remains in the text of page 1."),
             "{fonts:?} {text} is not in {file}: {stderr}"
         );
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

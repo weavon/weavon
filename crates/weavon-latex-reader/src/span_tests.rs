@@ -1,7 +1,8 @@
 //! Tests of the source spans of `Context::track_source_spans`.
 
-use weavon_ast::source::{NodePath, SpanTable, resolve};
+use weavon_ast::source::SpanTable;
 use weavon_core::{Context, ReaderOptions, Sources, default_extensions};
+use weavon_testkit::spans::{assert_spans_keep_the_document, dump, span_text};
 
 fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     let mut options = ReaderOptions::default();
@@ -13,49 +14,16 @@ fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     (doc, context.span_table().clone())
 }
 
-fn dump(text: &str) -> Vec<String> {
-    let (doc, map) = read(text, true);
-    assert!(
-        map.invalid_spans(text).is_empty(),
-        "{:?}",
-        map.invalid_spans(text)
-    );
-    map.iter()
-        .map(|(path, entry)| {
-            let node = resolve(&doc.blocks, path).map(|n| n.kind());
-            assert_eq!(node, Some(entry.kind), "{path}");
-            format!(
-                "{path} {:?} {:?}",
-                entry.kind,
-                entry.span.slice(text).unwrap_or("?")
-            )
-        })
-        .collect()
-}
-
-fn span_text<'t>(map: &SpanTable, text: &'t str, path: &[u32]) -> Option<&'t str> {
-    map.get(&NodePath::from_indices(path.iter().copied()))?
-        .slice(text)
-}
-
 const SAMPLE: &str = "\\newcommand{\\foo}{bar}\n\\section{Intro \\emph{é}}\\label{sec:intro}\n\nSome \\texttt{code} and \\href{http://x}{a link} with $x^2$ and \\foo.\n\n\\begin{itemize}\n\\item one\n\\item two \\textbf{b}\n\\end{itemize}\n\n\\begin{quote}\nquoted\n\\end{quote}\n\n\\begin{verbatim}\nfn x() {}\n\\end{verbatim}\n";
 
 #[test]
 fn spans_do_not_change_the_document() {
-    let (plain, map) = read(SAMPLE, false);
-    assert!(map.is_empty());
-    let (tracked, map) = read(SAMPLE, true);
-    assert!(!map.is_empty());
-    assert_eq!(plain, tracked);
-    assert_eq!(
-        weavon_ast::json::to_json(&plain),
-        weavon_ast::json::to_json(&tracked)
-    );
+    assert_spans_keep_the_document(&read, SAMPLE);
 }
 
 #[test]
 fn commands_and_environments_have_exact_spans() {
-    let entries = dump(SAMPLE);
+    let entries = dump(&read, SAMPLE);
     let (_, map) = read(SAMPLE, true);
     let at = |path: &[u32]| span_text(&map, SAMPLE, path);
     assert_eq!(
@@ -96,7 +64,7 @@ fn commands_and_environments_have_exact_spans() {
 #[test]
 fn the_blocks_of_a_document_environment_keep_their_spans() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\section{One}\nText.\n\\section{Two}\n\\end{document}\n";
-    let entries = dump(text);
+    let entries = dump(&read, text);
     assert!(
         entries.contains(&r#"/0 Header "\\section{One}""#.to_owned()),
         "{entries:?}"

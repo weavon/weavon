@@ -12,27 +12,19 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
+use weavon_testkit::zip::stored_zip;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-static WORK_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let seq = WORK_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("weavon-f9-{name}-{}-{seq}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("clean old work dir");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("create work dir");
-        Self(dir)
+        Self(Folder::new(&format!("f9-{name}")).with(".git"))
     }
 
     fn write(&self, rel: &str, text: &str) -> PathBuf {
@@ -73,12 +65,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -895,76 +881,6 @@ fn duplicate_crossref_labels_preserve_distinct_numbering_on_warm_build() {
         "{warm_html}"
     );
     assert_eq!(warm_html, cold_html);
-}
-
-/// A ZIP archive that stores `entries` with no compression.
-fn stored_zip(entries: &[(&str, &str)]) -> Vec<u8> {
-    fn crc32(data: &[u8]) -> u32 {
-        let mut crc = !0u32;
-        for &byte in data {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
-            }
-        }
-        !crc
-    }
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in entries {
-        let crc = crc32(data.as_bytes()).to_le_bytes();
-        let len = u32::try_from(data.len()).unwrap().to_le_bytes();
-        let name_len = u16::try_from(name.len()).unwrap().to_le_bytes();
-        let offset = u32::try_from(out.len()).unwrap().to_le_bytes();
-        // The extract version, then no flags, no compression, no time and
-        // no date.
-        let common = [
-            &[20, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
-            &crc[..],
-            &len[..],
-            &len[..],
-            &name_len[..],
-        ]
-        .concat();
-        out.extend(
-            [
-                &b"PK\x03\x04"[..],
-                &common[..],
-                &[0, 0][..],
-                name.as_bytes(),
-                data.as_bytes(),
-            ]
-            .concat(),
-        );
-        central.extend(
-            [
-                &b"PK\x01\x02"[..],
-                &[20, 0][..],
-                &common[..],
-                &[0; 12][..],
-                &offset[..],
-                name.as_bytes(),
-            ]
-            .concat(),
-        );
-    }
-    let count = u16::try_from(entries.len()).unwrap().to_le_bytes();
-    let size = u32::try_from(central.len()).unwrap().to_le_bytes();
-    let start = u32::try_from(out.len()).unwrap().to_le_bytes();
-    out.extend(central);
-    out.extend(
-        [
-            &b"PK\x05\x06"[..],
-            &[0; 4][..],
-            &count[..],
-            &count[..],
-            &size[..],
-            &start[..],
-            &[0, 0][..],
-        ]
-        .concat(),
-    );
-    out
 }
 
 /// A Word document with one paragraph on an A4 page with half-inch margins.

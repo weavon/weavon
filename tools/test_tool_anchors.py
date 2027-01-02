@@ -13,7 +13,7 @@ sys.path.insert(0, str(TOOLS))
 
 import source_anchor  # noqa: E402
 
-HIGHLIGHT_CASES = ROOT / "crates/weavon-highlight/tests/clean_languages"
+HIGHLIGHT_CASES = ROOT / "crates/weavon-highlight/tests/replay/clean_languages"
 
 LOOKUPS = {
     "crates/weavon-math/tools/diffrun.py": lambda tool: tool.pair_classes(),
@@ -23,7 +23,7 @@ LOOKUPS = {
     "tools/api_inventory.py": lambda tool: tool.c_abi_functions(ROOT) + tool.wasm_operations(ROOT),
     "tools/hygiene_rust.py": lambda tool: tool.RustTree(ROOT, []).format_names,
     "crates/weavon-highlight/tools/oracle-tokens.py": lambda tool: [
-        case for unit in sorted(HIGHLIGHT_CASES.glob("unit_*.rs")) for case in tool.cases(unit)
+        case for unit in sorted(HIGHLIGHT_CASES.glob("unit_*.txt")) for case in tool.cases(unit)
     ],
     "crates/weavon-align/tools/mutate.py": lambda tool: [
         tool.Source(tool.__file__, ROOT / path).index(old) for _, _, path, old, _, _ in tool.MUTANTS

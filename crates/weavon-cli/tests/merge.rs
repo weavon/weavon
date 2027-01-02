@@ -6,26 +6,18 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, from_slice};
+use weavon_testkit::folder::Folder;
+use weavon_testkit::zip::stored_zip;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-merge-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        fs::create_dir(&root).expect("create test directory");
-        Self(root)
+        Self(Folder::new("merge"))
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) {
@@ -64,84 +56,6 @@ impl Work {
         );
         output.stdout
     }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Builds a minimal stored (uncompressed) ZIP archive for synthetic XLSX tests.
-fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    fn crc32(data: &[u8]) -> u32 {
-        let mut crc = 0xffff_ffffu32;
-        for &byte in data {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                let mask = (crc & 1).wrapping_neg();
-                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-            }
-        }
-        !crc
-    }
-
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for &(name, data) in entries {
-        let offset = u32::try_from(out.len()).expect("zip offset fits u32");
-        let crc = crc32(data);
-        let len = u32::try_from(data.len()).expect("entry len fits u32");
-        let name_bytes = name.as_bytes();
-        let name_len = u16::try_from(name_bytes.len()).expect("name len fits u16");
-
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&name_len.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&name_len.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name_bytes);
-    }
-
-    let cd_offset = u32::try_from(out.len()).expect("cd offset fits u32");
-    let cd_size = u32::try_from(central.len()).expect("cd size fits u32");
-    let count = u16::try_from(entries.len()).expect("entry count fits u16");
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
 }
 
 /// Builds a two-sheet XLSX workbook (`Overview` and `Invoices`) with inline
@@ -213,7 +127,7 @@ fn sample_multi_sheet_xlsx() -> Vec<u8> {
   </sheetData>
 </worksheet>"#;
 
-    build_stored_zip(&[
+    stored_zip(&[
         ("[Content_Types].xml", content_types.as_bytes()),
         ("_rels/.rels", root_rels.as_bytes()),
         ("xl/workbook.xml", workbook.as_bytes()),
@@ -982,7 +896,7 @@ fn merge_filters_in_conditionals_csv_col_collision_step_budget_xlsx_booleans_and
     </row>
   </sheetData>
 </worksheet>"#;
-    let bool_xlsx = build_stored_zip(&[
+    let bool_xlsx = stored_zip(&[
         ("[Content_Types].xml", content_types.as_bytes()),
         ("_rels/.rels", root_rels.as_bytes()),
         ("xl/workbook.xml", workbook.as_bytes()),

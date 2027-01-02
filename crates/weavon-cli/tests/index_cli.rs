@@ -10,25 +10,16 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-index-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Work(root)
+        Work(Folder::new("index-cli"))
     }
 
     fn put(&self, name: &str, bytes: impl AsRef<[u8]>) {
@@ -51,12 +42,6 @@ impl Work {
         assert_eq!(output.status.code(), Some(code), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         String::from_utf8(output.stderr).unwrap()
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

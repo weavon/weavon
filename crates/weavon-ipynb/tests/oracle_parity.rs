@@ -5,12 +5,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::{
-    env, fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::fs;
 
 use serde_json::Value;
 use weavon_ast::{Pandoc, json};
@@ -18,30 +13,12 @@ use weavon_core::{
     Context, IpynbOutput, Reader, ReaderOptions, Sources, WrapOption, WriterOptions,
     default_extensions,
 };
+use weavon_testkit::parity::{self, command_cases, env_path, json_difference, success, suite_dir};
 
 fn oracle(args: &[&str], input: &str) -> String {
-    let mut child = Command::new(env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .current_dir(test_dir())
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+    let output = parity::oracle(args, input, &suite_dir());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    success(output).unwrap()
 }
 
 fn read(input: &str, mode: IpynbOutput, output_format: &str) -> Pandoc {
@@ -57,31 +34,6 @@ fn read(input: &str, mode: IpynbOutput, output_format: &str) -> Pandoc {
         .unwrap()
 }
 
-fn check(expected: &Value, actual: &Value, path: &str) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    match (expected, actual) {
-        (Value::Array(a), Value::Array(b)) => {
-            for (index, (a, b)) in a.iter().zip(b).enumerate() {
-                if let Some(diff) = check(a, b, &format!("{path}/{index}")) {
-                    return Some(diff);
-                }
-            }
-            Some(format!(
-                "{path}: lengths {} and {}\n{expected}\n{actual}",
-                a.len(),
-                b.len()
-            ))
-        }
-        (Value::Object(a), Value::Object(b)) => a
-            .iter()
-            .find_map(|(key, a)| check(a, &b[key], &format!("{path}/{key}")))
-            .or_else(|| Some(format!("{path}: different keys"))),
-        _ => Some(format!("{path}: expected {expected}, got {actual}")),
-    }
-}
-
 fn ast(input: &str, mode: IpynbOutput, output_format: &str, expected: &str) {
     let doc = read(input, mode, output_format);
     let actual: Value = serde_json::from_str(&json::to_json(&doc)).unwrap();
@@ -92,15 +44,7 @@ fn ast(input: &str, mode: IpynbOutput, output_format: &str, expected: &str) {
     {
         expected["meta"] = actual["meta"].clone();
     }
-    assert!(
-        check(&expected, &actual, "").is_none(),
-        "{:?}",
-        check(&expected, &actual, "")
-    );
-}
-
-fn test_dir() -> PathBuf {
-    PathBuf::from(env::var_os("WEAVON_PANDOC_SRC").unwrap()).join("test")
+    assert_eq!(json_difference(&expected, &actual), None);
 }
 
 #[test]
@@ -134,14 +78,14 @@ fn markdown_cells_use_the_notebook_extensions() {
             .read(&Sources::from_text(&input), &options, &mut Context::pure())
             .unwrap();
         let actual = serde_json::from_str(&json::to_json(&doc)).unwrap();
-        assert_eq!(check(&expected, &actual, ""), None, "{format}");
+        assert_eq!(json_difference(&expected, &actual), None, "{format}");
     }
 }
 
 #[test]
 #[ignore = "Requires the Pandoc oracle and corpus"]
 fn corpus() {
-    let root = PathBuf::from(env::var_os("WEAVON_CORPUS").unwrap());
+    let root = env_path("WEAVON_CORPUS");
     let mut failed = Vec::new();
     for name in [
         "connecting-with-the-qt-console",
@@ -167,7 +111,7 @@ fn corpus() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and fixtures"]
 fn simple_reader() {
-    let dir = test_dir().join("ipynb");
+    let dir = suite_dir().join("ipynb");
     let input = fs::read_to_string(dir.join("simple.ipynb")).unwrap();
     let native = fs::read_to_string(dir.join("simple.out.native")).unwrap();
     ast(
@@ -181,7 +125,7 @@ fn simple_reader() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and fixtures"]
 fn mime_reader() {
-    let dir = test_dir().join("ipynb");
+    let dir = suite_dir().join("ipynb");
     let input = fs::read_to_string(dir.join("mime.ipynb")).unwrap();
     let native = fs::read_to_string(dir.join("mime.native")).unwrap();
     ast(
@@ -195,8 +139,8 @@ fn mime_reader() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and fixtures"]
 fn rank_reader() {
-    let input = fs::read_to_string(test_dir().join("ipynb/rank.ipynb")).unwrap();
-    let expected = fs::read_to_string(test_dir().join("ipynb/rank.out.html")).unwrap();
+    let input = fs::read_to_string(suite_dir().join("ipynb/rank.ipynb")).unwrap();
+    let expected = fs::read_to_string(suite_dir().join("ipynb/rank.out.html")).unwrap();
     let actual = read(&input, IpynbOutput::Best, "html");
     assert_eq!(
         oracle(&["-f", "json", "-t", "html"], &json::to_json(&actual)),
@@ -205,7 +149,7 @@ fn rank_reader() {
 }
 
 fn write_fixture(name: &str, expected_file: Option<&str>) {
-    let dir = test_dir().join("ipynb");
+    let dir = suite_dir().join("ipynb");
     let native = fs::read_to_string(dir.join(name)).unwrap();
     let doc = json::from_json(&oracle(&["-f", "native", "-t", "json"], &native)).unwrap();
     let mut options = WriterOptions::default();
@@ -219,7 +163,7 @@ fn write_fixture(name: &str, expected_file: Option<&str>) {
     context
         .state
         .resource_path
-        .insert(0, test_dir().to_string_lossy().into());
+        .insert(0, suite_dir().to_string_lossy().into());
     let actual = weavon_ipynb::writer("ipynb")
         .unwrap()
         .write(&doc, &options, &mut context)
@@ -267,31 +211,10 @@ fn simple_writer() {
 #[test]
 #[ignore = "Requires the Pandoc oracle and fixtures"]
 fn command_6367_reader() {
-    let script = r#"
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-cases = suite.Discovery()
-suite.discover_commands(sys.argv[2], cases)
-print(json.dumps([case.__dict__ for case in cases.cases if case.id == 'command/6367.md#1']))
-"#;
-    let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let output = Command::new("python3")
-        .args(["-B", "-c", script])
-        .arg(scripts)
-        .arg(test_dir())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let cases: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let cases = command_cases("case.id == 'command/6367.md#1'");
     assert_eq!(cases.len(), 1);
-    let input = cases[0]["stdin"].as_str().unwrap();
-    let expected = cases[0]["expected"].as_str().unwrap();
-    assert_eq!(oracle(&["-f", "ipynb", "-t", "org"], input), expected);
+    let (input, expected) = (&cases[0].stdin, &cases[0].expected);
+    assert_eq!(&oracle(&["-f", "ipynb", "-t", "org"], input), expected);
     ast(
         input,
         IpynbOutput::Best,

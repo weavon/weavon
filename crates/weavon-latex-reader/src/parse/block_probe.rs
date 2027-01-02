@@ -456,26 +456,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                         if matches!(word, "input" | "expandableinput") {
                             saw_include = true;
                         } else if word == "begin" {
-                            let is_block = if let Some([open, letters, close]) =
-                                tokens.get(pos + 1..pos + 4)
-                                && open.tag() == KindTag::Open
-                                && letters.tag() == KindTag::Letters
-                                && letters.span.is_source()
-                                && close.tag() == KindTag::Close
-                            {
-                                let s = letters.span.byte_start();
-                                !self.is_non_block_environment(
-                                    self.input.at(s..s + letters.span.len()),
-                                )
-                            } else {
-                                name_in(
-                                    tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
-                                    self.input,
-                                    &self.pool,
-                                )
-                                .is_some_and(|env| !self.is_non_block_environment(&env))
-                            };
-                            if is_block {
+                            if self.begin_starts_block(pos) {
                                 self.group_block_scans.set(used + (pos - base));
                                 return Some(ArgBlockProbe::Block);
                             }
@@ -546,26 +527,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                             }
                             env_depth -= 1;
                         } else if word == "begin" {
-                            let is_block = if let Some([open, letters, close]) =
-                                tokens.get(pos + 1..pos + 4)
-                                && open.tag() == KindTag::Open
-                                && letters.tag() == KindTag::Letters
-                                && letters.span.is_source()
-                                && close.tag() == KindTag::Close
-                            {
-                                let s = letters.span.byte_start();
-                                !self.is_non_block_environment(
-                                    self.input.at(s..s + letters.span.len()),
-                                )
-                            } else {
-                                name_in(
-                                    tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
-                                    self.input,
-                                    &self.pool,
-                                )
-                                .is_some_and(|env| !self.is_non_block_environment(&env))
-                            };
-                            if is_block {
+                            if self.begin_starts_block(pos) {
                                 self.group_block_scans.set(used + (pos - base));
                                 return Some(GroupMode::Block);
                             }
@@ -677,6 +639,27 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             end = self.group_ends().of(end)? + 1;
         }
         Some(end)
+    }
+
+    /// True when the `\begin` at `pos` names an environment that is a block.
+    fn begin_starts_block(&self, pos: usize) -> bool {
+        let tokens = &self.tokens;
+        if let Some([open, letters, close]) = tokens.get(pos + 1..pos + 4)
+            && open.tag() == KindTag::Open
+            && letters.tag() == KindTag::Letters
+            && letters.span.is_source()
+            && close.tag() == KindTag::Close
+        {
+            let s = letters.span.byte_start();
+            !self.is_non_block_environment(self.input.at(s..s + letters.span.len()))
+        } else {
+            name_in(
+                tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
+                self.input,
+                &self.pool,
+            )
+            .is_some_and(|env| !self.is_non_block_environment(&env))
+        }
     }
 
     fn is_non_block_environment(&self, name: &str) -> bool {

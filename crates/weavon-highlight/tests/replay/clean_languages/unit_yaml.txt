@@ -1,0 +1,864 @@
+@@ case	yaml/nodes-1	yaml
+a: b
+  c
+@@ tokens
+fu:a	kw::	at: b
+at:  c
+@@ case	yaml/nodes-2	yaml
+a: b
+  c: d
+@@ tokens
+fu:a	kw::	at: b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-3	yaml
+a: b
+  1
+@@ tokens
+fu:a	kw::	at: b
+at:  	dv:1
+@@ case	yaml/nodes-4	yaml
+a: b
+ # c
+@@ tokens
+fu:a	kw::	at: b
+at: 	co:# c
+@@ case	yaml/nodes-5	yaml
+a: b
+  c #d
+  - e
+f: g
+@@ tokens
+fu:a	kw::	at: b
+at:  c	co: #d
+at:  	kw:- 	at:e
+fu:f	kw::	at: g
+@@ case	yaml/nodes-6	yaml
+a:
+  b: c
+  1
+@@ tokens
+fu:a	kw::
+at:  	fu:b	kw::	at: c
+at:  	dv:1
+@@ case	yaml/nodes-7	yaml
+a:
+  b
+  c: d
+@@ tokens
+fu:a	kw::
+at:  b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-8	yaml
+a
+b: c
+@@ tokens
+at:a
+fu:b	kw::	at: c
+@@ case	yaml/nodes-9	yaml
+a: "b
+  c: d
+  e" f
+g: h
+@@ tokens
+fu:a	kw::	at: 	st:"b
+st:  c: d
+st:  e"	at: f
+fu:g	kw::	at: h
+@@ case	yaml/nodes-10	yaml
+a: 'b
+  c: d'
+g: h
+@@ tokens
+fu:a	kw::	at: 	st:'b
+st:  c: d'
+fu:g	kw::	at: h
+@@ case	yaml/nodes-11	yaml
+a: "b"
+  c: d
+@@ tokens
+fu:a	kw::	at: 	st:"b"
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-12	yaml
+a: |
+  b: c
+  d
+  - e
+
+  "f
+e: g
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  	fu:b	kw::	at: c
+at:  d
+at:  	kw:- 	at:e
+
+at:  	st:"f
+st:e: g
+@@ case	yaml/nodes-13	yaml
+a: |
+  # b
+  %c
+  \d "e"
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  	co:# b
+at:  	er:%	at:c
+at:  \\d "e"
+@@ case	yaml/nodes-14	yaml
+a: |
+    if [ "$x" = 1 ]; then
+      echo 'a' && b: c | d > e
+    fi
+  }
+b: c
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:    if [ "$x" = 1 ]; then
+at:      	fu:echo 'a' && b	kw::	at: c | d > e
+at:    fi
+at:  	er:}
+fu:b	kw::	at: c
+@@ case	yaml/nodes-15	yaml
+- |
+  a: b
+- c
+@@ tokens
+kw:- 	ch:|
+at:  	fu:a	kw::	at: b
+kw:- 	at:c
+@@ case	yaml/nodes-16	yaml
+- a: |
+    b
+  c: d
+@@ tokens
+kw:- 	fu:a	kw::	at: 	ch:|
+at:    b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-17	yaml
+a: >-
+  b c
+  d
+@@ tokens
+fu:a	kw::	at: 	ch:>-
+at:  b c
+at:  d
+@@ case	yaml/nodes-18	yaml
+[a,
+ b: c,
+ d]
+e: f
+@@ tokens
+kw:[	at:a	kw:,
+at: 	fu:b	kw::	fu: 	at:c	kw:,
+at: d	kw:]
+fu:e	kw::	at: f
+@@ case	yaml/nodes-19	yaml
+{a: b,
+ c:
+  d,
+ "e":
+  f}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b	kw:,
+at: 	fu:c	kw::
+fu:  	at:d	kw:,
+at: 	fu:"e"	kw::
+fu:  	at:f	kw:}
+@@ case	yaml/nodes-20	yaml
+{a: b
+ c: d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b
+at: c	er:: 	at:d	kw:}
+@@ case	yaml/nodes-21	yaml
+{a: "b
+  c", d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	st:"b
+st:  c"	kw:,	at: d	kw:}
+@@ case	yaml/nodes-22	yaml
+[a
+ b
+ "c"
+ 1
+]
+@@ tokens
+kw:[	at:a
+at: b
+at: "c"
+at: 1
+kw:]
+@@ case	yaml/nodes-23	yaml
+- a
+  b
+- c:
+  - d
+@@ tokens
+kw:- 	at:a
+at:  b
+kw:- 	fu:c	kw::
+at:  	kw:- 	at:d
+@@ case	yaml/nodes-24	yaml
+? a
+  b
+: c
+@@ tokens
+kw:? 	fu:a
+at:  b
+kw:: 	at:c
+@@ case	yaml/nodes-25	yaml
+? a
+: b
+@@ tokens
+kw:? 	fu:a
+kw:: 	at:b
+@@ case	yaml/nodes-26	yaml
+a: &b
+  c: d
+@@ tokens
+fu:a	kw::	at: 	ot:&b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-27	yaml
+a: !t
+  - b
+@@ tokens
+fu:a	kw::	at: 	ot:!t
+at:  	kw:- 	at:b
+@@ case	yaml/nodes-28	yaml
+a:
+  "b": c
+  'd':
+@@ tokens
+fu:a	kw::
+at:  	fu:"b"	kw::	at: c
+at:  	fu:'d'	kw::
+@@ case	yaml/nodes-29	yaml
+a: b:
+  c
+@@ tokens
+fu:a	kw::	at: b	er::
+at:  c
+@@ case	yaml/nodes-30	yaml
+a: [b
+c: d
+@@ tokens
+fu:a	kw::	at: 	kw:[	at:b
+at:c	er:: 	at:d
+@@ case	yaml/nodes-31	yaml
+a: {b
+c: d}
+@@ tokens
+fu:a	kw::	at: 	kw:{	at:b
+at:c	er:: 	at:d	kw:}
+@@ case	yaml/nodes-32	yaml
+--- |
+  a
+@@ tokens
+pp:--- 	ch:|
+--:  a
+@@ case	yaml/nodes-33	yaml
+%YAML 1.2
+---
+a
+...
+b
+---
+c: d
+@@ tokens
+pp:%YAML 1.2
+pp:---
+at:a
+co:...
+er:b
+er:---
+er:c: d
+@@ case	yaml/nodes-34	yaml
+a: b
+...
+c: d
+---
+e: f
+@@ tokens
+fu:a	kw::	at: b
+co:...
+er:c: d
+er:---
+er:e: f
+@@ case	yaml/nodes-35	yaml
+"a
+b": c
+d: e
+@@ tokens
+st:"a
+st:b"	kw:: 	at:c
+fu:d	kw::	at: e
+@@ case	yaml/nodes-36	yaml
+a: b # c
+  d: e
+@@ tokens
+fu:a	kw::	at: b	co: # c
+at:  	fu:d	kw::	at: e
+@@ case	yaml/nodes-37	yaml
+a: "x" # c
+  d: e
+@@ tokens
+fu:a	kw::	at: 	st:"x"	at: 	co:# c
+at:  	fu:d	kw::	at: e
+@@ case	yaml/nodes-38	yaml
+a: "x"
+b
+@@ tokens
+fu:a	kw::	at: 	st:"x"
+at:b
+@@ case	yaml/nodes-39	yaml
+a: [b]
+  c: d
+@@ tokens
+fu:a	kw::	at: 	kw:[	at:b	kw:]
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-40	yaml
+a: [b] c
+  d: e
+@@ tokens
+fu:a	kw::	at: 	kw:[	at:b	kw:]	at: c
+at:  	fu:d	kw::	at: e
+@@ case	yaml/nodes-41	yaml
+[a] b
+  d: e
+@@ tokens
+kw:[	at:a	kw:]	at: b
+at:  	fu:d	kw::	at: e
+@@ case	yaml/nodes-42	yaml
+a: 1
+  b: c
+@@ tokens
+fu:a	kw::	at: 	dv:1
+at:  	fu:b	kw::	at: c
+@@ case	yaml/nodes-43	yaml
+a: *b
+  c: d
+@@ tokens
+fu:a	kw::	at: 	ot:*b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-44	yaml
+&a
+b: c
+@@ tokens
+ot:&a
+fu:b	kw::	at: c
+@@ case	yaml/nodes-45	yaml
+!t
+b: c
+@@ tokens
+ot:!t
+fu:b	kw::	at: c
+@@ case	yaml/nodes-46	yaml
+a: @b
+  c: d
+@@ tokens
+fu:a	kw::	at: @b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-47	yaml
+"a" b
+  c: d
+@@ tokens
+st:"a"	at: b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-48	yaml
+a: }
+  c: d
+@@ tokens
+fu:a	kw::	at: 	er:}
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-49	yaml
+	a: b
+c: d
+@@ tokens
+al:\t	at:a	er:: 	at:b
+fu:c	kw::	at: d
+@@ case	yaml/nodes-50	yaml
+a:	b
+c: d
+@@ tokens
+at:a	er::\t	at:b
+fu:c	kw::	at: d
+@@ case	yaml/nodes-51	yaml
+a: | x
+c: d
+@@ tokens
+fu:a	kw::	at: 	ch:| 	er:x
+fu:c	kw::	at: d
+@@ case	yaml/nodes-52	yaml
+- 	a: b
+@@ tokens
+kw:- 	al:\t	fu:a	kw::	at: b
+@@ case	yaml/nodes-53	yaml
+a: b: c
+  d: e
+@@ tokens
+fu:a	kw::	at: b	er:: 	at:c
+at:  	fu:d	kw::	at: e
+@@ case	yaml/nodes-54	yaml
+a b
+  c d
+  e: f
+@@ tokens
+at:a b
+at:  c d
+at:  	fu:e	kw::	at: f
+@@ case	yaml/nodes-55	yaml
+- a b
+  c: d
+@@ tokens
+kw:- 	at:a b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-56	yaml
+a: b
+
+  c: d
+@@ tokens
+fu:a	kw::	at: b
+
+at:  	fu:c	kw::	at: d
+@@ case	yaml/nodes-57	yaml
+a:
+
+  c: d
+@@ tokens
+fu:a	kw::
+
+at:  	fu:c	kw::	at: d
+@@ case	yaml/quoted-and-shell-1	yaml
+"a" -b
+@@ tokens
+st:"a"	at: -b
+@@ case	yaml/quoted-and-shell-2	yaml
+"a" - b
+@@ tokens
+st:"a"	at: - b
+@@ case	yaml/quoted-and-shell-3	yaml
+  "a" -b "c"
+@@ tokens
+at:  	st:"a"	at: -b "c"
+@@ case	yaml/quoted-and-shell-4	yaml
+"a" "b" - c
+@@ tokens
+st:"a"	at: 	st:"b"	at: - c
+@@ case	yaml/quoted-and-shell-5	yaml
+a: |
+  x "$y/${z}"
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  x "$y/${z}"
+@@ case	yaml/quoted-and-shell-6	yaml
+a: |
+  x
+  y="b-${c}-$d"
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  x
+at:  y="b-${c}-$d"
+@@ case	yaml/quoted-and-shell-7	yaml
+a: |
+  y="b-${c}-$d"
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  y="b-${c}-$d"
+@@ case	yaml/quoted-and-shell-8	yaml
+a: |
+  y="b-${c}: d"
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  	fu:y="b-${c}	kw::	at: d"
+@@ case	yaml/quoted-and-shell-9	yaml
+a: |
+  if x; then
+    y="b-${c}"
+  fi
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  if x; then
+at:    y="b-${c}"
+at:  fi
+@@ case	yaml/quoted-and-shell-10	yaml
+a: |
+  b: c
+    y={d}
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  	fu:b	kw::	at: c
+at:    y={d}
+@@ case	yaml/quoted-and-shell-11	yaml
+a: |
+  y {d} e: f
+@@ tokens
+fu:a	kw::	at: 	ch:|
+at:  	fu:y {d} e	kw::	at: f
+@@ case	yaml/quoted-and-shell-12	yaml
+a:
+  y {d} e: f
+@@ tokens
+fu:a	kw::
+at:  	fu:y {d} e	kw::	at: f
+@@ case	yaml/quoted-and-shell-13	yaml
+a:
+  y {d} e
+@@ tokens
+fu:a	kw::
+at:  y {d} e
+@@ case	yaml/quoted-and-shell-14	yaml
+a:
+  y {d}
+@@ tokens
+fu:a	kw::
+at:  y {d}
+@@ case	yaml/quoted-and-shell-15	yaml
+y {d} e
+@@ tokens
+at:y {d} e
+@@ case	yaml/quoted-and-shell-16	yaml
+y [d] e
+@@ tokens
+at:y [d] e
+@@ case	yaml/quoted-and-shell-17	yaml
+y ${d}-$e
+@@ tokens
+at:y ${d}-$e
+@@ case	yaml/block-scalars-1	yaml
+a: "b" - c
+@@ tokens
+fu:a	kw::	at: 	st:"b"	at: 	kw:- 	at:c
+@@ case	yaml/block-scalars-2	yaml
+a: "b" |
+@@ tokens
+fu:a	kw::	at: 	st:"b"	at: 	ch:|
+@@ case	yaml/block-scalars-3	yaml
+"b" |
+@@ tokens
+st:"b"	at: 	ch:|
+@@ case	yaml/block-scalars-4	yaml
+"b" > c
+@@ tokens
+st:"b"	at: 	ch:> 	er:c
+@@ case	yaml/block-scalars-5	yaml
+"b" % c
+@@ tokens
+st:"b"	at: 	er:%	at: c
+@@ case	yaml/block-scalars-6	yaml
+a: "b" % c
+@@ tokens
+fu:a	kw::	at: 	st:"b"	at: 	er:%	at: c
+@@ case	yaml/block-scalars-7	yaml
+- |
+  b
+  c: d
+e: f
+@@ tokens
+kw:- 	ch:|
+at:  b
+at:  	fu:c	kw::	at: d
+fu:e	kw::	at: f
+@@ case	yaml/block-scalars-8	yaml
+  > x
+  b
+ c: d
+e: f
+g
+@@ tokens
+at:  	ch:> 	er:x
+--:  b
+at: 	fu:c	kw::	at: d
+fu:e	kw::	at: f
+at:g
+@@ case	yaml/block-scalars-9	yaml
+|
+b
+c
+@@ tokens
+ch:|
+at:b
+at:c
+@@ case	yaml/block-scalars-10	yaml
+  |
+b
+c
+
+d: e
+# x
+@@ tokens
+at:  	ch:|
+at:b
+at:c
+
+fu:d	kw::	at: e
+co:# x
+@@ case	yaml/block-scalars-11	yaml
+a:
+  |
+  b
+  c: d
+@@ tokens
+fu:a	kw::
+at:  	ch:|
+--:  b
+at:  	fu:c	kw::	at: d
+@@ case	yaml/block-scalars-12	yaml
+a:
+  > "x"
+ b: c
+ "d" e
+@@ tokens
+fu:a	kw::
+at:  	ch:> 	er:"x"
+--: b: c
+at: 	st:"d"	at: e
+@@ case	yaml/block-scalars-13	yaml
+a: > x
+  b
+@@ tokens
+fu:a	kw::	at: 	ch:> 	er:x
+at:  b
+@@ case	yaml/block-scalars-14	yaml
+- > x
+  b: c
+@@ tokens
+kw:- 	ch:> 	er:x
+at:  	fu:b	kw::	at: c
+@@ case	yaml/block-scalars-15	yaml
+? |
+  b: c
+@@ tokens
+kw:? 	ch:|
+at:  	fu:b	kw::	at: c
+@@ case	yaml/block-scalars-16	yaml
+? a
+: |
+  b: c
+@@ tokens
+kw:? 	fu:a
+kw:: 	ch:|
+at:  	fu:b	kw::	at: c
+@@ case	yaml/block-scalars-17	yaml
+--- >
+ a: b
+ # c
+d: e
+---
+f: g
+@@ tokens
+pp:--- 	ch:>
+--: a: b
+at: 	co:# c
+fu:d	kw::	at: e
+pp:---
+fu:f	kw::	at: g
+@@ case	yaml/block-scalars-18	yaml
+a: b
+|
+c: d
+---
+x: y
+@@ tokens
+fu:a	kw::	at: b
+ch:|
+fu:c	kw::	at: d
+pp:---
+fu:x	kw::	at: 	ch:y
+@@ case	yaml/error-colon-1	yaml
+a: b: |
+  c
+  d e
+f: g
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+--:  c
+at:  d e
+fu:f	kw::	at: g
+@@ case	yaml/error-colon-2	yaml
+a: b: | x
+  c
+  d e: f
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:| 	er:x
+--:  c
+at:  	fu:d e	kw::	at: f
+@@ case	yaml/error-colon-4	yaml
+a: b: >-
+  c
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:>-
+--:  c
+@@ case	yaml/error-colon-5	yaml
+a: b: |
+  "c"
+  d
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+--:  "c"
+at:  d
+@@ case	yaml/error-colon-6	yaml
+a: b: |
+  # c
+  d
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+--:  # c
+at:  d
+@@ case	yaml/error-colon-7	yaml
+a: b: |
+c: d
+e
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+fu:c	kw::	at: d
+at:e
+@@ case	yaml/error-colon-8	yaml
+a: b: |
+c
+e: f
+g
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+at:c
+fu:e	kw::	at: f
+at:g
+@@ case	yaml/error-colon-9	yaml
+a: b: |
+- c
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|
+kw:- 	at:c
+@@ case	yaml/error-colon-10	yaml
+"a": b: |
+   c d - e: f
+@@ tokens
+fu:"a"	kw::	at: b	er:: 	ch:|
+--:   c d - e: f
+@@ case	yaml/error-colon-11	yaml
+{a: b: |
+ c, d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b	er:: |
+fu: 	at:c	kw:,	at: d	kw:}
+@@ case	yaml/error-colon-12	yaml
+{a: b: |c, d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b	er:: |	at:c	kw:,	at: d	kw:}
+@@ case	yaml/error-colon-13	yaml
+a: b: |-2 c
+@@ tokens
+fu:a	kw::	at: b	er:: 	ch:|-2 	er:c
+@@ case	yaml/flow-errors-1	yaml
+"b" |
+ c
+@@ tokens
+st:"b"	at: 	ch:|
+--: c
+@@ case	yaml/flow-errors-3	yaml
+a: "b": |
+ c
+@@ tokens
+fu:a	kw::	at: 	st:"b"	er:: 	ch:|
+--: c
+@@ case	yaml/flow-errors-4	yaml
+"b": |
+ c
+@@ tokens
+fu:"b"	kw::	at: 	ch:|
+at: c
+@@ case	yaml/flow-errors-5	yaml
+[a: b: |
+ c, d]
+@@ tokens
+kw:[	fu:a	kw::	fu: 	at:b	er:: |
+fu: 	at:c	kw:,	at: d	kw:]
+@@ case	yaml/flow-errors-6	yaml
+[a
+ b: |
+ c, d]
+@@ tokens
+kw:[	at:a
+at: b	er:: |
+fu: 	at:c	kw:,	at: d	kw:]
+@@ case	yaml/flow-errors-7	yaml
+{a
+ b: |
+ c, d}
+@@ tokens
+kw:{	at:a
+at: b	er:: |
+fu: 	at:c	kw:,	at: d	kw:}
+@@ case	yaml/flow-errors-8	yaml
+{a: b: 1, d: e: "x", f: g: [1], h: i: - 2}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b	er:: 	dv:1	kw:,	at: 	fu:d	kw::	fu: 	at:e	er:: 	st:"x"	kw:,	at: 	fu:f	kw::	fu: 	at:g	er:: 	kw:[	dv:1	kw:],	at: 	fu:h	kw::	fu: 	at:i	er:: - 	dv:2	kw:}
+@@ case	yaml/flow-errors-9	yaml
+{a: b: *x, c: d: &y z, e: f: !!int 3}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b	er:: 	ot:*x	kw:,	at: 	fu:c	kw::	fu: 	at:d	er:: 	ot:&y	fu: 	at:z	kw:,	at: 	fu:e	kw::	fu: 	at:f	er:: 	ot:!!int	fu: 	dv:3	kw:}
+@@ case	yaml/flow-errors-10	yaml
+[a, b: c: 1, d: e: "x"]
+@@ tokens
+kw:[	at:a	kw:,	at: 	fu:b	kw::	fu: 	at:c	er:: 	dv:1	kw:,	at: 	fu:d	kw::	fu: 	at:e	er:: 	st:"x"	kw:]
+@@ case	yaml/flow-errors-11	yaml
+{a: b "c": d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b "c"	er:: 	at:d	kw:}
+@@ case	yaml/flow-errors-12	yaml
+{a: b "c": "d", e: 1 "f, g": 1}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b "c"	er:: 	st:"d"	kw:,	at: 	fu:e	kw::	fu: 	at:1 "f	kw:,	at: 	fu:g"	kw::	fu: 	dv:1	kw:}
+@@ case	yaml/flow-errors-13	yaml
+{a: "b" "c": 1}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	st:"b"	at: 	fu:"c"	kw::	fu: 	dv:1	kw:}
+@@ case	yaml/flow-nodes-1	yaml
+{a: [1] b: c, d: {e: 1} f}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	kw:[	dv:1	kw:]	at: 	fu:b	kw::	fu: 	at:c	kw:,	at: 	fu:d	kw::	fu: 	kw:{	fu:e	kw::	fu: 	dv:1	kw:}	at: f	kw:}
+@@ case	yaml/flow-nodes-2	yaml
+{a: [1]
+ b: c}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	kw:[	dv:1	kw:]
+at: 	fu:b	kw::	fu: 	at:c	kw:}
+@@ case	yaml/flow-nodes-3	yaml
+{a: b
+ 1: 2}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b
+at: 1	er:: 	dv:2	kw:}
+@@ case	yaml/flow-nodes-4	yaml
+{a: "b" c: d}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	st:"b"	at: 	fu:c	kw::	fu: 	at:d	kw:}
+@@ case	yaml/flow-nodes-5	yaml
+{a: "b" 1}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	st:"b"	at: 1	kw:}
+@@ case	yaml/flow-nodes-6	yaml
+{a: b [c] d: e}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b 	kw:[	at:c	kw:]	at: 	fu:d	kw::	fu: 	at:e	kw:}
+@@ case	yaml/flow-nodes-7	yaml
+{a: b [c] 1}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	at:b 	kw:[	at:c	kw:]	at: 1	kw:}
+@@ case	yaml/flow-nodes-8	yaml
+[a [b] c: d, "x" y: z, "x" 1, [b] 1]
+@@ tokens
+kw:[	at:a 	kw:[	at:b	kw:]	at: 	fu:c	kw::	fu: 	at:d	kw:,	at: 	st:"x"	at: 	fu:y	kw::	fu: 	at:z	kw:,	at: 	st:"x"	at: 	dv:1	kw:,	at: 	kw:[	at:b	kw:]	at: 	dv:1	kw:]
+@@ case	yaml/flow-nodes-9	yaml
+{a [b] c: d, "x" y: z, "x" 1, [b] 1, "a" "b"}
+@@ tokens
+kw:{	at:a 	kw:[	at:b	kw:]	at: 	fu:c	kw::	fu: 	at:d	kw:,	at: 	st:"x"	at: 	fu:y	kw::	fu: 	at:z	kw:,	at: 	st:"x"	at: 1	kw:,	at: 	kw:[	at:b	kw:]	at: 1	kw:,	at: 	st:"a"	at: 	st:"b"	kw:}
+@@ case	yaml/flow-nodes-10	yaml
+{a: 1
+@@ tokens
+kw:{	fu:a	kw::	fu: 	dv:1
+@@ case	yaml/flow-nodes-11	yaml
+{a: 1 # c
+b: 2}
+@@ tokens
+kw:{	fu:a	kw::	fu: 	dv:1	at: 	co:# c
+fu:b	kw::	fu: 	dv:2	kw:}

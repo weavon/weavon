@@ -1,6 +1,7 @@
 //! The search for the input files of a batch, with globs, the folder walk and relative paths.
 
 use super::*;
+use crate::convert::resources::sandbox_host::is_macos_system_alias;
 use weavon::ast::SortColdFn as _;
 
 /// Returns an absolute path with no `.` or `..` parts and `/` separators.
@@ -171,20 +172,6 @@ fn path_has_symlink(path: &Path) -> bool {
             }
         }
     }
-    false
-}
-
-#[cfg(target_os = "macos")]
-fn is_macos_system_alias(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
-        return false;
-    };
-    matches!(name, "tmp" | "var" | "etc")
-        && std::fs::read_link(path).is_ok_and(|target| target == Path::new("private").join(name))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn is_macos_system_alias(_path: &Path) -> bool {
     false
 }
 

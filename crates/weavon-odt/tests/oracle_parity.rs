@@ -8,36 +8,22 @@
 )]
 
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Pandoc, json};
 use weavon_core::{Context, Output, PureHost, WriterOptions};
+use weavon_testkit::folder::Folder;
+use weavon_testkit::parity::{
+    archive_differences, oracle_command, run, success_bytes, text_difference,
+};
 
 const EPOCH: &str = "1700000001";
 const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 fn oracle(dir: &Path, args: &[&str], input: &[u8]) -> Vec<u8> {
-    let executable = std::env::var_os("WEAVON_ORACLE_PANDOC").expect("Set WEAVON_ORACLE_PANDOC.");
-    let mut process = Command::new(executable)
-        .current_dir(dir)
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", EPOCH)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    process.stdin.take().unwrap().write_all(input).unwrap();
-    let result = process.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    result.stdout
+    let mut command = oracle_command(args, dir);
+    success_bytes(run(command.env("SOURCE_DATE_EPOCH", EPOCH), input))
 }
 
 fn host(files: &[(&str, Vec<u8>)]) -> Context {
@@ -62,61 +48,12 @@ fn write(format: &str, doc: &Pandoc, options: &WriterOptions, context: &mut Cont
     }
 }
 
-struct Scratch(PathBuf);
+struct Scratch(Folder);
 
 impl Scratch {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("weavon-odt-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(Folder::new(&format!("odt-{label}")))
     }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn show_difference(label: &str, name: &str, left: &[u8], right: &[u8]) -> String {
-    let at = left.iter().zip(right).take_while(|(x, y)| x == y).count();
-    let show = |bytes: &[u8]| {
-        String::from_utf8_lossy(&bytes[at.saturating_sub(80)..bytes.len().min(at + 160)])
-            .into_owned()
-    };
-    format!(
-        "{label}: {name} at byte {at}\n  weavon {:?}\n  pandoc {:?}",
-        show(left),
-        show(right)
-    )
-}
-
-/// Returns each difference between two ODT archives, entry by entry. The
-/// annotation of a formula holds StarMath text that Weavon does not make
-/// yet, so `Formula-N/content.xml` is not compared.
-fn entry_differences(label: &str, actual: &[u8], expected: &[u8]) -> Vec<String> {
-    let mut a = Archive::open(actual, ArchiveLimits::default()).unwrap();
-    let mut b = Archive::open(expected, ArchiveLimits::default()).unwrap();
-    let mut differences = Vec::new();
-    if a.entry_names() != b.entry_names() {
-        differences.push(format!(
-            "{label}: entry order\n  weavon {:?}\n  pandoc {:?}",
-            a.entry_names(),
-            b.entry_names()
-        ));
-    }
-    let names: Vec<String> = b.entry_names().into_iter().map(str::to_owned).collect();
-    for name in names {
-        if (name.starts_with("Formula-") && name.ends_with("/content.xml")) || !a.contains(&name) {
-            continue;
-        }
-        let left = a.read(&name).unwrap().unwrap();
-        let right = b.read(&name).unwrap().unwrap();
-        if left != right {
-            differences.push(show_difference(label, &name, &left, &right));
-        }
-    }
-    differences
 }
 
 /// Returns the difference between two FODT outputs. A formula holds
@@ -141,11 +78,11 @@ fn fodt_differences(label: &str, actual: &[u8], expected: &[u8]) -> Vec<String> 
         left.push(b'\n');
     }
     let right = without_annotations(expected);
-    if left == right {
-        Vec::new()
-    } else {
-        vec![show_difference(label, "fodt", &left, &right)]
-    }
+    let difference = text_difference(right, left);
+    difference
+        .map(|found| format!("{label}: {found}"))
+        .into_iter()
+        .collect()
 }
 
 /// Writes a new archive with `entries` in this order, the `mimetype` first.
@@ -235,7 +172,9 @@ fn shared_reference_entries_match_oracle() {
                         .unwrap();
                 }
                 let found = if format == "odt" {
-                    entry_differences(&label, &actual, &expected)
+                    archive_differences(&label, &actual, &expected, |name| {
+                        name.starts_with("Formula-") && name.ends_with("/content.xml")
+                    })
                 } else {
                     fodt_differences(&label, &actual, &expected)
                 };

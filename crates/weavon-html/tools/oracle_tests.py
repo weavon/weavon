@@ -9,6 +9,9 @@ command-line options, and writes a Rust test that calls the writer with the
 matching `WriterOptions`. The program adds the final newline, so a test
 expects the oracle output without it.
 
+`src/option_tests/webtex_tests.rs` holds hand-written tests, and the script
+does not write it.
+
 Usage: WEAVON_ORACLE_PANDOC=... python3 tools/oracle_tests.py
 """
 import json, os, subprocess, sys
@@ -38,39 +41,39 @@ def Table(specs, head, bodies, foot=(), caption=()):
 Body = lambda rows, rh=0, heads=(): [A, rh, list(heads), rows]
 CB = lambda text: {"t": "CodeBlock", "c": [A, text]}
 
-# Each option: (Rust setup line, pandoc arguments).
+# Each option: (the field and the value in `WriterOptions`, pandoc arguments).
 def option_code(key, value):
     if key == "wrap":
         variant = {"none": "WrapNone", "preserve": "WrapPreserve"}[value]
-        return f"options.wrap_text = WrapOption::{variant};", [f"--wrap={value}"]
+        return f"wrap_text = WrapOption::{variant}", [f"--wrap={value}"]
     if key == "columns":
-        return f"options.columns = {value};", [f"--columns={value}"]
+        return f"columns = {value}", [f"--columns={value}"]
     if key == "section_divs":
-        return "options.section_divs = true;", ["--section-divs"]
+        return "section_divs = true", ["--section-divs"]
     if key == "number_sections":
-        return "options.number_sections = true;", ["--number-sections"]
+        return "number_sections = true", ["--number-sections"]
     if key == "number_offset":
-        return (f"options.number_offset = vec![{', '.join(map(str, value))}];",
+        return (f"number_offset = vec![{', '.join(map(str, value))}]",
                 ["--number-offset=" + ",".join(map(str, value))])
     if key == "id_prefix":
-        return f"options.identifier_prefix = {json.dumps(value)}.into();", [f"--id-prefix={value}"]
+        return f"identifier_prefix = {json.dumps(value)}.into()", [f"--id-prefix={value}"]
     if key == "q_tags":
-        return "options.html_q_tags = true;", ["--html-q-tags"]
+        return "html_q_tags = true", ["--html-q-tags"]
     if key == "email":
-        return "options.email_obfuscation = ObfuscationMethod::ReferenceObfuscation;", ["--email-obfuscation=references"]
+        return "email_obfuscation = ObfuscationMethod::ReferenceObfuscation", ["--email-obfuscation=references"]
     if key == "ascii":
-        return "options.prefer_ascii = true;", ["--ascii"]
+        return "prefer_ascii = true", ["--ascii"]
     if key == "math":
         rust = {"mathjax": "HtmlMathMethod::MathJax(weavon_ast::Text::default())",
                 "katex": "HtmlMathMethod::KaTex(weavon_ast::Text::default())",
                 "webtex": 'HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into())',
                 "gladtex": "HtmlMathMethod::GladTex"}[value]
-        return f"options.html_math_method = {rust};", [f"--math-method={value}"]
+        return f"html_math_method = {rust}", [f"--math-method={value}"]
     if key == "refloc":
         variant = {"block": "EndOfBlock", "section": "EndOfSection"}[value]
-        return f"options.reference_location = ReferenceLocation::{variant};", [f"--reference-location={value}"]
+        return f"reference_location = ReferenceLocation::{variant}", [f"--reference-location={value}"]
     if key == "ext":
-        return "options.extensions.enable(Extension::EmptyParagraphs);", []
+        return "extensions = weavon_core::Extensions::from_list(&[Extension::EmptyParagraphs])", []
     raise KeyError(key)
 
 OLD = [('wrap_none', [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'one'}, {'t': 'Space'}, {'t': 'Str', 'c': 'two'}, {'t': 'Space'}, {'t': 'Str', 'c': 'three'}, {'t': 'Space'}, {'t': 'Str', 'c': 'four'}, {'t': 'Space'}, {'t': 'Str', 'c': 'five'}, {'t': 'Space'}, {'t': 'Str', 'c': 'six'}, {'t': 'Space'}, {'t': 'Str', 'c': 'seven'}, {'t': 'Space'}, {'t': 'Str', 'c': 'eight'}, {'t': 'SoftBreak'}, {'t': 'Str', 'c': 'nine'}, {'t': 'Space'}, {'t': 'Str', 'c': 'ten'}, {'t': 'LineBreak'}, {'t': 'Str', 'c': 'end'}]}], {'wrap': 'none'}, 'html'), ('wrap_preserve', [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'one'}, {'t': 'Space'}, {'t': 'Str', 'c': 'two'}, {'t': 'Space'}, {'t': 'Str', 'c': 'three'}, {'t': 'Space'}, {'t': 'Str', 'c': 'four'}, {'t': 'Space'}, {'t': 'Str', 'c': 'five'}, {'t': 'Space'}, {'t': 'Str', 'c': 'six'}, {'t': 'Space'}, {'t': 'Str', 'c': 'seven'}, {'t': 'Space'}, {'t': 'Str', 'c': 'eight'}, {'t': 'SoftBreak'}, {'t': 'Str', 'c': 'nine'}, {'t': 'Space'}, {'t': 'Str', 'c': 'ten'}, {'t': 'LineBreak'}, {'t': 'Str', 'c': 'end'}]}], {'wrap': 'preserve'}, 'html'), ('columns_20', [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'one'}, {'t': 'Space'}, {'t': 'Str', 'c': 'two'}, {'t': 'Space'}, {'t': 'Str', 'c': 'three'}, {'t': 'Space'}, {'t': 'Str', 'c': 'four'}, {'t': 'Space'}, {'t': 'Str', 'c': 'five'}, {'t': 'Space'}, {'t': 'Str', 'c': 'six'}, {'t': 'Space'}, {'t': 'Str', 'c': 'seven'}, {'t': 'Space'}, {'t': 'Str', 'c': 'eight'}, {'t': 'SoftBreak'}, {'t': 'Str', 'c': 'nine'}, {'t': 'Space'}, {'t': 'Str', 'c': 'ten'}, {'t': 'LineBreak'}, {'t': 'Str', 'c': 'end'}]}], {'columns': 20}, 'html'), ('section_divs', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'section_divs': True}, 'html'), ('section_divs_html4', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'section_divs': True}, 'html4'), ('number_sections', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'number_sections': True}, 'html'), ('number_sections_html4', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'number_sections': True}, 'html4'), ('number_sections_offset', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'number_sections': True, 'number_offset': [3, 2]}, 'html'), ('number_sections_divs', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}]}, {'t': 'Header', 'c': [2, ['u', ['unnumbered'], []], [{'t': 'Str', 'c': 'U'}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'z'}]}]]}], {'number_sections': True, 'section_divs': True}, 'html'), ('id_prefix', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}, {'t': 'Str', 'c': 'z'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'w'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n4'}]}]}]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'v'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n5'}]}]}]}, {'t': 'BlockQuote', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'q'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n6'}]}]}]}]}], {'id_prefix': 'p-'}, 'html'), ('q_tags', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'q_tags': True, 'math': 'mathjax'}, 'html'), ('email_references', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'email': 'references', 'math': 'mathjax'}, 'html'), ('ascii', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'ascii': True, 'math': 'mathjax'}, 'html'), ('mathjax', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'math': 'mathjax'}, 'html'), ('katex', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'math': 'katex'}, 'html'), ('webtex', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'math': 'webtex'}, 'html'), ('gladtex', [{'t': 'Para', 'c': [{'t': 'Quoted', 'c': [{'t': 'DoubleQuote'}, [{'t': 'Str', 'c': 'q'}]]}, {'t': 'Space'}, {'t': 'Quoted', 'c': [{'t': 'SingleQuote'}, [{'t': 'Str', 'c': 's'}]]}, {'t': 'Space'}, {'t': 'Str', 'c': 'é→'}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'me@x.org'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Link', 'c': [['', [], []], [{'t': 'Str', 'c': 'mail'}, {'t': 'Space'}, {'t': 'Str', 'c': 'me'}], ['mailto:me@x.org', '']]}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'InlineMath'}, 'a^2 + b']}, {'t': 'Space'}, {'t': 'Math', 'c': [{'t': 'DisplayMath'}, 'x<y']}]}, {'t': 'Para', 'c': [{'t': 'Span', 'c': [['s', [], [['title', 'é']]], [{'t': 'Str', 'c': 'ü'}]]}]}], {'math': 'gladtex'}, 'html'), ('notes_block', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}, {'t': 'Str', 'c': 'z'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'w'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n4'}]}]}]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'v'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n5'}]}]}]}, {'t': 'BlockQuote', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'q'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n6'}]}]}]}]}], {'refloc': 'block'}, 'html'), ('notes_block_html4', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}, {'t': 'Str', 'c': 'z'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'w'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n4'}]}]}]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'v'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n5'}]}]}]}, {'t': 'BlockQuote', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'q'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n6'}]}]}]}]}], {'refloc': 'block'}, 'html4'), ('notes_section', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}, {'t': 'Str', 'c': 'z'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'w'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n4'}]}]}]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'v'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n5'}]}]}]}, {'t': 'BlockQuote', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'q'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n6'}]}]}]}]}], {'refloc': 'section'}, 'html'), ('notes_section_divs', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'y'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}, {'t': 'Str', 'c': 'z'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'w'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n4'}]}]}]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'v'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n5'}]}]}]}, {'t': 'BlockQuote', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'q'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n6'}]}]}]}]}], {'refloc': 'section', 'section_divs': True}, 'html'), ('notes_block_in_div', [{'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'a'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'b'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}]}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'c'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}], {'refloc': 'block'}, 'html'), ('notes_section_in_div', [{'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'a'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Header', 'c': [1, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'b'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}]}]]}, {'t': 'Header', 'c': [1, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'c'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}], {'refloc': 'section'}, 'html'), ('notes_block_div_section', [{'t': 'Div', 'c': [['', ['d'], []], [{'t': 'Header', 'c': [2, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'a'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'b'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n2'}]}]}]}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'c'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n3'}]}]}]}], {'refloc': 'block'}, 'html'), ('notes_section_divs_deep', [{'t': 'Header', 'c': [1, ['a', [], []], [{'t': 'Str', 'c': 'A'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'a'}, {'t': 'Note', 'c': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'n1'}]}]}]}, {'t': 'Header', 'c': [2, ['b', [], []], [{'t': 'Str', 'c': 'B'}]]}, {'t': 'Header', 'c': [3, ['c', [], []], [{'t': 'Str', 'c': 'C'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'c'}]}, {'t': 'Header', 'c': [2, ['d', [], []], [{'t': 'Str', 'c': 'D'}]]}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'd'}]}, {'t': 'Header', 'c': [1, ['e', [], []], [{'t': 'Str', 'c': 'E'}]]}], {'refloc': 'section', 'section_divs': True}, 'html'), ('empty_paragraphs', [{'t': 'Para', 'c': []}, {'t': 'Para', 'c': [{'t': 'Str', 'c': 'x'}]}], {'ext': '+empty_paragraphs'}, 'html')]
@@ -322,45 +325,56 @@ fn check(doc: &str, options: &WriterOptions, version: Version, expected: &str, w
         .collect();
     assert_eq!(log, warnings);
 }
+
+/// Each case is a test: the name, the version, the options, the document, the
+/// expected text and the expected warnings.
+macro_rules! cases {
+    ($($name:ident: $version:ident { $($field:ident = $value:expr),* }
+        $doc:literal => $expected:literal, $warnings:tt;)*) => {$(
+        #[test]
+        fn $name() {
+            let set = |options: &mut WriterOptions| {
+                $(options.$field = $value;)*
+                let _ = options;
+            };
+            let mut options = WriterOptions::default();
+            set(&mut options);
+            check($doc, &options, Version::$version, $expected, &$warnings);
+        }
+    )*};
+}
 """
 
 
 def oracle_test(name, blocks, opts, fmt):
-    setup, args = [], []
+    fields, args = [], []
     for key, value in opts.items():
-        line, extra = option_code(key, value)
-        setup.append(line)
+        field, extra = option_code(key, value)
+        fields.append(field)
         args += extra
     target = fmt + opts.get("ext", "")
     doc = json.dumps({"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": blocks}, ensure_ascii=True)
     r = subprocess.run([P, "-f", "json", "-t", target, *args], input=doc.encode(), capture_output=True, check=True)
-    expected = r.stdout.decode()
     warnings = [line + "\n" for line in r.stderr.decode().splitlines() if line.startswith("[WARNING]")]
-    version = "Version::Html4" if fmt == "html4" else "Version::Html5"
-    mutable = "mut " if setup else ""
+    version = "Html4" if fmt == "html4" else "Html5"
     return [
-        "#[test]",
-        f"fn {name}() {{",
-        f"    let {mutable}options = WriterOptions::default();",
-        *("    " + line for line in setup),
-        f'    let doc = r###"{doc}"###;',
-        f"    let expected = {rust_string(expected)};",
-        "    let warnings: &[&str] = &[" + ", ".join(rust_string(w) for w in warnings) + "];",
-        f"    check(doc, &options, {version}, expected, warnings);",
-        "}",
-        "",
+        f"    {name}: {version} {{ {', '.join(fields)} }}".replace("{  }", "{}"),
+        f'        r###"{doc}"###',
+        f"        => {rust_string(r.stdout.decode())}, [{', '.join(map(rust_string, warnings))}];",
     ]
 
 
 def main():
     groups = {"options": OLD, "regression": REVIEW, "wrap": wrap_tests(), "issue": ISSUES}
     src = os.path.join(os.path.dirname(__file__), "..", "src")
-    root, paths = ROOT, [os.path.join(src, "option_tests.rs")]
+    root = ROOT + '\n#[path = "option_tests/webtex_tests.rs"]\nmod webtex_tests;'
+    paths = [os.path.join(src, "option_tests.rs")]
     for group, cases in groups.items():
         root += f'\n#[path = "option_tests/{group}_tests.rs"]\nmod {group}_tests;'
-        lines = ["use super::*;", ""]
+        lines = ["// Generated by `tools/oracle_tests.py`. Do not edit.", "use super::*;", "", "cases! {"]
         for case in cases:
             lines += oracle_test(*case)
+        lines += ["}", ""]
         paths.append(os.path.join(src, "option_tests", f"{group}_tests.rs"))
         with open(paths[-1], "w") as f:
             f.write("\n".join(lines))

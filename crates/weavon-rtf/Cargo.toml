@@ -19,6 +19,7 @@ weavon-math = { workspace = true }
 weavon-templates = { workspace = true }
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 weavon-native = { workspace = true }
 serde_json = { workspace = true }
 

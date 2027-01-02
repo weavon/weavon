@@ -25,6 +25,7 @@ members = [
     "crates/weavon",
     "crates/weavon-cli",
     "crates/weavon-harness",
+    "crates/weavon-testkit",
     "crates/weavon-latex-core",
     "crates/weavon-latex",
     "crates/weavon-markdown-writer",

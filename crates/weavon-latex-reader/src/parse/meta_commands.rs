@@ -25,23 +25,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn block_or_inline_meta_value(&mut self) -> R<MetaValue> {
-        let mut line_ends = 0;
-        while let Some(tok) = self.peek_raw().filter(|tok| {
-            matches!(
-                tok.tag(),
-                KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
-            )
-        }) {
-            line_ends += self.tok_text(tok).matches('\n').count();
-            self.bump();
-        }
-        if self.peek_raw().is_none() {
-            self.ends_inside(if line_ends > 1 {
-                "unexpected end of input"
-            } else {
-                "unexpected ()"
-            })?;
-        }
+        self.skip_to_meta_argument()?;
         if self.as_ref().argument_holds_block_at(0) {
             return Ok(MetaValue::MetaBlocks(self.argument_blocks()?));
         }

@@ -17,25 +17,16 @@
     reason = "a failed program start stops the test"
 )]
 
+mod child_peak;
 mod child_stdin;
 
 use std::io::Read;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use nix::sys::resource::{UsageWho, getrusage};
+use child_peak::peak_of_children;
 
 const MIB: u64 = 1 << 20;
 const INPUT: u64 = 64 * MIB;
-
-fn peak_of_children() -> u64 {
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage of the children");
-    let max_rss = u64::try_from(usage.max_rss()).unwrap_or(0);
-    if cfg!(target_vendor = "apple") {
-        max_rss
-    } else {
-        max_rss * 1024
-    }
-}
 
 fn session() -> Child {
     Command::new(env!("CARGO_BIN_EXE_weavon"))

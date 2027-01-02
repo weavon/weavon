@@ -141,6 +141,7 @@ flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 weavon-harness = { path = "../weavon-harness" }
+weavon-testkit = { path = "../weavon-testkit" }
 
 # The peak memory of a child process in `tests/latex_reader_memory.rs`, and
 # the pseudo terminal of `tests/terminal_art.rs`.

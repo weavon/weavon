@@ -8,9 +8,9 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use weavon_testkit::folder::Folder;
 
 #[cfg(feature = "pdf-edit")]
 #[path = "extract_stream/book.rs"]
@@ -22,19 +22,11 @@ mod outputs;
 #[path = "extract_stream/pages.rs"]
 mod pages;
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-extract-stream-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        std::fs::create_dir_all(&root).expect("make the test folder");
-        Self(root)
+        Self(Folder::new("extract-stream"))
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -87,12 +79,6 @@ impl Work {
         assert_eq!(output.status.code(), Some(6), "{args:?}: {message}");
         assert!(output.stdout.is_empty(), "{args:?} writes no record");
         message
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

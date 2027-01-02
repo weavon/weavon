@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
 
 #[cfg(unix)]
 mod tool_path;
@@ -16,14 +17,11 @@ mod tool_path;
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir = std::env::temp_dir().join(format!("weavon-spans-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the work folder is made");
-        Work(dir.canonicalize().expect("the work folder has a path"))
+        Work(Folder::canonical(&format!("spans-{name}")))
     }
 
     fn write(&self, name: &str, text: &str) -> PathBuf {
@@ -44,12 +42,6 @@ impl Work {
         permissions.set_mode(0o755);
         std::fs::set_permissions(&path, permissions).expect("the filter is executable");
         path.to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

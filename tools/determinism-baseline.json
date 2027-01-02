@@ -816,6 +816,10 @@
       1,
       "The server creates a fresh token for each session."
     ],
+    "crates/weavon-testkit/src/folder.rs": [
+      1,
+      "The process ID makes the name of the temporary folder of a test unique."
+    ],
     "crates/weavon/src/cache/cached_host.rs": [
       1,
       "The cache forwards random byte requests."

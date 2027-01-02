@@ -1,43 +1,30 @@
 //! Compares Typst conversions with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use std::env;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::io;
+use std::path::Path;
 
-use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, HighlightMethod, Reader, ReaderOptions, Source, Sources, WrapOption,
     WriterOptions,
 };
 use weavon_templates::Template;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use weavon_testkit::parity::{
+    CommandCase, TestResult, agree, command_cases, document_difference, env_path, oracle_text,
+    suite_dir, text_difference,
+};
 
 fn oracle(dir: &Path, args: &[&str], input: &str) -> TestResult<String> {
-    let mut child = Command::new(env::var("WEAVON_ORACLE_PANDOC")?)
-        .current_dir(dir)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("Missing oracle input pipe."))?;
-    let result = std::thread::scope(|scope| {
-        let send = scope.spawn(move || stdin.write_all(input.as_bytes()));
-        let result = child.wait_with_output();
-        send.join()
-            .map_err(|_| io::Error::other("Oracle input thread stopped."))??;
-        result
-    })?;
-    if !result.status.success() {
-        return Err(io::Error::other(String::from_utf8_lossy(&result.stderr).into_owned()).into());
-    }
-    Ok(String::from_utf8(result.stdout)?)
+    oracle_text(args, input, dir)
+}
+
+fn text_diff(expected: &str, actual: &str) -> TestResult {
+    agree(text_difference(expected, actual))
+}
+
+fn ast_diff(expected: &str, actual: &Pandoc) -> TestResult {
+    agree(document_difference(expected, actual))
 }
 
 fn read(name: &str, input: String, format: &str, standalone: bool) -> TestResult<Pandoc> {
@@ -90,130 +77,10 @@ fn write(doc: &Pandoc, opts: &WriterOptions) -> TestResult<String> {
     Ok(text)
 }
 
-fn text_diff(expected: &str, actual: &str) -> TestResult {
-    let mismatch = expected
-        .lines()
-        .zip(actual.lines())
-        .position(|(want, got)| want != got);
-    if let Some(n) = mismatch {
-        let snippet = |s: &str| {
-            s.lines()
-                .skip(n.saturating_sub(1))
-                .take(6)
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        return Err(io::Error::other(format!(
-            "Line {}\nExpected\n{}\nActual\n{}",
-            n + 1,
-            snippet(expected),
-            snippet(actual)
-        ))
-        .into());
-    }
-    if expected != actual {
-        return Err(io::Error::other(format!(
-            "Output lengths differ. Expected {} bytes. Got {} bytes.",
-            expected.len(),
-            actual.len()
-        ))
-        .into());
-    }
-    Ok(())
-}
-
-fn ast_diff(expected: &str, actual: &Pandoc) -> TestResult {
-    let expected = json::from_json(expected)?;
-    if expected == *actual {
-        return Ok(());
-    }
-    if expected.meta != actual.meta {
-        return Err(io::Error::other(format!(
-            "Expected metadata {:?}. Got {:?}.",
-            expected.meta, actual.meta
-        ))
-        .into());
-    }
-    let mut differences = Vec::new();
-    block_differences(&expected.blocks, &actual.blocks, "", &mut differences);
-    Err(io::Error::other(differences.join("\n")).into())
-}
-
-fn block_differences(
-    expected: &[weavon_ast::Block],
-    actual: &[weavon_ast::Block],
-    path: &str,
-    diff: &mut Vec<String>,
-) {
-    if expected.len() != actual.len() {
-        diff.push(format!(
-            "Block count at {path} is {}. Expected {}.",
-            actual.len(),
-            expected.len()
-        ));
-    }
-    for (index, (want, got)) in expected.iter().zip(actual).enumerate() {
-        if want == got {
-            continue;
-        }
-        let path = format!("{path}/{index}");
-        if let (weavon_ast::Block::Div(a_box), weavon_ast::Block::Div(b_box)) = (want, got)
-            && a_box.0 == b_box.0
-        {
-            block_differences(&a_box.1, &b_box.1, &path, diff);
-        } else if diff.len() < 12 {
-            let math = |b: &weavon_ast::Block| {
-                let mut equations = Vec::new();
-                weavon_ast::walk::query_inlines(b, |inline| {
-                    if let weavon_ast::Inline::Math(_, tex) = inline {
-                        equations.push(tex.clone());
-                    }
-                });
-                equations
-            };
-            let expected_math = math(want);
-            let actual_math = math(got);
-            if expected_math.len() == actual_math.len() {
-                for (w, g) in expected_math
-                    .iter()
-                    .zip(&actual_math)
-                    .filter(|(w, g)| w != g)
-                    .take(8)
-                {
-                    diff.push(format!("Math at {path} expected {w:?}. Got {g:?}."));
-                }
-            }
-            let want = json::value_to_json(want);
-            let got = json::value_to_json(got);
-            let offset = want
-                .bytes()
-                .zip(got.bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
-            let excerpt = |s: &str| {
-                String::from_utf8_lossy(
-                    &s.as_bytes()[offset.saturating_sub(65)..s.len().min(offset + 180)],
-                )
-                .into_owned()
-            };
-            diff.push(format!(
-                "Block {path}, byte {offset}\nExpected {}\nActual {}",
-                excerpt(&want),
-                excerpt(&got)
-            ));
-        }
-    }
-}
-
-fn command_case(dir: &Path, command: &str, input: &str) -> TestResult {
-    let args: Vec<_> = command.split_whitespace().skip(1).collect();
-    let format = |flag: &str, default| {
-        args.windows(2)
-            .find(|pair| pair[0] == flag)
-            .map_or(default, |pair| pair[1])
-    };
-    let source = format("-f", "markdown");
-    let target = format("-t", "native");
+fn command_case(dir: &Path, case: &CommandCase) -> TestResult {
+    let (args, input) = (case.args(), case.stdin.as_str());
+    let source = case.option("-f").unwrap_or("markdown");
+    let target = case.option("-t").unwrap_or("native");
     let standalone = args.contains(&"-s");
     if target == "native" {
         let mut oracle_args: Vec<_> = args.iter().copied().filter(|arg| *arg != "-s").collect();
@@ -288,44 +155,12 @@ fn record(name: &str, result: TestResult, failures: &mut Vec<String>) {
 #[test]
 #[ignore = "Requires Pandoc 3.14, its test files, and the corpus"]
 fn oracle_parity() -> TestResult {
-    let dir = PathBuf::from(env::var("WEAVON_PANDOC_SRC")?).join("test");
-    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let discovery = Command::new("python3")
-        .arg("-B")
-        .arg("-c")
-        .arg(
-            r#"
-import dataclasses, json, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-found = suite.Discovery()
-suite.discover_commands(sys.argv[2], found)
-print(json.dumps([dataclasses.asdict(case) for case in found.cases
-                  if case.id.startswith("command/typst-")]))
-"#,
-        )
-        .arg(tools)
-        .arg(&dir)
-        .output()?;
-    if !discovery.status.success() {
-        return Err(
-            io::Error::other(String::from_utf8_lossy(&discovery.stderr).into_owned()).into(),
-        );
-    }
-    let cases: Vec<Value> = serde_json::from_slice(&discovery.stdout)?;
+    let dir = suite_dir();
+    let cases = command_cases("case.id.startswith('command/typst-')");
     assert_eq!(cases.len(), 39);
     let mut failures = Vec::new();
-    for case in cases {
-        let name = case["id"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("Missing command case ID."))?;
-        let command = case["command"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("Missing command."))?;
-        let stdin = case["stdin"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("Missing command input."))?;
-        record(name, command_case(&dir, command, stdin), &mut failures);
+    for case in &cases {
+        record(&case.id, command_case(&dir, case), &mut failures);
     }
     let fixture_name = dir.join("typst-reader.typ");
     let fixture_name = fixture_name.to_string_lossy();
@@ -376,7 +211,7 @@ print(json.dumps([dataclasses.asdict(case) for case in found.cases
         );
     }
     let suite_failed = failures.len();
-    let corpus = PathBuf::from(env::var("WEAVON_CORPUS")?);
+    let corpus = env_path("WEAVON_CORPUS");
     for name in [
         "appreciated-letter",
         "charged-ieee",

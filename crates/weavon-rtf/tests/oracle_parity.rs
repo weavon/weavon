@@ -8,36 +8,26 @@
 )]
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 use weavon_ast::{Block, Cell, ColSpec, ColWidth, Inline, Pandoc, Row, Table, TableBody};
 use weavon_core::{Context, PureHost, Reader, ReaderOptions, Sources, WriterOptions};
 use weavon_templates::{Template, Val};
+use weavon_testkit::parity::{
+    env_path, json_difference, oracle, passes, success_bytes, suite_dir, text_difference,
+};
 
-fn run_process(oracle: &Path, suite: &Path, flags: &[&str], bytes: &[u8]) -> Output {
-    let mut process = Command::new(oracle)
-        .args(flags)
-        .current_dir(suite)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Start the Pandoc executable");
-    process.stdin.take().unwrap().write_all(bytes).unwrap();
-    process.wait_with_output().unwrap()
+fn run(dir: &Path, flags: &[&str], bytes: &[u8]) -> Vec<u8> {
+    success_bytes(oracle(flags, bytes, dir))
 }
 
-fn run(oracle: &Path, suite: &Path, flags: &[&str], bytes: &[u8]) -> Vec<u8> {
-    let result = run_process(oracle, suite, flags, bytes);
-    assert!(
-        result.status.success(),
-        "{flags:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    result.stdout
+fn compare_json(actual: &Value, expected: &Value, name: &str) -> bool {
+    passes(name, json_difference(expected, actual))
+}
+
+fn compare_bytes(actual: &[u8], expected: &[u8], name: &str) -> bool {
+    passes(name, text_difference(expected, actual))
 }
 
 fn read(reader: Reader, bytes: &[u8]) -> Pandoc {
@@ -73,91 +63,6 @@ fn write_rtf(doc: &Pandoc, opts: &WriterOptions, ctx: &mut Context) -> Vec<u8> {
         .into_bytes()
 }
 
-fn compare_json(actual: &Value, expected: &Value, name: &str) -> bool {
-    fn first_difference(a: &Value, b: &Value, path: &mut String) -> Option<String> {
-        match (a, b) {
-            (Value::Array(a), Value::Array(b)) => {
-                for (index, (a, b)) in a.iter().zip(b).enumerate() {
-                    path.push_str(&format!("[{index}]"));
-                    if let Some(diff) = first_difference(a, b, path) {
-                        return Some(diff);
-                    }
-                    path.truncate(path.rfind('[').unwrap());
-                }
-                if a.len() != b.len() {
-                    return Some(format!(
-                        "{path}: length {} vs {}, next {:?} vs {:?}",
-                        a.len(),
-                        b.len(),
-                        a.get(b.len()).map(short),
-                        b.get(a.len()).map(short)
-                    ));
-                }
-            }
-            (Value::Object(a), Value::Object(b)) if a.keys().eq(b.keys()) => {
-                if a.get("t") != b.get("t") {
-                    let a = short(&Value::Object(a.clone()));
-                    let b = short(&Value::Object(b.clone()));
-                    return Some(format!("{path}: {a} vs {b}"));
-                }
-                for (key, value) in a {
-                    let length = path.len();
-                    path.push('.');
-                    path.push_str(key);
-                    if let Some(diff) = first_difference(value, &b[key], path) {
-                        return Some(diff);
-                    }
-                    path.truncate(length);
-                }
-            }
-            _ if a != b => return Some(format!("{path}: {} vs {}", short(a), short(b))),
-            _ => {}
-        }
-        None
-    }
-
-    fn short(value: &Value) -> String {
-        value.to_string().chars().take(260).collect()
-    }
-
-    if let Some(difference) = first_difference(actual, expected, &mut String::new()) {
-        eprintln!("{name}: {difference}");
-        return false;
-    }
-    true
-}
-
-fn compare_bytes(actual: &[u8], expected: &[u8], name: &str) -> bool {
-    if actual == expected {
-        return true;
-    }
-    if name == "writer.rtf"
-        && let (Some(a), Some(b)) = (
-            actual.windows(10).position(|w| w == b"\\widowctrl"),
-            expected.windows(10).position(|w| w == b"\\widowctrl"),
-        )
-    {
-        compare_bytes(&actual[a..], &expected[b..], "writer body");
-    }
-    let offset = actual
-        .iter()
-        .zip(expected)
-        .position(|(a, b)| a != b)
-        .unwrap_or(actual.len().min(expected.len()));
-    let excerpt = |bytes: &[u8]| {
-        String::from_utf8_lossy(&bytes[offset.saturating_sub(65)..bytes.len().min(offset + 175)])
-            .into_owned()
-    };
-    eprintln!(
-        "{name}: first different byte {offset}, length {} vs {}\n  Actual: {:?}\nExpected: {:?}",
-        actual.len(),
-        expected.len(),
-        excerpt(actual),
-        excerpt(expected)
-    );
-    false
-}
-
 fn files(directory: &Path, extension: &str) -> Vec<PathBuf> {
     let mut files: Vec<_> = fs::read_dir(directory)
         .unwrap()
@@ -178,9 +83,8 @@ fn json(doc: &Pandoc) -> Value {
 #[test]
 #[ignore = "Requires the pinned Pandoc executable, fixtures, and corpus"]
 fn oracle_parity() {
-    let oracle = PathBuf::from(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap());
-    let suite = PathBuf::from(std::env::var_os("WEAVON_PANDOC_SRC").unwrap()).join("test");
-    let corpus = PathBuf::from(std::env::var_os("WEAVON_CORPUS").unwrap());
+    let suite = suite_dir();
+    let corpus = env_path("WEAVON_CORPUS");
 
     let reader_fixtures = files(&suite.join("rtf"), "rtf");
     assert_eq!(reader_fixtures.len(), 16);
@@ -188,7 +92,6 @@ fn oracle_parity() {
         .iter()
         .filter(|file| {
             let expected = run(
-                &oracle,
                 &suite,
                 &["-f", "native", "-t", "json"],
                 &fs::read(file.with_extension("native")).unwrap(),
@@ -259,18 +162,8 @@ fn oracle_parity() {
                     &name,
                 )
             } else if command.ends_with("-t html") {
-                let oracle_html = run(
-                    &oracle,
-                    &suite,
-                    &["-f", "rtf", "-t", "html"],
-                    input.as_bytes(),
-                );
-                let oracle_json = run(
-                    &oracle,
-                    &suite,
-                    &["-f", "rtf", "-t", "json"],
-                    input.as_bytes(),
-                );
+                let oracle_html = run(&suite, &["-f", "rtf", "-t", "html"], input.as_bytes());
+                let oracle_json = run(&suite, &["-f", "rtf", "-t", "json"], input.as_bytes());
                 compare_bytes(&oracle_html, expected.as_bytes(), &name)
                     && compare_json(
                         &json(&read_rtf(input.as_bytes())),
@@ -296,7 +189,7 @@ fn oracle_parity() {
         .iter()
         .filter(|file| {
             let data = fs::read(file).unwrap();
-            let expected = run(&oracle, &suite, &["-f", "rtf", "-t", "json"], &data);
+            let expected = run(&suite, &["-f", "rtf", "-t", "json"], &data);
             compare_json(
                 &json(&read_rtf(&data)),
                 &serde_json::from_slice(&expected).unwrap(),
@@ -311,7 +204,6 @@ fn oracle_parity() {
 #[test]
 #[ignore = "Requires the pinned Pandoc executable"]
 fn review_reader_cases() {
-    let oracle = PathBuf::from(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap());
     let directory = Path::new(".");
     let cases = [
         r"{\rtf1 {\*\pn\pnlvlblt\ls1}\pard\intbl\itap1\ls1 A\par\pard\intbl\itap2 B\nestcell\nestrow\pard\intbl\itap1\cell\row}",
@@ -338,12 +230,7 @@ fn review_reader_cases() {
         r"{\rtf1 \uc0\u-9223372036854775809}",
     ];
     for input in cases {
-        let expected = run(
-            &oracle,
-            directory,
-            &["-f", "rtf", "-t", "json"],
-            input.as_bytes(),
-        );
+        let expected = run(directory, &["-f", "rtf", "-t", "json"], input.as_bytes());
         assert!(compare_json(
             &json(&read_rtf(input.as_bytes())),
             &serde_json::from_slice(&expected).unwrap(),
@@ -352,11 +239,10 @@ fn review_reader_cases() {
     }
 
     let malformed = "{\\rtf1 \t\\'zz}";
-    let expected = run_process(
-        &oracle,
-        directory,
+    let expected = oracle(
         &["-f", "rtf", "-t", "json"],
         malformed.as_bytes(),
+        directory,
     );
     let Reader::Text(reader) = weavon_rtf::reader("rtf").unwrap() else {
         panic!("Text reader required");
@@ -378,7 +264,6 @@ fn review_reader_cases() {
 #[test]
 #[ignore = "Requires the pinned Pandoc executable"]
 fn review_writer_cases() {
-    let oracle = PathBuf::from(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap());
     let directory = Path::new(".");
     let markers =
         r#"[BulletList [[],[BlockQuote [Header 2 ("",[],[]) [Str "A"],Para [Str "B"]]]]]"#;
@@ -461,11 +346,10 @@ fn review_writer_cases() {
         ("Table in a list", list_table),
     ] {
         let mut context = Context::pure();
-        let expected = run_process(
-            &oracle,
-            directory,
+        let expected = oracle(
             &["-f", "json", "-t", "rtf"],
             weavon_ast::json::to_json(&doc).as_bytes(),
+            directory,
         );
         assert!(expected.status.success(), "{name}: {:?}", expected.stderr);
         assert!(compare_bytes(
@@ -498,7 +382,6 @@ fn review_writer_cases() {
             r#"Pandoc (Meta {{unMeta = fromList [("title",{title})]}}) [BulletList [[Para [Str "A"]]]]"#
         );
         let expected = run(
-            &oracle,
             directory,
             &["-f", "native", "-t", "rtf", "-s"],
             native.as_bytes(),

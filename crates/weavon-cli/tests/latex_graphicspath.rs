@@ -13,10 +13,10 @@
 mod child_stdin;
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use weavon_archive::zip::{Archive, ArchiveLimits};
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -38,14 +38,11 @@ fn latex(preamble: &str) -> String {
     )
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str, files: &[(&str, &[u8])]) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-graphicspath-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("graphicspath-{name}"));
         for (path, bytes) in files {
             let path = dir.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -95,12 +92,6 @@ impl Work {
             .map(|name| archive.read(name).unwrap().unwrap())
             .collect();
         (media, String::from_utf8(out.stderr).unwrap())
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

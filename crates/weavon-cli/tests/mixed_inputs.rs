@@ -4,18 +4,17 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
+
+use weavon_testkit::folder::Folder;
 
 const WARNING: &str = "W_MIXED_INPUT_FORMATS";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weavon-mixed-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        let dir = Folder::new(&format!("mixed-{name}"));
         fs::write(dir.join("notes.md"), "# Notes\n\nSome *text*.\n").unwrap();
         fs::write(dir.join("more.md"), "More *text*.\n").unwrap();
         fs::write(dir.join("extra.html"), "<p>Extra <b>bold</b></p>\n").unwrap();
@@ -36,12 +35,6 @@ impl Work {
             String::from_utf8_lossy(&result.stderr)
         );
         result
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

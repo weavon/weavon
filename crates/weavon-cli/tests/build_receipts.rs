@@ -3,23 +3,16 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use weavon_testkit::folder::Folder;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> std::io::Result<Self> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "weavon-receipts-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root)?;
-        fs::create_dir(root.join("docs"))?;
-        Ok(Self(root))
+        Ok(Self(Folder::new("receipts").with("docs")))
     }
 
     fn write(&self, file: &str, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
@@ -44,12 +37,6 @@ impl Work {
         let out = self.command(args).output()?;
         assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
         Ok(out)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

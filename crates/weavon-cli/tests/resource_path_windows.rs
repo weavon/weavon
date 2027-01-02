@@ -6,8 +6,10 @@
     reason = "a broken fixture of the test stops the test"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+
+use weavon_testkit::folder::Folder;
 
 const DOC: &str = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{fig.png}\n\\end{document}\n";
 
@@ -19,26 +21,16 @@ const TINY_PNG: &[u8] = &[
     0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-resource-path-{label}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("proj")).expect("create proj");
-        std::fs::create_dir_all(dir.join("empty")).expect("create empty");
+        let dir = Folder::new(&format!("resource-path-{label}"))
+            .with("proj")
+            .with("empty");
         std::fs::write(dir.join("proj").join("fig.png"), TINY_PNG).expect("write image");
         std::fs::write(dir.join("doc.tex"), DOC).expect("write document");
         Self(dir)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

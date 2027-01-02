@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::process::{Command, Output};
 
 use weavon_cli::opts::{self, OPTIONS};
+use weavon_testkit::folder::Folder;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const PROGRAM: &str = env!("CARGO_BIN_EXE_weavon");
@@ -384,15 +385,11 @@ fn offline_overrides_a_network_grant_in_either_position() -> Result {
     Ok(())
 }
 
-struct TempDir(std::path::PathBuf);
+struct TempDir(Folder);
 
 impl TempDir {
     fn new(tag: &str) -> std::io::Result<Self> {
-        let path =
-            std::env::temp_dir().join(format!("weavon-grammar-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        Ok(Self(Folder::new(&format!("grammar-{tag}"))))
     }
 
     fn path(&self) -> &std::path::Path {
@@ -405,12 +402,6 @@ impl TempDir {
             .current_dir(&self.0)
             .args(args)
             .output()
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

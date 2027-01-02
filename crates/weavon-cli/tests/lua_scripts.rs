@@ -9,8 +9,10 @@
 #![allow(clippy::expect_used, reason = "a failed program start stops the test")]
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+use weavon_testkit::folder;
 
 #[cfg(unix)]
 mod tool_path;
@@ -66,12 +68,11 @@ end
 "##;
 
 /// A folder with the scripts, removed at the end of the test.
-struct Folder(PathBuf);
+struct Folder(folder::Folder);
 
 impl Folder {
     fn new(name: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("weavon-cli-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(path.join("data/custom")).expect("the folder is made");
+        let path = folder::Folder::new(&format!("cli-{name}")).with("data/custom");
         for (file, text) in [
             ("rw.lua", READ_WRITE_FILTER),
             ("r.lua", READER),
@@ -94,12 +95,6 @@ impl Folder {
     /// standard output and the standard error.
     fn run(&self, args: &[&str], stdin: &str) -> (i32, String, String) {
         run_in(&self.0, &program(), args, stdin)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -1021,7 +1016,7 @@ end
     );
     assert_eq!(rc, 0, "compat --sandbox failed: {stderr}");
     let expected_cwd = std::fs::canonicalize(&folder.0)
-        .unwrap_or_else(|_| folder.0.clone())
+        .unwrap_or_else(|_| folder.0.to_path_buf())
         .to_string_lossy()
         .into_owned();
     let got_curdir = stdout.lines().next().unwrap_or("");

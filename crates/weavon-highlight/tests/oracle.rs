@@ -6,15 +6,12 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::io::Write;
-use std::process::{Command, Stdio};
-
 use weavon_highlight::{
     FormatOptions, HtmlVersion, Registry, Style, html_block, style_css, style_latex_macros,
 };
+use weavon_testkit::parity::{oracle_text, root};
 
 fn run_oracle(args: &[&str], stdin: &str, files: &[&str]) -> String {
-    let pandoc = std::env::var("WEAVON_ORACLE_PANDOC").unwrap();
     let paths: Vec<std::path::PathBuf> = (0..files.len())
         .map(|i| {
             std::env::temp_dir().join(format!(
@@ -32,29 +29,12 @@ fn run_oracle(args: &[&str], stdin: &str, files: &[&str]) -> String {
             *arg = arg.replace(&format!("{{{i}}}"), &path_text);
         }
     }
-    let mut child = Command::new(pandoc)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = oracle_text(&args, stdin, &root());
     for path in &paths {
         std::fs::remove_file(path).unwrap();
     }
-    assert!(
-        output.status.success(),
-        "Pandoc exited with {}",
-        output.status
-    );
-    String::from_utf8(output.stdout).unwrap()
+    output.unwrap()
 }
 
 const MACROS: &str = concat!(

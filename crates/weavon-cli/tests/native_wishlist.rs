@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 #[cfg(unix)]
 mod tool_path;
 
@@ -16,19 +18,11 @@ const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A private work folder with a `.git` folder, so that the search for
 /// `weavon.yaml` stops in it. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-native-wishlist-{name}-{}",
-            std::process::id()
-        ));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("the old work folder is removed");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("the work folder is made");
-        Work(dir)
+        Work(Folder::new(&format!("native-wishlist-{name}")).with(".git"))
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -78,12 +72,6 @@ impl Work {
             stdout: String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
             stderr: String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n"),
         }
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

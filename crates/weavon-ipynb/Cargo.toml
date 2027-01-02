@@ -18,6 +18,7 @@ weavon-markdown = { workspace = true }
 weavon-markdown-writer = { workspace = true }
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 serde_json = { workspace = true }
 weavon-alloc = { workspace = true }
 

@@ -12,13 +12,12 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::io::Write;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, Pandoc, drop_deep, json};
 use weavon_core::{Context, Extension, Reader, ReaderOptions, TrackChanges, default_extensions};
+use weavon_testkit::parity::{oracle_text, root};
 
 const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 const TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
@@ -356,24 +355,11 @@ fn note(document: &Pandoc) -> &[Block] {
     }
 }
 
-fn oracle(content: &str, styles: bool) -> Pandoc {
-    let executable = std::env::var_os("WEAVON_ORACLE_PANDOC").expect("Set WEAVON_ORACLE_PANDOC.");
+fn oracle_comments(content: &str, styles: bool) -> Pandoc {
     let from = if styles { "docx+styles" } else { "docx" };
-    let mut process = Command::new(executable)
-        .args(["-f", from, "--track-changes=all", "-t", "json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    process
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&docx_with_comment_and_note(content))
-        .unwrap();
-    let output = process.wait_with_output().unwrap();
-    assert!(output.status.success());
-    json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    let args = ["-f", from, "--track-changes=all", "-t", "json"];
+    let text = oracle_text(&args, docx_with_comment_and_note(content), &root()).unwrap();
+    json::from_json(&text).unwrap()
 }
 
 #[test]
@@ -458,13 +444,16 @@ fn nested_comments_are_read_before_the_deadline() {
 fn comments_and_notes_equal_the_oracle() {
     for case in cases() {
         for (styles, want) in [(false, &case.plain), (true, &case.styled)] {
-            let expected = oracle(&case.content, styles);
+            let expected = oracle_comments(&case.content, styles);
             assert_eq!(comment_text(&expected), want.as_slice(), "{}", case.name);
             let got = read(&case.content, styles);
             assert_eq!(comment_text(&got), want.as_slice(), "{}", case.name);
         }
     }
     for content in [definition_list(), captioned_table()] {
-        assert_eq!(note(&read(&content, false)), note(&oracle(&content, false)));
+        assert_eq!(
+            note(&read(&content, false)),
+            note(&oracle_comments(&content, false))
+        );
     }
 }

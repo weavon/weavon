@@ -8,19 +8,17 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output};
+
+use weavon_testkit::folder::Folder;
 
 const TEXT: &str = "# Title\n\nThe text of the file.\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-descriptor-{label}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("descriptor-{label}"));
         fs::write(dir.join("a.md"), TEXT).unwrap();
         Self(dir)
     }
@@ -40,12 +38,6 @@ impl Work {
         let output = self.sh(command);
         assert!(output.status.success(), "{command}: {}", stderr(&output));
         String::from_utf8(output.stdout).unwrap()
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

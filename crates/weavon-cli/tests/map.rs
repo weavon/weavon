@@ -7,13 +7,11 @@
 )]
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 const DECK: &str =
     "---\ntitle: Deck\n---\n# Slide\n\nBody text.\n\n::: notes\nSpeaker text.\n:::\n";
@@ -41,15 +39,11 @@ const COUNTING_READER: &str = "function Reader(input, opts)
 end
 ";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("weavon-map-{label}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("map-{label}"));
         let work = Self(dir);
         work.write("paper.md", PAPER);
         work.write("pixel.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n");
@@ -94,12 +88,6 @@ impl Work {
         let run = self.run(&all);
         assert!(run.status.success(), "{args:?}: {}", stderr(&run));
         String::from_utf8(run.stdout).unwrap()
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -12,10 +12,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
 
 #[path = "../../weavon-pdf/tests/shared/glyph_strings.rs"]
 mod glyph_strings;
@@ -97,13 +98,11 @@ fn document() -> String {
 }
 
 /// A private work folder. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new() -> Work {
-        let dir = std::env::temp_dir().join(format!("weavon-pdf-native-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the work folder is made");
+        let dir = Folder::new("pdf-native");
         let fixtures =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/fixtures/fonts");
         for font in FONTS {
@@ -149,12 +148,6 @@ impl Work {
         assert!(out.status.success(), "{messages}");
         let pdf = std::fs::read(self.0.join("out.pdf")).expect("the PDF is written");
         (pdf, messages)
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

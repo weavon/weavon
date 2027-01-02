@@ -1,6 +1,7 @@
 # Preserve LF line endings in all text files across Linux, macOS, and Windows checkouts
 # so site generation checks, conformance cases, and test fixtures match byte-for-byte.
 * text=auto eol=lf
+crates/weavon-highlight/tests/replay/clean_languages/*.txt whitespace=-trailing-space
 
 *.bin binary
 *.docx binary

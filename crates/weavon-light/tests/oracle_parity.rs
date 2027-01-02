@@ -1,97 +1,30 @@
 //! Compares the lightweight formats with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-use std::{env, fs, thread};
+use std::io;
+use std::path::Path;
+use std::process::Output;
+use std::time::Duration;
+use std::{env, fs};
 
-use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, Reader, ReaderOptions, Sources, Verbosity, WrapOption, WriterOptions,
 };
 use weavon_templates::Template;
+use weavon_testkit::parity::{
+    self, TestResult, agree, assert_version, command_cases, document_difference, suite_dir,
+    text_difference,
+};
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+const ORACLE_TIMEOUT: Duration = Duration::from_secs(15);
 
-struct Output {
-    stdout: String,
-    stderr: String,
-    code: i32,
+fn oracle(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> Output {
+    parity::oracle_with_limit(args, input, dir, ORACLE_TIMEOUT)
 }
 
-fn oracle(args: &[&str], input: &str, cwd: &Path) -> TestResult<Output> {
-    let mut child = Command::new(env::var("WEAVON_ORACLE_PANDOC")?)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("Missing oracle input pipe."))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("Missing oracle output pipe."))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| io::Error::other("Missing oracle error pipe."))?;
-    thread::scope(|scope| {
-        let send = scope.spawn(move || stdin.write_all(input.as_bytes()));
-        let stdout = scope.spawn(move || {
-            let mut output = String::new();
-            stdout.read_to_string(&mut output).map(|_| output)
-        });
-        let stderr = scope.spawn(move || {
-            let mut output = String::new();
-            stderr.read_to_string(&mut output).map(|_| output)
-        });
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                child.kill()?;
-                child.wait()?;
-                return Err(io::Error::other("Pandoc timed out.").into());
-            }
-            thread::sleep(Duration::from_millis(10));
-        };
-        let sent = send
-            .join()
-            .map_err(|_| io::Error::other("Oracle input thread failed."))?;
-        if status.success() {
-            sent?;
-        }
-        Ok(Output {
-            stdout: stdout
-                .join()
-                .map_err(|_| io::Error::other("Oracle output thread failed."))??,
-            stderr: stderr
-                .join()
-                .map_err(|_| io::Error::other("Oracle error thread failed."))??,
-            code: status.code().unwrap_or(-1),
-        })
-    })
-}
-
-fn success(output: Output) -> TestResult<String> {
-    if output.code == 0 {
-        Ok(output.stdout)
-    } else {
-        Err(io::Error::other(format!(
-            "Pandoc exited with {}. {}",
-            output.code, output.stderr
-        ))
-        .into())
-    }
+fn oracle_text(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> TestResult<String> {
+    parity::oracle_text_with_limit(args, input, dir, ORACLE_TIMEOUT)
 }
 
 fn options(spec: &str, flags: &[&str]) -> TestResult<WriterOptions> {
@@ -162,19 +95,17 @@ fn write(spec: &str, doc: &Pandoc, flags: &[&str]) -> TestResult<String> {
 fn read_parity(spec: &str, input: &str, flags: &[&str], cwd: &Path) -> TestResult<Pandoc> {
     let mut args = vec!["-f", spec, "-t", "json"];
     args.extend_from_slice(flags);
-    let expected = oracle(&args, input, cwd)?;
+    let expected = oracle(&args, input, cwd);
     let mut context = Context::pure();
     let actual = read(spec, input, flags.contains(&"-s"), &mut context);
     let code = actual
         .as_ref()
         .err()
         .map_or(0, weavon_core::Error::exit_code);
+    let error = String::from_utf8(expected.stderr)?;
     require(
-        expected.code == code,
-        format!(
-            "Exit code {code}. Expected {}. {}",
-            expected.code, expected.stderr
-        ),
+        expected.status.code() == Some(code),
+        format!("Exit code {code}. Expected {}. {error}", expected.status),
     )?;
     let warnings: String = context
         .log()
@@ -186,94 +117,11 @@ fn read_parity(spec: &str, input: &str, flags: &[&str], cwd: &Path) -> TestResul
         .as_ref()
         .err()
         .map_or(warnings.clone(), |error| format!("{warnings}{error}\n"));
-    require(
-        expected.stderr == stderr,
-        text_difference(&expected.stderr, &stderr),
-    )?;
+    agree(text_difference(&error, &stderr))?;
     let actual = actual?;
-    let a: Value = serde_json::from_str(&json::to_json(&actual))?;
-    let e: Value = serde_json::from_str(&expected.stdout)?;
-    require(a == e, document_difference(&e, &a))?;
+    let expected = String::from_utf8(expected.stdout)?;
+    agree(document_difference(&expected, &actual))?;
     Ok(actual)
-}
-
-fn document_difference(expected: &Value, actual: &Value) -> String {
-    ["blocks", "meta", "pandoc-api-version"]
-        .into_iter()
-        .filter_map(|field| {
-            let path = format!("$.{field}");
-            let expected = &expected[field];
-            let actual = &actual[field];
-            let detail = difference(expected, actual, &path)?;
-            if let (Some(expected), Some(actual)) = (expected.as_array(), actual.as_array())
-                && field == "blocks"
-            {
-                let changed = expected.iter().zip(actual).filter(|(e, a)| e != a).count();
-                return Some(format!(
-                    "{detail} {changed} blocks differ at shared positions. Expected {} blocks. Got {}.",
-                    expected.len(),
-                    actual.len()
-                ));
-            }
-            Some(detail)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn first_difference(left: &str, right: &str) -> usize {
-    left.bytes()
-        .zip(right.bytes())
-        .take_while(|(a, b)| a == b)
-        .count()
-}
-
-fn text_difference(expected: &str, actual: &str) -> String {
-    let offset = first_difference(expected, actual);
-    let line = expected.as_bytes()[..offset]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
-        .count()
-        + 1;
-    let brief = |s: &str| {
-        String::from_utf8_lossy(&s.as_bytes()[offset..])
-            .chars()
-            .take(105)
-            .collect::<String>()
-    };
-    format!(
-        "Line {line}, byte {offset}. Expected {:?}. Got {:?}.",
-        brief(expected),
-        brief(actual)
-    )
-}
-
-fn difference(e: &Value, a: &Value, path: &str) -> Option<String> {
-    if e == a {
-        return None;
-    }
-    match (e, a) {
-        (Value::Array(e), Value::Array(a)) => {
-            for (i, (e, a)) in e.iter().zip(a).enumerate() {
-                if let Some(diff) = difference(e, a, &format!("{path}[{i}]")) {
-                    return Some(diff);
-                }
-            }
-            Some(format!(
-                "{path} has {} items. Expected {}.",
-                a.len(),
-                e.len()
-            ))
-        }
-        (Value::Object(e), Value::Object(a)) if e.keys().eq(a.keys()) => e
-            .iter()
-            .find_map(|(key, expected)| difference(expected, &a[key], &format!("{path}.{key}"))),
-        _ => Some(format!(
-            "{path} expected {}. Got {}.",
-            e.to_string().chars().take(200).collect::<String>(),
-            a.to_string().chars().take(200).collect::<String>()
-        )),
-    }
 }
 
 fn require(condition: bool, message: String) -> TestResult {
@@ -306,7 +154,7 @@ fn golden_input(test: &Path, name: &str) -> TestResult<Pandoc> {
         "markdown"
     };
     let text = fixture(test, name)?;
-    let ast = success(oracle(&["-f", source, "-t", "json"], &text, test)?)?;
+    let ast = oracle_text(&["-f", source, "-t", "json"], &text, test)?;
     Ok(json::from_json(&ast)?)
 }
 
@@ -339,39 +187,10 @@ impl Report {
 const FORMATS: &[&str] = &["textile", "muse", "t2t", "haddock", "opml", "vimdoc"];
 
 fn commands(test: &Path, report: &mut Report) -> TestResult {
-    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let script = r#"
-import json
-import shlex
-import sys
-sys.path.insert(0, sys.argv[1])
-from suite import Discovery, discover_commands
-found = Discovery()
-discover_commands(sys.argv[2], found)
-for case in found.cases:
-    argv = shlex.split(case.command)
-    if argv and argv[0] == 'pandoc':
-        print(json.dumps([case.id, argv[1:], case.stdin, case.expected]))
-"#;
-    let output = Command::new("python3")
-        .args(["-B", "-c", script])
-        .arg(tools)
-        .arg(test)
-        .output()?;
-    require(
-        output.status.success(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )?;
-    for line in String::from_utf8(output.stdout)?.lines() {
-        let (id, args, input, fixture): (String, Vec<String>, String, String) =
-            serde_json::from_str(line)?;
-        let name = |flag: &str| {
-            args.windows(2)
-                .find(|pair| pair[0] == flag)
-                .map(|pair| pair[1].as_str())
-        };
-        let from = name("-f").unwrap_or("markdown");
-        let to = name("-t").unwrap_or("html");
+    for case in command_cases("args and args[0] == 'pandoc'") {
+        let (input, fixture) = (&case.stdin, &case.expected);
+        let from = case.option("-f").unwrap_or("markdown");
+        let to = case.option("-t").unwrap_or("html");
         let reader = FormatSpec::parse(from);
         let writer = FormatSpec::parse(to);
         let Some(&format) = FORMATS
@@ -380,7 +199,7 @@ for case in found.cases:
         else {
             continue;
         };
-        let flags: Vec<_> = args.iter().map(String::as_str).collect();
+        let flags = case.args();
         let result = (|| {
             require(
                 flags.iter().all(|arg| ["-f", "-t", from, to].contains(arg)),
@@ -388,28 +207,20 @@ for case in found.cases:
             )?;
             let cwd = test.join("command");
             let doc = if reader.name == format {
-                read_parity(from, &input, &[], &cwd)?
+                read_parity(from, input, &[], &cwd)?
             } else {
-                json::from_json(&success(oracle(
-                    &["-f", from, "-t", "json"],
-                    &input,
-                    &cwd,
-                )?)?)?
+                json::from_json(&oracle_text(&["-f", from, "-t", "json"], input, &cwd)?)?
             };
             let actual = if writer.name == format {
                 write(to, &doc, &[])?
             } else {
-                success(oracle(
-                    &["-f", "json", "-t", to],
-                    &json::to_json(&doc),
-                    &cwd,
-                )?)?
+                oracle_text(&["-f", "json", "-t", to], json::to_json(&doc), &cwd)?
             };
-            let expected = success(oracle(&flags, &input, &cwd)?)?;
-            require(actual == expected, text_difference(&expected, &actual))?;
-            require(fixture == expected, text_difference(&fixture, &expected))
+            let expected = oracle_text(&flags, input, &cwd)?;
+            agree(text_difference(&expected, &actual))?;
+            agree(text_difference(fixture, &expected))
         })();
-        report.case(format, "command", &id, result);
+        report.case(format, "command", &case.id, result);
     }
     Ok(())
 }
@@ -435,15 +246,7 @@ fn old(test: &Path, report: &mut Report) {
             let source = fixture(test, input)?;
             let actual = read_parity(format, &source, flags, test)?;
             let expected = golden_input(test, native)?;
-            require(
-                expected == actual,
-                difference(
-                    &serde_json::from_str(&json::to_json(&expected))?,
-                    &serde_json::from_str(&json::to_json(&actual))?,
-                    "$",
-                )
-                .unwrap_or_default(),
-            )
+            agree(document_difference(&json::to_json(&expected), &actual))
         })();
         report.case(format, "old", input, result);
     }
@@ -512,27 +315,21 @@ fn old(test: &Path, report: &mut Report) {
                 let doc = golden_input(test, source)?;
                 let mut args = vec!["-f", "json", "-t", format];
                 args.extend_from_slice(&flags);
-                let expected = success(oracle(&args, &json::to_json(&doc), test)?)?;
+                let expected = oracle_text(&args, json::to_json(&doc), test)?;
                 let actual = write(format, &doc, &flags)?;
-                require(expected == actual, text_difference(&expected, &actual))?;
+                agree(text_difference(&expected, &actual))?;
                 let saved = fixture(test, &output)?;
                 // This fixture records the standalone writer's final line ending.
                 let expected = if output == "writer.textile" {
                     args.push("-s");
-                    let expected = success(oracle(&args, &json::to_json(&doc), test)?)?;
+                    let expected = oracle_text(&args, json::to_json(&doc), test)?;
                     let actual = write(format, &doc, &["-s"])?;
-                    require(expected == actual, text_difference(&expected, &actual))?;
+                    agree(text_difference(&expected, &actual))?;
                     expected
                 } else {
                     expected
                 };
-                require(
-                    saved == expected,
-                    format!(
-                        "Saved fixture differs from the oracle. {}",
-                        text_difference(&saved, &expected)
-                    ),
-                )
+                agree(text_difference(&saved, &expected))
             })();
             report.case(format, "old", &output, result);
         }
@@ -794,13 +591,13 @@ fn review_probes(cwd: &Path, report: &mut Report) {
         ),
     ] {
         let result = (|| {
-            let json = success(oracle(&["-f", source, "-t", "json"], input, cwd)?)?;
+            let json = oracle_text(&["-f", source, "-t", "json"], input, cwd)?;
             let doc = json::from_json(&json)?;
             let mut args = vec!["-f", "json", "-t", format];
             args.extend_from_slice(flags);
-            let expected = success(oracle(&args, &json, cwd)?)?;
+            let expected = oracle_text(&args, &json, cwd)?;
             let actual = write(format, &doc, flags)?;
-            require(expected == actual, text_difference(&expected, &actual))
+            agree(text_difference(&expected, &actual))
         })();
         report.case(format, "review writer", id, result);
     }
@@ -809,12 +606,8 @@ fn review_probes(cwd: &Path, report: &mut Report) {
 #[test]
 #[ignore = "Requires Pandoc 3.14, its tests, and the Weavon corpus."]
 fn oracle_parity() -> TestResult {
-    let test = PathBuf::from(env::var("WEAVON_PANDOC_SRC")?).join("test");
-    let version = success(oracle(&["--version"], "", &test)?)?;
-    require(
-        version.lines().next() == Some(format!("pandoc {}", weavon_core::PANDOC_VERSION).as_str()),
-        "Set WEAVON_ORACLE_PANDOC to Pandoc 3.14.".into(),
-    )?;
+    let test = suite_dir();
+    assert_version();
     let mut report = Report::default();
     old(&test, &mut report);
     commands(&test, &mut report)?;
@@ -837,26 +630,18 @@ fn wave_10_light_regressions() -> TestResult {
         ("muse", "\\> not quote\n\nWord*with*stars *a*\\*\n\n$mc$\n"),
         ("textile", "Term\n:   Def.\n\n    ~~~\n    code\n    ~~~\n"),
     ] {
-        let source = success(oracle(&["-f", "markdown", "-t", "json"], input, cwd)?)?;
+        let source = oracle_text(&["-f", "markdown", "-t", "json"], input, cwd)?;
         let doc = weavon_ast::json::from_json(&source)?;
-        let expected = success(oracle(
-            &["-f", "markdown", "-t", to, "--wrap=none"],
-            input,
-            cwd,
-        )?)?;
+        let expected = oracle_text(&["-f", "markdown", "-t", to, "--wrap=none"], input, cwd)?;
         assert_eq!(write(to, &doc, &["--wrap=none"])?, expected);
     }
-    let source = success(oracle(
-        &["-f", "markdown", "-t", "json"],
-        "# A {#a}\n",
-        cwd,
-    )?)?;
+    let source = oracle_text(&["-f", "markdown", "-t", "json"], "# A {#a}\n", cwd)?;
     let doc = weavon_ast::json::from_json(&source)?;
-    let expected = success(oracle(
+    let expected = oracle_text(
         &["-f", "markdown", "-t", "vimdoc", "--id-prefix=p-"],
         "# A {#a}\n",
         cwd,
-    )?)?;
+    )?;
     let mut opts = options("vimdoc", &[])?;
     opts.identifier_prefix = "p-".into();
     let actual = weavon_light::writer("vimdoc")
@@ -892,10 +677,10 @@ fn medium_muse_and_haddock() -> TestResult {
         "<tr><td>a</td><td><p>one</p><p>two</p></td></tr></tbody>",
         "<tfoot><tr><td>f1</td><td>f2</td></tr></tfoot></table>"
     );
-    let ast = success(oracle(&["-f", "html", "-t", "json"], grid, cwd)?)?;
+    let ast = oracle_text(&["-f", "html", "-t", "json"], grid, cwd)?;
     let doc = weavon_ast::json::from_json(&ast)?;
     for format in ["muse", "haddock"] {
-        let expected = success(oracle(&["-f", "html", "-t", format], grid, cwd)?)?;
+        let expected = oracle_text(&["-f", "html", "-t", format], grid, cwd)?;
         assert_eq!(write(format, &doc, &[])?, expected, "M2 {format}");
     }
     for input in [

@@ -7,10 +7,10 @@
     reason = "a broken fixture stops the test"
 )]
 
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use serde_json::Value;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
@@ -40,16 +40,13 @@ const TINY_PNG_URI: &str = "data:image/png;base64,\
     iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
 
 /// A private work folder. `Drop` removes it.
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-pdf-html-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the work folder is made");
+        let dir = Folder::canonical(&format!("pdf-html-{name}"));
         std::fs::write(dir.join("dot.png"), TINY_PNG).expect("the image is written");
-        Work(dir.canonicalize().expect("the work folder has a path"))
+        Work(dir)
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -102,12 +99,6 @@ impl Work {
             String::from_utf8_lossy(&out.stderr)
         );
         serde_json::from_slice(&out.stdout).expect("the report is JSON")
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

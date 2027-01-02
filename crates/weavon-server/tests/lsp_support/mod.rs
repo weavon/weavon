@@ -1,10 +1,11 @@
 //! A client that talks to `serve_lsp` over pipes, as an editor does.
 
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
+use weavon_testkit::folder;
 
 pub(crate) struct Client {
     input: Option<PipeWriter>,
@@ -148,14 +149,11 @@ impl Drop for Client {
 }
 
 /// A folder that the test deletes at its end.
-pub(crate) struct Folder(pub(crate) PathBuf);
+pub(crate) struct Folder(pub(crate) folder::Folder);
 
 impl Folder {
     pub(crate) fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("weavon-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Folder(path)
+        Folder(folder::Folder::new(name))
     }
 
     /// Writes a file and returns its URI.
@@ -164,12 +162,6 @@ impl Folder {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
         uri(&path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

@@ -917,7 +917,10 @@ fn is_generated_weavon_html(path: &Path) -> bool {
         || text.contains("id=\"book-toc\"")
 }
 
-fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {
+pub(super) fn clean_planned_paths<'p>(
+    input_paths: &[PathBuf],
+    outputs: impl IntoIterator<Item = &'p PathBuf>,
+) -> Result<()> {
     let input_set: HashSet<String> = input_paths
         .iter()
         .map(|p| output_plan::path_key(p))

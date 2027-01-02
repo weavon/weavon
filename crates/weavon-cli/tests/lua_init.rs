@@ -5,8 +5,9 @@
 #![cfg(feature = "lua")]
 #![allow(clippy::unwrap_used, reason = "a failed step stops the test")]
 
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+
+use weavon_testkit::folder::Folder;
 
 mod eol;
 
@@ -15,14 +16,11 @@ const FILTER: &str =
     "function Pandoc(doc) doc.blocks:insert(pandoc.Para(greeting())) return doc end\n";
 const HTML: &str = "<h1 id=\"hi\">Hi</h1>\n<p>from init.lua</p>\n";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-lua-init-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = Folder::new(&format!("lua-init-{name}")).with("home");
         let work = Work(dir);
         work.write("in.md", "# Hi\n");
         work.write("filter.lua", FILTER);
@@ -62,12 +60,6 @@ impl Work {
 
     fn compat(&self, args: &[&str]) -> Output {
         self.run("pandoc", args, &[])
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -268,7 +260,7 @@ fn an_init_lua_that_cannot_be_read_gives_the_error_of_the_oracle() {
         "reader.lua",
         "function Reader(input) return pandoc.Pandoc({}) end\n",
     );
-    let init = PathBuf::from(work.path("dd/init.lua"));
+    let init = std::path::PathBuf::from(work.path("dd/init.lua"));
     std::fs::set_permissions(&init, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read(&init).is_ok() {
         return;

@@ -1,0 +1,190 @@
+@@ case	blocks	markdown
+Title: A page
+Author: B
+
+# Head *one*
+
+Text *a* **b** ***c*** `d` ~~e~~ [f](g "h") <http://i.example> &amp; <b class="c">j</b>
+> quote *a*
+> more
+
+- item *a*
+  text
+* [ ] open
+* [x] done `b`
+
+1. first
+2. second
+
+    code *a*
+
+| a | *b* |
+|---|:---:|
+| c | d |
+
+***
+
+[ref]: http://example.org "Title"
+
+![image](a.png) <!-- comment
+end -->
+@@ tokens
+an:Title:	co: A page
+an:Author:	co: B
+
+fu:# Head *one*
+
+--:Text *a* **b** ***c*** 	in:`d`	--: ~~e~~ 	co:[	ot:f	co:](g "h")	--: 	ot:<http://i.example>	--: 	dv:&amp;	--: 	dt:<	kw:b	ot: class	op:=	st:"c"	dt:>	--:j	dt:</	kw:b	dt:>
+at:> quote *a*
+at:> more
+
+ss:- 	--:item *a*
+--:  text
+ss:* 	va:[ ]	--: open
+ss:* 	va:[x]	--: done 	in:`b`
+
+ss:1. 	--:first
+ss:2. 	--:second
+
+--:    code *a*
+
+pp:|	--: a 	pp:|	--: *b* 	pp:|
+pp:|---|:---:|
+pp:|	--: c 	pp:|	--: d 	pp:|
+
+--:***
+
+ot:[ref]: http://example.org "Title"
+
+al:![image](a.png)	--: 	co:<!-- comment
+co:end -->
+@@ case	lists and lines	markdown
+- one
+- two
+
+  text
+
+text
+
+    code
+
+a
+===
+
+b
+---
+@@ tokens
+ss:- 	--:one
+ss:- 	--:two
+
+--:  text
+
+--:text
+
+in:    code
+
+--:a
+fu:===
+
+--:b
+--:---
+@@ case	fences	markdown
+```python
+def f(x):
+    return x  # c
+```
+
+~~~ json
+{"a": [1, true]}
+~~~
+
+```unknown
+a = 1
+```
+
+````html
+<p class="a">b</p>
+```
+````
+
+```yaml
+a: [1, b]
+```
+
+```zsh
+a $(b)
+c
+```
+
+text
+@@ tokens
+in:```python
+kw:def	--: f(x):
+--:    	cf:return	--: x  	co:# c
+in:```
+
+in:~~~ json
+fu:{	dt:"a"	fu::	--: 	ot:[	dv:1	ot:,	--: 	kw:true	ot:]	fu:}
+in:~~~
+
+in:```unknown
+in:a = 1
+in:```
+
+in:````html
+dt:<	kw:p	ot: class	op:=	st:"a"	dt:>	--:b	dt:</	kw:p	dt:>
+--:```
+in:````
+
+in:```yaml
+fu:a	kw::	at: 	kw:[	dv:1	kw:,	at: b	kw:]
+in:```
+
+in:```zsh
+ex:a	--: 	va:$(	ex:b	va:)
+ex:c
+in:```
+
+--:text
+@@ case	shell fences	markdown
+```sh
+f() { a; }
+```
+
+text
+@@ tokens
+in:```sh
+fu:f()	--: 	kw:{	--: 	ex:a	kw:;	--: 	kw:}
+kw:```
+
+ex:text
+@@ case	shell test fences	markdown
+```sh
+if [ "$a" = b ]; then
+  c
+fi
+```
+
+text
+@@ tokens
+in:```sh
+cf:if	--: 	bu:[	--: 	st:"	va:$a	st:"	--: 	ot:=	--: b 	bu:]	kw:;	--: 	cf:then
+--:  	ex:c
+cf:fi
+kw:```
+
+ex:text
+@@ case	shell test at the line end	markdown
+```sh
+[ a = b ]
+c && d
+```
+
+*text*
+@@ tokens
+in:```sh
+bu:[	--: a 	ot:=	--: b 	bu:]
+ex:c	--: 	kw:&&	--: 	ex:d
+in:```
+
+--:*text*

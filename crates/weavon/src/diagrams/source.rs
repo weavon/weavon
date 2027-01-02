@@ -172,6 +172,20 @@ pub(crate) fn strip_comment(line: &str) -> &str {
     line.split_once("%%").map_or(line, |(before, _)| before)
 }
 
+pub(super) fn unquote(text: &str) -> String {
+    let trimmed = text.trim();
+    trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed)
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,6 +22,7 @@ weavon-yaml = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 serde_json = { workspace = true }
 toml = { workspace = true }
 weavon-markdown-core = { workspace = true, features = ["test-hooks"] }

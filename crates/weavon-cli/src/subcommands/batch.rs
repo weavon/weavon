@@ -77,7 +77,7 @@ use files::{
 };
 pub(super) use folder::output_extension;
 pub use folder::run_conversion_batch;
-use folder::{file_stem, prune_rule, run_conversion_batch_inner, slash_path};
+use folder::{clean_planned_paths, file_stem, prune_rule, run_conversion_batch_inner, slash_path};
 use html_book::{
     apply_writer_css, css_items, is_rtl_language, load_book_syntax_definitions,
     load_cached_template, load_pdf_css, render_html_book, slugify, text_words,

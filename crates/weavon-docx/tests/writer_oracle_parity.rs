@@ -8,9 +8,7 @@
 )]
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use weavon_archive::xml::{XmlElement, XmlLimits, XmlNode, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
@@ -18,6 +16,8 @@ use weavon_ast::{Block, Inline, Pandoc, json};
 use weavon_core::{
     Context, Extension, HighlightMethod, Host, NativeHost, Output, PureHost, WriterOptions,
 };
+use weavon_testkit::folder::Folder;
+use weavon_testkit::parity::{archive_differences, oracle_command, run, success_bytes};
 
 const EPOCH: &str = "1700000001";
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -25,24 +25,8 @@ const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relations
 const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 fn oracle(dir: &Path, args: &[&str], input: &[u8]) -> Vec<u8> {
-    let executable = std::env::var_os("WEAVON_ORACLE_PANDOC").expect("Set WEAVON_ORACLE_PANDOC.");
-    let mut process = Command::new(executable)
-        .current_dir(dir)
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", EPOCH)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    process.stdin.take().unwrap().write_all(input).unwrap();
-    let result = process.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    result.stdout
+    let mut command = oracle_command(args, dir);
+    success_bytes(run(command.env("SOURCE_DATE_EPOCH", EPOCH), input))
 }
 
 fn writer(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Vec<u8> {
@@ -342,19 +326,11 @@ fn diff(actual: &Element, expected: &Element, path: &str) -> Option<String> {
         })
 }
 
-struct Scratch(PathBuf);
+struct Scratch(Folder);
 
 impl Scratch {
     fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("weavon-docx-{label}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(Folder::new(&format!("docx-{label}")))
     }
 }
 
@@ -777,48 +753,7 @@ fn entry_differences(label: &str, actual: &[u8], expected: &[u8], reference: &[u
             .contains(&name)
                 && !reference.contains(name))
     };
-    compare_entries(label, actual, expected, licensed)
-}
-
-/// Returns each difference between two DOCX archives, entry by entry, for
-/// each entry that `skip` does not name.
-fn compare_entries(
-    label: &str,
-    actual: &[u8],
-    expected: &[u8],
-    skip: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let mut a = Archive::open(actual, ArchiveLimits::default()).unwrap();
-    let mut b = Archive::open(expected, ArchiveLimits::default()).unwrap();
-    let names: Vec<String> = b.entry_names().into_iter().map(str::to_owned).collect();
-    let mut differences = Vec::new();
-    if a.entry_names() != b.entry_names() {
-        differences.push(format!(
-            "{label}: entry order\n  weavon {:?}\n  pandoc {:?}",
-            a.entry_names(),
-            b.entry_names()
-        ));
-    }
-    for name in names {
-        if skip(&name) || !a.contains(&name) {
-            continue;
-        }
-        let left = a.read(&name).unwrap().unwrap();
-        let right = b.read(&name).unwrap().unwrap();
-        if left != right {
-            let at = left.iter().zip(&right).take_while(|(x, y)| x == y).count();
-            let show = |bytes: &[u8]| {
-                String::from_utf8_lossy(&bytes[at.saturating_sub(80)..bytes.len().min(at + 160)])
-                    .into_owned()
-            };
-            differences.push(format!(
-                "{label}: {name} at byte {at}\n  weavon {:?}\n  pandoc {:?}",
-                show(&left),
-                show(&right)
-            ));
-        }
-    }
-    differences
+    archive_differences(label, actual, expected, licensed)
 }
 
 #[test]
@@ -1026,7 +961,7 @@ fn writer_baseline_harness_units_match_oracle() {
             ..PureHost::default()
         };
         let actual = writer(&ast(&json), &options, &mut Context::new(Box::new(host)));
-        differences.extend(compare_entries(id, &actual, &expected, |_| false));
+        differences.extend(archive_differences(id, &actual, &expected, |_| false));
     }
     assert_eq!(total, 8);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
@@ -1074,7 +1009,7 @@ fn bibliography_inline_runs_match_oracle() {
             .to_owned()
     };
     assert_eq!(body(&actual), body(&expected));
-    let differences = compare_entries("bibliography", &actual, &expected, |name| {
+    let differences = archive_differences("bibliography", &actual, &expected, |name| {
         name != "word/_rels/document.xml.rels"
     });
     assert!(differences.is_empty(), "{}", differences.join("\n"));
@@ -1137,7 +1072,7 @@ para
     for part in ["word/footnotes.xml", "word/comments.xml"] {
         assert_eq!(text(&actual, part), text(&expected, part), "{part}");
     }
-    let differences = compare_entries("tracked-spans", &actual, &expected, |name| {
+    let differences = archive_differences("tracked-spans", &actual, &expected, |name| {
         name != "word/_rels/document.xml.rels"
     });
     assert!(differences.is_empty(), "{}", differences.join("\n"));

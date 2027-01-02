@@ -11,6 +11,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use weavon_testkit::folder::Folder;
+
 mod books;
 mod command_line;
 mod programs;
@@ -32,7 +34,7 @@ const CHANGED_HELPER: &str = "return { change = function(text) return text .. '!
 
 const REMOVED: &str = "--trust-config was removed. Run 'weavon trust' to trust weavon.yaml and its scripts, or pass '--config PATH' to trust one file for one run.";
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 struct Run {
     code: i32,
@@ -42,13 +44,7 @@ struct Run {
 
 impl Work {
     fn new(name: &str) -> Work {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-config-trust-{name}-{}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("the old work folder is removed");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("the work folder is made");
-        Work(dir)
+        Work(Folder::new(&format!("config-trust-{name}")).with(".git"))
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -115,12 +111,6 @@ impl Work {
             .unwrap_or_default();
         files.sort();
         files
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

@@ -4,11 +4,10 @@
 Usage (from the root of the worktree, with `WEAVON_ORACLE_PANDOC` set and `GHCRTS` set to `-M3g`):
 
     python3 -I crates/weavon-highlight/tools/oracle-tokens.py \
-        crates/weavon-highlight/tests/clean_languages/unit_a_1.rs
+        crates/weavon-highlight/tests/replay/clean_languages/unit_a.txt
 
-The file is one unit file of `tests/clean_languages/`. It has a `CASES` table
-of (name, classes, inline, code, dump), as `tests/clean_languages.rs`
-describes. For each case the tool gives the code
+The file is one unit file of `tests/replay/clean_languages/`, in the form that
+`tests/clean_languages.rs` describes. For each case the tool gives the code
 to the oracle ($WEAVON_ORACLE_PANDOC) as a JSON code block (or inline code
 when the inline flag is set) with the classes, reads the token spans of the
 HTML output, makes the dump in the same form, and compares it with the dump
@@ -27,7 +26,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from oracle import checked_oracle  # noqa: E402
-from rust_literals import value  # noqa: E402
 from source_anchor import Source, guarded  # noqa: E402
 
 API = [1, 23, 1, 2]
@@ -40,12 +38,40 @@ INLINE = re.compile(r'<p><code class="sourceCode [^"]*">(.*)</code></p>', re.S)
 TOKEN = re.compile(r'<span class="(\w+)">([^<]*)</span>|([^<]+)')
 
 
+def parse_cases(text):
+    if not text.startswith("@@ case\t"):
+        raise ValueError("replay file must start with '@@ case\\t'")
+    table = []
+    seen = set()
+    for case in text[len("@@ case\t"):].split("@@ case\t"):
+        if "\n@@ tokens\n" not in case:
+            raise ValueError("missing '\\n@@ tokens\\n' separator")
+        given, expected = case.split("\n@@ tokens\n", 1)
+        if not expected.endswith("\n"):
+            raise ValueError("token dump must end with a newline")
+        if "\n" not in given:
+            raise ValueError("missing newline after case header")
+        header, code = given.split("\n", 1)
+        fields = header.split("\t")
+        if len(fields) == 2 and fields[0] and fields[1]:
+            name, classes, is_inline = fields[0], fields[1], False
+        elif len(fields) == 3 and fields[0] and fields[1] and fields[2] == "inline":
+            name, classes, is_inline = fields[0], fields[1], True
+        else:
+            raise ValueError(f"bad case header: {header!r}")
+        identity = (name, classes, is_inline, code)
+        if identity in seen:
+            raise ValueError(f"duplicate case identity: {name!r}")
+        seen.add(identity)
+        table.append((name, classes, is_inline, code, expected))
+    return table
+
+
 def cases(path):
     source = Source(__file__, path)
-    start = source.index("const CASES")
-    end = source.search(r"^\)?\];$", re.M, start).end() - 1
-    body = source.text[source.index("= &[", start) + 2:end]
-    return value(body)
+    if source.index("@@ case\t") != 0:
+        raise ValueError("unexpected text before the first '@@ case\\t' marker")
+    return parse_cases(source.text)
 
 
 def oracle_html(pandoc, classes, inline, code):
@@ -93,11 +119,13 @@ def dump(output, inline):
         lines = [m.group(1) for m in matches]
     out = []
     for line in lines:
-        for cls, text in tokens(line):
-            text = text.replace("\\", "\\\\").replace("\t", "\\t")
-            out.append(f"{cls}\t{text}\n")
-        out.append("\n")
+        escaped = ((cls, text.replace("\\", "\\\\").replace("\t", "\\t")) for cls, text in tokens(line))
+        out.append("\t".join(f"{cls}:{text}" for cls, text in escaped) + "\n")
     return "".join(out)
+
+
+def compare_tokens(got, expected):
+    return got == expected
 
 
 def main():
@@ -106,11 +134,14 @@ def main():
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     print(checked_oracle(pandoc))
     failed = 0
-    table = cases(sys.argv[1])
+    try:
+        table = cases(sys.argv[1])
+    except ValueError as error:
+        sys.exit(f"invalid replay file: {error}")
     for name, classes, inline, code, expected in table:
         try:
             got = dump(oracle_html(pandoc, classes, inline, code), inline)
-            verdict = "PASS" if got.rstrip() == expected.rstrip() else "FAIL"
+            verdict = "PASS" if compare_tokens(got, expected) else "FAIL"
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             got, verdict = f"no oracle result: {error}\n", "FAIL"
         print(f"{verdict}\t{name}")

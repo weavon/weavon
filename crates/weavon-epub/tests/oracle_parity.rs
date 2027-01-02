@@ -6,38 +6,28 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::{Attr, Block, Inline, MathType, MetaValue, Pandoc, Target};
 use weavon_core::{Context, FormatSpec, PureHost, Reader, ReaderOptions, WriterOptions};
+use weavon_testkit::parity::{
+    document_difference, oracle_command, passes, root, run, success_bytes,
+};
 
 fn oracle(args: &[&str], stdin: &[u8]) -> Vec<u8> {
-    let mut child = Command::new(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", "1700000000")
+    let mut command = oracle_command(args, &root());
+    command.env("SOURCE_DATE_EPOCH", "1700000000");
+    command
         .env("LC_ALL", "de_DE.UTF-8")
-        .env("LANG", "en_US.UTF-8")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(move || input.write_all(stdin));
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        writer.join().unwrap().unwrap();
-        output.stdout
-    })
+        .env("LANG", "en_US.UTF-8");
+    success_bytes(run(&mut command, stdin))
+}
+
+fn compare(label: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
+    let expected = weavon_ast::json::to_json(expected);
+    passes(label, document_difference(&expected, actual))
 }
 
 fn read_epub(bytes: &[u8]) -> Pandoc {
@@ -49,62 +39,13 @@ fn read_epub(bytes: &[u8]) -> Pandoc {
     reader.read(bytes, &options, &mut Context::pure()).unwrap()
 }
 
-fn compare(label: &str, actual: &Pandoc, expected: &Pandoc) -> bool {
-    let mut pass = true;
-    if actual.meta != expected.meta {
-        for key in actual
-            .meta
-            .0
-            .keys()
-            .chain(expected.meta.0.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            if actual.meta.get(key) != expected.meta.get(key) {
-                eprintln!(
-                    "{label} metadata {key}: actual {:.500?}, expected {:.500?}",
-                    actual.meta.get(key),
-                    expected.meta.get(key)
-                );
-            }
-        }
-        pass = false;
-    }
-    if actual.blocks != expected.blocks {
-        eprintln!(
-            "{label} block count: actual {}, expected {}",
-            actual.blocks.len(),
-            expected.blocks.len()
-        );
-        for (index, (a, b)) in actual.blocks.iter().zip(&expected.blocks).enumerate() {
-            if a != b {
-                let (a, b) = (format!("{a:?}"), format!("{b:?}"));
-                let pos = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
-                let display = |s: &str| {
-                    String::from_utf8_lossy(
-                        &s.as_bytes()[pos.saturating_sub(90)..s.len().min(pos + 260)],
-                    )
-                    .into_owned()
-                };
-                eprintln!(
-                    "{label} block {index}: actual {}, expected {}",
-                    display(&a),
-                    display(&b)
-                );
-                break;
-            }
-        }
-        pass = false;
-    }
-    pass
-}
-
 fn read_oracle(bytes: &[u8]) -> Pandoc {
     let json = oracle(&["-f", "epub", "-t", "json"], bytes);
     weavon_ast::json::from_json_with_limit(std::str::from_utf8(&json).unwrap(), 1024).unwrap()
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn chapter_links_and_ids_match_the_oracle() {
     let container = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#;
     let package = r#"<package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest><item id="first" href="first.xhtml" media-type="application/xhtml+xml"/><item id="second" href="text/chapter one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>"#;
@@ -206,7 +147,7 @@ fn math_text(doc: &mut Pandoc) -> Vec<MathText> {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14 and its EPUB fixtures"]
+#[ignore = "requires Pandoc 3.15 and its EPUB fixtures"]
 fn old_epub() {
     let root = std::env::var_os("WEAVON_PANDOC_SRC").unwrap();
     check_files(
@@ -216,7 +157,7 @@ fn old_epub() {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14 and the EPUB corpus"]
+#[ignore = "requires Pandoc 3.15 and the EPUB corpus"]
 fn epub_corpus() {
     let root = std::env::var_os("WEAVON_CORPUS").unwrap();
     check_files(
@@ -273,7 +214,7 @@ fn xml_root(source: &str) -> XmlElement {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn epub_writer_structure() {
     let mut doc = Pandoc::default();
     for (key, value) in [
@@ -382,7 +323,7 @@ fn epub_writer_structure() {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn epub_writer_merges_package_metadata() {
     let metadata = concat!(
         "<?xml version=\"1.0\"?>\n",
@@ -461,7 +402,7 @@ fn epub_writer_merges_package_metadata() {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn epub_writer_orders_cover_media_and_duplicate_fonts() {
     let root = Path::new(&std::env::var_os("TMPDIR").unwrap())
         .join(format!("weavon-epub-resources-{}", std::process::id()));
@@ -579,7 +520,7 @@ fn member_text(epub: &[u8], name: &str) -> String {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn epub_commands() {
     for (id, raw_format) in [
         ("8880.md#1", "epub"),
@@ -630,17 +571,14 @@ fn epub_commands() {
 }
 
 fn oracle_in(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(std::env::var_os("WEAVON_ORACLE_PANDOC").unwrap())
-        .current_dir(dir)
-        .args(args)
-        .env("SOURCE_DATE_EPOCH", "1700000000")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+    run(
+        oracle_command(args, dir).env("SOURCE_DATE_EPOCH", "1700000000"),
+        "",
+    )
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn nav_title_uses_the_first_source_name() {
     let dir = std::env::temp_dir().join(format!("weavon-epub-nav-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("chapters")).unwrap();
@@ -666,7 +604,7 @@ fn nav_title_uses_the_first_source_name() {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn epub_writer_entries_match_with_a_shared_css_file() {
     let dir = std::env::temp_dir().join(format!("weavon-epub-css-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -718,7 +656,7 @@ fn epub_writer_entries_match_with_a_shared_css_file() {
 }
 
 #[test]
-#[ignore = "requires Pandoc 3.14"]
+#[ignore = "requires Pandoc 3.15"]
 fn missing_stylesheets_fail_as_in_pandoc() {
     let dir = std::env::temp_dir().join(format!("weavon-epub-nocss-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("sub")).unwrap();

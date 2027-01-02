@@ -57,6 +57,7 @@ weavon-pdf = { workspace = true, optional = true }
 weavon-buildutil.workspace = true
 
 [dev-dependencies]
+weavon-testkit = { path = "../weavon-testkit" }
 serde_json = { workspace = true }
 weavon-templates = { workspace = true }
 

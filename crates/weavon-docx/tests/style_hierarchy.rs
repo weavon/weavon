@@ -9,12 +9,11 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 use weavon_archive::xml::{XmlElement, XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_core::{CompatMode, Context, Output, ReaderOptions, WriterOptions, default_extensions};
+use weavon_testkit::parity::{oracle, root, success_bytes};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -262,30 +261,6 @@ fn weavon(mode: CompatMode) -> Vec<u8> {
     bytes
 }
 
-fn oracle() -> Vec<u8> {
-    let executable = std::env::var_os("WEAVON_ORACLE_PANDOC").expect("Set WEAVON_ORACLE_PANDOC.");
-    let mut process = Command::new(executable)
-        .args(["-f", "markdown", "-t", "docx", "-o", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    process
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(SAMPLE.as_bytes())
-        .unwrap();
-    let result = process.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    result.stdout
-}
-
 /// In native mode, a style that sets no font or size shows those of the
 /// native body text, the `Normal` style.
 #[test]
@@ -312,7 +287,11 @@ fn native_styles_show_their_own_font_and_size_or_those_of_the_body_text() {
 #[ignore = "needs WEAVON_ORACLE_PANDOC"]
 fn compat_styles_show_the_font_and_size_of_the_oracle() {
     let actual = package(&weavon(CompatMode::Pandoc));
-    let expected = package(&oracle());
+    let expected = package(&success_bytes(oracle(
+        &["-f", "markdown", "-t", "docx", "-o", "-"],
+        SAMPLE,
+        &root(),
+    )));
     assert!(actual.undefined().is_empty(), "{:?}", actual.undefined());
     let mut ids = expected.paragraph_and_table_styles();
     ids.extend(actual.paragraph_and_table_styles());

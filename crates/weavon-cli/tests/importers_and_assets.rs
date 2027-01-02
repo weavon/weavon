@@ -17,23 +17,15 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use weavon_archive::image::{ImageType, image_size, image_type};
 use weavon_archive::zip::ArchiveWriter;
+use weavon_testkit::folder::Folder;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-feat8-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).expect("clean old work dir");
-        }
-        std::fs::create_dir_all(dir.join(".git")).expect("create work dir");
-        Work(dir)
+        Work(Folder::new(&format!("feat8-{name}")).with(".git"))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -47,12 +39,6 @@ impl Work {
         }
         std::fs::write(&path, contents).expect("write fixture file");
         path
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

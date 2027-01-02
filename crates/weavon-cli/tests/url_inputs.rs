@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+use weavon_testkit::folder::Folder;
 
+const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 // Minimal valid 1x1 PNG.
 const TINY_PNG: &[u8] = &[
     0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R',
@@ -39,18 +39,11 @@ fn curl_is_available() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-struct Work(PathBuf);
+struct Work(Folder);
 
 impl Work {
     fn new(label: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-url-inputs-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
+        Self(Folder::new(&format!("url-inputs-{label}")))
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -63,12 +56,6 @@ impl Work {
             fs::create_dir_all(parent).expect("create parent");
         }
         fs::write(full, bytes).expect("write bytes");
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

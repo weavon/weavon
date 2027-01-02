@@ -2,19 +2,18 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
-use serde_json::Value;
 use weavon_ast::{Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, Host, Reader, ReaderOptions, Source, Sources, Verbosity, WrapOption,
     WriterOptions,
 };
 use weavon_templates::Template;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use weavon_testkit::parity::{
+    self, TestResult, json_difference, oracle, passes, suite_dir, text_difference,
+};
 
 const DIALECTS: &[&str] = &["asciidoc", "asciidoctor", "asciidoc_legacy"];
 
@@ -26,24 +25,7 @@ struct Outcome {
 }
 
 fn run(dir: &Path, args: &[&str], input: &str) -> TestResult<Outcome> {
-    let mut child = Command::new(env::var("WEAVON_ORACLE_PANDOC")?)
-        .current_dir(dir)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("Missing standard input"))?;
-    let output = std::thread::scope(|scope| {
-        let send = scope.spawn(move || stdin.write_all(input.as_bytes()));
-        let output = child.wait_with_output();
-        send.join()
-            .map_err(|_| io::Error::other("Input thread stopped"))??;
-        output
-    })?;
+    let output = oracle(args, input, dir);
     Ok(Outcome {
         code: output.status.code().unwrap_or(-1),
         stdout: String::from_utf8(output.stdout)?,
@@ -80,7 +62,7 @@ fn option<'a>(args: &[&'a str], short: &str, long: &str) -> Option<&'a str> {
     })
 }
 
-fn convert(dir: &Path, args: &[&str], source: Source) -> TestResult<Outcome> {
+fn convert(dir: &Path, args: &[&str], name: &str, text: &str) -> TestResult<Outcome> {
     let from = option(args, "-f", "--from").unwrap_or("markdown");
     let to = option(args, "-t", "--to").unwrap_or("html");
     fn base(format: &str) -> &str {
@@ -102,7 +84,14 @@ fn convert(dir: &Path, args: &[&str], source: Source) -> TestResult<Outcome> {
         options.extensions = FormatSpec::parse(from).extensions()?;
         options.standalone = standalone;
         options.output_format = Some(base(to).into());
-        match reader.read(&Sources(vec![source]), &options, &mut context) {
+        match reader.read(
+            &Sources(vec![Source {
+                name: name.into(),
+                text: text.into(),
+            }]),
+            &options,
+            &mut context,
+        ) {
             Ok(doc) => doc,
             Err(err) => {
                 return Ok(Outcome {
@@ -114,7 +103,7 @@ fn convert(dir: &Path, args: &[&str], source: Source) -> TestResult<Outcome> {
         }
     } else {
         // The oracle supplies the input AST when a case uses another reader.
-        let upstream = run(dir, &["-f", from, "-t", "json"], &source.text)?;
+        let upstream = run(dir, &["-f", from, "-t", "json"], text)?;
         if upstream.code != 0 {
             return Ok(upstream);
         }
@@ -195,71 +184,6 @@ fn convert(dir: &Path, args: &[&str], source: Source) -> TestResult<Outcome> {
     }
 }
 
-fn first_difference(expected: &str, actual: &str) -> String {
-    let mut a = expected.lines();
-    let mut b = actual.lines();
-    let mut i = 1;
-    loop {
-        let (left, right) = (a.next(), b.next());
-        if left != right {
-            let brief = |value: Option<&str>| {
-                value.map(|value| value.chars().take(160).collect::<String>())
-            };
-            return format!(
-                "line {i}, expected {:?}, got {:?}",
-                brief(left),
-                brief(right)
-            );
-        }
-        if left.is_none() {
-            return "line endings differ".into();
-        }
-        i += 1;
-    }
-}
-
-fn json_difference(expected: &Value, actual: &Value, path: &str) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    match (expected, actual) {
-        (Value::Array(left), Value::Array(right)) => left
-            .iter()
-            .zip(right)
-            .enumerate()
-            .find_map(|(i, (a, b))| json_difference(a, b, &format!("{path}[{i}]")))
-            .or_else(|| {
-                Some(format!(
-                    "{path} has {} items, expected {}. First extra item is {}",
-                    right.len(),
-                    left.len(),
-                    left.get(right.len())
-                        .or_else(|| right.get(left.len()))
-                        .map_or(String::new(), |value| value
-                            .to_string()
-                            .chars()
-                            .take(250)
-                            .collect())
-                ))
-            }),
-        (Value::Object(left), Value::Object(right))
-            if left.keys().eq(right.keys()) && left.get("t") == right.get("t") =>
-        {
-            left.iter().find_map(|(key, value)| {
-                json_difference(value, &right[key], &format!("{path}.{key}"))
-            })
-        }
-        _ => {
-            let brief = |value: &Value| value.to_string().chars().take(160).collect::<String>();
-            Some(format!(
-                "{path} expected {}, got {}",
-                brief(expected),
-                brief(actual)
-            ))
-        }
-    }
-}
-
 fn compare(label: &str, expected: &Outcome, actual: &Outcome, is_json: bool) -> TestResult<bool> {
     if expected.code != actual.code || expected.stderr != actual.stderr {
         eprintln!(
@@ -268,74 +192,36 @@ fn compare(label: &str, expected: &Outcome, actual: &Outcome, is_json: bool) -> 
         );
         return Ok(false);
     }
-    if is_json && expected.code == 0 {
-        let expected = serde_json::from_str(&expected.stdout)?;
-        let actual = serde_json::from_str(&actual.stdout)?;
-        if let Some(diff) = json_difference(&expected, &actual, "$") {
-            eprintln!("{label} {diff}");
-            return Ok(false);
-        }
-    } else if expected.stdout != actual.stdout {
-        eprintln!(
-            "{label} {}",
-            first_difference(&expected.stdout, &actual.stdout)
-        );
-        return Ok(false);
-    }
-    Ok(true)
-}
-
-fn test_dir() -> TestResult<PathBuf> {
-    Ok(PathBuf::from(env::var("WEAVON_PANDOC_SRC")?).join("test"))
+    let difference = if is_json && expected.code == 0 {
+        json_difference(
+            &serde_json::from_str(&expected.stdout)?,
+            &serde_json::from_str(&actual.stdout)?,
+        )
+    } else {
+        text_difference(&expected.stdout, &actual.stdout)
+    };
+    Ok(passes(label, difference))
 }
 
 #[test]
 #[ignore = "Requires the Pandoc 3.14 binary and its command fixtures"]
 fn command_cases() -> TestResult {
-    const DISCOVER: &str = r#"
-import json, shlex, sys
-sys.path.insert(0, sys.argv[1])
-import suite
-result = suite.Discovery()
-suite.discover_commands(sys.argv[2], result)
-for case in result.cases:
-    args = shlex.split(case.command)
-    if args and args[0] == 'pandoc' and any(
-        i and args[i - 1] in ('-f', '-t', '--from', '--to')
-        and arg.split('+')[0].split('-')[0] in ('asciidoc', 'asciidoctor', 'asciidoc_legacy')
-        for i, arg in enumerate(args)
-    ):
-        print(json.dumps([case.id, args[1:], case.stdin]))
-"#;
-    let dir = test_dir()?;
-    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/pandoc-testsuite");
-    let cases = Command::new("python3")
-        .args(["-B", "-c", DISCOVER])
-        .arg(tools)
-        .arg(&dir)
-        .output()?;
-    assert!(
-        cases.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cases.stderr)
+    let dir = suite_dir();
+    let cases = parity::command_cases(
+        r"args and args[0] == 'pandoc' and any(
+            i and args[i - 1] in ('-f', '-t', '--from', '--to')
+            and re.split('[+-]', arg)[0] in ('asciidoc', 'asciidoctor', 'asciidoc_legacy')
+            for i, arg in enumerate(args))",
     );
     let mut count = 0;
     let mut passed = 0;
-    for line in String::from_utf8(cases.stdout)?.lines() {
-        let (name, args, input): (String, Vec<String>, String) = serde_json::from_str(line)?;
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    for case in &cases {
+        let args = case.args();
         count += 1;
-        let expected = run(&dir, &args, &input)?;
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: "".into(),
-                text: input.into(),
-            },
-        )?;
+        let expected = run(&dir, &args, &case.stdin)?;
+        let actual = convert(&dir, &args, "", &case.stdin)?;
         if compare(
-            &name,
+            &case.id,
             &expected,
             &actual,
             option(&args, "-t", "--to") == Some("json"),
@@ -352,7 +238,7 @@ for case in result.cases:
 #[test]
 #[ignore = "Requires the Pandoc 3.14 binary and its format fixtures"]
 fn old_fixtures() -> TestResult {
-    let dir = test_dir()?;
+    let dir = suite_dir();
     let mut passed = 0;
     let name = "asciidoc-reader.adoc";
     let args = ["-f", "asciidoc", "-t", "native", "-s"];
@@ -363,14 +249,7 @@ fn old_fixtures() -> TestResult {
         fs::read_to_string(dir.join("asciidoc-reader.native"))?
     );
 
-    let actual = convert(
-        &dir,
-        &args,
-        Source {
-            name: name.into(),
-            text: input.into(),
-        },
-    )?;
+    let actual = convert(&dir, &args, name, &input)?;
     passed += usize::from(compare(name, &expected, &actual, false)?);
     for (file, standalone) in [("writer.native", true), ("tables.native", false)] {
         let input = fs::read_to_string(dir.join(file))?;
@@ -383,14 +262,7 @@ fn old_fixtures() -> TestResult {
             let fixture = format!("{}.{to}", file.trim_end_matches(".native"));
             assert_eq!(expected.stdout, fs::read_to_string(dir.join(fixture))?);
 
-            let actual = convert(
-                &dir,
-                &args,
-                Source {
-                    name: file.into(),
-                    text: input.as_str().into(),
-                },
-            )?;
+            let actual = convert(&dir, &args, file, input.as_str())?;
             passed += usize::from(compare(
                 &format!("{file} to {to}"),
                 &expected,
@@ -421,14 +293,7 @@ fn corpus() -> TestResult {
         count += 1;
         let text = fs::read_to_string(file.path())?;
         let expected = run(&dir, &["-t", "json", &name], "")?;
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: name.as_str().into(),
-                text: text.into(),
-            },
-        )?;
+        let actual = convert(&dir, &args, &name, &text)?;
         passed += usize::from(compare(&name, &expected, &actual, true)?);
     }
     eprintln!("Corpus documents: {passed}/{count}");
@@ -440,7 +305,7 @@ fn corpus() -> TestResult {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 binary for error and writer probes"]
 fn error_and_dialect_cases() -> TestResult {
-    let dir = test_dir()?;
+    let dir = suite_dir();
     let error_cases = [
         ("second title", "== First\n\n= Later\n", false, 64),
         (
@@ -464,14 +329,7 @@ fn error_and_dialect_cases() -> TestResult {
         }
         let expected = run(&dir, &args, text)?;
         assert_eq!(expected.code, code, "{name}");
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: "".into(),
-                text: text.into(),
-            },
-        )?;
+        let actual = convert(&dir, &args, "", text)?;
         passed += usize::from(compare(name, &expected, &actual, false)?);
     }
     for to in DIALECTS {
@@ -486,14 +344,7 @@ fn error_and_dialect_cases() -> TestResult {
             "include-after=AFTER",
         ];
         let expected = run(&dir, &args, text)?;
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: "".into(),
-                text: text.into(),
-            },
-        )?;
+        let actual = convert(&dir, &args, "", text)?;
         passed += usize::from(compare(to, &expected, &actual, false)?);
     }
     eprintln!("Error and writer probes: {passed}/6");
@@ -532,14 +383,7 @@ fn review_cases() -> TestResult {
         let args = ["-f", "asciidoc", "-t", "json", name];
         let expected = run(&dir, &args, "")?;
         assert_eq!(expected.code, status, "{name}");
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: name.into(),
-                text: content.into(),
-            },
-        )?;
+        let actual = convert(&dir, &args, name, content)?;
         count += 1;
         passed += usize::from(compare(name, &expected, &actual, status == 0)?);
     }
@@ -591,14 +435,7 @@ fn review_cases() -> TestResult {
     for (name, content) in read_cases {
         let args = ["-f", "asciidoc", "-t", "json"];
         let expected = run(&dir, &args, content)?;
-        let actual = convert(
-            &dir,
-            &args,
-            Source {
-                name: "".into(),
-                text: content.into(),
-            },
-        )?;
+        let actual = convert(&dir, &args, "", content)?;
         count += 1;
         passed += usize::from(compare(name, &expected, &actual, true)?);
     }
@@ -606,14 +443,7 @@ fn review_cases() -> TestResult {
     let content = "a|b and `k|+*`\n\n| Column |\n| ------ |\n| a\\|b |\n";
     let args = ["-f", "markdown", "-t", "asciidoc"];
     let expected = run(&dir, &args, content)?;
-    let actual = convert(
-        &dir,
-        &args,
-        Source {
-            name: "".into(),
-            text: content.into(),
-        },
-    )?;
+    let actual = convert(&dir, &args, "", content)?;
     count += 1;
     passed += usize::from(compare(
         "vertical bars in writer output",
@@ -642,14 +472,7 @@ fn longtail_writer_parity() -> TestResult {
         ] {
             let args = ["-f", "markdown", "-t", dialect, "--wrap=none"];
             assert_eq!(
-                convert(
-                    root,
-                    &args,
-                    Source {
-                        name: "".into(),
-                        text: source.into()
-                    }
-                )?,
+                convert(root, &args, "", source)?,
                 run(root, &args, source)?,
                 "{dialect}: {source}",
             );
