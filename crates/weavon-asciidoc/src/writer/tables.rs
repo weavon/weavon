@@ -19,22 +19,10 @@ impl Renderer<'_> {
             return;
         }
         if level == 1
-            && table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows)
-                .flat_map(|row| &row.cells)
-                .any(|cell| {
-                    is_complex(cell)
-                        && (!self.options.native_features || cell.content.iter().any(is_table))
-                })
+            && table.rows().flat_map(|row| &row.cells).any(|cell| {
+                is_complex(cell)
+                    && (!self.options.native_features || cell.content.iter().any(is_table))
+            })
         {
             self.messages
                 .push(LogMessage::BlockNotRendered(show_table(table)));

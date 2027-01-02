@@ -1,0 +1,16 @@
+[package]
+name = "weavon-ast-cold"
+description = "Drop code of the Pandoc AST that the Weavon program contains once"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+weavon-ast-core = { workspace = true }
+
+[lints]
+workspace = true

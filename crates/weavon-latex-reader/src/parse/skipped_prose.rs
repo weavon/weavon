@@ -15,6 +15,7 @@ const LEAST_PROSE_CHARS: usize = 35;
 
 #[cold]
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn in_pipe_list(list: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || needle.contains(&b'|') {
         return false;
@@ -93,6 +94,7 @@ fn next_char(s: &str) -> Option<char> {
 
 #[cold]
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
     let rest = raw.strip_prefix('\\')?;
     let name_len = rest
@@ -339,6 +341,7 @@ fn skip_balanced_delim(text: &str, mut i: usize, open: u8, close: u8) -> usize {
 
 #[cold]
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn try_skip_file_path_token(text: &str, start: usize) -> Option<usize> {
     let mut end = start;
     while let Some(ch) = next_char(&text[end..]) {

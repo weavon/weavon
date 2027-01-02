@@ -7,41 +7,12 @@ use crate::html::{Attrs, Html};
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Text};
-use weavon_core::{Context, Error, LogMessage};
+use weavon_core::{Context, LogMessage};
 use weavon_highlight::{
-    FormatOptions, HighlightError, HtmlVersion, MAX_THEME_BYTES, Registry, SliceSession,
-    SourceLine, Style, Syntax, html_block, html_inline,
+    FormatOptions, HighlightError, HtmlVersion, Registry, SliceSession, SourceLine, Syntax,
+    html_block, html_inline,
 };
 use weavon_html_core::stream_html_fast;
-
-/// Reads the highlight style of the options: a built-in style name or a
-/// KDE theme file, reusing pre-loaded bytes when provided or reading through
-/// the context.
-pub(crate) fn load_style(
-    name: &str,
-    preloaded: Option<&weavon_core::LoadedFile>,
-    context: &mut Context,
-) -> Result<Style> {
-    if let Some(style) = Style::builtin(name) {
-        return Ok(style);
-    }
-    let owned;
-    let bytes: &[u8] = if let Some(file) = preloaded
-        && file.path == name
-    {
-        &file.bytes
-    } else {
-        owned = context.read_file_limited(name, MAX_THEME_BYTES)?;
-        &owned
-    };
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| Style::from_json(text).ok())
-        .ok_or_else(|| {
-            Error::Option(weavon_ast::join_text!("Could not read highlighting theme ", name).into())
-                .into()
-        })
-}
 
 fn number_lines(attr: &Attr) -> bool {
     attr.classes

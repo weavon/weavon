@@ -55,23 +55,11 @@ fn estimate_block_bytes(block: &Block) -> usize {
         Block::Figure(b) => 96usize.saturating_add(b.2.len().saturating_mul(64)),
         Block::DefinitionList(items) => 32usize.saturating_add(items.len().saturating_mul(128)),
         Block::LineBlock(lines) => 32usize.saturating_add(lines.len().saturating_mul(64)),
-        Block::Table(t) => {
-            let rows = t
-                .head
-                .rows
-                .len()
-                .saturating_add(
-                    t.bodies
-                        .iter()
-                        .map(|b| b.head.len().saturating_add(b.body.len()))
-                        .sum::<usize>(),
-                )
-                .saturating_add(t.foot.rows.len());
-            128usize.saturating_add(
-                rows.saturating_mul(t.col_specs.len().max(1))
-                    .saturating_mul(48),
-            )
-        }
+        Block::Table(t) => 128usize.saturating_add(
+            t.row_count()
+                .saturating_mul(t.col_specs.len().max(1))
+                .saturating_mul(48),
+        ),
     }
 }
 

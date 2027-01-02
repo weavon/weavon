@@ -101,8 +101,10 @@ LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
 LTO_INLINE_COST = ("-Cllvm-args=-inline-threshold=0", "-Cllvm-args=-inlinehint-threshold=20")
 SHORT_TAILS = ("-Cllvm-args=-tail-merge-size=1",)
 # The functions that call Lua have code for an exception that goes through them. An
-# error of Lua is a `longjmp`, so this code never runs.
-NO_LANDING_PADS = ("-Cpasses=lower-invoke,function(simplifycfg)",)
+# error of Lua is a `longjmp`, so this code never runs. The compiler skips these passes
+# in LTO, so each crate has them.
+NO_LANDING_PADS = ("-Cpasses=function(lower-invoke,simplifycfg)",)
+LTO_INLINE_STACK = ("-Cllvm-args=-inline-max-stacksize=512",)
 LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
@@ -123,12 +125,24 @@ SIZE_STEPS = (
     SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
     SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
     SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
-    SizeStep("small-layout-highlight", "aarch64-apple-darwin"),
     SizeStep("lto-inline-cost", "x86_64-unknown-linux-gnu", LTO_INLINE_COST, lto_only=True),
     SizeStep("short-tails", "aarch64-apple-darwin", SHORT_TAILS, lto_only=True),
     SizeStep("short-tails", "x86_64-unknown-linux-gnu", SHORT_TAILS, lto_only=True),
     SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
-    SizeStep("no-landing-pads", "aarch64-apple-darwin", NO_LANDING_PADS, lto_only=True),
+    SizeStep("no-landing-pads", "aarch64-apple-darwin", NO_LANDING_PADS),
+    SizeStep("no-landing-pads", "x86_64-unknown-linux-gnu", NO_LANDING_PADS),
+    SizeStep("lto-inline-stack", "aarch64-apple-darwin", LTO_INLINE_STACK, lto_only=True),
+    SizeStep("lto-inline-stack", "x86_64-unknown-linux-gnu", LTO_INLINE_STACK, lto_only=True),
+    SizeStep("marked-functions", "aarch64-apple-darwin"),
+    SizeStep("marked-functions", "x86_64-unknown-linux-gnu"),
+    SizeStep("shared-generics-crate", "aarch64-apple-darwin"),
+    SizeStep("shared-generics-crate", "x86_64-unknown-linux-gnu"),
+    SizeStep("outlined-alloc", "aarch64-apple-darwin"),
+    SizeStep("outlined-alloc", "x86_64-unknown-linux-gnu"),
+    SizeStep("inlined-mlua", "aarch64-apple-darwin"),
+    SizeStep("inlined-mlua", "x86_64-unknown-linux-gnu"),
+    SizeStep("no-cross-crate-copies", "aarch64-apple-darwin"),
+    SizeStep("no-cross-crate-copies", "x86_64-unknown-linux-gnu"),
     SizeStep(
         "linux-frame-pointers",
         "x86_64-unknown-linux-gnu",
@@ -163,6 +177,51 @@ HOT_CRATES = (
     "std",
     "hashbrown",
 )
+# In these crates, `#[cfg_attr(weavon_dist, optimize(speed))]` marks the functions that
+# take most of the time of the speed suite or of a Lua filter. A marked function of
+# `SPEED_CRATES` has no limit on its size, and one of `SIZE_CRATES` has the "s" level.
+# Each other function has the "z" level.
+SPEED_CRATES = (
+    "weavon-core",
+    "weavon-highlight-core",
+    "weavon-latex",
+    "weavon-latex-core",
+    "weavon-layout-core",
+    "weavon-markdown-writer",
+)
+SIZE_CRATES = (
+    "weavon-archive",
+    "weavon-ast",
+    "weavon-commonmark-cold",
+    "weavon-data",
+    "weavon-docx",
+    "weavon-highlight",
+    "weavon-html",
+    "weavon-html-reader",
+    "weavon-latex-reader",
+    "weavon-latex-reader-core",
+    "weavon-lua",
+    "weavon-markdown",
+    "weavon-markdown-core",
+)
+MARKS = ("-Zcrate-attr=feature(optimize_attribute)", "--cfg=weavon_dist")
+MARK_FLAGS = {
+    **dict.fromkeys(SPEED_CRATES, (*MARKS, "-Cllvm-args=-inlinehint-threshold=150")),
+    **dict.fromkeys(SIZE_CRATES, (*MARKS, "-Cllvm-args=-force-attribute=optsize")),
+}
+# A crate without optimization exports its copies of generic functions and of drop code,
+# and the crates that depend on it link to them. An optimized crate compiles its own.
+# These flags then optimize the crate like the others.
+SHARED_CRATE = "weavon-ast-cold"
+SHARED_FLAGS = (
+    "-Zmir-opt-level=2",
+    "-Cllvm-args=-force-attribute=minsize",
+    "-Cllvm-args=-force-attribute=optsize",
+    "-Cpasses=lto-pre-link<O2>",
+)
+# The crates without package flags get this one. It costs time in the crates of other
+# projects, so they do not have it.
+NO_CROSS_CRATE_COPIES = "-Zcross-crate-inline-threshold=never"
 MIR_FLAGS = ("-Zinline-mir=yes",)
 HOT_FLAGS = (*MIR_FLAGS, "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
@@ -282,15 +341,29 @@ def command_env(root: Path, target: str, environ: Mapping[str, str], without: st
 
 
 def std_args(target: str = "", without: str | None = None) -> list[str]:
-    """Keep MIR inlining in the hot crates even when they share generic functions."""
+    """The standard library, and the level and the flags of each crate that differs from the profile."""
     steps = {step.name for step in steps_for(target) if step.name != without}
-    flags = MIR_FLAGS if "share-generics" in steps else HOT_FLAGS
-    opt = dict.fromkeys(STD_LEVELS, "z") if "small-std" in steps else STD_LEVELS
-    if "small-layout-highlight" in steps:
-        opt = {**opt, "weavon-highlight-core": "z", "weavon-layout-core": "z"}
-    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in opt.items()]
-    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}" for crate in HOT_CRATES]
-    return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
+    levels: dict[str, int | str] = {**(dict.fromkeys(STD_LEVELS, "z") if "small-std" in steps else STD_LEVELS)}
+    flags = dict.fromkeys(HOT_CRATES, MIR_FLAGS if "share-generics" in steps else HOT_FLAGS)
+    profile = []
+    if "marked-functions" in steps:
+        levels |= dict.fromkeys(MARK_FLAGS, "z")
+        flags |= {crate: (*flags.get(crate, ()), *marks) for crate, marks in MARK_FLAGS.items()}
+    if "outlined-alloc" in steps:
+        flags["alloc"] = ("-Zinline-mir=no",)
+    if "inlined-mlua" in steps:
+        flags["mlua"] = MIR_FLAGS
+    if "no-cross-crate-copies" in steps:
+        profile = [f"--config=profile.dist.rustflags={json.dumps([NO_CROSS_CRATE_COPIES])}", '--config=profile.dist.package."*".rustflags=[]']
+    if "shared-generics-crate" in steps:
+        levels[SHARED_CRATE], flags[SHARED_CRATE] = 0, SHARED_FLAGS
+    return [
+        *BUILD_STD,
+        *(f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in levels.items()),
+        "-Zprofile-rustflags",
+        *profile,
+        *(f"--config=profile.dist.package.{crate}.rustflags={json.dumps(given)}" for crate, given in flags.items()),
+    ]
 
 
 def cargo_command(

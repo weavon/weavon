@@ -30,31 +30,6 @@ pub(super) fn parse_ascii_u32(s: &str) -> Option<u32> {
     u32::try_from(val).ok()
 }
 
-#[inline]
-pub(super) fn parse_ascii_i64(s: &str) -> Option<i64> {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() > 18 {
-        return s.parse::<i64>().ok();
-    }
-    let (neg, digits) = match bytes[0] {
-        b'-' => (true, bytes.at(1..)),
-        b'+' => (false, bytes.at(1..)),
-        _ => (false, bytes),
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let mut val = 0i64;
-    for &b in digits {
-        let d = b.wrapping_sub(b'0');
-        if d > 9 {
-            return None;
-        }
-        val = val * 10 + i64::from(d);
-    }
-    Some(if neg { -val } else { val })
-}
-
 /// Scans an XML start tag's attributes starting at `pos` (just after the tag name).
 /// Invokes `on_attr(name, val_start, val_end)` for each attribute.
 /// Returns `Some((after_tag_pos, is_self_closing))` on clean attribute syntax without

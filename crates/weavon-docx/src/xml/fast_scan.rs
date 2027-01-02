@@ -417,6 +417,7 @@ pub(super) fn scan_empty_tag(bytes: &[u8], pos: usize, open: &[u8]) -> Option<us
     }
 }
 
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn scan_quoted_plain(
     bytes: &[u8],
     val_start: usize,

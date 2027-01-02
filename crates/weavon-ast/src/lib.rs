@@ -69,4 +69,5 @@ pub use roman::roman_numeral;
 pub use sort::SortCold;
 #[doc(hidden)]
 pub use sort::{SortColdFn, sort_by_fn};
+use weavon_ast_cold as _;
 pub use weavon_ast_core::*;

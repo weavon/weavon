@@ -393,6 +393,7 @@ pub fn real_length_narrow_context_no_shortcut(text: &str) -> usize {
 
 /// Tells whether each character is printable ASCII. Such a character has
 /// width 1 and starts no sequence.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn is_printable_ascii(text: &str) -> bool {
     text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
 }

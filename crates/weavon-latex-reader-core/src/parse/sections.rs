@@ -166,6 +166,7 @@ struct Added {
 
 impl Identifiers {
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn register(&mut self, id: &str) {
         if !self.next_suffix.contains_key(id) {
             self.add(text_from(id), None);

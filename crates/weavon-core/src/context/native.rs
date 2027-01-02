@@ -453,15 +453,7 @@ impl Host for NativeHost {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
-        self.run_process_with(&ProcessRequest {
-            program,
-            arguments,
-            input,
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        })
+        self.run_process_with(&ProcessRequest::new(program, arguments, input))
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {

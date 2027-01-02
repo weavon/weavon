@@ -2,6 +2,7 @@
 resolver = "3"
 # List each member. Do not use a glob. Add one line for each new crate.
 members = [
+    "crates/weavon-ast-cold",
     "crates/weavon-ast-core",
     "crates/weavon-base",
     "crates/weavon-folio",
@@ -126,6 +127,7 @@ keywords = ["pandoc", "markdown", "document", "converter", "pdf"]
 categories = ["command-line-utilities", "text-processing"]
 
 [workspace.dependencies]
+weavon-ast-cold = { path = "crates/weavon-ast-cold", version = "=0.3.3" }
 weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.3" }
 weavon-base = { path = "crates/weavon-base", version = "=0.3.3" }
 weavon-folio = { path = "crates/weavon-folio", version = "=0.3.3" }
@@ -216,8 +218,9 @@ memchr = { version = "2.8.3", default-features = false }
 unsafe_code = "forbid"
 missing_docs = "warn"
 unreachable_pub = "warn"
-# The Kani model checker sets `kani` when it builds the proof harnesses.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+# The Kani model checker sets `kani` when it builds the proof harnesses, and
+# `tools/measure/dist_build.py` sets `weavon_dist`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(weavon_dist)"] }
 
 [workspace.lints.clippy]
 allow_attributes_without_reason = "deny"
@@ -249,7 +252,7 @@ debug = false
 opt-level = 3
 
 # Release binaries for distribution. `release` stays fast for local benchmarks.
-# Most crates are compiled with `opt-level = "z"` for size. The 10 crates on
+# Most crates are compiled with `opt-level = "z"` for size. The crates on
 # the hot paths of the speed benchmarks (AST, readers, writers, layout,
 # highlighting, LaTeX) use `opt-level = "s"` (saving ~1.7 MB over
 # `opt-level = 3` while keeping comfortable speed wins and lowering peak RSS).
@@ -257,6 +260,8 @@ opt-level = 3
 # faster than `"z"` (measured on 2026-12-05),
 # and `zlib-rs` keeps `opt-level = 3` for fast decompression.
 # `weavon-alloc` uses `"s"` because each allocation of the program calls it.
+# For Apple silicon and x86-64 Linux, `tools/measure/dist_build.py` compiles most
+# hot crates at `"z"` and only their marked functions for speed.
 # The program crate `weavon-cli` must stay at `"z"`: fat LTO
 # optimizes the merged code with its level. `panic = "abort"` removes the
 # unwind tables and landing pads (about 2.2 MB). The program installs a panic

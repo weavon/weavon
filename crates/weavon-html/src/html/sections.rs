@@ -185,6 +185,7 @@ impl Html<'_> {
     /// As `section_blocks`, with `separator` between the units: a block, or a
     /// section. `extra` are attributes after the own attributes of each unit
     /// (the attributes of a wrapper div).
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn section_units(
         &mut self,
         blocks: Blocks<'_>,

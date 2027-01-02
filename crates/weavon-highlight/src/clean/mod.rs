@@ -373,6 +373,7 @@ pub(crate) fn decode<'a>(
     Some(syntax)
 }
 
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn take_number(stream: &mut &str) -> Option<usize> {
     take_char(stream).map(|c| c as usize)
 }

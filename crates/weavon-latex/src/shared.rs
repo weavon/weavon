@@ -267,25 +267,7 @@ pub fn dimension(direction: Direction, attr: &Attr) -> Option<Dimension> {
 /// The grammar is the one of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->: digits, an optional fraction (`.`
 /// and digits), optional spaces and a unit. Pixels keep the integer part only.
 pub fn parse_dimension(text: &str) -> Option<Dimension> {
-    let integer_end = text
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len());
-    if integer_end == 0 {
-        return None;
-    }
-    let (integer, rest) = text.split_at(integer_end);
-    let (fraction, rest) = match rest.strip_prefix('.') {
-        Some(after) => {
-            let end = after
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(after.len());
-            if end == 0 {
-                return None;
-            }
-            after.split_at(end)
-        }
-        None => ("", rest),
-    };
+    let (integer, fraction, rest) = weavon_core::shared::split_dimension(text)?;
     let value: f64 = if fraction.is_empty() {
         weavon_data::parse_f64(integer)?
     } else {

@@ -14,6 +14,28 @@ pub use tokens::{
     tokenize_borrowed_with_canonical_hint, tokenize_compact,
 };
 
+/// Tells whether an element with this lowercase name has no content and no end
+/// tag.
+pub fn is_void(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
 /// The options with which Pandoc writes parsed HTML again: the tags that it
 /// writes in the short empty form, and the tags whose text it does not escape.
 pub const PANDOC: RenderOptions = RenderOptions {

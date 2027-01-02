@@ -91,6 +91,7 @@ impl Counter<'_> {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn blocks(&mut self, blocks: &[Block], depth: usize) -> bool {
         if self.collect_counts && depth >= COUNT_MAX_DEPTH {
             return false;
@@ -186,6 +187,7 @@ impl Counter<'_> {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn inlines(&mut self, inlines: &[Inline], depth: usize) -> bool {
         if self.collect_counts && depth >= COUNT_MAX_DEPTH {
             return false;

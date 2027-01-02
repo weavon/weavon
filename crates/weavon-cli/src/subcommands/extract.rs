@@ -573,13 +573,10 @@ impl Ocr<'_> {
         let environment = ocr_env(self.scrub_env, &mut self.host, &[]);
         let output = self.host.host().run_process_until(
             &ProcessRequest {
-                program: &self.argv[0],
-                arguments: &self.argv[1..],
                 environment: &environment,
-                input: &input,
-                working_directory: None,
                 max_stdout_bytes: Some((pages.len().min(64) as u64) << 20),
                 max_stderr_bytes: Some(64 << 10),
+                ..ProcessRequest::new(&self.argv[0], &self.argv[1..], &input)
             },
             Some(self.deadline),
             self.cancel.as_ref(),
@@ -617,13 +614,10 @@ impl Ocr<'_> {
         ];
         let environment = ocr_env(self.scrub_env, &mut self.host, &extra);
         let request = ProcessRequest {
-            program,
-            arguments,
             environment: &environment,
-            input: &input,
-            working_directory: None,
             max_stdout_bytes: Some(1 << 20),
             max_stderr_bytes: Some(64 << 10),
+            ..ProcessRequest::new(program, arguments, &input)
         };
         let result = match self.host.host().run_process_until(
             &request,
@@ -801,14 +795,7 @@ fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context
                             w.object(|w| {
                                 w.field("headers", |w| rows(w, table.head.rows.iter()));
                                 w.field("rows", |w| {
-                                    rows(
-                                        w,
-                                        table
-                                            .bodies
-                                            .iter()
-                                            .flat_map(|body| body.head.iter().chain(&body.body))
-                                            .chain(&table.foot.rows),
-                                    )
+                                    rows(w, table.body_rows().chain(&table.foot.rows))
                                 });
                             });
                         });
@@ -884,11 +871,7 @@ fn tables_csv(doc: &Pandoc) -> String {
     let mut csv = String::new();
     walk::query_blocks(&doc.blocks, |b| {
         if let Block::Table(table) = b {
-            let body = table
-                .bodies
-                .iter()
-                .flat_map(|b| b.head.iter().chain(&b.body));
-            for row in table.head.rows.iter().chain(body).chain(&table.foot.rows) {
+            for row in table.rows() {
                 for (i, cell) in row.cells.iter().enumerate() {
                     if i > 0 {
                         csv.push(',');

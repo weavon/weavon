@@ -21,6 +21,7 @@ import workflow_yaml
 LEDGER = ROOT / "tools/measure/size_ledger.py"
 CALL = 'python -B tools/measure/dist_build.py build --target "$TARGET"'
 OUTLINER = "-Cllvm-args=-enable-machine-outliner"
+SIZE_TARGETS = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"}
 SIZE_FLAG = re.compile(r"-C(?:llvm-args|force-frame-pointers)=\S+")
 BUILD_STEPS = {
     ".github/workflows/release.yml": "Build the stripped binary",
@@ -237,7 +238,19 @@ def published(
         )
 
 
+def package_settings(target: str, without: str | None = None) -> dict[str, dict[str, int | str | list[str]]]:
+    """The level and the flags that the command gives to each package."""
+    settings: dict[str, dict[str, int | str | list[str]]] = {}
+    for arg in dist_build.cargo_command(target, without=without):
+        if given := re.fullmatch(r"--config=profile\.dist\.package\.([\w-]+)\.([\w-]+)=(.*)", arg):
+            settings.setdefault(given[1], {})[given[2]] = json.loads(given[3])
+    return settings
+
+
 class PublishedBuild(unittest.TestCase):
+    def targets(self) -> list[str]:
+        return build_step(".github/workflows/release.yml")[1]
+
     def published(self, run: str, target: str) -> Published:
         build = published(run, target)
         self.assertEqual(build.code, 0, build.stderr)
@@ -335,20 +348,19 @@ class PublishedBuild(unittest.TestCase):
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
     def test_generic_sharing_and_standard_library_levels_by_target(self) -> None:
-        _, targets = build_step(".github/workflows/release.yml")
-        for target in targets:
-            small = target in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+        for target in self.targets():
+            small = target in SIZE_TARGETS
             for without in (None, "share-generics", "small-std"):
                 with self.subTest(target=target, without=without):
-                    command = dist_build.cargo_command(target, without=without)
-                    flags = ["-Zinline-mir=yes"]
-                    if not small or without == "share-generics":
-                        flags.append("-Zshare-generics=no")
+                    packages = package_settings(target, without)
                     for crate in dist_build.HOT_CRATES:
-                        self.assertIn(f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}", command)
+                        flags = packages[crate]["rustflags"]
+                        self.assertEqual("-Zinline-mir=yes" in flags, not (small and crate == "alloc"))
+                        own_copies = not small or (without == "share-generics" and crate != "alloc")
+                        self.assertEqual("-Zshare-generics=no" in flags, own_copies)
                     for crate, default in (("core", 3), ("alloc", 3), ("std", "s")):
                         level = "z" if small and without != "small-std" else default
-                        self.assertIn(f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}", command)
+                        self.assertEqual(packages[crate]["opt-level"], level)
 
     def test_short_tails_merge_only_at_link_time_on_selected_targets(self) -> None:
         flag = "-tail-merge-size=1"
@@ -361,16 +373,51 @@ class PublishedBuild(unittest.TestCase):
                 self.assertNotIn(flag, " ".join(dist_build.rustflags(target)))
                 self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="short-tails")))
 
-    def test_apple_silicon_builds_layout_and_highlighting_for_size(self) -> None:
-        _, targets = build_step(".github/workflows/release.yml")
-        for target in targets:
+    def test_only_crates_with_marked_functions_turn_the_marks_on(self) -> None:
+        mark = "#[cfg_attr(weavon_dist, optimize(speed))]"
+        sources = (ROOT / "crates").glob("*/src/**/*.rs")
+        marked = {path.relative_to(ROOT / "crates").parts[0] for path in sources if mark in path.read_text(encoding="utf-8")}
+        self.assertEqual(marked, set(dist_build.MARK_FLAGS))
+        for target in self.targets():
+            for without in (None, "marked-functions"):
+                with self.subTest(target=target, without=without):
+                    packages = package_settings(target, without)
+                    on = {crate for crate, given in packages.items() if "--cfg=weavon_dist" in given.get("rustflags", ())}
+                    self.assertEqual(on, marked if target in SIZE_TARGETS and without is None else set())
+                    self.assertTrue(all(packages[crate]["opt-level"] == "z" for crate in on))
+
+    def test_the_lua_binding_is_inlined_on_the_size_targets(self) -> None:
+        for target in self.targets():
+            for without in (None, "inlined-mlua"):
+                with self.subTest(target=target, without=without):
+                    given = package_settings(target, without).get("mlua")
+                    inlined = {"rustflags": list(dist_build.MIR_FLAGS)}
+                    self.assertEqual(given, inlined if target in SIZE_TARGETS and without is None else None)
+
+    def test_one_crate_exports_the_drop_code(self) -> None:
+        for target in self.targets():
+            for without in (None, "shared-generics-crate"):
+                with self.subTest(target=target, without=without):
+                    given = package_settings(target, without).get("weavon-ast-cold")
+                    shared = {"opt-level": 0, "rustflags": list(dist_build.SHARED_FLAGS)}
+                    self.assertEqual(given, shared if target in SIZE_TARGETS and without is None else None)
+
+    def test_a_limit_on_copies_applies_to_crates_without_flags_of_their_own(self) -> None:
+        for target in self.targets():
+            for without in (None, "no-cross-crate-copies"):
+                with self.subTest(target=target, without=without):
+                    command = dist_build.cargo_command(target, without=without)
+                    limit = [json.dumps([dist_build.NO_CROSS_CRATE_COPIES]), "[]"]
+                    given = [arg.split(".rustflags=")[1] for arg in command if re.match(r'--config=profile\.dist\.(package\."\*"\.)?rustflags', arg)]
+                    self.assertEqual(given, limit if target in SIZE_TARGETS and without is None else [])
+                    self.assertEqual("".join(command).count(dist_build.NO_CROSS_CRATE_COPIES), len(given) // 2)
+
+    def test_the_program_links_without_code_for_large_stack_frames(self) -> None:
+        flag = dist_build.LTO_INLINE_STACK[0]
+        for target in self.targets():
             with self.subTest(target=target):
-                standard = dist_build.cargo_command(target)
-                without = dist_build.cargo_command(target, without="small-layout-highlight")
-                for crate in ("weavon-layout-core", "weavon-highlight-core"):
-                    level = f'--config=profile.dist.package.{crate}.opt-level="z"'
-                    self.assertEqual(level in standard, target == "aarch64-apple-darwin")
-                    self.assertNotIn(level, without)
+                given = [arg.split(".rustflags=")[0] for arg in dist_build.cargo_command(target) if flag in arg]
+                self.assertEqual(given, ["--config=profile.dist.package.weavon-cli"] if target in SIZE_TARGETS else [])
 
     def test_inline_cost_applies_only_to_the_final_link(self) -> None:
         _, targets = build_step(".github/workflows/release.yml")
@@ -385,26 +432,20 @@ class PublishedBuild(unittest.TestCase):
                     self.assertNotIn(flag, without)
 
     def test_only_the_program_crate_of_apple_silicon_gets_the_inline_hint_limit(self) -> None:
-        flag = "-inlinehint-threshold=50"
-        _, targets = build_step(".github/workflows/release.yml")
-        for target in targets:
-            with self.subTest(target=target):
-                given = [arg for arg in dist_build.cargo_command(target) if flag in arg]
-                crates = [arg.split(".rustflags=")[0] for arg in given]
-                apple = target == "aarch64-apple-darwin"
-                self.assertEqual(crates, ["--config=profile.dist.package.weavon-cli"] if apple else [])
-                self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
-                self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="lto-inline-hints")))
+        flag = "-Cllvm-args=-inlinehint-threshold=50"
+        for target in self.targets():
+            for without in (None, "lto-inline-hints"):
+                with self.subTest(target=target, without=without):
+                    given = {crate for crate, settings in package_settings(target, without).items() if flag in settings.get("rustflags", ())}
+                    apple = target == "aarch64-apple-darwin" and without is None
+                    self.assertEqual(given, {"weavon-cli"} if apple else set())
+                    self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
 
-    def test_only_the_program_crate_of_apple_silicon_loses_its_landing_pads(self) -> None:
-        flag = dist_build.NO_LANDING_PADS[0]
-        _, targets = build_step(".github/workflows/release.yml")
-        for target in targets:
+    def test_landing_pads_leave_each_crate_of_the_measured_targets(self) -> None:
+        for target in self.targets():
             with self.subTest(target=target):
-                given = [arg.split(".rustflags=")[0] for arg in dist_build.cargo_command(target) if flag in arg]
-                apple = target == "aarch64-apple-darwin"
-                self.assertEqual(given, ["--config=profile.dist.package.weavon-cli"] if apple else [])
-                self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+                flags = dist_build.rustflags(target)
+                self.assertEqual(dist_build.NO_LANDING_PADS[0] in flags, target in SIZE_TARGETS)
 
     def test_only_apple_silicon_finds_system_functions_at_their_first_call(self) -> None:
         _, targets = build_step(".github/workflows/release.yml")

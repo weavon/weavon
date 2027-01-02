@@ -384,6 +384,7 @@ impl W<'_> {
 /// The reader needs two spaces after an upper-case letter with a period,
 /// and after an upper-case roman numeral with a period whose value is that
 /// of one letter (`V.` or `IIIII.`). `loose` accepts these markers too.
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn marker_parts(text: &str, loose: bool) -> Option<(bool, &str, char)> {
     let (open, body) = match text.strip_prefix('(') {
         Some(body) => (true, body),
@@ -410,6 +411,7 @@ fn marker_parts(text: &str, loose: bool) -> Option<(bool, &str, char)> {
 
 /// Returns the escaped form of an ordered list marker, or `None` when the
 /// text is not a marker.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn ordered_marker(text: &str) -> Option<String> {
     let (open, number, delim) = marker_parts(text, false)?;
     Some(if open {
@@ -459,6 +461,7 @@ fn is_example_marker(text: &str) -> bool {
 
 /// Returns `true` when this escaped text starts a list item or a block
 /// quote that can interrupt a paragraph.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn is_interrupting_marker(text: &str, in_list: bool) -> bool {
     if !matches!(text.as_bytes(), [_] | [b'>', ..] | [.., b'.' | b')']) {
         return false;

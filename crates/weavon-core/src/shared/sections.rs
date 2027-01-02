@@ -203,17 +203,7 @@ fn lowest_level(block: &Block, lowest: &mut Option<i64>) {
                 .long
                 .iter()
                 .for_each(|b| lowest_level(b, lowest));
-            let rows = table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows);
+            let rows = table.rows();
             rows.flat_map(|row| &row.cells)
                 .flat_map(|cell| &cell.content)
                 .for_each(|b| lowest_level(b, lowest));

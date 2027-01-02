@@ -48,9 +48,6 @@ fn copy_to_depth(blocks: &[Block], depth: usize) -> Option<Vec<Block>> {
                 Block::DefinitionList(list.collect::<Option<_>>()?)
             }
             Block::Table(table) => {
-                let bodies = table.bodies.iter();
-                let bodies = bodies.flat_map(|body| body.head.iter().chain(&body.body));
-                let rows = table.head.rows.iter().chain(bodies).chain(&table.foot.rows);
                 let cell = |cell: &Cell| {
                     let content = blocks(&cell.content)?;
                     Some(Cell {
@@ -58,7 +55,7 @@ fn copy_to_depth(blocks: &[Block], depth: usize) -> Option<Vec<Block>> {
                         ..Cell::default()
                     })
                 };
-                let rows = rows.map(|row| {
+                let rows = table.rows().map(|row| {
                     let cells = row.cells.iter().map(cell).collect::<Option<_>>()?;
                     Some(Row {
                         cells,

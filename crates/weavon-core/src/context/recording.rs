@@ -595,15 +595,7 @@ mod tests {
             saw_cancel: false,
         });
         let cancel = crate::CancelToken::new();
-        let request = ProcessRequest {
-            program: "true",
-            arguments: &[],
-            input: b"",
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        };
+        let request = ProcessRequest::new("true", &[], b"");
         host.run_process_until(&request, Some(std::time::Instant::now()), Some(&cancel))
             .unwrap();
         assert!(host.inner().saw_deadline);

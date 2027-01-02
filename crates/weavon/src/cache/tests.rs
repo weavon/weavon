@@ -754,15 +754,7 @@ fn cached_host_forwards_run_process_until_and_read_regular_file() {
     );
     assert!(host.inner.saw_regular_read);
     let cancel = weavon_core::CancelToken::new();
-    let request = ProcessRequest {
-        program: "true",
-        arguments: &[],
-        input: b"",
-        working_directory: None,
-        environment: &[],
-        max_stdout_bytes: None,
-        max_stderr_bytes: None,
-    };
+    let request = ProcessRequest::new("true", &[], b"");
     host.run_process_until(&request, Some(std::time::Instant::now()), Some(&cancel))
         .unwrap();
     assert!(host.inner.saw_deadline);

@@ -389,6 +389,7 @@ impl Sink {
     /// words and breakable spaces when the sink has no look-ahead buffer
     /// or deferred breaks. A stop is checked while the line is written.
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn try_fast_line(&mut self) -> Option<FastLine<'_>> {
         if !self.stack.is_empty() || !self.base_deferred.is_empty() {
             return None;
@@ -682,6 +683,7 @@ impl Sink {
 
     /// Starts a recording: the events up to the matching [`Sink::end`] go
     /// to a new tape.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn begin(&mut self) {
         let tape = self.pool.pop().unwrap_or_default();
         self.stack.push((tape, self.count, Vec::new()));
@@ -753,6 +755,7 @@ impl Sink {
     }
 
     /// Replays the events of a tape.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn append(&mut self, tape: &Tape) {
         if tape.is_empty() {
             return;

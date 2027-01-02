@@ -247,6 +247,7 @@ fn is_safe_cut(writer: &Html<'_>, prev: &Block, next: &Block) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn plan_slices(
     probe: &Html<'_>,
     blocks: &[Block],
@@ -364,6 +365,7 @@ fn finish_slice_html(writer: &mut Html<'_>) -> Result<String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn render_slice(
     worker: &mut Html<'_>,
     slice: &[Block],

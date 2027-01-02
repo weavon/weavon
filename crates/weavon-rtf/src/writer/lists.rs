@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_core::shared::delimited_number;
 
 use super::{Paragraph, Renderer};
 
@@ -167,15 +168,5 @@ fn list_marker(attrs: ListAttributes, index: usize, level: usize) -> String {
         }
         _ => number.to_string(),
     };
-    delimited_marker(attrs.delim, &value)
-}
-
-#[inline(never)]
-fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
-    let (open, close) = match delim {
-        ListNumberDelim::OneParen => ("", ")"),
-        ListNumberDelim::TwoParens => ("(", ")"),
-        _ => ("", "."),
-    };
-    weavon_data::concat3(open, value, close)
+    delimited_number(attrs.delim, &value)
 }

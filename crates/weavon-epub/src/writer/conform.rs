@@ -12,11 +12,11 @@ use weavon_archive::gather::Put as _;
 
 use weavon_core::shared::{Quotes, escape_html_into};
 use weavon_core::{Context, LogMessage};
-use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens, tokenize_borrowed};
+use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens, is_void, tokenize_borrowed};
 
 use super::elements::{
     GLOBAL, GLOBAL_EPUB3, Rule, TEXT, base_rule, ends_and_limits, has_word, implied_child,
-    is_block, is_text_element, is_void, refuses_block, rule, text_look,
+    is_block, is_text_element, refuses_block, rule, text_look,
 };
 use super::figure::missing_images_with_equal_caption;
 use super::metadata::language_tag;

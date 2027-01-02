@@ -30,6 +30,7 @@ fn words<'a>(words: impl Iterator<Item = &'a str>) -> Vec<Inline> {
 /// moves the other items into a vector with the exact capacity. `items` keeps its
 /// capacity, so that a caller can use it again as a scratch buffer.
 #[inline]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn drain_trimmed_exact(items: &mut Vec<Inline>) -> Vec<Inline> {
     while matches!(items.last(), Some(Inline::Space | Inline::SoftBreak)) {
         items.pop();

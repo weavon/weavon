@@ -28,7 +28,7 @@ use weavon_ast::walk::query_inlines;
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
-use weavon_core::{CiteMethod, Context, Error, LogMessage, TopLevelDivision};
+use weavon_core::{CiteMethod, Context, LogMessage, TopLevelDivision};
 use weavon_highlight::Style;
 use weavon_layout::Tape;
 use weavon_layout::sink::TapeEvent;
@@ -368,7 +368,7 @@ impl LatexWriter<'_> {
         if self.usage.highlighting
             && let Some(style) = &options.highlight_style
         {
-            let macros = weavon_highlight::style_latex_macros(&load_style(
+            let macros = weavon_highlight::style_latex_macros(&Style::load(
                 style,
                 options.highlight_theme.as_ref(),
                 context,
@@ -490,31 +490,7 @@ fn set_default(fields: &mut TemplateContext, name: &str, value: Val) {
 /// any length. Oracle probes: `(5)`, `0x5` and ` 05 ` give `5`, `(- 5)`
 /// gives `-5`; `+5`, `1e3`, `0b1` and `- (5)` are not integers.
 fn epoch_seconds(text: &str) -> Option<String> {
-    let is_space = weavon_core::shared::is_haskell_space;
-    let mut text = text.trim_matches(is_space);
-    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-        text = inner.trim_matches(is_space);
-    }
-    let (negative, literal) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest.trim_start_matches(is_space)),
-        None => (false, text),
-    };
-    let (radix, digits) = if let Some(d) = literal
-        .strip_prefix("0x")
-        .or_else(|| literal.strip_prefix("0X"))
-    {
-        (16, d)
-    } else if let Some(d) = literal
-        .strip_prefix("0o")
-        .or_else(|| literal.strip_prefix("0O"))
-    {
-        (8, d)
-    } else {
-        (10, literal)
-    };
-    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-        return None;
-    }
+    let (negative, radix, digits) = weavon_core::shared::haskell_integer(text)?;
     let digits = digits.trim_start_matches('0');
     let decimal = if radix == 10 {
         digits.to_owned()
@@ -618,36 +594,6 @@ fn attribute_languages(blocks: &[Block], max_depth: usize) -> Result<(Vec<String
     } else {
         Err(crate::too_deep())
     }
-}
-
-/// Reads a highlighting style: a built-in name or a theme file (reusing
-/// pre-loaded bytes when provided so single-read sources like `/dev/stdin` work).
-fn load_style(
-    name: &str,
-    preloaded: Option<&weavon_core::LoadedFile>,
-    context: &mut Context,
-) -> Result<Style> {
-    if let Some(style) = Style::builtin(name) {
-        return Ok(style);
-    }
-    let owned;
-    let bytes: &[u8] = if let Some(file) = preloaded
-        && file.path == name
-    {
-        &file.bytes
-    } else {
-        owned = context.read_file_limited(name, weavon_highlight::MAX_THEME_BYTES)?;
-        &owned
-    };
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| Style::from_json(text).ok())
-        .ok_or_else(|| {
-            Error::Option(
-                weavon_ast::join_text!("Could not read highlighting theme ", name).into_text(),
-            )
-            .into()
-        })
 }
 
 #[cfg(test)]

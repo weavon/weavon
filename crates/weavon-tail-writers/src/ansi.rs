@@ -9,11 +9,10 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::{CrateResult as Result, stack};
 use weavon_ast::{
-    Alignment, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType,
-    Pandoc, QuoteType, Table,
+    Alignment, Block, ColWidth, Inline, ListAttributes, MathType, Pandoc, QuoteType, Table,
 };
-use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
+use weavon_core::shared::{cyclic_list_number, delimited_number, is_haskell_space};
 use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
 use weavon_core::{terminal_line, terminal_text};
 use weavon_highlight::{Registry, Style, TokenStyle};
@@ -229,26 +228,6 @@ fn inlines_end_with_line_break(items: &[Inline]) -> bool {
         Some(Inline::Cite(b)) => inlines_end_with_line_break(&b.1),
         Some(Inline::Span(b)) => inlines_end_with_line_break(&b.1),
         _ => false,
-    }
-}
-
-fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
-    let number = start.saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
-    match style {
-        ListNumberStyle::LowerAlpha | ListNumberStyle::UpperAlpha => {
-            let base = if style == ListNumberStyle::LowerAlpha {
-                b'a'
-            } else {
-                b'A'
-            };
-            let first = ((start.max(1) - 1) % 26) as usize;
-            char::from(base + ((first + index % 26) % 26) as u8).to_string()
-        }
-        ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman => {
-            weavon_ast::roman_numeral(number, style == ListNumberStyle::UpperRoman)
-                .unwrap_or_else(|| "?".into())
-        }
-        _ => number.to_string(),
     }
 }
 
@@ -541,13 +520,8 @@ impl Renderer<'_> {
         let mut width = 0;
         for index in 0..items.len() {
             let marker = if let Some(attrs) = attrs {
-                let number = format_number(attrs.style, attrs.start, index);
-                let (open, close) = match attrs.delim {
-                    ListNumberDelim::OneParen => ("", ")"),
-                    ListNumberDelim::TwoParens => ("(", ")"),
-                    _ => ("", "."),
-                };
-                weavon_data::concat3(open, &number, close)
+                let number = cyclic_list_number(attrs.style, attrs.start, index);
+                delimited_number(attrs.delim, &number)
             } else {
                 "•".to_owned()
             };
@@ -943,26 +917,4 @@ fn terminal_color(color: weavon_highlight::Color) -> u8 {
                 + u16::from(color.b.abs_diff(other.b))
         })
         .map_or(30, |(code, _)| *code)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alphabetic_markers_cycle_and_roman_markers_have_a_limit() {
-        for (style, start, index, expected) in [
-            (ListNumberStyle::LowerAlpha, 0, 0, "a"),
-            (ListNumberStyle::LowerAlpha, 0, 1, "b"),
-            (ListNumberStyle::LowerAlpha, 26, 0, "z"),
-            (ListNumberStyle::LowerAlpha, 26, 1, "a"),
-            (ListNumberStyle::LowerAlpha, 27, 0, "a"),
-            (ListNumberStyle::UpperAlpha, 28, 0, "B"),
-            (ListNumberStyle::UpperRoman, 3999, 0, "MMMCMXCIX"),
-            (ListNumberStyle::UpperRoman, 4000, 0, "?"),
-            (ListNumberStyle::LowerRoman, 0, 0, ""),
-        ] {
-            assert_eq!(format_number(style, start, index), expected);
-        }
-    }
 }

@@ -191,18 +191,7 @@ impl Parser {
                     attributes.retain(|(k, _)| k.as_str() != GRID_MARK);
                 }
                 let saved = std::mem::replace(&mut self.inline_cells, !grid);
-                for row in table
-                    .head
-                    .rows
-                    .iter_mut()
-                    .chain(
-                        table
-                            .bodies
-                            .iter_mut()
-                            .flat_map(|b| b.head.iter_mut().chain(b.body.iter_mut())),
-                    )
-                    .chain(table.foot.rows.iter_mut())
-                {
+                for row in table.rows_mut() {
                     for cell in &mut row.cells {
                         self.resolve_blocks_in_place(&mut cell.content);
                     }
@@ -217,6 +206,7 @@ impl Parser {
 
     /// After the threads exceed the limit on expansions, each thread only
     /// collects the other placeholders of its part.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(in crate::block) fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
         let expansions = self.expansions.as_mut().filter(|_| !self.in_note);
         let can_expand = expansions.map(|all| all.add_placeholder(idx, self.depth));

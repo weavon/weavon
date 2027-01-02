@@ -82,6 +82,7 @@ impl Parser {
     }
 
     /// Reads a list marker; `fancy` allows the markers of `fancy_lists`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn marker_with(&self, s: &str, expected: Option<ListKind>, fancy: bool) -> Option<Marker> {
         let ind = indent(s);
         let t = s.get(ind..)?;
@@ -292,6 +293,7 @@ impl Parser {
         Some((kind, start, label, width))
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn list(
         &mut self,
         lines: &[Ln],
@@ -747,6 +749,7 @@ impl Parser {
         *xs = inlines;
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn def_marker<'a>(&self, s: &'a str) -> Option<Cow<'a, str>> {
         let ind = indent(s);
         if ind > 3 {

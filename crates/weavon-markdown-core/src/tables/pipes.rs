@@ -95,6 +95,7 @@ const PIPE_PLAIN_STOP: [u8; 256] = {
 /// (when `raw_html` is enabled).
 /// Returns `Some(true)` if pipes were found, `Some(false)` if no pipe was
 /// present, or `None` if a special byte requires the full `split_pipes` path.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn split_pipes_plain(
     line: &str,
     raw_html: bool,

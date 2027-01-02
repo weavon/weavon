@@ -176,12 +176,6 @@
     },
     {
       "path": "Cargo.toml",
-      "text": "# Most crates are compiled with `opt-level = \"z\"` for size. The 10 crates on",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "Cargo.toml",
       "text": "# drops from 1,952,445 to 1,798,658 bytes (-154 KB), while 100 KB of Markdown",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
@@ -3157,6 +3151,24 @@
       "reason": "ADR CFF font subsetter binary-size and PDF-size trade study record"
     },
     {
+      "path": "docs/ADR.md",
+      "text": "`sccache`. Level 0 for each cold crate added 500 KB. With string functions in",
+      "class": "record",
+      "reason": "ADR hot function levels size and speed trial record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "`weavon-ast-cold`, a conversion from LaTeX needed 3% more instructions. A limit",
+      "class": "record",
+      "reason": "ADR hot function levels size and speed trial record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "of 5 on the inline cost in LTO saved 25 KB more and made the Markdown reader 3%",
+      "class": "record",
+      "reason": "ADR hot function levels size and speed trial record"
+    },
+    {
       "path": "docs/adr/0014-text-measurement.md",
       "text": "5. The result is calibrated against the oracle, Mermaid 12.4.1. On 88 labels of the diagram corpus at 14 pixels, the estimate is on average 0.6 percent wider than the browser and at most 2.6 percent wider. It is never narrower.",
       "class": "record",
@@ -3183,12 +3195,6 @@
     {
       "path": "docs/ARCHITECTURE.md",
       "text": "The `weavon` program runs the conversion on a thread with a 1 GiB stack and",
-      "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
-      "path": "docs/ARCHITECTURE.md",
-      "text": "These 10 crates hold code that moved out of a parent crate, so that the code",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
     },

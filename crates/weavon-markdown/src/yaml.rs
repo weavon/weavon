@@ -265,18 +265,7 @@ fn block_inlines(out: &mut Vec<Inline>, block: &Block, depth: usize) -> Option<(
         }
         Block::HorizontalRule => {}
         Block::Table(table) => {
-            let rows = table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows);
-            for (i, row) in rows.enumerate() {
+            for (i, row) in table.rows().enumerate() {
                 if i > 0 {
                     append(out, vec![Inline::LineBreak]);
                 }

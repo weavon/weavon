@@ -212,6 +212,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn peek_raw(&self) -> Option<&Tok> {
         if self.finished {
             return None;
@@ -254,6 +255,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn bump(&mut self) -> Option<Tok> {
         if self.finished {
             return None;
@@ -411,6 +413,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// budget, so that no loop can run without an end. It also stops the
     /// parser after the deadline or a cancel of the context.
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn round(&mut self, rounds: &mut Rounds) -> R<()> {
         let consumed = self.bumps - self.unread;
         if rounds.0 == Some(consumed) {

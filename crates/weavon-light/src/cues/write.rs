@@ -104,11 +104,7 @@ impl Writer<'_> {
 
     fn table(&mut self, table: &Table) -> Result<()> {
         self.blocks(&table.caption.long)?;
-        let bodies = table.bodies.iter();
-        let rows = (table.head.rows.iter())
-            .chain(bodies.flat_map(|body| body.head.iter().chain(&body.body)))
-            .chain(&table.foot.rows);
-        for Row { cells, .. } in rows {
+        for Row { cells, .. } in table.rows() {
             let mut line = Vec::new();
             for cell in cells {
                 let depth = self.context.limits.max_nesting_depth;

@@ -23,6 +23,7 @@ impl Run {
     }
 
     /// Joins `next` to the last item, as `join` of the render module does.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn push(&mut self, next: Break) {
         if self.space {
             // A breakable space joins into any next break.
@@ -279,6 +280,7 @@ impl Engine {
     }
 
     /// Executes or buffers one event.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn step(&mut self, ev: Ev<'_>, source: Source<'_>) {
         if self.stopped() {
             return;
@@ -525,6 +527,7 @@ impl Engine {
     }
     /// Executes joined breaks. At the end of a level the last break is a
     /// carriage return and a breakable space goes away, as in `normalize`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn execute(&mut self, run: Run, at_end: bool) {
         let Run {
             cr,
@@ -576,6 +579,7 @@ impl Engine {
         !self.exceeded
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn emit(&mut self, text: &str) {
         if self.exceeded {
             return;
@@ -592,6 +596,7 @@ impl Engine {
         }
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn newline(&mut self) {
         if self.column == 0 && self.use_prefix && !self.prefix.is_empty() {
             let len = self.prefix.trim_end_matches(is_space).len();

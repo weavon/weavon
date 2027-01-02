@@ -8,7 +8,7 @@ use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Extension, FormatId, LogMessage, WrapOption};
 use weavon_layout::{Doc, Tape, tape_to_doc};
 
-use weavon_core::shared::{is_haskell_alphanum, stringify};
+use weavon_core::shared::{is_haskell_alphanum, is_haskell_space, stringify};
 
 use crate::{LinkRef, Variant, W};
 
@@ -139,6 +139,7 @@ pub(crate) fn longest_run(text: &str, c: char) -> usize {
 
 /// Returns `true` when the exclamation mark at the end of `text` would make
 /// an image of the bracket that `next` starts with.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn would_make_image(text: &str, next: Option<&Inline>) -> bool {
     text.ends_with('!') && matches!(next, Some(Inline::Link(..) | Inline::Span(..)))
 }
@@ -846,15 +847,6 @@ fn ends_with_tex_comment(text: &str) -> bool {
         }
     }
     false
-}
-
-/// The white space of Haskell's `isSpace`.
-pub(crate) fn is_haskell_space(c: char) -> bool {
-    matches!(
-        c,
-        ' ' | '\t'..='\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}'
-            | '\u{205f}' | '\u{3000}'
-    )
 }
 
 #[cfg(test)]

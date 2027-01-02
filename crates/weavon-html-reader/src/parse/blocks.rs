@@ -53,6 +53,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn block_untracked(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         self.step()?;
         let Some(&mark) = self.marks.get(self.pos) else {
@@ -267,6 +268,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Runs a block rule. When the rule fails, the tag is unknown markup.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn attempt(
         &mut self,
         out: &mut Vec<Block>,

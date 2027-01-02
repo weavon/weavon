@@ -19,7 +19,8 @@ use weavon_ast::{Inline, Text};
 use weavon_core::shared::{IdentifierSet, auto_identifier};
 use weavon_core::{Extension, Extensions};
 use weavon_tagsoup::{
-    BorrowedTokenKind, BorrowedTokens, escape_into, render_close, render_comment, render_open,
+    BorrowedTokenKind, BorrowedTokens, escape_into, is_void, render_close, render_comment,
+    render_open,
 };
 
 /// Maximum open-element stack depth tracked during normalization.
@@ -452,24 +453,7 @@ fn is_unsafe_scheme(url: &str) -> bool {
 }
 
 fn is_void_or_decl(lower: &str) -> bool {
-    lower.starts_with(['!', '?'])
-        || weavon_ast::is_name!(
-            lower,
-            "area"
-                | "base"
-                | "br"
-                | "col"
-                | "embed"
-                | "hr"
-                | "img"
-                | "input"
-                | "link"
-                | "meta"
-                | "param"
-                | "source"
-                | "track"
-                | "wbr"
-        )
+    lower.starts_with(['!', '?']) || is_void(lower)
 }
 
 fn attr_value<'a>(attrs: &'a [(Cow<'a, str>, Cow<'a, str>)], key: &str) -> Option<&'a str> {

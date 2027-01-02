@@ -31,6 +31,7 @@ pub(crate) fn seq(lua: &Lua, items: Vec<Value>) -> Peek<Table> {
 
 /// Makes a list table with the metatable `name` from Lua values.
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn list_of(lua: &Lua, name: &str, items: Vec<Value>) -> Peek<Value> {
     let table = seq(lua, items)?;
     table.set_metatable(Some(metatable(lua, name)?))?;

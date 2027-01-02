@@ -29,6 +29,7 @@ const NBSP: char = '\u{a0}';
 
 impl LatexWriter<'_> {
     /// Renders a list of inlines directly into `self.out`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn write_inlines(&mut self, inlines: &[Inline]) -> Result<()> {
         let len = inlines.len();
         let mut i = 0;

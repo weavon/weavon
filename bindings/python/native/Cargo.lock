@@ -695,6 +695,14 @@ dependencies = [
 name = "weavon-ast"
 version = "0.3.3"
 dependencies = [
+ "weavon-ast-cold",
+ "weavon-ast-core",
+]
+
+[[package]]
+name = "weavon-ast-cold"
+version = "0.3.3"
+dependencies = [
  "weavon-ast-core",
 ]
 

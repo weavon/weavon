@@ -5,8 +5,8 @@ use weavon_core::shared::{Quotes, escape_html_into, xml_scan};
 use weavon_tagsoup::{BorrowedTokenKind, tokenize_borrowed};
 
 use super::conform::{MAX_DEPTH, is_empty_element, lowercase_names, split_body};
-use super::elements::is_void;
 use super::page::{Page, attribute};
+use weavon_tagsoup::is_void;
 
 const XML_NS_PREFIX: &str = "xml";
 const XMLNS_PREFIX: &str = "xmlns";

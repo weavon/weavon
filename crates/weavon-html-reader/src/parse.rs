@@ -434,6 +434,7 @@ impl<'a> Parser<'a> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn node(&self, index: usize) -> Option<Node<'a>> {
         let &mark = self.marks.get(index)?;
         Some(match mark.kind {

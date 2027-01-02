@@ -8,6 +8,7 @@ use super::tape::{Break, Ev, Event};
 impl Engine {
     /// Takes in one event. When the event ends a look-ahead, lays out the
     /// buffer and then the event.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn feed(&mut self, ev: Ev<'_>) {
         self.step(ev, None);
         if let Some((term, fast_width)) = self.term.take() {
@@ -98,11 +99,13 @@ impl Engine {
 
     /// Fast path for a single-slice text event when live layout has no
     /// stop, no count-only mode, and no pending containers.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn feed_text_one(&mut self, text: &str, width: isize) {
         self.feed_text_payload(SingleText(text), width);
     }
 
     /// Fast path for a multi-slice text event without newlines.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn feed_text_parts(&mut self, parts: &[&str], total_len: usize, width: isize) {
         self.feed_text_payload(MultiText(parts, total_len), width);
     }
@@ -241,6 +244,7 @@ impl Engine {
     /// Fast path for a single text slice immediately followed by a breakable
     /// space (`text_sized` + `space`). Avoids buffering the word into
     /// `self.buffer.text` and copying it back out on the very next space.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn feed_word_space(&mut self, text: &str, width: isize) {
         if !self.stopped() && !self.count_only && self.pending.is_empty() && self.look.is_none() {
             if let Some((space_pos, following)) = self.in_place.take() {
@@ -313,6 +317,7 @@ impl Engine {
     }
 
     /// Fast path for a non-space break (`cr`, `newline`, `blankline`).
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn feed_break(&mut self, kind: Break) {
         if self.stopped() || self.count_only || !self.pending.is_empty() || self.look.is_some() {
             self.feed(Ev::Break(kind));

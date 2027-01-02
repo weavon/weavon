@@ -563,6 +563,7 @@ impl<'a> W<'a> {
         Ok(text.into_text())
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn tape(&mut self, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<Tape> {
         let outer = self.out.begin();
         let result = write(self);
@@ -911,17 +912,7 @@ fn for_each_child<'t>(level: Level<'t>, child: &mut dyn FnMut(Child<'t>)) {
                         if let Some(short) = &table.caption.short {
                             child(Child::Level(Level::Inlines(short)));
                         }
-                        let rows = table
-                            .head
-                            .rows
-                            .iter()
-                            .chain(
-                                table
-                                    .bodies
-                                    .iter()
-                                    .flat_map(|b| b.head.iter().chain(&b.body)),
-                            )
-                            .chain(&table.foot.rows);
+                        let rows = table.rows();
                         for cell in rows.flat_map(|row| &row.cells) {
                             child(Child::Level(Level::Blocks(&cell.content)));
                         }
@@ -1048,8 +1039,9 @@ pub(crate) fn table_size_error() -> Error {
 }
 
 /// Writes a URL for a link destination.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(crate) fn url_text(url: &str) -> std::borrow::Cow<'_, str> {
-    if url.contains(crate::inlines::is_haskell_space) {
+    if url.contains(weavon_core::shared::is_haskell_space) {
         weavon_ast::join_text!("<", url, ">").into()
     } else {
         url.into()

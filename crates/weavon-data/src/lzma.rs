@@ -77,6 +77,7 @@ impl Dec<'_> {
         self.tree_bits(std::slice::from_mut(prob), 0, 0) as u32
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn tree_bits(&mut self, probs: &mut [u16], mut node: usize, end_node: usize) -> usize {
         let (mut range, mut code) = (self.range, self.code);
         while let Some(prob) = probs.get_mut(node) {

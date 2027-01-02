@@ -28,7 +28,7 @@ import lazy_link
 
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 8000
-START_RUNS, CONVERSION_RUNS = 4000, 200
+START_RUNS, CONVERSION_RUNS = 12_000, 1_000
 MODES = (["--compat=pandoc"], [])
 
 

@@ -626,6 +626,37 @@ pub struct Table {
     pub foot: TableFoot,
 }
 
+impl Table {
+    /// Returns the rows of the head, of each body and of the foot, in this
+    /// order.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> + Clone {
+        let head = self.head.rows.iter();
+        head.chain(self.body_rows()).chain(&self.foot.rows)
+    }
+
+    /// Returns the rows of each body. The head rows of a body come before its
+    /// other rows.
+    pub fn body_rows(&self) -> impl Iterator<Item = &Row> + Clone {
+        let bodies = self.bodies.iter();
+        bodies.flat_map(|body| body.head.iter().chain(&body.body))
+    }
+
+    /// Returns the rows of [`Table::rows`] for changes.
+    pub fn rows_mut(&mut self) -> impl Iterator<Item = &mut Row> {
+        let bodies = self.bodies.iter_mut();
+        let bodies = bodies.flat_map(|body| body.head.iter_mut().chain(&mut body.body));
+        let head = self.head.rows.iter_mut();
+        head.chain(bodies).chain(&mut self.foot.rows)
+    }
+
+    /// Returns the number of rows of [`Table::rows`].
+    pub fn row_count(&self) -> usize {
+        let bodies = self.bodies.iter();
+        let bodies = bodies.map(|body| body.head.len() + body.body.len());
+        self.head.rows.len() + bodies.sum::<usize>() + self.foot.rows.len()
+    }
+}
+
 /// The head of a table.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TableHead {

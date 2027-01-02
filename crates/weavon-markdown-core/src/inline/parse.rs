@@ -20,6 +20,7 @@ impl Parser {
     /// smart punctuation sequences, hard line breaks, or matching abbreviations.
     /// Produces the exact same `Vec<Inline>` as `parse_inlines_in` with zero
     /// temporary allocations.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn try_parse_plain_inlines(&mut self, text: &str) -> Option<Vec<Inline>> {
         if self.abbreviation_ends.has_empty() {
             return None;
@@ -49,6 +50,7 @@ impl Parser {
 
     /// Like [`Parser::try_parse_plain_inlines`], for text already trimmed of
     /// leading/trailing ASCII whitespace (e.g. pipe table cells).
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn try_parse_plain_trimmed(
         &mut self,
         trimmed: &str,
@@ -244,6 +246,7 @@ impl Parser {
         self.parse_inlines_in(text, false, self.depth, try_plain)
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn parse_inlines_in(
         &mut self,
         text: &str,
@@ -278,6 +281,7 @@ impl Parser {
         out
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn parse_window(
         &mut self,
         slice: Slice<'_>,

@@ -9,7 +9,8 @@ use weavon_ast::{
     TableFoot, TableHead, Text,
 };
 
-use crate::special::{is_haskell_space, read_decimal, read_integer};
+use crate::special::{read_decimal, read_integer};
+use weavon_core::shared::is_haskell_space;
 
 /// Error returned when building a normalized HTML [`Table`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

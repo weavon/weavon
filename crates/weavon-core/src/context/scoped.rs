@@ -341,15 +341,7 @@ impl Host for ScopedNativeHost {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
-        self.run_process_with(&ProcessRequest {
-            program,
-            arguments,
-            input,
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        })
+        self.run_process_with(&ProcessRequest::new(program, arguments, input))
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
@@ -775,13 +767,8 @@ mod tests {
         let arguments = [Text::from("-c"), Text::from("yes")];
         let error = host
             .run_process_with(&ProcessRequest {
-                program: "sh",
-                arguments: &arguments,
-                input: b"",
-                working_directory: None,
-                environment: &[],
                 max_stdout_bytes: Some(10),
-                max_stderr_bytes: None,
+                ..ProcessRequest::new("sh", &arguments, b"")
             })
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
@@ -806,15 +793,7 @@ mod tests {
             cancel_bg.cancel();
         });
         let args = [Text::from("-c"), Text::from("sleep 30")];
-        let request = ProcessRequest {
-            program: "sh",
-            arguments: &args,
-            input: b"",
-            working_directory: None,
-            environment: &[],
-            max_stdout_bytes: None,
-            max_stderr_bytes: None,
-        };
+        let request = ProcessRequest::new("sh", &args, b"");
         let started = Instant::now();
         let err = host
             .run_process_until(&request, None, Some(&cancel))

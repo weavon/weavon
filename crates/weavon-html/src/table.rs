@@ -365,14 +365,7 @@ impl Html<'_> {
     /// Returns an error when the grid of the table has more positions than
     /// the limit. Normalization gives each grid position a cell.
     fn check_table_cells(&self, table: &Table) -> Result<()> {
-        let rows = table.head.rows.len()
-            + table.foot.rows.len()
-            + table
-                .bodies
-                .iter()
-                .map(|body| body.head.len() + body.body.len())
-                .sum::<usize>();
-        if rows.saturating_mul(table.col_specs.len()) > self.max_table_cells {
+        if table.row_count().saturating_mul(table.col_specs.len()) > self.max_table_cells {
             return Err(
                 Error::App("The HTML table exceeds the table cell limit.".into_text()).into(),
             );
@@ -419,6 +412,7 @@ impl Html<'_> {
         Ok(())
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn rows_raw(
         &mut self,
         tags: Tags<'_>,

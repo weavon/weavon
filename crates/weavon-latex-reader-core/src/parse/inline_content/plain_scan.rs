@@ -73,6 +73,7 @@ pub(super) fn coalesce_plain_text(
     clippy::too_many_arguments,
     reason = "internal fast command scanner avoiding extra struct wrapping"
 )]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn try_fast_inline_cmd(
     w: &[u8],
     tokens: &[Tok],
@@ -308,6 +309,7 @@ pub fn scan_plain_inlines_end(
 /// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
 /// `range`.
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn scan_plain_inlines(
     tokens: &[Tok],
     input: &str,
@@ -322,6 +324,7 @@ pub fn scan_plain_inlines(
 }
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub(super) fn scan_plain_inlines_tracked(
     tokens: &[Tok],
     input: &str,

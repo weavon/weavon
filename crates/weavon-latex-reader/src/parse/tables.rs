@@ -142,6 +142,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(block)
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn tabular_inner(&mut self, name: &str, is_longtable: bool) -> R<Block> {
         self.skip_options()?;
         let spec = self.argument_tokens().unwrap_or_default();

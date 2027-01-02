@@ -330,6 +330,7 @@ impl TerminalText {
     }
 
     /// Adds `text` with no color.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn push(&mut self, text: &str) {
         self.text.push_str(&terminal_text(text));
     }

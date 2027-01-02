@@ -203,6 +203,7 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn new(text: &'a str) -> Self {
         let (tokens, all_canonical) = tokenize_compact(text);
         Page {

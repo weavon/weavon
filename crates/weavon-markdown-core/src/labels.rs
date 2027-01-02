@@ -5,17 +5,16 @@ use crate::inline::FastHashMap;
 type Numbers = FastHashMap<Text, usize>;
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn number(numbers: &Numbers, label: &str) -> Option<usize> {
     numbers.get(label).copied()
 }
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn number_or_new(numbers: &mut Numbers, label: Text) -> usize {
-    number(numbers, &label).unwrap_or_else(|| {
-        let next = numbers.len();
-        numbers.insert(label, next);
-        next
-    })
+    let next = numbers.len();
+    *numbers.entry(label).or_insert(next)
 }
 
 /// Values by label. The hash table holds only numbers, so all types of

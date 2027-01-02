@@ -83,6 +83,7 @@ pub fn scan_line_flags(bytes: &[u8]) -> u16 {
 
 /// Computes leading space count and blank-line status in one pass.
 #[inline]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn indent_and_blank(bytes: &[u8], has_tab: bool) -> (usize, bool) {
     let mut spaces = 0usize;
     while spaces < bytes.len() && bytes[spaces] == b' ' {
@@ -117,6 +118,7 @@ fn swar_has_newline(word: u64) -> u64 {
 /// Splits `doc_src`, which starts on line `first` of the document, into lines
 /// in a single SWAR pass, collecting line-start offsets and per-line trigger
 /// flags without separate `\n` or `\t` scans.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn scan_document_lines(
     doc_src: &Arc<str>,
     tab_stop: usize,
@@ -784,6 +786,7 @@ impl Tokens {
 
     /// Returns the last line of `all`, the slice of this index, that the
     /// complete tokens from line `j` on reach.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn reach(
         &mut self,
         all: &[Ln],

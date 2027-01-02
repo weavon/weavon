@@ -2,8 +2,9 @@
 //! definitions of a style.
 
 use crate::html::FormatOptions;
-use crate::style::{Style, is_haskell_space};
+use crate::style::Style;
 use crate::token::{SourceLine, TokenType};
+use weavon_core::shared::is_haskell_space;
 
 /// Formats lines as inline LaTeX code, as skylighting's `formatLaTeXInline`
 /// does: `\VERB|...|`. The options have no effect, and Pandoc puts no label

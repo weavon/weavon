@@ -129,26 +129,6 @@ fn epub2(name: &str) -> Rule {
     }
 }
 
-pub(super) fn is_void(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
-
 pub(super) fn is_block(name: &str) -> bool {
     weavon_ast::is_name!(
         name,

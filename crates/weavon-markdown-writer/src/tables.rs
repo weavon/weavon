@@ -37,17 +37,7 @@ fn grid(table: &Table) -> Grid<'_> {
             ColWidth::ColWidthDefault => 0.0,
         })
         .collect();
-    let all_rows = table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|b| b.head.iter().chain(b.body.iter())),
-        )
-        .chain(table.foot.rows.iter());
+    let all_rows = table.rows();
     let has_spans = all_rows
         .flat_map(|row| row.cells.iter())
         .any(|cell| cell.row_span != 1 || cell.col_span != 1);
@@ -274,14 +264,7 @@ pub fn render_grid_table<'t>(
     if column_count == 0 {
         return Ok(Text::default());
     }
-    let rows = table.head.rows.len()
-        + table
-            .bodies
-            .iter()
-            .map(|body| body.head.len() + body.body.len())
-            .sum::<usize>()
-        + table.foot.rows.len();
-    if rows.saturating_mul(column_count) > max_table_cells {
+    if table.row_count().saturating_mul(column_count) > max_table_cells {
         return Err(crate::table_size_error());
     }
     let placed = layout(table, column_count);
@@ -337,14 +320,7 @@ impl W<'_> {
             content: Vec::new(),
         };
         let columns = table.col_specs.len();
-        let rows = table.head.rows.len()
-            + table
-                .bodies
-                .iter()
-                .map(|b| b.head.len() + b.body.len())
-                .sum::<usize>()
-            + table.foot.rows.len();
-        if rows.saturating_mul(columns) > self.max_table_cells {
+        if table.row_count().saturating_mul(columns) > self.max_table_cells {
             return Err(crate::table_size_error().into());
         }
         let many_heads = table.head.rows.len() > 1;
@@ -533,6 +509,7 @@ impl W<'_> {
         Ok(())
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn cell_tape(&mut self, cell: &Cell) -> Result<Tape> {
         self.in_table = true;
         let tape = self.tape(&mut |w| w.write_blocks(&cell.content));

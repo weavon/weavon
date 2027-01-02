@@ -1,7 +1,7 @@
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
-use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
+use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum, is_haskell_space};
 
 /// The input is not a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,12 +24,6 @@ pub(crate) enum Token {
     Str(Text),
     Char(char),
     Num(Text),
-}
-
-/// Returns `true` for the characters that the Haskell function `isSpace` accepts.
-fn is_haskell_space(c: char) -> bool {
-    matches!(c, ' ' | '\t'..='\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}')
-        || matches!(c, '\u{202f}' | '\u{205f}' | '\u{3000}')
 }
 
 fn is_symbol(c: char) -> bool {

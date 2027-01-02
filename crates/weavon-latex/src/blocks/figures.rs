@@ -82,18 +82,7 @@ fn caption_block<'b>(
             }
         }
         Block::Table(table) => {
-            let rows = table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows);
-            for (index, row) in rows.enumerate() {
+            for (index, row) in table.rows().enumerate() {
                 if index > 0 {
                     out.push(Cow::Borrowed(&LINE_BREAK));
                 }

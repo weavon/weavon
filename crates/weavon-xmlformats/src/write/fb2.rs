@@ -2,10 +2,13 @@ use crate::CrateResult as Result;
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, MathType, MetaValue, Pandoc, Table, Target, Text};
-use weavon_core::{LogMessage, shared::stringify_meta};
+use weavon_core::{
+    LogMessage,
+    shared::{list_marker, stringify_meta},
+};
 use weavon_layout::{Sink, Tape};
 
-use super::{Write, containers::number_marker, is_order_independent, limit_error, meta_items};
+use super::{Write, is_order_independent, limit_error, meta_items};
 
 const INDENT: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
@@ -434,7 +437,7 @@ impl Write<'_> {
             let outer = self.fb2_markers.len();
             let prefix = attrs.map_or_else(
                 || "•".into(),
-                |a| number_marker(a, a.start.saturating_add(i as i64)),
+                |a| list_marker(a, a.start.saturating_add(i as i64)),
             );
             self.fb2_markers.push_str(&prefix);
             self.fb2_markers.push('\u{a0}');

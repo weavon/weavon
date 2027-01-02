@@ -158,6 +158,7 @@ impl Out {
         self.room = self.room.saturating_sub(bytes);
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn release(&mut self) {
         match self.held.as_slice() {
             [] if self.opens.is_empty() => {}
@@ -218,6 +219,7 @@ impl Out {
 
     /// Holds `text` when it is a marker after a space. Otherwise the held
     /// events go to the sink.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn hold_marker(&mut self, text: &str) -> bool {
         self.count += 1;
         self.take_room(text.len());
@@ -238,6 +240,7 @@ impl Out {
     }
 
     /// Adds literal text. Each newline in the text is a forced line break.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn text(&mut self, mut text: &str) {
         if !self.opens.is_empty() {
             while let Some(rest) = text.strip_prefix('\n') {
@@ -339,6 +342,7 @@ impl Out {
 
     /// Writes the plain words at the start of `inlines` and returns the number
     /// of inlines that it wrote.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn words(
         &mut self,
         inlines: &[Inline],

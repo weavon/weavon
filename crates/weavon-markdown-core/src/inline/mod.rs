@@ -410,6 +410,7 @@ impl<'s> Inl<'_, 's> {
 
     /// Parses inlines into `out`, tracking whether `join_in_place` or
     /// `join_abbreviations` may still have work to do.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn seq_into_tracked(&mut self, mut out: Vec<Inline>) -> (Vec<Inline>, bool, bool) {
         let bytes = self.s.bytes();
         let allow_fast = !self.at_limit() && !self.ext(Extension::AutolinkBareUris);
@@ -721,6 +722,7 @@ impl<'s> Inl<'_, 's> {
     }
 
     /// Parses one inline and appends it to `out`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn inline(&mut self, destination: InlineDestination, out: &mut Vec<Inline>) {
         if !self.p.can_read() {
             self.i = self.s.len();

@@ -202,6 +202,7 @@ fn cmp_prefixed(prefix: &[u8], suffix: &[u8], target: &[u8]) -> std::cmp::Orderi
 }
 
 #[inline(never)]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
     if raw.first() != Some(&PACKED_RESTART) {
         return false;

@@ -38,6 +38,7 @@ impl Html<'_> {
         }
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(crate) fn items<T>(
         &mut self,
         (mut open, close): Tags<'_>,

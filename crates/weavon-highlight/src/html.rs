@@ -3,8 +3,9 @@
 
 use std::collections::HashSet;
 
-use crate::style::{Color, Style, TokenStyle, is_haskell_space};
+use crate::style::{Color, Style, TokenStyle};
 use crate::token::{SourceLine, TokenType};
+use weavon_core::shared::haskell_integer;
 use weavon_core::shared::{Quotes, escape_html_into};
 
 /// Options for the HTML and LaTeX formatters, as skylighting's
@@ -123,30 +124,7 @@ impl FormatOptions {
 
 /// Reads an integer as Haskell's `read :: String -> Int` does.
 fn read_haskell_int(text: &str) -> Option<i64> {
-    let mut text = text.trim_matches(is_haskell_space);
-    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-        text = inner.trim_matches(is_haskell_space);
-    }
-    let (negative, literal) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest.trim_start_matches(is_haskell_space)),
-        None => (false, text),
-    };
-    let (radix, digits) = if let Some(d) = literal
-        .strip_prefix("0x")
-        .or_else(|| literal.strip_prefix("0X"))
-    {
-        (16, d)
-    } else if let Some(d) = literal
-        .strip_prefix("0o")
-        .or_else(|| literal.strip_prefix("0O"))
-    {
-        (8, d)
-    } else {
-        (10, literal)
-    };
-    if digits.is_empty() {
-        return None;
-    }
+    let (negative, radix, digits) = haskell_integer(text)?;
     let mut value: u64 = 0;
     for c in digits.chars() {
         let digit = c.to_digit(radix)?;

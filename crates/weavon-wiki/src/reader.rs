@@ -889,28 +889,28 @@ fn heading(wiki: Wiki, line: &str) -> Option<(i64, &str)> {
 }
 
 fn is_raw_block_tag(name: &str) -> bool {
-    [
-        "references",
-        "div",
-        "center",
-        "poem",
-        "table",
-        "tbody",
-        "thead",
-        "tfoot",
-        "tr",
-        "td",
-        "th",
-        "hr",
-    ]
-    .iter()
-    .any(|tag| name.eq_ignore_ascii_case(tag))
+    weavon_ast::is_name!(
+        &name.to_ascii_lowercase(),
+        "references"
+            | "div"
+            | "center"
+            | "poem"
+            | "table"
+            | "tbody"
+            | "thead"
+            | "tfoot"
+            | "tr"
+            | "td"
+            | "th"
+            | "hr"
+    )
 }
 
 pub(crate) fn is_code_block_tag(name: &str) -> bool {
-    ["pre", "source", "syntaxhighlight", "haskell"]
-        .iter()
-        .any(|tag| name.eq_ignore_ascii_case(tag))
+    weavon_ast::is_name!(
+        &name.to_ascii_lowercase(),
+        "pre" | "source" | "syntaxhighlight" | "haskell"
+    )
 }
 
 fn pipe_start(wiki: Wiki, line: &str) -> bool {

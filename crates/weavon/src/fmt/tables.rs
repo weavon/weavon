@@ -18,13 +18,7 @@ fn is_pipe_table_compatible(table: &Table) -> bool {
         return false;
     }
     let cols = table.col_specs.len();
-    let rows = table.head.rows.iter().chain(
-        table
-            .bodies
-            .iter()
-            .flat_map(|body| body.head.iter().chain(&body.body)),
-    );
-    for row in rows {
+    for row in table.rows() {
         if row.cells.len() != cols {
             return false;
         }

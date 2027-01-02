@@ -1,4 +1,5 @@
 use super::*;
+use weavon_core::shared::list_marker;
 
 /// The memory that counts as one byte of output. The output can drop parts of a
 /// body, for example repeated spaces, but each copy keeps them in memory.
@@ -249,7 +250,7 @@ impl Write<'_> {
             self.open_container(item_tag, &item_attr);
             if labels {
                 let label = if attrs.is_some() {
-                    number_marker(*a, a.start.saturating_add(i as i64))
+                    list_marker(*a, a.start.saturating_add(i as i64))
                 } else {
                     "•".into()
                 };
@@ -357,44 +358,6 @@ fn roman_style(style: ListNumberStyle) -> (&'static str, &'static str) {
         ListNumberStyle::LowerAlpha => ("loweralpha", "alpha-lower"),
         ListNumberStyle::UpperAlpha => ("upperalpha", "alpha-upper"),
         _ => ("arabic", "order"),
-    }
-}
-
-#[inline(never)]
-pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
-    let label = match attr.style {
-        ListNumberStyle::UpperAlpha | ListNumberStyle::LowerAlpha if (1..=26).contains(&number) => {
-            let first = if attr.style == ListNumberStyle::UpperAlpha {
-                b'A'
-            } else {
-                b'a'
-            };
-            String::from(char::from(first + (number as u8 - 1)))
-        }
-        ListNumberStyle::UpperRoman | ListNumberStyle::LowerRoman
-            if (1..=3999).contains(&number) =>
-        {
-            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-            const DIGITS: &str = "M\0CM\0D\0CD\0C\0XC\0L\0XL\0X\0IX\0V\0IV\0I";
-            let mut current = number;
-            let mut text = String::new();
-            for (&n, ch) in VALS.iter().zip(DIGITS.split('\0')) {
-                while current >= n {
-                    current -= n;
-                    text.push_str(ch);
-                }
-            }
-            if attr.style == ListNumberStyle::LowerRoman {
-                text.make_ascii_lowercase();
-            }
-            text
-        }
-        _ => weavon_data::i64_str(number),
-    };
-    match attr.delim {
-        ListNumberDelim::OneParen => weavon_data::concat2(&label, ")"),
-        ListNumberDelim::TwoParens => weavon_data::concat3("(", &label, ")"),
-        _ => weavon_data::concat2(&label, "."),
     }
 }
 

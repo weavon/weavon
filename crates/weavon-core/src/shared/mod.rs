@@ -63,6 +63,7 @@ mod html_attributes;
 mod identifiers;
 mod inlines;
 mod lang;
+mod list_numbers;
 mod md5;
 pub mod meta_context;
 mod name_filter;
@@ -87,6 +88,8 @@ pub use abbreviations::default_abbreviations;
 pub use bare_uri::bare_uri_len;
 pub use date::{archive_timestamp, civil_date};
 pub use digest::{Sha256Hasher, sha256, sha256_hex, sha256_parts};
+#[doc(hidden)]
+pub use dimension::split_dimension;
 pub use dimension::{Dimension, Unit, show_fixed};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
 pub use entities::{entity_name, named_entity, numeric_entity};
@@ -108,9 +111,13 @@ pub use md5::md5_parts;
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
 #[doc(hidden)]
+pub use list_numbers::{cyclic_list_number, delimited_number, list_marker, list_number};
+#[doc(hidden)]
 pub use nfc::compose_pair;
 pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
 pub use schemes::{is_data_uri, is_non_local_url, is_scheme_url, is_uri_scheme};
+#[doc(hidden)]
+pub use text::haskell_integer;
 pub use text::{
     has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,

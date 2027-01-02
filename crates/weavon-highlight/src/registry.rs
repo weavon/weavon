@@ -910,6 +910,10 @@ fn parse_definition(path: &str, text: &str) -> Result<Syntax, String> {
 
 /// Matches a file name with a glob that has `*` wildcards.
 fn match_glob(glob: &str, name: &str) -> bool {
+    let last = glob.as_bytes().last();
+    if last != Some(&b'*') && last != name.as_bytes().last() {
+        return false;
+    }
     let mut parts = glob.split('*');
     let Some(first) = parts.next() else {
         return name.is_empty();

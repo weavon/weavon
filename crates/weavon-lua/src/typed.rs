@@ -75,6 +75,7 @@ pub(crate) extern "C" fn weavon_drop_value_rs(slot: *mut c_void) {
     unsafe_code,
     reason = "calls `weavon_new_value` with `lua_pcall` and moves a Rust value into a userdata"
 )]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn create(lua: &Lua, type_name: &'static str, payload: Payload) -> Peek<Value> {
     let slot = ManuallyDrop::new(Slot::new(Some(payload)));
     let source = Source {
@@ -150,6 +151,7 @@ fn slot<'a>(lua: &'a Lua, value: &'a Value) -> Option<&'a Slot> {
     })
 }
 
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn with_payload(lua: &Lua, value: &Value, read: &mut dyn FnMut(&Payload)) {
     if let Some(slot) = slot(lua, value)
         && let Ok(payload) = slot.try_borrow()

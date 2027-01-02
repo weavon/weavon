@@ -8,6 +8,7 @@ use weavon_ast::SortColdFn as _;
 use weavon_ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonValue, JsonWriter, parse_value};
 
 use crate::token::TokenType;
+use weavon_core::{Context, Error, LoadedFile, shared::is_haskell_space};
 
 /// A colour with red, green and blue parts.
 ///
@@ -762,6 +763,39 @@ impl Style {
         unpack_builtin_style(idx)
     }
 
+    /// Reads the style of an option: a built-in name or the path of a KDE
+    /// theme. `preloaded` is a file that the program has read already, which a
+    /// path such as `/dev/stdin` needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the context cannot read the file, and when the
+    /// file is not a theme.
+    pub fn load(
+        name: &str,
+        preloaded: Option<&LoadedFile>,
+        context: &mut Context,
+    ) -> weavon_core::Result<Style> {
+        if let Some(style) = Style::builtin(name) {
+            return Ok(style);
+        }
+        let owned;
+        let bytes: &[u8] = match preloaded.filter(|file| file.path == name) {
+            Some(file) => &file.bytes,
+            None => {
+                owned = context.read_file_limited(name, MAX_THEME_BYTES)?;
+                &owned
+            }
+        };
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| Style::from_json(text).ok())
+            .ok_or_else(|| {
+                let message = weavon_ast::join_text!("Could not read highlighting theme ", name);
+                Error::Option(message.into())
+            })
+    }
+
     /// Reads a KDE theme JSON document, as `--highlight-style FILE.theme`
     /// does.
     ///
@@ -911,12 +945,6 @@ impl Style {
         out.push('\n');
         out
     }
-}
-
-/// Haskell's `isSpace`: the Latin-1 white space characters and the Unicode
-/// category `Zs`.
-pub(crate) fn is_haskell_space(c: char) -> bool {
-    c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 /// Reads a token type name as Haskell's `readMay (key ++ "Tok")` does.

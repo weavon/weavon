@@ -139,13 +139,9 @@ fn write_row(row: &Row, out: &mut String) {
 }
 
 fn write_table(table: &Table, out: &mut String) {
-    let body_rows = table
-        .bodies
-        .iter()
-        .flat_map(|body| body.head.iter().chain(&body.body))
-        .chain(&table.foot.rows);
+    let body_rows = table.body_rows().chain(&table.foot.rows);
     let mut columns = table.col_specs.len().max(1);
-    for row in table.head.rows.iter().chain(body_rows.clone()) {
+    for row in table.rows() {
         columns = columns.max(row.cells.len());
     }
     // A pipe table needs a header row and a separator row. A table without

@@ -64,6 +64,7 @@ const PLAIN_URL: [bool; 256] = {
 /// escaping keeps unchanged in every position (including single non-consecutive
 /// hyphens).
 #[inline]
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn is_plain_text(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -123,6 +124,7 @@ fn is_plain_latex_slice(inlines: &[Inline], wraps: bool) -> bool {
 }
 
 #[inline]
+#[cfg_attr(weavon_dist, optimize(speed))]
 fn write_plain_slice_on(
     fast: &mut FastLine<'_>,
     inlines: &[Inline],
@@ -321,6 +323,7 @@ pub fn write_plain_heading_fast(
 /// Hot inline loop for contiguous plain/escaped `Str`, `Space`, `SoftBreak`,
 /// and simple `Emph`/`Strong`/`Code`/`Math(InlineMath)`/`Link` elements in a LaTeX
 /// inline slice, avoiding repeated cross-crate calls per line wrap or span.
+#[cfg_attr(weavon_dist, optimize(speed))]
 pub fn fast_plain_latex_run<'a>(
     sink: &mut Sink,
     escape_buf: &mut String,

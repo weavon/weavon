@@ -270,14 +270,7 @@ impl<'a, 'd> State<'a, 'd> {
 
     fn html_table(&mut self, table: &'d Table, out: &mut Sink) -> Result<()> {
         let columns = table.col_specs.len();
-        let rows = table.head.rows.len()
-            + table
-                .bodies
-                .iter()
-                .map(|body| body.head.len() + body.body.len())
-                .sum::<usize>()
-            + table.foot.rows.len();
-        if rows.saturating_mul(columns) > self.context.limits.max_table_cells {
+        if table.row_count().saturating_mul(columns) > self.context.limits.max_table_cells {
             return Err(crate::BoxError::from(output_limit()));
         }
 
@@ -436,28 +429,18 @@ fn native_textile_table(table: &Table) -> bool {
             .col_specs
             .iter()
             .all(|col| col.width == ColWidth::ColWidthDefault)
-        && table
-            .head
-            .rows
-            .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
-            .all(|row| {
-                row.attr.is_empty()
-                    && row.cells.iter().all(|cell| {
-                        cell.attr.is_empty()
-                            && cell.row_span == 1
-                            && cell.col_span == 1
-                            && matches!(
-                                cell.content.as_slice(),
-                                [] | [Block::Plain(_)] | [Block::Para(_)]
-                            )
-                    })
-            })
+        && table.rows().all(|row| {
+            row.attr.is_empty()
+                && row.cells.iter().all(|cell| {
+                    cell.attr.is_empty()
+                        && cell.row_span == 1
+                        && cell.col_span == 1
+                        && matches!(
+                            cell.content.as_slice(),
+                            [] | [Block::Plain(_)] | [Block::Para(_)]
+                        )
+                })
+        })
 }
 
 pub(super) fn relative_width(fraction: f64, columns: usize) -> usize {

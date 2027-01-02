@@ -43,7 +43,7 @@ pub fn autolink_label(url: &str) -> Option<&str> {
 pub fn escape_uri(url: &str) -> String {
     let mut out = String::with_capacity(url.len());
     for c in url.chars() {
-        if crate::inlines::is_haskell_space(c) || "<>|\"{}[]^`".contains(c) {
+        if weavon_core::shared::is_haskell_space(c) || "<>|\"{}[]^`".contains(c) {
             let mut buf = [0u8; 4];
             for byte in c.encode_utf8(&mut buf).bytes() {
                 out.push_str(&format!("%{byte:02X}"));

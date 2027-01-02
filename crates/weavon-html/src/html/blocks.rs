@@ -199,6 +199,7 @@ impl Html<'_> {
     /// Writes a block of a list of blocks. `extra` are attributes after the
     /// own attributes of its outer element; a block without an element drops
     /// them.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn block_with(&mut self, block: &Block, depth: usize, extra: Attrs) -> Result<()> {
         let depth = self.enter(depth)?;
         self.with_level(!is_section_div(block), |w| {
@@ -472,18 +473,7 @@ pub(super) fn min_heading_level(blocks: &[Block]) -> Option<i64> {
             }
             Block::Table(table) => {
                 stack.extend(table.caption.long.iter());
-                let rows = table
-                    .head
-                    .rows
-                    .iter()
-                    .chain(
-                        table
-                            .bodies
-                            .iter()
-                            .flat_map(|b| b.head.iter().chain(b.body.iter())),
-                    )
-                    .chain(table.foot.rows.iter());
-                for row in rows {
+                for row in table.rows() {
                     for cell in &row.cells {
                         stack.extend(cell.content.iter());
                     }

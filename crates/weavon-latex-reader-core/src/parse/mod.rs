@@ -21,9 +21,10 @@ pub use arguments::{
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    URL_ESCAPES, add_blocks, discard_plain_rows, is_declaration, is_env_word, plain_cell_inlines,
-    push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
-    scan_plain_inlines_end, scan_plain_source_group, skip_table_ws, unescape, unescape_checked,
+    URL_ESCAPES, add_blocks, can_be_latex_block_only, discard_plain_rows, is_declaration,
+    is_env_word, plain_cell_inlines, push_extracting_spaces_from, scan_plain_group_inlines,
+    scan_plain_inlines, scan_plain_inlines_end, scan_plain_source_group, skip_table_ws, unescape,
+    unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
@@ -795,6 +796,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline(never)]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
         let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
         while inlines.0.last().is_some_and(is_space) {
@@ -940,6 +942,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn word_bytes_cannot_expand(&self, bytes: &[u8]) -> bool {
         if !self.flags.is_empty() {
             return false;

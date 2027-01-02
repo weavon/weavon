@@ -79,6 +79,7 @@ impl Parser {
     }
 
     /// Parses a paragraph at line `at` of `all`, the slice of `fences`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn paragraph(
         &mut self,
         all: &[Ln],

@@ -107,6 +107,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// Consumes an unknown command and keeps its tokens in `consumed`. As in
     /// Pandoc, a star comes first. Then overlays such as `<2>` and options
     /// in brackets come in any order, then a dimension, then groups.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     pub(super) fn unknown_command_tokens(&mut self, mut consumed: Option<&mut Vec<Tok>>) -> R<()> {
         let first = self.bump();
         let (space, holds_spaces) = first.as_ref().map_or((false, false), |tok| {

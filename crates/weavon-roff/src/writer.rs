@@ -33,11 +33,11 @@ mod uri;
 
 use crate::CrateResult as Result;
 use inline::{Breaks, Font, InlineContext};
-use weavon_ast::{
-    Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue, Pandoc,
-};
+use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::shared::meta_context::check_variable_depth;
-use weavon_core::shared::{blocks_to_inlines, stringify, stringify_meta};
+use weavon_core::shared::{
+    blocks_to_inlines, cyclic_list_number, delimited_number, stringify, stringify_meta,
+};
 use weavon_core::{Context, WrapOption, WriterOptions};
 use weavon_layout::{Doc, Mark, Sink, Tape, chomp, doc_to_tape, tape_to_doc};
 use weavon_templates::{Context as Vars, Val};
@@ -299,7 +299,10 @@ impl Renderer<'_> {
             Block::OrderedList(b) => {
                 let (attributes, items) = &**b;
                 let markers = (0..items.len())
-                    .map(|index| marker(*attributes, index))
+                    .map(|index| {
+                        let number = cyclic_list_number(attributes.style, attributes.start, index);
+                        delimited_number(attributes.delim, &number)
+                    })
                     .collect::<Vec<_>>();
                 let width = markers.iter().map(String::len).max().unwrap_or(0);
                 let edge = usize::from(!man);
@@ -859,48 +862,6 @@ fn too_deep() -> crate::BoxError {
 
 fn too_long() -> crate::BoxError {
     crate::app_err("The roff document exceeds the output limit.").into()
-}
-
-fn marker(
-    ListAttributes {
-        start,
-        style,
-        delim,
-    }: ListAttributes,
-    index: usize,
-) -> String {
-    use ListNumberStyle::{LowerAlpha, LowerRoman, UpperAlpha, UpperRoman};
-    let index = i64::try_from(index).unwrap_or(i64::MAX);
-    let number = start.saturating_add(index);
-    let mut text = match style {
-        LowerAlpha | UpperAlpha => {
-            let letter = (start.saturating_sub(1).max(0) % 26 + index % 26) % 26;
-            char::from(b'a' + letter as u8).to_string()
-        }
-        LowerRoman | UpperRoman if (0..4000).contains(&number) => {
-            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-            const DIGITS: &str = "m\0cm\0d\0cd\0c\0xc\0l\0xl\0x\0ix\0v\0iv\0i";
-            let mut n = number;
-            let mut roman = String::new();
-            for (&value, digit) in VALS.iter().zip(DIGITS.split('\0')) {
-                while n >= value {
-                    roman.push_str(digit);
-                    n -= value;
-                }
-            }
-            roman
-        }
-        LowerRoman | UpperRoman => "?".to_owned(),
-        _ => weavon_data::i64_str(number),
-    };
-    if matches!(style, UpperAlpha | UpperRoman) {
-        text.make_ascii_uppercase();
-    }
-    match delim {
-        ListNumberDelim::TwoParens => weavon_data::concat3("(", &text, ")"),
-        ListNumberDelim::OneParen => weavon_data::concat2(&text, ")"),
-        _ => weavon_data::concat2(&text, "."),
-    }
 }
 
 fn csl_macros(attr: &Attr) -> String {

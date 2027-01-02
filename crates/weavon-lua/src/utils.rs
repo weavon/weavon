@@ -282,17 +282,7 @@ fn block_to_inlines(block: &Block) -> Vec<Inline> {
             result
         }
         Block::Table(table) => {
-            let rows = table
-                .head
-                .rows
-                .iter()
-                .chain(
-                    table
-                        .bodies
-                        .iter()
-                        .flat_map(|body| body.head.iter().chain(&body.body)),
-                )
-                .chain(&table.foot.rows);
+            let rows = table.rows();
             let mut result = Vec::new();
             for (index, row) in rows.enumerate() {
                 if index > 0 {

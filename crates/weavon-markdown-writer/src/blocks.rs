@@ -20,8 +20,9 @@ use weavon_ast::{
 use weavon_core::{Extension, FormatId, LogMessage};
 use weavon_layout::{Tape, tape_to_doc};
 
-use crate::inlines::{alt_inlines, is_haskell_space, longest_run};
+use crate::inlines::{alt_inlines, longest_run};
 use crate::{Variant, W};
+use weavon_core::shared::is_haskell_space;
 
 /// Returns `true` for two ordered lists with different number styles or
 /// delimiters in the output. The reader starts a new list at such a change,
@@ -151,6 +152,7 @@ impl W<'_> {
 
     /// Writes a list of blocks. The spacing after the last block is the
     /// spacing before `after`.
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn write_blocks_before(&mut self, blocks: &[Block], after: Option<&Block>) -> Result<()> {
         self.enter()?;
         for (index, block) in blocks.iter().enumerate() {
@@ -443,6 +445,7 @@ impl W<'_> {
         self.has(Extension::RawAttribute).then_some(RawForm::Fence)
     }
 
+    #[cfg_attr(weavon_dist, optimize(speed))]
     fn heading_text(&mut self, inlines: &[Inline]) -> Result<()> {
         self.in_heading = true;
         self.write_inlines(inlines, true)?;

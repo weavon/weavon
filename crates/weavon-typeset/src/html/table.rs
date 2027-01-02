@@ -408,17 +408,7 @@ pub(super) fn cell_addresses(
         let Some(NodeRef::Block(Block::Table(table))) = resolve(blocks, &path) else {
             continue;
         };
-        let rows = table
-            .head
-            .rows
-            .iter()
-            .chain(
-                table
-                    .bodies
-                    .iter()
-                    .flat_map(|body| body.head.iter().chain(&body.body)),
-            )
-            .chain(&table.foot.rows);
+        let rows = table.rows();
         for (cell, role) in rows.flat_map(|row| &row.cells).zip(table_roles) {
             roles.push((std::ptr::from_ref(cell).addr(), role));
         }
