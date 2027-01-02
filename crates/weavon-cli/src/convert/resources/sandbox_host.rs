@@ -540,7 +540,7 @@ fn verify_absolute_media_root(root: &Path) -> std::io::Result<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn is_macos_system_alias(path: &Path) -> bool {
+pub(crate) fn is_macos_system_alias(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
         return false;
     };
@@ -549,7 +549,7 @@ fn is_macos_system_alias(path: &Path) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn is_macos_system_alias(_path: &Path) -> bool {
+pub(crate) fn is_macos_system_alias(_path: &Path) -> bool {
     false
 }
 

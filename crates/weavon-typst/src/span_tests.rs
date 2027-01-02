@@ -1,7 +1,8 @@
 //! Tests of the source spans of `Context::track_source_spans`.
 
-use weavon_ast::source::{NodePath, SpanTable, resolve};
+use weavon_ast::source::SpanTable;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+use weavon_testkit::spans::{assert_spans_keep_the_document, dump, span_text};
 
 fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     let mut options = ReaderOptions::default();
@@ -17,49 +18,16 @@ fn read(text: &str, track: bool) -> (weavon_ast::Pandoc, SpanTable) {
     (doc, context.span_table().clone())
 }
 
-fn dump(text: &str) -> Vec<String> {
-    let (doc, map) = read(text, true);
-    assert!(
-        map.invalid_spans(text).is_empty(),
-        "{:?}",
-        map.invalid_spans(text)
-    );
-    map.iter()
-        .map(|(path, entry)| {
-            let node = resolve(&doc.blocks, path).map(|n| n.kind());
-            assert_eq!(node, Some(entry.kind), "{path}");
-            format!(
-                "{path} {:?} {:?}",
-                entry.kind,
-                entry.span.slice(text).unwrap_or("?")
-            )
-        })
-        .collect()
-}
-
-fn span_text<'t>(map: &SpanTable, text: &'t str, path: &[u32]) -> Option<&'t str> {
-    map.get(&NodePath::from_indices(path.iter().copied()))?
-        .slice(text)
-}
-
 const SAMPLE: &str = "#set page(width: 10cm)\n\n= Intro _é_ <intro>\n\nSome `code` and *bold* with $x^2$ at https://example.com here.\n\n- one\n- two\n\n+ first\n+ second\n\n```rust\nfn x() {}\n```\n";
 
 #[test]
 fn spans_do_not_change_the_document() {
-    let (plain, map) = read(SAMPLE, false);
-    assert!(map.is_empty());
-    let (tracked, map) = read(SAMPLE, true);
-    assert!(!map.is_empty());
-    assert_eq!(plain, tracked);
-    assert_eq!(
-        weavon_ast::json::to_json(&plain),
-        weavon_ast::json::to_json(&tracked)
-    );
+    assert_spans_keep_the_document(&read, SAMPLE);
 }
 
 #[test]
 fn markup_has_exact_spans() {
-    let entries = dump(SAMPLE);
+    let entries = dump(&read, SAMPLE);
     let (_, map) = read(SAMPLE, true);
     let at = |path: &[u32]| span_text(&map, SAMPLE, path);
     assert_eq!(at(&[0]), Some("= Intro _é_"), "{entries:#?}");
@@ -89,7 +57,7 @@ fn link_calls_record_exact_spans() {
         "See #link(\"#missing\")[Missing] and #link(\"#other\") and #link(<gone>)[Gone].\n\n",
         "#link(\"https://example.com\")[*bold* link]\n",
     );
-    let entries = dump(text);
+    let entries = dump(&read, text);
     let (_, map) = read(text, true);
     let at = |path: &[u32]| span_text(&map, text, path);
     assert_eq!(

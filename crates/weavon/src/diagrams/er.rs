@@ -11,7 +11,7 @@ use super::budget::Budget;
 use super::graph::{Connections, Drawing, Layout};
 use super::graph::{Direction, EdgeLabel, Endpoint, Limits, check_label, draw_edge_labels};
 use super::metrics::Metrics;
-use super::source::strip_comment as strip_inline_comment;
+use super::source::{strip_comment as strip_inline_comment, unquote};
 use super::svg::{Anchor, Marker, Paint, Stroke, Svg, text_width};
 use super::theme::Theme;
 
@@ -258,20 +258,6 @@ pub(crate) fn render_er(
     }
 
     layout_and_draw(&diagram, ids, theme, budget)
-}
-
-fn unquote(text: &str) -> String {
-    let trimmed = text.trim();
-    trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|s| s.strip_suffix('\''))
-        })
-        .unwrap_or(trimmed)
-        .to_owned()
 }
 
 fn split_entity_alias(head: &str) -> (&str, Option<&str>) {

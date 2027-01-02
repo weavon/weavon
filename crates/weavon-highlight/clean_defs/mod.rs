@@ -83,6 +83,7 @@ mod yaml;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::token::TokenType;
+use crate::xml_encode::{put_str, put_varint, token_byte};
 
 const STANDARD_DELIMS: &str = " \n\t.():!+,-<=>%&*/;?[]^{|}~\\";
 
@@ -696,14 +697,6 @@ fn encode_rule(out: &mut Vec<u8>, rule: &CleanRule) {
     }
 }
 
-fn token_byte(token: TokenType) -> u8 {
-    TokenType::ALL
-        .iter()
-        .position(|&item| item == token)
-        .and_then(|index| u8::try_from(index).ok())
-        .unwrap_or(0)
-}
-
 fn put_switch(out: &mut Vec<u8>, switch: &CleanSwitch) {
     match switch {
         CleanSwitch::Stay => out.push(0),
@@ -721,17 +714,4 @@ fn put_switch(out: &mut Vec<u8>, switch: &CleanSwitch) {
             put_str(out, target);
         }
     }
-}
-
-fn put_str(out: &mut Vec<u8>, s: &str) {
-    put_varint(out, s.len() as u64);
-    out.extend_from_slice(s.as_bytes());
-}
-
-fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        out.push(((value as u8) & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
 }

@@ -9,11 +9,12 @@
     reason = "a failed program start or package build stops the test"
 )]
 
+mod child_peak;
 mod child_stdin;
 
 use std::process::{Command, Stdio};
 
-use nix::sys::resource::{UsageWho, getrusage};
+use child_peak::peak_of_children;
 use weavon_archive::zip::ArchiveWriter;
 
 const PARAGRAPHS: usize = 2_000_000;
@@ -41,16 +42,6 @@ fn docx(body: &str) -> Vec<u8> {
         zip.write_stored(name, text.as_bytes()).unwrap();
     }
     zip.finish().unwrap()
-}
-
-fn peak_of_children() -> u64 {
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage of the children");
-    let max_rss = u64::try_from(usage.max_rss()).unwrap_or(0);
-    if cfg!(target_vendor = "apple") {
-        max_rss
-    } else {
-        max_rss * 1024
-    }
 }
 
 fn convert(package: &[u8]) -> String {

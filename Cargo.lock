@@ -795,6 +795,7 @@ dependencies = [
  "weavon-tagsoup",
  "weavon-tail-writers",
  "weavon-templates",
+ "weavon-testkit",
  "weavon-typst",
  "weavon-wiki",
  "weavon-xmlformats",
@@ -968,6 +969,7 @@ dependencies = [
  "weavon-ast",
  "weavon-commonmark-cold",
  "weavon-core",
+ "weavon-testkit",
  "weavon-yaml",
 ]
 
@@ -1247,6 +1249,7 @@ dependencies = [
  "weavon-data",
  "weavon-latex-reader-core",
  "weavon-native",
+ "weavon-testkit",
 ]
 
 [[package]]
@@ -1318,6 +1321,7 @@ dependencies = [
  "weavon-latex-reader",
  "weavon-layout",
  "weavon-markdown-core",
+ "weavon-testkit",
  "weavon-yaml",
 ]
 

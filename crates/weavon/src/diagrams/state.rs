@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use super::budget::Budget;
 use super::graph::{Direction, Limits, MAX_GROUP_DEPTH, MAX_GROUPS, check_label, draw_edge_labels};
-use super::source::strip_comment;
+use super::source::{strip_comment, unquote};
 use super::svg::Svg;
 use super::theme::Theme;
 
@@ -695,20 +695,6 @@ pub(super) fn is_end_note(line: &str) -> bool {
     words.next().is_some_and(|w| w.eq_ignore_ascii_case("end"))
         && words.next().is_some_and(|w| w.eq_ignore_ascii_case("note"))
         && words.next().is_none()
-}
-
-fn unquote(text: &str) -> String {
-    let trimmed = text.trim();
-    trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|s| s.strip_suffix('\''))
-        })
-        .unwrap_or(trimmed)
-        .to_owned()
 }
 
 /// Parses `"Long label" as s1` or `s1`.

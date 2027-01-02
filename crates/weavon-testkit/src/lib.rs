@@ -11,3 +11,5 @@
 pub mod folder;
 pub mod format_tests;
 pub mod parity;
+pub mod spans;
+pub mod zip;

@@ -7,11 +7,12 @@
     reason = "a failed program start stops the test"
 )]
 
+mod child_peak;
 mod child_stdin;
 
 use std::process::{Command, Stdio};
 
-use nix::sys::resource::{UsageWho, getrusage};
+use child_peak::peak_of_children;
 
 const PARAGRAPHS: usize = 60_000;
 const WRITERS: &[&[&str]] = &[
@@ -41,16 +42,6 @@ fn document() -> String {
         text.push_str("end.\n\n");
     }
     text
-}
-
-fn peak_of_children() -> u64 {
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage of the children");
-    let max_rss = u64::try_from(usage.max_rss()).unwrap_or(0);
-    if cfg!(target_vendor = "apple") {
-        max_rss
-    } else {
-        max_rss * 1024
-    }
 }
 
 fn convert(input: &str, writer: &[&str]) {

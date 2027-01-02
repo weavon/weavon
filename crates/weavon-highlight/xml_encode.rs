@@ -664,7 +664,7 @@ fn put_switches(out: &mut Vec<u8>, switches: &[Switch], syntax_name: &str) {
     }
 }
 
-fn token_byte(token: TokenType) -> u8 {
+pub(crate) fn token_byte(token: TokenType) -> u8 {
     TokenType::ALL
         .iter()
         .position(|&item| item == token)
@@ -672,12 +672,12 @@ fn token_byte(token: TokenType) -> u8 {
         .unwrap_or(0)
 }
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(out: &mut Vec<u8>, s: &str) {
     put_varint(out, s.len() as u64);
     out.extend_from_slice(s.as_bytes());
 }
 
-fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+pub(crate) fn put_varint(out: &mut Vec<u8>, mut value: u64) {
     while value >= 0x80 {
         out.push(((value as u8) & 0x7f) | 0x80);
         value >>= 7;

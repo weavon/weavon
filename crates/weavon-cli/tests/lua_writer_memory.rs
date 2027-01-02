@@ -7,9 +7,11 @@
     reason = "a failed program start stops the test"
 )]
 
+mod child_peak;
+
 use std::process::{Command, Stdio};
 
-use nix::sys::resource::{UsageWho, getrusage};
+use child_peak::peak_of_children;
 
 const WRITER: &str = r#"
 function Writer(doc, opts)
@@ -22,16 +24,6 @@ function Writer(doc, opts)
   return "done\n"
 end
 "#;
-
-fn peak_of_children() -> u64 {
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).expect("usage of the children");
-    let max_rss = u64::try_from(usage.max_rss()).unwrap_or(0);
-    if cfg!(target_vendor = "apple") {
-        max_rss
-    } else {
-        max_rss * 1024
-    }
-}
 
 fn run_writer(folder: &std::path::Path, loops: usize) {
     let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
