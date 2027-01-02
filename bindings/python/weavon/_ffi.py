@@ -250,8 +250,8 @@ def _not_found(detail: str) -> WeavonLibraryNotFoundError:
     name = _library_name()
     return WeavonLibraryNotFoundError(
         f"{detail}\n"
-        f"Build the library with `cargo build -p weavon-c --release`. "
-        f"The build writes target/release/{name}.\n"
+        f"Build the library with `cargo build -p weavon-c --profile dist-lib`. "
+        f"The build writes target/dist-lib/{name}.\n"
         f"Then set WEAVON_LIB_PATH to that file, give lib_path to WeavonClient, "
         f"or put {name} next to the weavon package."
     )

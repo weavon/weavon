@@ -19,10 +19,14 @@ import json as _json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import sys
     from ctypes import CDLL
-    from typing import Any, Callable, Dict, List, Mapping, Optional, Union
+    from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Union, overload
 
-    from typing_extensions import Unpack
+    if sys.version_info >= (3, 11):
+        from typing import Unpack
+    else:
+        from typing_extensions import Unpack
 
 from . import ast, compat
 from ._document import _CtypesDocument, _NativeDocument, _output_value, emit_progress
@@ -50,6 +54,27 @@ from ._ffi import (
     resolve_mode,
 )
 from ._request import ConvertOptions, _native_mod, check_not_cancelled, given_options, run_native
+from ._types import (
+    CheckFinding,
+    CheckResult,
+    Chunk,
+    ConvertDiagnosticsResult,
+    ConvertLogResult,
+    Diagnostic,
+    DiagnosticLocation,
+    DiagnosticSecondary,
+    EditChange,
+    EditReceipt,
+    EditResult,
+    ExtractResult,
+    FormatsResult,
+    InspectPart,
+    InspectResult,
+    LintFinding,
+    LogEntry,
+    OutlineEntry,
+    Revision,
+)
 from .ast import Attr, Block, Document, Inline, MetaValue, Node, Target, stringify, walk
 
 __version__ = "0.3.3"
@@ -59,13 +84,32 @@ __all__ = [
     "Attr",
     "Block",
     "CancelToken",
+    "CheckFinding",
+    "CheckResult",
+    "Chunk",
     "CompatMode",
+    "ConvertDiagnosticsResult",
+    "ConvertLogResult",
     "ConvertOptions",
     "CtypesUnsupportedOptionError",
+    "Diagnostic",
+    "DiagnosticLocation",
+    "DiagnosticSecondary",
     "Document",
+    "EditChange",
+    "EditReceipt",
+    "EditResult",
+    "ExtractResult",
+    "FormatsResult",
     "Inline",
+    "InspectPart",
+    "InspectResult",
+    "LintFinding",
+    "LogEntry",
     "MetaValue",
     "Node",
+    "OutlineEntry",
+    "Revision",
     "Target",
     "WeavonCancelledError",
     "WeavonClient",
@@ -102,8 +146,9 @@ __all__ = [
 ]
 
 _C_LIBRARY_OPTIONS = frozenset({
-    "mode", "compat", "standalone", "math", "toc", "main_content", "clean", "base_url",
-    "timeout_ms", "cancel_token", "progress", "reference_doc",
+    "mode", "compat", "compat_mode", "standalone", "math", "html_math_method", "toc",
+    "table_of_contents", "main_content", "clean", "base_url", "timeout_ms", "cancel_token",
+    "progress", "reference_doc",
 })
 
 
@@ -140,13 +185,26 @@ def version() -> str:
     return default_client().version()
 
 
-def formats(compat: Union[str, int] = "native") -> Dict[str, List[str]]:
+def formats(compat: Union[str, int] = "native") -> FormatsResult:
     """Returns the format names that a conversion accepts, as ``{"input": [...], "output": [...]}``."""
     mode = resolve_mode(CompatMode.NATIVE, compat)
     if _native_mod is not None:
         return _json.loads(run_native("formats", {}, {"compat": mode_name(mode)}))
     client = default_client()
     return {"input": client.input_formats(mode), "output": client.output_formats(mode)}
+
+
+def _exclusive_alias(fields: Dict[str, Any], primary: str, alias: str) -> Any:
+    first = fields.pop(primary, None)
+    second = fields.pop(alias, None)
+    if first is not None and second is not None:
+        raise WeavonInvalidArgError(f"give {primary} or {alias}, not both.", 1)
+    return first if first is not None else second
+
+
+def _resolve_compat(fields: Dict[str, Any]) -> CompatMode:
+    compat = _exclusive_alias(fields, "compat", "compat_mode")
+    return resolve_mode(fields.pop("mode", CompatMode.NATIVE), compat)
 
 
 def _convert_fields(
@@ -157,7 +215,7 @@ def _convert_fields(
         raise WeavonInvalidArgError("to_format must not be None.", 1)
     _c_string(to_format, "to_format")
     _c_string(from_format, "from_format")
-    mode = resolve_mode(fields.pop("mode", CompatMode.NATIVE), fields.pop("compat", None))
+    mode = _resolve_compat(fields)
     if mode != CompatMode.NATIVE:
         if _base_format(to_format) == "pdf":
             raise WeavonConvertError(f"Unknown output format '{to_format}'", 2)
@@ -172,7 +230,13 @@ def _c_library_options(function: str, options: Mapping[str, Any]) -> Dict[str, A
     for name in given:
         if name not in _C_LIBRARY_OPTIONS:
             raise native_only(name)
-    given["mode"] = resolve_mode(given.pop("mode", CompatMode.NATIVE), given.pop("compat", None))
+    given["mode"] = _resolve_compat(given)
+    math = _exclusive_alias(given, "math", "html_math_method")
+    if math is not None:
+        given["math"] = math
+    toc = _exclusive_alias(given, "toc", "table_of_contents")
+    if toc is not None:
+        given["toc"] = toc
     return given
 
 
@@ -217,7 +281,7 @@ def convert_with_diagnostics(
     to_format: str,
     from_format: Optional[str] = None,
     **options: Unpack[ConvertOptions],
-) -> Dict[str, Any]:
+) -> ConvertDiagnosticsResult:
     """Converts a document and returns ``output`` and the ``diagnostics``.
 
     ``output`` is ``str`` for a text format and ``bytes`` for a binary format.
@@ -237,7 +301,7 @@ def convert_with_log(
     to_format: str,
     from_format: Optional[str] = None,
     **options: Unpack[ConvertOptions],
-) -> Dict[str, Any]:
+) -> ConvertLogResult:
     """Converts a document and returns ``output``, the Pandoc ``log`` and the ``diagnostics``.
 
     ``output`` is ``str`` for a text format and ``bytes`` for a binary format.
@@ -307,7 +371,7 @@ def chunk(
     timeout_ms: int = 0,
     cancel_token: Any = None,
     progress: Any = None,
-) -> List[Dict[str, Any]]:
+) -> List[Chunk]:
     """Splits a document into chunks for retrieval. See ``WeavonClient.chunk``."""
     overlap_tokens = overlap_tokens if overlap is None else overlap
     if _native_mod is not None:
@@ -352,7 +416,7 @@ def inspect(
     clean: bool = False,
     timeout_ms: int = 0,
     cancel_token: Any = None,
-) -> Dict[str, Any]:
+) -> InspectResult:
     """Returns the outline and the address of each top-level block. See ``WeavonClient.inspect``."""
     options = {
         "main_content": main_content, "clean": clean, "timeout_ms": timeout_ms, "cancel_token": cancel_token,
@@ -375,7 +439,7 @@ def extract(
     clean: bool = False,
     timeout_ms: int = 0,
     cancel_token: Any = None,
-) -> Dict[str, Any]:
+) -> ExtractResult:
     """Returns the text of the document or of one block. See ``WeavonClient.extract``."""
     options = {
         "address": address, "tokens": _size(tokens, "tokens"), "envelope": envelope,
@@ -400,7 +464,7 @@ def check(
     clean: bool = False,
     timeout_ms: int = 0,
     cancel_token: Any = None,
-) -> Dict[str, Any]:
+) -> CheckResult:
     """Checks a document and gives each finding its address. See ``WeavonClient.check``."""
     options = {
         "main_content": main_content, "clean": clean, "timeout_ms": timeout_ms, "cancel_token": cancel_token,
@@ -424,7 +488,7 @@ def edit(
     track_changes: Optional[Mapping[str, str]] = None,
     timeout_ms: int = 0,
     cancel_token: Any = None,
-) -> Dict[str, Any]:
+) -> EditResult:
     """Replaces the text ``old`` with ``new`` and returns ``output`` and ``receipt``.
 
     ``old`` must occur one time, or ``replace_all`` must be true. ``address``
@@ -454,6 +518,52 @@ def edit(
     return _with_output(raw)
 
 
+if TYPE_CHECKING:
+    @overload
+    def lint(
+        source: Source,
+        from_format: Optional[str] = None,
+        *,
+        format: Literal["json"] = "json",
+        timeout_ms: int = 0,
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> List[LintFinding]: ...
+
+    @overload
+    def lint(
+        source: Source,
+        from_format: Optional[str] = None,
+        *,
+        format: Literal["sarif"],
+        timeout_ms: int = 0,
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> Dict[str, Any]: ...
+
+    @overload
+    def lint(
+        source: Source,
+        from_format: Optional[str] = None,
+        *,
+        format: Literal["human"],
+        timeout_ms: int = 0,
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> str: ...
+
+    @overload
+    def lint(
+        source: Source,
+        from_format: Optional[str] = None,
+        *,
+        format: str = "json",
+        timeout_ms: int = 0,
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> Union[List[LintFinding], Dict[str, Any], str]: ...
+
+
 def lint(
     source: Source,
     from_format: Optional[str] = None,
@@ -462,7 +572,7 @@ def lint(
     timeout_ms: int = 0,
     cancel_token: Any = None,
     progress: Any = None,
-) -> Any:
+) -> Union[List[LintFinding], Dict[str, Any], str]:
     """Checks a document. See ``WeavonClient.lint``."""
     if _native_mod is not None:
         raw = run_native(
@@ -486,7 +596,12 @@ def lint(
 
 
 def parse(source: Source, from_format: Optional[str] = None, **options: Unpack[ConvertOptions]) -> Document:
-    """Reads a document into a typed ``Document``. ``ConvertOptions`` has the options."""
+    """Reads a document into a plain Pandoc AST ``Document`` with ``.blocks`` and ``.meta``.
+
+    Use ``Document.parse(...)`` instead to keep the document in memory and call
+    ``.to_format()``, ``.to_pdf()``, ``.blocks_len()``, ``.meta()``, or
+    selective ``.walk({...})``. ``ConvertOptions`` lists the keyword options.
+    """
     return Document.from_json(convert_bytes(source, "json", from_format, **options))
 
 

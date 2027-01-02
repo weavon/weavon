@@ -274,7 +274,7 @@ To give a chunk to a language model as untrusted data, put it between the two en
 
 ## In-process filters
 
-`parse` reads a document into a typed `Document`. `walk` applies your callbacks to the nodes. `render` writes the result. All three steps run in process.
+`weavon.parse` reads a document into a plain Python AST `Document` with `.blocks` and `.meta`. `weavon.walk` applies your callbacks to the nodes, and `weavon.render` writes the result. Use `weavon.Document.parse` instead when you want an in-memory managed document with `.to_format()`, `.to_pdf()`, `.blocks_len()`, `.meta()`, and selective `.walk(dict)`. All of these steps run in process.
 
 ```python
 import weavon
