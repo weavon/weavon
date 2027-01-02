@@ -62,6 +62,7 @@ export type {
   ExtractResult,
   FetchedBody,
   Filter,
+  FilterFunction,
   FormatNames,
   FormatsOptions,
   HighlightStyle,
@@ -231,6 +232,23 @@ export interface DocLintOptions {
 /** The options of `convertAsync`, without the input. */
 export type NativeConvertOptions = Omit<ConvertOptions, "input" | "inputBase64">;
 
+type BinaryFormatSpec = BinaryOutputFormat | `${BinaryOutputFormat}${"+" | "-"}${string}`;
+type ConvertOutput<T extends string> = string extends T
+  ? string | Buffer
+  : Exclude<Lowercase<T>, BinaryFormatSpec> extends never
+    ? Buffer
+    : Extract<Lowercase<T>, BinaryFormatSpec> extends never
+      ? string
+      : string | Buffer;
+
+type BinaryDiffFormat = "pdf" | "docx";
+type DiffFormat = DiffOptions["to"];
+type DiffOutput<T extends DiffFormat> = Exclude<T, BinaryDiffFormat> extends never
+  ? Uint8Array
+  : Extract<T, BinaryDiffFormat> extends never
+    ? string
+    : string | Uint8Array;
+
 /**
  * In-memory managed Weavon document returned by `Document.parse(...)`.
  *
@@ -238,7 +256,7 @@ export type NativeConvertOptions = Omit<ConvertOptions, "input" | "inputBase64">
  * with zero-copy selective-conversion `walk()`. On the WASM fallback it wraps the AST transparently.
  */
 export interface NativeDocument {
-  toFormat(to: string, options?: ToFormatOptions): string | Buffer;
+  toFormat<T extends string>(to: T, options?: ToFormatOptions): ConvertOutput<T>;
   toPdf(options?: ToPdfOptions): Buffer;
   toJson(): string;
   blockCount(): number;
@@ -273,8 +291,13 @@ export declare function version(): WeavonVersion;
 export declare function formats(options?: Sync<FormatsOptions>): FormatNames;
 
 /** Converts a document. A text format gives a string, and a binary format gives a `Buffer`. */
-export declare function convert(input: string | BinaryInput, options: Sync<NativeConvertOptions>): string | Buffer;
-export declare function convert(options: Sync<ConvertOptions>): string | Buffer;
+export declare function convert<T extends string>(
+  input: string | BinaryInput,
+  options: Omit<Sync<NativeConvertOptions>, "to"> & { to: T },
+): ConvertOutput<T>;
+export declare function convert<T extends string>(
+  options: Omit<Sync<ConvertOptions>, "to"> & { to: T },
+): ConvertOutput<T>;
 
 /**
  * Converts a document without blocking the JavaScript thread, and its
@@ -285,20 +308,29 @@ export declare function convert(options: Sync<ConvertOptions>): string | Buffer;
  * uses a worker thread when the call has one of the three stop options, and
  * else it runs on the calling thread.
  */
-export declare function convertAsync(input: string | BinaryInput, options: NativeConvertOptions): Promise<string | Buffer>;
-export declare function convertAsync(options: ConvertOptions): Promise<string | Buffer>;
+export declare function convertAsync<T extends string>(
+  input: string | BinaryInput,
+  options: Omit<NativeConvertOptions, "to"> & { to: T },
+): Promise<ConvertOutput<T>>;
+export declare function convertAsync<T extends string>(
+  options: Omit<ConvertOptions, "to"> & { to: T },
+): Promise<ConvertOutput<T>>;
 
 /** Converts a document and returns `{ output, log, diagnostics }`. */
-export declare function convertWithLog(
+export declare function convertWithLog<T extends string>(
   input: string | BinaryInput,
-  options: Sync<NativeConvertOptions>,
-): ConvertWithLogResult<string | Buffer>;
-export declare function convertWithLog(options: Sync<ConvertOptions>): ConvertWithLogResult<string | Buffer>;
-export declare function convertWithLogAsync(
+  options: Omit<Sync<NativeConvertOptions>, "to"> & { to: T },
+): ConvertWithLogResult<ConvertOutput<T>>;
+export declare function convertWithLog<T extends string>(
+  options: Omit<Sync<ConvertOptions>, "to"> & { to: T },
+): ConvertWithLogResult<ConvertOutput<T>>;
+export declare function convertWithLogAsync<T extends string>(
   input: string | BinaryInput,
-  options: NativeConvertOptions,
-): Promise<ConvertWithLogResult<string | Buffer>>;
-export declare function convertWithLogAsync(options: ConvertOptions): Promise<ConvertWithLogResult<string | Buffer>>;
+  options: Omit<NativeConvertOptions, "to"> & { to: T },
+): Promise<ConvertWithLogResult<ConvertOutput<T>>>;
+export declare function convertWithLogAsync<T extends string>(
+  options: Omit<ConvertOptions, "to"> & { to: T },
+): Promise<ConvertWithLogResult<ConvertOutput<T>>>;
 
 /** The options that stop an async call. */
 export type StopOptions = Pick<CallOptions, "cancelToken" | "signal" | "timeoutMs">;
@@ -307,18 +339,22 @@ export type StopOptions = Pick<CallOptions, "cancelToken" | "signal" | "timeoutM
 export type DiffCallOptions = Omit<DiffOptions, "old" | "new">;
 
 /** Compares two documents. A PDF or DOCX diff gives bytes, other formats give text. */
-export declare function diff(
+export declare function diff<T extends DiffFormat = "criticmarkup">(
   oldInput: string | BinaryInput,
   newInput: string | BinaryInput,
-  options?: Sync<DiffCallOptions>,
-): string | Uint8Array;
-export declare function diff(options: Sync<DiffOptions>): string | Uint8Array;
-export declare function diffAsync(
+  options?: Omit<Sync<DiffCallOptions>, "to"> & { to?: T },
+): DiffOutput<T>;
+export declare function diff<T extends DiffFormat = "criticmarkup">(
+  options: Omit<Sync<DiffOptions>, "to"> & { to?: T },
+): DiffOutput<T>;
+export declare function diffAsync<T extends DiffFormat = "criticmarkup">(
   oldInput: string | BinaryInput,
   newInput: string | BinaryInput,
-  options?: DiffCallOptions,
-): Promise<string | Uint8Array>;
-export declare function diffAsync(options: DiffOptions): Promise<string | Uint8Array>;
+  options?: Omit<DiffCallOptions, "to"> & { to?: T },
+): Promise<DiffOutput<T>>;
+export declare function diffAsync<T extends DiffFormat = "criticmarkup">(
+  options: Omit<DiffOptions, "to"> & { to?: T },
+): Promise<DiffOutput<T>>;
 
 /** The options of `chunkAsync`, without the input. `overlap` is a short name of `overlapTokens`. */
 export type ChunkCallOptions = Omit<ChunkOptions, "input" | "inputBase64"> & { overlap?: number };

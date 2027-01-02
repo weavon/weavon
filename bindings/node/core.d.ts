@@ -1,5 +1,7 @@
 // Type declarations for `weavon.mjs`.
 
+import type { PandocDocument } from "./ast.js";
+
 /** The result codes of the module. */
 export declare const ResultCode: Readonly<{
   OK: 0;
@@ -104,7 +106,7 @@ export type MaybePromise<T> = T | PromiseLike<T>;
  * changes it in place or returns a new one.
  */
 export type FilterFunction = (
-  document: any,
+  document: PandocDocument,
   scope: { index: number; to: string },
 ) => MaybePromise<object | null | undefined | void>;
 
@@ -191,6 +193,7 @@ export type BinaryOutputFormat =
   | "pdf"
   | "docx"
   | "odt"
+  | "ods"
   | "epub"
   | "epub2"
   | "epub3"
