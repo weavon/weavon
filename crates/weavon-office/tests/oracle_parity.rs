@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::Value;
 use weavon_archive::opc::{parse_relationships, rels_part_for, resolve_target};
@@ -20,14 +21,20 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 use weavon_ast::json;
 use weavon_core::{Context, Reader, ReaderOptions, Writer, WriterOptions};
 use weavon_testkit::parity::{
-    assert_version, env_path, json_difference, oracle_command, root, run, success_bytes, suite_dir,
+    assert_version, env_path, json_difference, oracle_command, root, run_with_limit, success_bytes,
+    suite_dir,
 };
 
 const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 fn convert(command: &mut Command, input: &[u8]) -> Vec<u8> {
-    let output = run(command.env("SOURCE_DATE_EPOCH", "1700000000"), input);
+    let limit = if env::var_os("WEAVON_TIMING").is_some() {
+        Duration::from_secs(30)
+    } else {
+        Duration::from_secs(60)
+    };
+    let output = run_with_limit(command.env("SOURCE_DATE_EPOCH", "1700000000"), input, limit);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{command:?}");
     success_bytes(output)
 }

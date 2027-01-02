@@ -13,6 +13,8 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use std::collections::HashSet;
+
 use weavon_highlight::{Registry, SourceLine, TokenType};
 
 /// The token dump of highlighted lines. The writers merge neighbouring
@@ -62,32 +64,82 @@ fn dump(lines: Option<Vec<SourceLine>>, inline: bool) -> String {
     out
 }
 
-/// Checks each case of `file`, which must hold `count` cases.
-fn assert_cases(file: &str, count: usize) {
-    let registry = Registry::embedded();
-    let mut failed = Vec::new();
-    let cases: Vec<&str> = file.split("@@ case\t").skip(1).collect();
-    assert_eq!(cases.len(), count);
-    for case in cases {
-        let (input, expected) = case.split_once("\n@@ tokens\n").unwrap();
-        let (header, code) = input.split_once('\n').unwrap();
+struct Case<'a> {
+    name: &'a str,
+    classes: &'a str,
+    inline: bool,
+    code: &'a str,
+    expected: &'a str,
+}
+
+fn parse_cases(file: &str) -> Result<Vec<Case<'_>>, String> {
+    let Some(body) = file.strip_prefix("@@ case\t") else {
+        return Err("replay file must start with `@@ case\\t`".into());
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for case in body.split("@@ case\t") {
+        let Some((input, expected)) = case.split_once("\n@@ tokens\n") else {
+            return Err("missing `\\n@@ tokens\\n` separator".into());
+        };
+        if !expected.ends_with('\n') {
+            return Err("token dump must end with a newline".into());
+        }
+        let Some((header, code)) = input.split_once('\n') else {
+            return Err("missing newline after case header".into());
+        };
         let fields: Vec<&str> = header.split('\t').collect();
         let (name, classes, inline) = match fields[..] {
-            [name, classes] => (name, classes, false),
-            [name, classes, "inline"] => (name, classes, true),
-            _ => panic!("bad case header: {header}"),
+            [name, classes] if !name.is_empty() && !classes.is_empty() => (name, classes, false),
+            [name, classes, "inline"] if !name.is_empty() && !classes.is_empty() => {
+                (name, classes, true)
+            }
+            _ => return Err(format!("bad case header: {header}")),
         };
-        let classes: Vec<String> = classes.split(',').map(str::to_string).collect();
+        if !seen.insert((name, classes, inline, code)) {
+            return Err(format!("duplicate case identity: {name}"));
+        }
+        out.push(Case {
+            name,
+            classes,
+            inline,
+            code,
+            expected,
+        });
+    }
+    Ok(out)
+}
+
+fn check_cases(file: &str, count: usize) -> Result<(), String> {
+    let registry = Registry::embedded();
+    let cases = parse_cases(file)?;
+    if cases.len() != count {
+        return Err(format!("expected {count} cases, got {}", cases.len()));
+    }
+    let mut failed = Vec::new();
+    for case in cases {
+        let classes: Vec<String> = case.classes.split(',').map(str::to_string).collect();
         let lines = registry
-            .highlight_classes(&classes, code, 128)
+            .highlight_classes(&classes, case.code, 128)
             .and_then(Result::ok)
             .map(|c| c.lines);
-        let got = dump(lines, inline);
-        if got != expected {
-            failed.push(format!("{name}:\n{got}"));
+        let got = dump(lines, case.inline);
+        if got != case.expected {
+            failed.push(format!("{}:\n{got}", case.name));
         }
     }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
+}
+
+/// Checks each case of `file`, which must hold `count` cases.
+fn assert_cases(file: &str, count: usize) {
+    if let Err(message) = check_cases(file, count) {
+        panic!("{message}");
+    }
 }
 
 #[test]
@@ -139,6 +191,31 @@ fn the_corpus_languages_give_the_exact_tokens_of_the_oracle() {
     assert_cases(include_str!("replay/clean_languages/unit_html.txt"), 3);
     assert_cases(include_str!("replay/clean_languages/unit_markdown.txt"), 6);
     assert_cases(include_str!("replay/clean_languages/unit_python.txt"), 5);
+}
+
+#[test]
+fn replay_validation_rejects_tampered_inputs() {
+    let valid = "@@ case\tbash/demo\tbash\nx --f\n@@ tokens\nex:x\t--: \tat:--f\n";
+    assert!(check_cases(valid, 1).is_ok());
+
+    let prefixed = format!("garbage\n{valid}");
+    assert!(parse_cases(&prefixed).is_err());
+
+    let bad_flag = "@@ case\tbash/demo\tbash\tINVALID\nx --f\n@@ tokens\nex:x\t--: \tat:--f\n";
+    assert!(parse_cases(bad_flag).is_err());
+
+    let duplicated = format!("{valid}{valid}");
+    assert!(parse_cases(&duplicated).is_err());
+
+    let distinct_same_name =
+        format!("{valid}@@ case\tbash/demo\tbash\tx --g\n@@ tokens\nex:x\t--: \tat:--g\n");
+    assert!(parse_cases(&distinct_same_name).is_err());
+    let distinct_same_name_valid =
+        format!("{valid}@@ case\tbash/demo\tbash\nx --g\n@@ tokens\nex:x\t--: \tat:--g\n");
+    assert!(check_cases(&distinct_same_name_valid, 2).is_ok());
+
+    let trailing_space = "@@ case\tbash/demo\tbash\nx --f\n@@ tokens\nex:x\t--: \tat:--f \n";
+    assert!(check_cases(trailing_space, 1).is_err());
 }
 
 #[test]

@@ -3360,6 +3360,20 @@ class RepositoryPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_no_oracle_call(gate.GateContext(root=root, profile="ci")))
         self.assertIn("crates/weavon-x/src/lib.rs:2", reason)
 
+    def test_no_oracle_call_exempts_only_top_level_weavon_testkit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-oracle-kit-") as tmp:
+            root = Path(tmp)
+            kit = root / "crates/weavon-testkit/src/lib.rs"
+            kit.parent.mkdir(parents=True)
+            kit.write_text('pub fn f() { let _ = "WEAVON_ORACLE_PANDOC"; }\n', encoding="utf-8")
+            self.assertPasses(gate.check_no_oracle_call(gate.GateContext(root=root, profile="ci")))
+
+            nested = root / "crates/weavon-html/src/weavon-testkit/foo.rs"
+            nested.parent.mkdir(parents=True)
+            nested.write_text('pub fn f() { let _ = "WEAVON_ORACLE_PANDOC"; }\n', encoding="utf-8")
+            reason = self.assertFails(gate.check_no_oracle_call(gate.GateContext(root=root, profile="ci")))
+        self.assertIn("crates/weavon-html/src/weavon-testkit/foo.rs:1", reason)
+
     @planted_fault("issues-tidy")
     def test_planted_fault_closed_row_in_the_open_table(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-tidy-") as tmp:

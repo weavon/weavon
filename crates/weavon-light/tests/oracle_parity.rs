@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+use std::process::Output;
+use std::time::Duration;
 use std::{env, fs};
 
 use weavon_ast::{Pandoc, json};
@@ -11,9 +13,19 @@ use weavon_core::{
 };
 use weavon_templates::Template;
 use weavon_testkit::parity::{
-    TestResult, agree, assert_version, command_cases, document_difference, oracle, oracle_text,
-    suite_dir, text_difference,
+    self, TestResult, agree, assert_version, command_cases, document_difference, suite_dir,
+    text_difference,
 };
+
+const ORACLE_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn oracle(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> Output {
+    parity::oracle_with_limit(args, input, dir, ORACLE_TIMEOUT)
+}
+
+fn oracle_text(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> TestResult<String> {
+    parity::oracle_text_with_limit(args, input, dir, ORACLE_TIMEOUT)
+}
 
 fn options(spec: &str, flags: &[&str]) -> TestResult<WriterOptions> {
     let spec = FormatSpec::parse(spec);

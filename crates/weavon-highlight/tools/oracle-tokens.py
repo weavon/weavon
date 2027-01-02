@@ -38,15 +38,40 @@ INLINE = re.compile(r'<p><code class="sourceCode [^"]*">(.*)</code></p>', re.S)
 TOKEN = re.compile(r'<span class="(\w+)">([^<]*)</span>|([^<]+)')
 
 
+def parse_cases(text):
+    if not text.startswith("@@ case\t"):
+        raise ValueError("replay file must start with '@@ case\\t'")
+    table = []
+    seen = set()
+    for case in text[len("@@ case\t"):].split("@@ case\t"):
+        if "\n@@ tokens\n" not in case:
+            raise ValueError("missing '\\n@@ tokens\\n' separator")
+        given, expected = case.split("\n@@ tokens\n", 1)
+        if not expected.endswith("\n"):
+            raise ValueError("token dump must end with a newline")
+        if "\n" not in given:
+            raise ValueError("missing newline after case header")
+        header, code = given.split("\n", 1)
+        fields = header.split("\t")
+        if len(fields) == 2 and fields[0] and fields[1]:
+            name, classes, is_inline = fields[0], fields[1], False
+        elif len(fields) == 3 and fields[0] and fields[1] and fields[2] == "inline":
+            name, classes, is_inline = fields[0], fields[1], True
+        else:
+            raise ValueError(f"bad case header: {header!r}")
+        identity = (name, classes, is_inline, code)
+        if identity in seen:
+            raise ValueError(f"duplicate case identity: {name!r}")
+        seen.add(identity)
+        table.append((name, classes, is_inline, code, expected))
+    return table
+
+
 def cases(path):
     source = Source(__file__, path)
-    table = []
-    for case in source.text[source.index("@@ case\t"):].split("@@ case\t")[1:]:
-        given, expected = case.split("\n@@ tokens\n")
-        header, code = given.split("\n", 1)
-        name, classes, *inline = header.split("\t")
-        table.append((name, classes, inline == ["inline"], code, expected))
-    return table
+    if source.index("@@ case\t") != 0:
+        raise ValueError("unexpected text before the first '@@ case\\t' marker")
+    return parse_cases(source.text)
 
 
 def oracle_html(pandoc, classes, inline, code):
@@ -99,17 +124,24 @@ def dump(output, inline):
     return "".join(out)
 
 
+def compare_tokens(got, expected):
+    return got == expected
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     pandoc = os.environ.get("WEAVON_ORACLE_PANDOC")
     print(checked_oracle(pandoc))
     failed = 0
-    table = cases(sys.argv[1])
+    try:
+        table = cases(sys.argv[1])
+    except ValueError as error:
+        sys.exit(f"invalid replay file: {error}")
     for name, classes, inline, code, expected in table:
         try:
             got = dump(oracle_html(pandoc, classes, inline, code), inline)
-            verdict = "PASS" if got.rstrip() == expected.rstrip() else "FAIL"
+            verdict = "PASS" if compare_tokens(got, expected) else "FAIL"
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             got, verdict = f"no oracle result: {error}\n", "FAIL"
         print(f"{verdict}\t{name}")

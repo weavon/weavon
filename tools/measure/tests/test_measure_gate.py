@@ -220,6 +220,20 @@ class Steps(unittest.TestCase):
         with mock.patch.object(gate, "ROOT", repo):
             self.assertIn(f"{code}:1", gate.no_oracle_call(None, log))
 
+    def test_the_source_check_exempts_only_top_level_weavon_testkit(self):
+        repo = self.runs / "testkit-scope"
+        kit = repo / "crates/weavon-testkit/src/lib.rs"
+        kit.parent.mkdir(parents=True)
+        kit.write_text('fn test() { let _ = "WEAVON_ORACLE_PANDOC"; }\n', encoding="utf-8")
+        log = self.runs / "testkit-scope.log"
+        with mock.patch.object(gate, "ROOT", repo):
+            self.assertIsNone(gate.no_oracle_call(None, log))
+
+            nested = repo / "crates/weavon-html/src/weavon-testkit/foo.rs"
+            nested.parent.mkdir(parents=True)
+            nested.write_text('fn test() { let _ = "WEAVON_ORACLE_PANDOC"; }\n', encoding="utf-8")
+            self.assertIn("crates/weavon-html/src/weavon-testkit/foo.rs:1", gate.no_oracle_call(None, log))
+
 
 if __name__ == "__main__":
     unittest.main()

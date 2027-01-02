@@ -43,8 +43,8 @@ pub fn oracle_command(args: &[&str], dir: &Path) -> Command {
     command
 }
 
-/// Runs a command with `input` as its standard input, and stops it after `LIMIT`.
-pub fn run(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
+/// Runs a command with `input` as its standard input, and stops it after `limit`.
+pub fn run_with_limit(command: &mut Command, input: impl AsRef<[u8]>, limit: Duration) -> Output {
     fn read_all(mut pipe: impl Read) -> Vec<u8> {
         let mut bytes = Vec::new();
         pipe.read_to_end(&mut bytes).unwrap();
@@ -65,10 +65,10 @@ pub fn run(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
             }
-            if started.elapsed() > LIMIT {
+            if started.elapsed() > limit {
                 child.kill().unwrap();
                 child.wait().unwrap();
-                panic!("no result after {LIMIT:?} from {command:?}");
+                panic!("no result after {limit:?} from {command:?}");
             }
             std::thread::sleep(Duration::from_millis(2));
         };
@@ -88,16 +88,52 @@ pub fn run(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
     })
 }
 
-/// Runs the oracle in `dir`.
-pub fn oracle(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> Output {
-    run(&mut oracle_command(args, dir), input)
+/// Runs a command with `input` as its standard input, and stops it after `LIMIT`.
+pub fn run(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
+    run_with_limit(command, input, LIMIT)
 }
 
-/// Fails when the oracle is not the declared version of Pandoc.
-pub fn assert_version() {
-    let version = success(oracle(&["--version"], "", &root())).unwrap();
+/// Runs the oracle in `dir`, stopping it after `limit`.
+pub fn oracle_with_limit(
+    args: &[&str],
+    input: impl AsRef<[u8]>,
+    dir: &Path,
+    limit: Duration,
+) -> Output {
+    run_with_limit(&mut oracle_command(args, dir), input, limit)
+}
+
+/// Runs the oracle in `dir`.
+pub fn oracle(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> Output {
+    oracle_with_limit(args, input, dir, LIMIT)
+}
+
+/// Checks that `--version` succeeded with empty stderr and the declared Pandoc version.
+pub fn check_version_output(output: &Output) -> TestResult<()> {
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(format!("{}: {message}", output.status)).into());
+    }
+    if !output.stderr.is_empty() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(format!("unexpected stderr: {message}")).into());
+    }
+    let version = String::from_utf8(output.stdout.clone())?;
     let declared = format!("pandoc {}", weavon_core::PANDOC_VERSION);
-    assert_eq!(version.lines().next(), Some(declared.as_str()));
+    if version.lines().next() != Some(declared.as_str()) {
+        return Err(io::Error::other(format!(
+            "expected {declared:?}, got {:?}",
+            version.lines().next()
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+/// Fails when the oracle is not the declared version of Pandoc or writes to stderr.
+pub fn assert_version() {
+    let output = oracle_with_limit(&["--version"], "", &root(), Duration::from_secs(15));
+    check_version_output(&output).unwrap();
 }
 
 /// The bytes of a run that must succeed.
@@ -116,9 +152,19 @@ pub fn success(output: Output) -> TestResult<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
+/// The standard output of the oracle with a custom deadline, which must succeed.
+pub fn oracle_text_with_limit(
+    args: &[&str],
+    input: impl AsRef<[u8]>,
+    dir: &Path,
+    limit: Duration,
+) -> TestResult<String> {
+    success(oracle_with_limit(args, input, dir, limit))
+}
+
 /// The standard output of the oracle, which must succeed.
 pub fn oracle_text(args: &[&str], input: impl AsRef<[u8]>, dir: &Path) -> TestResult<String> {
-    success(oracle(args, input, dir))
+    oracle_text_with_limit(args, input, dir, LIMIT)
 }
 
 /// The document that the oracle reads from `input`.
@@ -288,15 +334,26 @@ pub fn assert_no_failures(group: &str, count: usize, failures: &[String]) {
 
 /// The first place where a document differs from a JSON document of the oracle.
 pub fn document_difference(expected: &str, actual: &Pandoc) -> Option<String> {
-    let actual = json::to_json(actual);
+    let actual_json = json::to_json(actual);
     // The JSON parser refuses a deep document, so compare the text first.
-    if expected.trim_end() == actual {
+    if expected.trim_end() == actual_json {
         return None;
     }
-    json_difference(
-        &serde_json::from_str(expected).unwrap(),
-        &serde_json::from_str(&actual).unwrap(),
-    )
+    if let Ok(expected_doc) = json::from_json_with_limit(expected, 1024)
+        && expected_doc == *actual
+    {
+        return None;
+    }
+    serde_json::from_str::<Value>(expected)
+        .ok()
+        .zip(serde_json::from_str::<Value>(&actual_json).ok())
+        .and_then(|(expected, actual)| json_difference(&expected, &actual))
+        .or_else(|| {
+            Some(
+                text_difference(expected.trim_end(), &actual_json)
+                    .unwrap_or_else(|| "documents differ".into()),
+            )
+        })
 }
 
 /// Compares a read document, or the error of the reader, with a run of the oracle.
@@ -411,4 +468,59 @@ pub fn assert_commands(read: ReadText, formats: &str, count: usize) {
     };
     let failures: Vec<String> = cases.iter().filter_map(check).collect();
     assert_no_failures("Command cases", count, &failures);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_difference_detects_reordered_metadata_keys() {
+        let a = r#"{"pandoc-api-version":[1,24],"meta":{"z":{"t":"MetaString","c":"x"},"a":{"t":"MetaString","c":"x"}},"blocks":[]}"#;
+        let b = r#"{"pandoc-api-version":[1,24],"meta":{"a":{"t":"MetaString","c":"x"},"z":{"t":"MetaString","c":"x"}},"blocks":[]}"#;
+        let got = json::from_json(b).unwrap();
+        assert_ne!(json::from_json(a).unwrap(), got);
+        assert!(document_difference(a, &got).is_some());
+
+        let spaced = r#"{ "pandoc-api-version": [1, 24], "meta": { "a": { "t": "MetaString", "c": "x" }, "z": { "t": "MetaString", "c": "x" } }, "blocks": [] }"#;
+        assert_eq!(document_difference(spaced, &got), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_version_output_rejects_nonempty_stderr() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+
+        let declared = format!("pandoc {}\n", weavon_core::PANDOC_VERSION);
+        let ok = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: declared.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        assert!(check_version_output(&ok).is_ok());
+
+        let noisy = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: declared.as_bytes().to_vec(),
+            stderr: b"warning\n".to_vec(),
+        };
+        assert!(check_version_output(&noisy).is_err());
+
+        let wrong_version = Output {
+            status: ExitStatus::from_raw(0),
+            stdout: b"pandoc 0.0\n".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert!(check_version_output(&wrong_version).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "no result after")]
+    fn run_with_limit_enforces_short_deadline() {
+        let mut command = Command::new("sleep");
+        command.arg("2");
+        let _ = run_with_limit(&mut command, "", Duration::from_millis(50));
+    }
 }

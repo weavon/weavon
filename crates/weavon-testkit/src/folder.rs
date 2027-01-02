@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -17,10 +18,21 @@ impl Folder {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("weavon-{label}-{}-{id}", std::process::id());
         let path = std::env::temp_dir().join(name);
+        Folder::at(path).unwrap()
+    }
+
+    fn at(path: PathBuf) -> io::Result<Folder> {
         // A stopped process with the same identifier can leave its folder.
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Folder(path)
+        match fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::create_dir(&path)?;
+        Ok(Folder(path))
     }
 
     /// The folder under its path without symbolic links.
@@ -60,5 +72,43 @@ impl AsRef<OsStr> for Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_replaces_writable_stale_folder() {
+        let parent = Folder::new("folder-replace");
+        let target = parent.join("child");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("stale"), b"old").unwrap();
+
+        let fresh = Folder::at(target.clone()).unwrap();
+        assert!(!fresh.join("stale").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn at_fails_when_stale_folder_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let parent = Folder::new("folder-readonly");
+        let target = parent.join("stale-dir");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("stale"), b"preexisting").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = Folder::at(target.clone());
+        let stale_preserved = target.join("stale").exists();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(
+            result.is_err(),
+            "Folder::at must fail instead of reusing an unremovable folder"
+        );
+        assert!(stale_preserved);
     }
 }
