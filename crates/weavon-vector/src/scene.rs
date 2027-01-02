@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use weavon_core::shared::hex_digit;
+
 mod group;
 mod pattern;
 
@@ -230,15 +232,6 @@ impl Color {
     }
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn parse_hex_color(hex: &str) -> Option<Color> {
     let digits = hex.as_bytes();
     let width = match digits.len() {
@@ -249,7 +242,7 @@ fn parse_hex_color(hex: &str) -> Option<Color> {
     let mut rgba = [255; 4];
     for (channel, pair) in rgba.iter_mut().zip(digits.chunks(width)) {
         let (high, low) = (*pair.first()?, *pair.last()?);
-        *channel = (hex_nibble(high)? << 4) | hex_nibble(low)?;
+        *channel = (hex_digit(high)? << 4) | hex_digit(low)?;
     }
     let [r, g, b, a] = rgba;
     Some(Color::rgba(r, g, b, a))

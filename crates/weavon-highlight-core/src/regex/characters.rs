@@ -1,4 +1,4 @@
-use weavon_ast::ucd::{GeneralCategory, general_category};
+use weavon_ast::ucd::{GeneralCategory, general_category, is_haskell_space};
 
 /// A character predicate. Literal characters are code points, because an
 /// escape such as `\x{D800}` can name a surrogate, which matches nothing.
@@ -132,16 +132,6 @@ pub fn is_alpha_num(c: char) -> bool {
     in_categories(c, LETTER | NUMBER)
 }
 
-/// Haskell `isSpace`.
-pub fn is_space(c: char) -> bool {
-    let cp = c as u32;
-    if cp <= 0x377 {
-        cp == 0x20 || (0x09..=0x0d).contains(&cp) || cp == 0xa0
-    } else {
-        category(c) == ZS
-    }
-}
-
 /// PCRE `\h`.
 fn is_horiz_space(c: char) -> bool {
     matches!(
@@ -221,11 +211,11 @@ impl CharClass {
     pub fn matches(self, c: char) -> bool {
         match self {
             CharClass::Digit => c.is_ascii_digit(),
-            CharClass::Space => is_space(c),
+            CharClass::Space => is_haskell_space(c),
             CharClass::HorizSpace => is_horiz_space(c),
             CharClass::Ascii => c.is_ascii(),
-            CharClass::Blank => is_space(c) && !matches!(c, '\n' | '\r' | '\x0c' | '\x0b'),
-            CharClass::Graph => !in_categories(c, NOT_PRINT) && !is_space(c),
+            CharClass::Blank => is_haskell_space(c) && !matches!(c, '\n' | '\r' | '\x0c' | '\x0b'),
+            CharClass::Graph => !in_categories(c, NOT_PRINT) && !is_haskell_space(c),
             CharClass::HexDigit => c.is_ascii_hexdigit(),
             CharClass::Categories(set) => set.contains(c),
         }

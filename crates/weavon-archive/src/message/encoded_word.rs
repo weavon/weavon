@@ -1,5 +1,6 @@
-use super::transfer::{self, TransferEncoding, hex};
+use super::transfer::{self, TransferEncoding};
 use super::{AttachmentBodies, charset};
+use weavon_core::shared::next_escaped_byte;
 
 struct Word<'a> {
     charset: &'a str,
@@ -47,26 +48,10 @@ fn word(text: &str) -> Option<Word<'_>> {
 
 fn q_decode(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
-    let mut index = 0;
-    while let Some(&byte) = text.get(index) {
-        let escaped = (byte == b'=')
-            .then(|| text.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|pair| Some(hex(pair[0])? << 4 | hex(pair[1])?));
-        match (byte, escaped) {
-            (_, Some(value)) => {
-                out.push(value);
-                index += 3;
-            }
-            (b'_', None) => {
-                out.push(b' ');
-                index += 1;
-            }
-            (_, None) => {
-                out.push(byte);
-                index += 1;
-            }
-        }
+    let mut raw = text;
+    while let Some(&first) = raw.first() {
+        let byte = next_escaped_byte(&mut raw, b'=');
+        out.extend(if first == b'_' { Some(b' ') } else { byte });
     }
     out
 }

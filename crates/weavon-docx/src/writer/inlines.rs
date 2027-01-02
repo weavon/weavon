@@ -4,7 +4,7 @@ use weavon_core::shared::{IntoText, text_from};
 use crate::Result;
 use weavon_ast::{Attr, Citation, Inline, MathType, QuoteType, Target};
 use weavon_core::LogMessage;
-use weavon_core::shared::stringify;
+use weavon_core::shared::{is_haskell_space as is_space, stringify};
 
 use super::styles::{Kind, Styles};
 use super::xml::{Arg, Xml, bookmark_end, size_error};
@@ -704,13 +704,6 @@ impl Piece<'_> {
             Piece::Inline(_) => None,
         }
     }
-}
-
-/// Returns `true` for the white space of Haskell's `isSpace`: the ASCII
-/// spaces, the no-break space and the other space separators.
-fn is_space(ch: char) -> bool {
-    matches!(ch, ' ' | '\t'..='\r' | '\u{a0}')
-        || (ch > '\u{ff}' && ch.is_whitespace() && !matches!(ch, '\u{2028}' | '\u{2029}'))
 }
 
 fn primary_lang_subtag(lang: &str) -> &str {

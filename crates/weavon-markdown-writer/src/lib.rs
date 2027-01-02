@@ -36,7 +36,7 @@ pub use llm::{llm_markdown_extensions, write_llm_markdown};
 pub use ssg::{SsgDialect, write_ssg_markdown};
 pub use tables::render_grid_table;
 #[doc(hidden)]
-pub use uri::{autolink_label, escape_uri};
+pub use uri::autolink_label;
 
 use std::time::Instant;
 

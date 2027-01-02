@@ -8,7 +8,7 @@ use crate::convert::{self, Conversion, Message};
 use crate::http::{self, Cors, Deadline, Request, Response};
 use crate::params::Params;
 use crate::{ServerConfig, ServerLimits};
-use weavon_core::shared::{Quotes, escape_html};
+use weavon_core::shared::{Quotes, escape_html, percent_decode};
 
 pub(crate) mod ui;
 
@@ -142,7 +142,7 @@ pub(crate) fn decode_path(path: &str) -> String {
         .strip_suffix('/')
         .filter(|path| !path.is_empty())
         .unwrap_or(path);
-    percent_decode(path, false)
+    percent_decode(path)
 }
 
 fn cap_response(response: Response, limit: usize) -> Response {
@@ -566,30 +566,7 @@ fn babelmark(query: &str, scope: &Scope) -> Response {
 }
 
 fn form_decode(value: &str) -> String {
-    percent_decode(value, true)
-}
-
-pub(crate) fn percent_decode(value: &str, plus_as_space: bool) -> String {
-    let mut decoded = Vec::with_capacity(value.len());
-    let mut bytes = value.as_bytes();
-    while let Some((&byte, tail)) = bytes.split_first() {
-        bytes = tail;
-        match byte {
-            b'+' if plus_as_space => decoded.push(b' '),
-            b'%' if tail.len() >= 2 => {
-                let high = (tail[0] as char).to_digit(16);
-                let low = (tail[1] as char).to_digit(16);
-                if let (Some(high), Some(low)) = (high, low) {
-                    decoded.push((high * 16 + low) as u8);
-                    bytes = tail.at(2..);
-                } else {
-                    decoded.push(byte);
-                }
-            }
-            _ => decoded.push(byte),
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
+    percent_decode(&value.replace('+', " "))
 }
 
 fn output_bytes(result: Conversion, media: Media, limit: usize) -> Response {

@@ -75,8 +75,9 @@ fn class_of_category(category: GeneralCategory) -> Option<Class> {
 }
 
 /// The `isSpace` function of GHC: the ASCII controls from tab to carriage return, and Zs.
+#[inline]
 pub fn is_haskell_space(c: char) -> bool {
-    is_space(c)
+    ucd::is_haskell_space(c)
 }
 
 /// The `isAlphaNum` function of GHC: Unicode General Categories L* and N*
@@ -87,16 +88,6 @@ pub fn is_haskell_alphanum(c: char) -> bool {
         c.is_ascii_alphanumeric()
     } else {
         matches!(class(c), Some(Class::Letter | Class::Number))
-    }
-}
-
-/// The `isSpace` function of GHC: the ASCII controls from tab to carriage return, and Zs.
-#[inline]
-fn is_space(c: char) -> bool {
-    if c.is_ascii() {
-        matches!(c, ' ' | '\t'..='\r')
-    } else {
-        class(c) == Some(Class::Space)
     }
 }
 
@@ -297,7 +288,7 @@ impl PandocSink {
     }
 
     fn push_lower_char(&mut self, c: char) {
-        if is_space(c) {
+        if is_haskell_space(c) {
             self.push_space();
             return;
         }
@@ -381,7 +372,7 @@ impl GfmSink {
     fn push_lower_char(&mut self, c: char) {
         if c == '-' || c == '_' {
             self.out.push(c);
-        } else if is_space(c) {
+        } else if is_haskell_space(c) {
             self.out.push('-');
         } else if class(c).is_some_and(|class| class != Class::Space)
             && let Some(fc) = ascii_form(self.fold, c)
@@ -1004,9 +995,9 @@ mod tests {
             let from_table = reference_class(u32::from(c));
             assert_eq!(class(c), from_table, "byte {byte:#x}");
             assert_eq!(
-                is_space(c),
+                is_haskell_space(c),
                 ('\t'..='\r').contains(&c) || from_table == Some(Class::Space),
-                "is_space byte {byte:#x}"
+                "is_haskell_space byte {byte:#x}"
             );
             assert_eq!(
                 is_haskell_alpha(c),
@@ -1016,7 +1007,7 @@ mod tests {
         }
         for quote in ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'] {
             assert_eq!(class(quote), None);
-            assert!(!is_space(quote));
+            assert!(!is_haskell_space(quote));
         }
     }
 

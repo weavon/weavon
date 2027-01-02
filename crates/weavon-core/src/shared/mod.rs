@@ -81,6 +81,7 @@ mod tables;
 pub mod sections;
 mod text;
 pub mod toc;
+mod uri;
 pub mod xml_scan;
 
 pub use crate::context::fixed_timestamp;
@@ -93,10 +94,7 @@ pub use dimension::split_dimension;
 pub use dimension::{Dimension, Unit, show_fixed};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
 pub use entities::{entity_name, named_entity, numeric_entity};
-pub use escape::{
-    Quotes, escape_html, escape_html_into, escape_uri, escape_uri_cow, has_image_extension,
-    image_file_name, percent_decode, percent_encode,
-};
+pub use escape::{Quotes, escape_html, escape_html_into, has_image_extension, image_file_name};
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
@@ -121,6 +119,13 @@ pub use text::haskell_integer;
 pub use text::{
     has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,
+};
+pub use uri::{escape_uri, escape_uri_cow, percent_decode, percent_encode};
+#[doc(hidden)]
+pub use uri::{
+    has_valid_escapes, hex_digit, is_ip_literal, is_uri_authority, is_uri_component,
+    next_escaped_byte, percent_bytes, percent_decode_strict, percent_encode_bytes,
+    percent_encode_chars,
 };
 pub use weavon_ast::json::{show_char, show_string};
 #[doc(hidden)]

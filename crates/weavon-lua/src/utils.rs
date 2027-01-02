@@ -6,6 +6,7 @@
 
 use mlua::Value;
 use weavon_archive::media::sha1_hex;
+pub(crate) use weavon_ast::ucd::is_haskell_space as is_space;
 use weavon_ast::{Block, Inline};
 use weavon_core::shared::IntoText;
 use weavon_core::shared::{
@@ -345,11 +346,6 @@ const DATE_FORMS: [&[Part]; 10] = {
         &[Year],
     ]
 };
-
-/// White space as the Haskell function `isSpace` sees it.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
-}
 
 /// The parts of a date that a form found.
 #[derive(Default, Clone, Copy)]

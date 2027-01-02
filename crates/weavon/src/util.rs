@@ -5,6 +5,7 @@ use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Inline, MetaValue};
 use weavon_core::shared::json::{Escapes, push_string};
+use weavon_core::shared::{percent_bytes, percent_encode};
 use weavon_core::{Host, PathKind};
 pub(crate) use weavon_data::{
     concat_slices as concat_parts, concat2 as cat2, concat3 as cat3, push_slices as push_parts,
@@ -191,15 +192,6 @@ pub(crate) fn child_block_lists_mut(block: &mut Block) -> Vec<&mut Vec<Block>> {
     }
 }
 
-/// Appends uppercase `%XX` percent-encoding for one byte without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_pct_hex(out: &mut String, byte: u8) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    out.push('%');
-    out.push(HEX[(byte >> 4) as usize] as char);
-    out.push(HEX[(byte & 0x0f) as usize] as char);
-}
-
 /// Appends a JSON string. It escapes each control character, also U+007F to
 /// U+009F, and writes a backspace and a form feed in hexadecimal.
 #[inline(never)]
@@ -211,15 +203,8 @@ pub(crate) fn push_json_str(out: &mut String, text: &str) {
 #[inline(never)]
 pub(crate) fn file_uri_ref(name: &str) -> String {
     let mut uri = String::with_capacity(name.len());
-    for byte in name.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                uri.push(byte as char);
-            }
-            b'\\' if cfg!(windows) => uri.push('/'),
-            byte => push_pct_hex(&mut uri, byte),
-        }
-    }
+    let slashes = name.replace('\\', if cfg!(windows) { "/" } else { "\\" });
+    percent_encode(&slashes, b"-._~/", &mut uri);
     uri
 }
 
@@ -582,22 +567,7 @@ pub(crate) fn has_scheme(url: &str) -> bool {
 
 /// Decodes `%XX` escapes. A bad escape stays as it is.
 pub(crate) fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && let Some(hex) = text.get(index + 1..index + 3)
-            && let Ok(value) = u8::from_str_radix(hex, 16)
-        {
-            out.push(value);
-            index += 3;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+    String::from_utf8(percent_bytes(text)).unwrap_or_else(|_| text.to_owned())
 }
 
 /// The cross-reference kinds and their identifier prefixes.

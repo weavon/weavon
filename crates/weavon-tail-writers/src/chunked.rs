@@ -7,7 +7,7 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::walk::{query_inlines, walk_inlines_mut};
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::shared::chunks::{Chunk, split_into_chunks};
+use weavon_core::shared::chunks::{Chunk, chunk_path, split_into_chunks};
 use weavon_core::shared::{auto_identifier, stringify, stringify_meta};
 use weavon_core::{Context, Error, WriterOptions};
 use weavon_html::shared::{escape_attribute, escape_text};
@@ -186,7 +186,13 @@ fn rename_chunk_paths(
     let mut path_changes: Vec<(weavon_ast::Text, String)> = Vec::new();
     for chunk in chunks {
         let path = if chunk.level == 0 {
-            preamble_path(&options.chunk_template, title_slug, title)
+            safe_path(&chunk_path(
+                &options.chunk_template,
+                1,
+                "0",
+                &weavon_data::concat2(title_slug, "-1"),
+                title,
+            ))
         } else {
             safe_path(&chunk.path)
         };
@@ -340,31 +346,6 @@ fn nav(page: &Page) -> Val {
     map.insert("url", Val::text(escape_attribute(&page.path, false)));
     map.insert("title", Val::text(escape_text(&page.title, false)));
     Val::Map(map)
-}
-
-fn preamble_path(template: &str, id: &str, title: &str) -> String {
-    let mut rest = template;
-    let mut path = String::new();
-    while let Some((before, after)) = rest.split_once('%') {
-        path.push_str(before);
-        match after.as_bytes().first() {
-            Some(b'i') => {
-                path.push_str(id);
-                path.push_str("-1");
-            }
-            Some(b'n') => path.push_str("001"),
-            Some(b's') => path.push('0'),
-            Some(b'h') => path.push_str(title),
-            _ => {
-                path.push('%');
-                rest = after;
-                continue;
-            }
-        }
-        rest = weavon_core::shared::str_from(after, 1);
-    }
-    path.push_str(rest);
-    safe_path(&path)
 }
 
 fn safe_path(path: &str) -> String {

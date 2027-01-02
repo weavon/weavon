@@ -5,11 +5,11 @@ use std::sync::OnceLock;
 
 use weavon_ast::join_text;
 use weavon_ast::slicing::EditExt as _;
-use weavon_core::shared::{percent_decode, text_from, text_owned};
-use weavon_core::{Context, Error};
-use weavon_data::{
-    concat_slices, concat2, concat3, concat4, prefix_i64_padded, push_hex, u64_str, wrap_i64,
+use weavon_core::shared::{
+    has_valid_escapes, percent_decode, percent_encode_chars, text_from, text_owned,
 };
+use weavon_core::{Context, Error};
+use weavon_data::{concat_slices, concat2, concat3, concat4, prefix_i64_padded, u64_str, wrap_i64};
 
 mod compact_locators;
 
@@ -126,24 +126,10 @@ fn file_url_path(url: &str) -> Option<String> {
         .get(..5)
         .filter(|scheme| scheme.eq_ignore_ascii_case("file:"))
         .and_then(|_| url.get(5..))?;
-    let mut escaped = String::with_capacity(rest.len());
-    for c in rest.chars() {
-        if c.is_ascii_alphanumeric() || ":/?#[]@!$&'()*+,;=-._~%".contains(c) {
-            escaped.push(c);
-        } else {
-            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
-                escaped.push('%');
-                push_hex(&mut escaped, u64::from(byte), 2, true);
-            }
-        }
-    }
-    let bytes = escaped.as_bytes();
-    let valid_escapes = bytes.iter().enumerate().all(|(i, b)| {
-        *b != b'%'
-            || (bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-                && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit))
+    let escaped = percent_encode_chars(rest, &|c| {
+        !(c.is_ascii_alphanumeric() || ":/?#[]@!$&'()*+,;=-._~%".contains(c))
     });
-    if !valid_escapes {
+    if !has_valid_escapes(&escaped) {
         return None;
     }
     // The query and the fragment are stripped before searching for the path.

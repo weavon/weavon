@@ -295,6 +295,18 @@ fn category(number: u32) -> GeneralCategory {
         .unwrap_or(GeneralCategory::NotAssigned)
 }
 
+/// The `isSpace` function of GHC: the controls from tab to carriage return,
+/// and the category Zs. `char::is_whitespace` also takes U+0085, U+2028 and
+/// U+2029.
+#[inline]
+pub fn is_haskell_space(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t'..='\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}'
+            | '\u{205f}' | '\u{3000}'
+    )
+}
+
 /// Returns the general category of `c` in Unicode 16.0.0.
 pub fn general_category(c: char) -> GeneralCategory {
     if c.is_ascii() {
@@ -377,6 +389,15 @@ pub fn is_separator(c: char) -> bool {
 mod tests {
     use super::GeneralCategory::*;
     use super::*;
+
+    #[test]
+    fn haskell_space_is_the_category_zs_and_five_controls() {
+        for c in '\0'..=char::MAX {
+            let expected =
+                general_category(c) == GeneralCategory::Space || matches!(c, '\t'..='\r');
+            assert_eq!(is_haskell_space(c), expected, "{c:?}");
+        }
+    }
 
     #[test]
     fn the_table_is_sorted_and_starts_at_zero() {

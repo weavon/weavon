@@ -73,16 +73,7 @@ fn escape(text: &str, ascii: bool, attribute: bool) -> String {
 /// `-_.~`, as Pandoc does in a webtex URL.
 pub fn url_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        }
-    }
+    weavon_core::shared::percent_encode(text, b"-_.~", &mut out);
     out
 }
 

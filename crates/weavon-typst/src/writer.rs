@@ -11,7 +11,6 @@ use std::cell::RefCell;
 
 use crate::CrateResult as Result;
 use escape::{Start, markup};
-use image::decode_percent;
 use page::{Lead, Page};
 use weavon_ast::*;
 use weavon_core::Term;
@@ -657,7 +656,7 @@ impl Renderer<'_> {
     ) -> Result<()> {
         let url = &target.url;
         let destination = if let Some(id) = url.strip_prefix('#') {
-            let id = decode_percent(id, false).unwrap_or_default();
+            let id = weavon_core::shared::percent_bytes(id);
             label(&String::from_utf8_lossy(&id), false)
         } else {
             quoted(url)

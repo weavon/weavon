@@ -1248,6 +1248,7 @@ name = "weavon-latex-core"
 version = "0.3.3"
 dependencies = [
  "weavon-ast",
+ "weavon-core",
  "weavon-highlight",
  "weavon-layout-core",
 ]

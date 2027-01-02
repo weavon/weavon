@@ -670,7 +670,7 @@ pub(crate) fn escape_uri(url: &str) -> Text {
     if url.bytes().all(is_kept) {
         return text_from(url);
     }
-    weavon_html_reader_cold::special::escape_uri_cold(url)
+    weavon_core::shared::escape_uri(url)
 }
 
 #[cfg(test)]

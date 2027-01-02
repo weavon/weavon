@@ -158,7 +158,7 @@ impl W<'_> {
             } else {
                 text
             };
-            if label == shown || label == crate::uri::escape_uri(shown) {
+            if label == shown || label == weavon_core::shared::escape_uri(shown) {
                 match self.variant {
                     Variant::Plain => self.out.text(label),
                     // Markua has no autolink form. The link has no reference.

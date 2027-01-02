@@ -1,5 +1,5 @@
 use weavon_ast::{Attr, Inline, Target};
-use weavon_core::shared::stringify;
+use weavon_core::shared::{has_valid_escapes, percent_bytes, stringify};
 
 use super::{Renderer, quoted};
 
@@ -50,9 +50,10 @@ fn image_source(url: &str) -> String {
     let Some((header, data)) = url.strip_prefix("data:").and_then(|s| s.split_once(',')) else {
         return quoted(&weavon_core::shared::percent_decode(url));
     };
-    let Some(mut bytes) = decode_percent(data, true) else {
+    if !has_valid_escapes(data) {
         return quoted(url);
-    };
+    }
+    let mut bytes = percent_bytes(data);
     if header.ends_with(";base64") {
         let mut decoded = Vec::new();
         let mut bits = 0u32;
@@ -89,27 +90,4 @@ fn image_source(url: &str) -> String {
         .join(",");
     let comma = if bytes.len() == 1 { "," } else { "" };
     weavon_data::concat4("bytes((", &numbers, comma, "))")
-}
-
-pub(super) fn decode_percent(input: &str, strict: bool) -> Option<Vec<u8>> {
-    let hex = |b: u8| char::from(b).to_digit(16).map(|n| n as u8);
-    let mut bytes = Vec::with_capacity(input.len());
-    let mut remaining = input.as_bytes();
-    while let [byte, rest @ ..] = remaining {
-        if let b'%' = byte {
-            if let [a, b, tail @ ..] = rest
-                && let (Some(a), Some(b)) = (hex(*a), hex(*b))
-            {
-                bytes.push(a * 16 + b);
-                remaining = tail;
-                continue;
-            }
-            if strict {
-                return None;
-            }
-        }
-        bytes.push(*byte);
-        remaining = rest;
-    }
-    Some(bytes)
 }

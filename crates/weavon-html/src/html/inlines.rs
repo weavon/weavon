@@ -346,21 +346,9 @@ impl Html<'_> {
         if self.html5() {
             return url.to_owned();
         }
-        let mut out = String::with_capacity(url.len());
-        for c in url.chars() {
-            if c.is_whitespace() || !c.is_ascii() || "<>|\"{}[]^`".contains(c) {
-                let mut buffer = [0u8; 4];
-                for byte in c.encode_utf8(&mut buffer).bytes() {
-                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                    out.push('%');
-                    out.push(char::from(HEX[usize::from(byte >> 4)]));
-                    out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        out
+        weavon_core::shared::percent_encode_chars(url, &|c| {
+            c.is_whitespace() || !c.is_ascii() || "<>|\"{}[]^`".contains(c)
+        })
     }
 
     fn link(

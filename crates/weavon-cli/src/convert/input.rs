@@ -18,7 +18,7 @@ use super::join::JoinReader;
 use crate::lua::ScriptKind;
 use crate::pack_loader::Plugin;
 use crate::settings::Settings;
-use weavon::shared::{has_byte, percent_decode};
+use weavon::shared::{has_byte, is_uri_component, percent_decode};
 
 pub(super) fn extension_of(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -405,23 +405,11 @@ pub(super) fn fetch_input_url(
     Ok((response.body, response.content_type.map(Text::into_string)))
 }
 
-/// Returns `true` when `text` holds only the characters and the escapes that
-/// RFC 3986 permits after the scheme.
-fn is_uri_text(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.iter().enumerate().all(|(index, byte)| match byte {
-        b'%' => bytes
-            .get(index + 1..index + 3)
-            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
-        _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#".contains(byte),
-    })
-}
-
 /// Returns the path part of a `file:` URI, with its escapes. It has no
 /// authority, no query and no fragment.
 fn file_uri_path(name: &str) -> Option<&str> {
     let (scheme, rest) = name.split_once(':')?;
-    if !scheme.eq_ignore_ascii_case("file") || !is_uri_text(rest) {
+    if !scheme.eq_ignore_ascii_case("file") || !is_uri_component(rest, b":@/?#") {
         return None;
     }
     let path = rest.split(['?', '#']).next().unwrap_or(rest);

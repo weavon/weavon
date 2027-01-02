@@ -1,9 +1,10 @@
 use super::characters::{
     CategorySet, CharClass, CharPred, LETTER, PUNCTUATION, SYMBOL, WORD, category_mask,
-    in_categories, is_space,
+    in_categories,
 };
 use super::{Direction, Regex};
 use crate::tokenizer::static_prefix::posix_class;
+use weavon_ast::ucd::is_haskell_space;
 
 const MAX_NESTING: usize = 64;
 
@@ -783,7 +784,7 @@ impl<'a> Parser<'a> {
                     .or_else(|| self.take_chars(2))?;
                 parse_hex_char(digits)
             }
-            _ if in_categories(c, PUNCTUATION | SYMBOL) || is_space(c) => Some(c as u32),
+            _ if in_categories(c, PUNCTUATION | SYMBOL) || is_haskell_space(c) => Some(c as u32),
             _ => None,
         }
     }

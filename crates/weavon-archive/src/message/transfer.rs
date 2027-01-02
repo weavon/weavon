@@ -1,5 +1,6 @@
 use super::headers::trim_wsp_end;
 use super::{AttachmentBodies, word_scan};
+use weavon_core::shared::hex_digit;
 
 /// The `Content-Transfer-Encoding` of a part (RFC 2045 section 6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,12 +231,6 @@ fn base64_len(input: &[u8], cap: usize) -> Result<Decoded, OverCap> {
     })
 }
 
-pub(super) fn hex(byte: u8) -> Option<u8> {
-    char::from(byte)
-        .to_digit(16)
-        .and_then(|digit| u8::try_from(digit).ok())
-}
-
 /// The decoder deletes the spaces and tabs at the end of each line, as rule 3
 /// of RFC 2045 section 6.7 requires.
 fn quoted_printable(input: &[u8], mut out: impl Sink) -> Result<Decoded, OverCap> {
@@ -263,7 +258,7 @@ fn quoted_printable(input: &[u8], mut out: impl Sink) -> Result<Decoded, OverCap
         while let Some(&byte) = line.get(index) {
             let escaped = line
                 .get(index + 1..index + 3)
-                .and_then(|pair| Some(hex(pair[0])? << 4 | hex(pair[1])?));
+                .and_then(|pair| Some(hex_digit(pair[0])? << 4 | hex_digit(pair[1])?));
             match (byte, escaped) {
                 (b'=', Some(value)) => {
                     out.push(value)?;

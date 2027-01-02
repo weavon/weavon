@@ -914,7 +914,7 @@ pub(super) fn resource_path(name: &str, context: &mut Context) -> Option<String>
             return None;
         }
         let path = uri.split(['?', '#']).next()?;
-        if !valid_uri_path(path) {
+        if !weavon_core::shared::is_uri_component(path, b":@/") {
             return None;
         }
         let bytes = decode_percent_bytes(path, path.len())?;
@@ -950,22 +950,6 @@ fn find_on_resource_path(name: &str, context: &mut Context) -> Option<String> {
 
 pub(super) fn is_file(context: &mut Context, path: &str) -> bool {
     matches!(context.host().path_kind(path, true), Ok(PathKind::File))
-}
-
-fn valid_uri_path(path: &str) -> bool {
-    let mut bytes = path.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            if !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-                || !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
-            {
-                return false;
-            }
-        } else if !byte.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@/".contains(&byte) {
-            return false;
-        }
-    }
-    true
 }
 
 pub(super) fn is_web_url(source: &str) -> bool {

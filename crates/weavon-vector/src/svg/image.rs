@@ -143,32 +143,13 @@ fn data_uri_bytes(uri: &str) -> Option<Vec<u8>> {
     if !scheme.eq_ignore_ascii_case("data:") {
         return None;
     }
-    let bytes = percent_decoded(data);
+    let bytes = weavon_core::shared::percent_bytes(data);
     let kind = kind.to_ascii_lowercase();
     if kind.trim_end().ends_with(";base64") {
         base64_decoded(&bytes)
     } else {
         Some(bytes)
     }
-}
-
-fn percent_decoded(data: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut rest = data.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        let digit = |at: usize| char::from(*tail.get(at)?).to_digit(16);
-        (out, rest) = match (byte, digit(0), digit(1)) {
-            (b'%', Some(high), Some(low)) => {
-                out.push((high * 16 + low) as u8);
-                (out, tail.get(2..).unwrap_or_default())
-            }
-            _ => {
-                out.push(byte);
-                (out, tail)
-            }
-        };
-    }
-    out
 }
 
 fn base64_decoded(text: &[u8]) -> Option<Vec<u8>> {

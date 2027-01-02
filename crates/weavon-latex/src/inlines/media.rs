@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::shared::IntoText as _;
+use weavon_core::shared::{IntoText as _, percent_encode_chars};
 
 const SVG_RASTER_SCALE: f64 = 2.0;
 
@@ -14,16 +14,9 @@ fn companion_png_path(path: &str) -> String {
 
 /// Percent-encodes the characters of an image path that Pandoc encodes.
 fn encode_image_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        if matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}') {
-            out.push('%');
-            weavon_data::push_hex(&mut out, u64::from(c as u32), 2, true);
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    percent_encode_chars(path, &|c| {
+        matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}')
+    })
 }
 
 impl LatexWriter<'_> {
