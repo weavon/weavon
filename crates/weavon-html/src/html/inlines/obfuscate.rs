@@ -214,44 +214,15 @@ fn decode_references(text: &str) -> String {
 pub(in crate::html) fn obfuscate(text: &str) -> String {
     let mut out = String::with_capacity(text.len() * 6);
     for c in text.chars() {
-        let code = u32::from(c);
+        let code = u64::from(c);
         if code % 2 == 1 {
             out.push_str("&#x");
-            let mut buf = [0u8; 8];
-            let mut n = code;
-            let mut len = 0;
-            loop {
-                buf[len] = b"0123456789abcdef"[(n & 0xf) as usize];
-                len += 1;
-                n >>= 4;
-                if n == 0 {
-                    break;
-                }
-            }
-            while len > 0 {
-                len -= 1;
-                out.push(char::from(buf[len]));
-            }
-            out.push(';');
+            weavon_data::push_hex(&mut out, code, 0, false);
         } else {
             out.push_str("&#");
-            let mut buf = [0u8; 10];
-            let mut n = code;
-            let mut len = 0;
-            loop {
-                buf[len] = b'0' + (n % 10) as u8;
-                len += 1;
-                n /= 10;
-                if n == 0 {
-                    break;
-                }
-            }
-            while len > 0 {
-                len -= 1;
-                out.push(char::from(buf[len]));
-            }
-            out.push(';');
+            weavon_data::push_u64(&mut out, code);
         }
+        out.push(';');
     }
     out
 }

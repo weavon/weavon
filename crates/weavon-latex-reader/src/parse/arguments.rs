@@ -120,6 +120,25 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         }
     }
 
+    /// Moves `look` behind the `>` that ends an argument. Gives `false` when
+    /// the paragraph ends first.
+    pub(super) fn skip_angle_argument(&self, look: &mut Ahead<'_, '_, '_>) -> R<bool> {
+        let mut depth = 0usize;
+        for (i, tok) in look.enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            match tok.literal_kind() {
+                Kind::Open => depth += 1,
+                Kind::Close => depth = depth.saturating_sub(1),
+                Kind::Other('>') if depth == 0 => return Ok(true),
+                Kind::Par => break,
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
         let raw_without_argument = weavon_ast::is_name!(
             name,
@@ -171,24 +190,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         {
             let mut look = tokens.clone();
             look.next();
-            let mut depth = 0usize;
-            let mut found = false;
-            for (i, next) in look.by_ref().enumerate() {
-                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
-                    return Err(Stop::Late);
-                }
-                match next.literal_kind() {
-                    Kind::Open => depth += 1,
-                    Kind::Close => depth = depth.saturating_sub(1),
-                    Kind::Other('>') if depth == 0 => {
-                        found = true;
-                        break;
-                    }
-                    Kind::Par => break,
-                    _ => {}
-                }
-            }
-            if found {
+            if self.skip_angle_argument(&mut look)? {
                 tokens = look;
                 skip_option_gap(&mut tokens, 1);
             }

@@ -169,7 +169,14 @@ impl<H: Host> Host for CachedHost<H> {
     }
 }
 
-pub(super) fn file_too_large(path: &Path, max_bytes: usize) -> io::Error {
+pub(super) fn check_file_size(path: &Path, len: u64, max_bytes: Option<usize>) -> io::Result<()> {
+    match max_bytes {
+        Some(max) if len > max as u64 => Err(file_too_large(path, max)),
+        _ => Ok(()),
+    }
+}
+
+fn file_too_large(path: &Path, max_bytes: usize) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
         say!(

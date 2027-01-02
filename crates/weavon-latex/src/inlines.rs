@@ -7,7 +7,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target,
 };
-use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, WrapOption};
+use weavon_core::{CiteMethod, FormatId, LogMessage, MediaItem, WrapOption};
 use weavon_vector::SvgLimits;
 
 use crate::escape::{StringContext, escape_code_cow, escape_url_cow, to_label_cow};

@@ -450,26 +450,18 @@ impl<'d> Layout<'d, '_> {
                 (draw_x, y),
                 dir,
             );
-        } else if seg.prefer_cjk_font {
-            self.show_text_prefer_cjk(
-                mark,
-                part,
-                style.font(),
-                size,
-                style.color,
-                (draw_x, y),
-                dir,
-            );
         } else {
-            self.show_text(
-                mark,
+            let object = (self.ts.fonts).text_object(
                 part,
                 style.font(),
                 size,
                 style.color,
                 (draw_x, y),
                 dir,
+                1.0,
+                seg.prefer_cjk_font,
             );
+            self.show_object(mark, object);
         }
         if let Some(emphasis) = style.emphasis {
             let mut marks = DisplayList::new(self.canvas);

@@ -56,7 +56,9 @@ impl Inlines {
     }
 }
 
-fn push_inline(vec: &mut Vec<Inline>, inline: Inline) {
+/// Appends one inline and joins it with the last one where the `Inlines`
+/// monoid of Pandoc does.
+pub fn push_inline(vec: &mut Vec<Inline>, inline: Inline) {
     let Some(last) = vec.last_mut() else {
         vec.push(inline);
         return;

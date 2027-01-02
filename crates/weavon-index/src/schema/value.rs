@@ -128,26 +128,10 @@ impl Ord for Decimal {
 impl std::fmt::Display for Decimal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let value = self.normalized();
-        let digits = value.mantissa.unsigned_abs().to_string();
-        if value.mantissa < 0 {
-            f.write_str("-")?;
-        }
-        let scale = value.scale as usize;
-        if scale == 0 {
-            return f.write_str(&digits);
-        }
-        if digits.len() > scale {
-            let (whole, fraction) = digits.split_at(digits.len() - scale);
-            f.write_str(whole)?;
-            f.write_str(".")?;
-            f.write_str(fraction)
-        } else {
-            f.write_str("0.")?;
-            for _ in digits.len()..scale {
-                f.write_str("0")?;
-            }
-            f.write_str(&digits)
-        }
+        f.write_str(&weavon_core::shared::decimal_text(
+            value.mantissa,
+            value.scale as usize,
+        ))
     }
 }
 

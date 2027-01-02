@@ -41,7 +41,7 @@ use weavon_core::shared::sha256_hex;
 use weavon_core::templates::{CompileError, Template};
 use weavon_core::{Context, Diagnostic, Error, LogMessage, Result};
 
-use cached_host::{file_too_large, read_file_bounded};
+use cached_host::{check_file_size, read_file_bounded};
 
 /// The largest file that the cache keeps. A larger file is read each time.
 pub const MAX_CACHED_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -406,19 +406,11 @@ impl BatchCache {
         max_bytes: Option<usize>,
     ) -> io::Result<Arc<[u8]>> {
         let key = FileKey::of(path)?;
-        if let Some(max) = max_bytes
-            && key.len > max as u64
-        {
-            return Err(file_too_large(path, max));
-        }
+        check_file_size(path, key.len, max_bytes)?;
         let slot = CacheKey::Bytes(key.clone());
         if let Some(CacheVal::Bytes(bytes)) = read(&self.entries).get(&slot) {
             self.hits.fetch_add(1, Ordering::Relaxed);
-            if let Some(max) = max_bytes
-                && bytes.len() > max
-            {
-                return Err(file_too_large(path, max));
-            }
+            check_file_size(path, bytes.len() as u64, max_bytes)?;
             return Ok(bytes.clone());
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
@@ -446,11 +438,7 @@ impl BatchCache {
 
     fn read_shared_bounded(&self, path: &Path, max_bytes: Option<usize>) -> io::Result<Arc<[u8]>> {
         let key = FileKey::of(path)?;
-        if let Some(max) = max_bytes
-            && key.len > max as u64
-        {
-            return Err(file_too_large(path, max));
-        }
+        check_file_size(path, key.len, max_bytes)?;
         let slot = CacheKey::Bytes(key.clone());
         if !read(&self.entries).contains_key(&slot) && self.first_read(key) {
             self.misses.fetch_add(1, Ordering::Relaxed);

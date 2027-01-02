@@ -102,7 +102,7 @@ fn push_tag(out: &mut String, tag: &[u8; 4]) {
 
 impl fmt::Display for FontError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use crate::subset::{push_hex_upper, push_u64};
+        use weavon_data::{push_hex, push_u64};
         let mut out = String::new();
         match self {
             Self::TooLarge { len, max } => {
@@ -113,7 +113,7 @@ impl fmt::Display for FontError {
             }
             Self::BadMagic(v) => {
                 out.push_str("unknown SFNT version 0x");
-                push_hex_upper(&mut out, *v, 8);
+                push_hex(&mut out, u64::from(*v), 8, true);
             }
             Self::BadCollection(reason) => {
                 out.push_str("font collection is not valid: ");

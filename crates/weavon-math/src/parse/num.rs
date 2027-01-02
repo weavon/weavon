@@ -11,6 +11,19 @@ use super::{Parser, Stop, single};
 use crate::tree::Alphabet;
 use crate::tree::{Class, Exp};
 
+/// Adds a number with the text before it and its unit.
+fn push_quantity(out: &mut Vec<Exp>, pre: Option<Exp>, number: Exp, unit: Option<Exp>) {
+    if let Some(pre) = pre {
+        out.push(pre);
+        out.push(Exp::Space(MEDIUM));
+    }
+    out.push(number);
+    if let Some(unit) = unit {
+        out.push(Exp::Space(MEDIUM));
+        out.push(unit);
+    }
+}
+
 impl Parser<'_> {
     /// `\num[OPTION]{NUMBER}`. The oracle reads each option as math and drops
     /// it.
@@ -31,22 +44,9 @@ impl Parser<'_> {
         self.skip_si_options(name)?;
         let num = self.num_braced()?;
         let pre = self.optional_bracket_arg(true)?;
-        self.skip_space()?;
-        let unit = if self.peek() == Some('{') {
-            Some(self.unit_braced()?)
-        } else {
-            None
-        };
+        let unit = self.optional_unit()?;
         let mut out = Vec::with_capacity(5);
-        if let Some(pre) = pre {
-            out.push(pre);
-            out.push(Exp::Space(MEDIUM));
-        }
-        out.push(num);
-        if let Some(unit) = unit {
-            out.push(Exp::Space(MEDIUM));
-            out.push(unit);
-        }
+        push_quantity(&mut out, pre, num, unit);
         Ok(Some(Exp::Group(out)))
     }
 
@@ -86,36 +86,14 @@ impl Parser<'_> {
         self.require_brace()?;
         let second = self.num_braced()?;
         let pre2 = self.optional_bracket_arg(false)?;
-        self.skip_space()?;
-        let (unit1, unit2) = if self.peek() == Some('{') {
-            let unit_pos = self.pos;
-            let unit1 = self.unit_braced()?;
-            self.pos = unit_pos;
-            let unit2 = self.unit_braced()?;
-            (Some(unit1), Some(unit2))
-        } else {
-            (None, None)
-        };
+        let unit_pos = self.pos;
+        let unit1 = self.optional_unit()?;
+        self.pos = unit_pos;
+        let unit2 = self.optional_unit()?;
         let mut out = Vec::with_capacity(9);
-        if let Some(pre) = pre1 {
-            out.push(pre);
-            out.push(Exp::Space(MEDIUM));
-        }
-        out.push(first);
-        if let Some(unit1) = unit1 {
-            out.push(Exp::Space(MEDIUM));
-            out.push(unit1);
-        }
+        push_quantity(&mut out, pre1, first, unit1);
         out.push(Exp::Text(None, Text::const_new("\u{2013}")));
-        if let Some(pre) = pre2 {
-            out.push(pre);
-            out.push(Exp::Space(MEDIUM));
-        }
-        out.push(second);
-        if let Some(unit2) = unit2 {
-            out.push(Exp::Space(MEDIUM));
-            out.push(unit2);
-        }
+        push_quantity(&mut out, pre2, second, unit2);
         Ok(Some(Exp::Group(out)))
     }
 
@@ -171,6 +149,14 @@ impl Parser<'_> {
             return self.fail("unexpected \"]\"");
         }
         Ok(Some(single(items)))
+    }
+
+    fn optional_unit(&mut self) -> Parsed<Option<Exp>> {
+        self.skip_space()?;
+        if self.peek() != Some('{') {
+            return Ok(None);
+        }
+        self.unit_braced().map(Some)
     }
 
     fn require_brace(&mut self) -> Parsed<()> {

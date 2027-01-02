@@ -1,7 +1,7 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, ListAttributes};
-use weavon_core::shared::{delimited_number, list_number};
+use weavon_core::shared::{delimited_number, ends_with_plain, list_number};
 use weavon_layout::sink::TapeEvent;
 use weavon_layout::{Sink, Tape, doc_to_tape, strip_suffix, tape_to_doc};
 
@@ -59,7 +59,7 @@ impl<'a, 'd> State<'a, 'd> {
                 out.open_nest(prefix.len());
                 self.blocks(blocks, out)?;
                 out.close();
-                if !haddock_ends_plain(blocks) {
+                if !ends_with_plain(blocks) {
                     out.blankline();
                 }
             } else {
@@ -523,21 +523,6 @@ fn starts_plain(blocks: &[Block]) -> bool {
         blocks.first(),
         None | Some(Block::Plain(_) | Block::BulletList(_) | Block::OrderedList(_))
     )
-}
-
-/// Pandoc puts a blank line after a Haddock list item unless the item ends
-/// with a `Plain` block, or with a list whose last item ends that way.
-fn haddock_ends_plain(blocks: &[Block]) -> bool {
-    match blocks.last() {
-        Some(Block::Plain(_)) => true,
-        Some(Block::BulletList(items)) => items.last().is_some_and(|item| haddock_ends_plain(item)),
-        Some(Block::OrderedList(b)) => b.1.last().is_some_and(|item| haddock_ends_plain(item)),
-        Some(Block::DefinitionList(items)) => items
-            .last()
-            .and_then(|(_, definitions)| definitions.last())
-            .is_some_and(|blocks| haddock_ends_plain(blocks)),
-        _ => false,
-    }
 }
 
 /// Whether it is certain that the txt2tags text of the blocks does not end in

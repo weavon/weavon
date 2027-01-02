@@ -1,6 +1,6 @@
 use crate::CrateResult as Result;
 use crate::gather::Put as _;
-use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
+use weavon_ast::{Attr, Block, Inline, ListAttributes, Target};
 use weavon_core::shared::{auto_identifier, cyclic_list_number, delimited_number};
 use weavon_core::{Extension, FormatId};
 use weavon_layout::{split_edges, tape_to_doc};
@@ -478,20 +478,12 @@ fn takes_indent(block: &Block) -> bool {
     )
 }
 
-#[inline(never)]
-fn number_marker(attributes: ListAttributes, index: usize) -> String {
-    let ListAttributes {
-        start,
-        style,
-        delim,
-    } = attributes;
-    let default = (
-        1,
-        ListNumberStyle::DefaultStyle,
-        ListNumberDelim::DefaultDelim,
-    );
-    if (start, style, delim) == default {
+fn number_marker(attr: ListAttributes, index: usize) -> String {
+    if attr == ListAttributes::default() {
         return "#.".into();
     }
-    delimited_number(delim, &cyclic_list_number(style, start, index))
+    delimited_number(
+        attr.delim,
+        &cyclic_list_number(attr.style, attr.start, index),
+    )
 }

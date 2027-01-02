@@ -27,6 +27,21 @@ pub enum Unit {
     Percent,
 }
 
+/// Returns the text of `units` divided by ten to the power `scale`.
+pub fn decimal_text(units: i128, scale: usize) -> String {
+    let mut text = units.unsigned_abs().to_string();
+    if scale > 0 {
+        if text.len() <= scale {
+            text.insert_str(0, &"0".repeat(scale + 1 - text.len()));
+        }
+        text.insert(text.len() - scale, '.');
+    }
+    if units < 0 {
+        text.insert(0, '-');
+    }
+    text
+}
+
 impl Dimension {
     /// Parses a length as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does: digits, an optional fraction
     /// (`.` and digits), optional spaces and a unit: `px`, `cm`, `mm`, `in`,

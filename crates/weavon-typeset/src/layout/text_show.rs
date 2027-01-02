@@ -62,24 +62,6 @@ impl<'d> Layout<'d, '_> {
         clippy::too_many_arguments,
         reason = "one text object needs each value"
     )]
-    pub(super) fn show_text_prefer_cjk(
-        &mut self,
-        mark: Mark,
-        text: &str,
-        font: Font,
-        size: f64,
-        color: Rgb,
-        at: (f64, f64),
-        dir: Direction,
-    ) {
-        let object = (self.ts.fonts).text_object(text, font, size, color, at, dir, 1.0, true);
-        self.show_object(mark, object);
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one text object needs each value"
-    )]
     pub(super) fn show_text_with_actual(
         &mut self,
         mark: Mark,

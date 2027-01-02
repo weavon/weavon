@@ -60,7 +60,7 @@ pub(super) fn list_marker(text: &str) -> Option<Marker> {
         if !lower && !value.bytes().all(|b| b.is_ascii_uppercase()) {
             return None;
         }
-        if let Some(roman) = roman_value(value).filter(|_| {
+        if let Some(roman) = weavon_core::shared::roman_digits_value(value).filter(|_| {
             value.len() > 1 || weavon_ast::is_name!(value, "i" | "I" | "v" | "V" | "x" | "X")
         }) {
             (
@@ -94,30 +94,6 @@ pub(super) fn list_marker(text: &str) -> Option<Marker> {
         skip,
         task: false,
     })
-}
-
-fn roman_value(text: &str) -> Option<i64> {
-    let mut total = 0;
-    let mut previous = 0;
-    for c in text.bytes().rev() {
-        let value = match c.to_ascii_lowercase() {
-            b'i' => 1,
-            b'v' => 5,
-            b'x' => 10,
-            b'l' => 50,
-            b'c' => 100,
-            b'd' => 500,
-            b'm' => 1000,
-            _ => return None,
-        };
-        if value >= previous {
-            total += value;
-        } else {
-            total -= value;
-        }
-        previous = value;
-    }
-    (total > 0).then_some(total)
 }
 
 fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {

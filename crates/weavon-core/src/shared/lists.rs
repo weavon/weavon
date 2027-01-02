@@ -1,6 +1,6 @@
-//! The numbers of the items of an ordered list.
+//! The numbers of ordered lists, and lists with no blank line between their items.
 
-use weavon_ast::{ListAttributes, ListNumberDelim, ListNumberStyle, roman_numeral};
+use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle, roman_numeral};
 
 /// Returns the number of an item in `style`. A letter stands for 1 to 26, and
 /// a Roman numeral for 1 to 3,999. Each other number has decimal digits.
@@ -51,6 +51,44 @@ pub fn list_marker(attributes: ListAttributes, number: i64) -> String {
 fn letter(first: u8, place: i64) -> Option<String> {
     let place = u8::try_from(place).ok()?;
     Some(char::from(first + place).to_string())
+}
+
+/// Returns the value of Roman digits in any order. A digit below the digit
+/// after it counts as negative. Gives `None` for another character and for a
+/// value below 1.
+pub fn roman_digits_value(text: &str) -> Option<i64> {
+    let mut total = 0;
+    let mut previous = 0;
+    for digit in text.bytes().rev() {
+        let value = match digit.to_ascii_lowercase() {
+            b'i' => 1,
+            b'v' => 5,
+            b'x' => 10,
+            b'l' => 50,
+            b'c' => 100,
+            b'd' => 500,
+            b'm' => 1000,
+            _ => return None,
+        };
+        total += if value < previous { -value } else { value };
+        previous = value;
+    }
+    (total > 0).then_some(total)
+}
+
+/// Returns whether the last text of a list item is plain text, so that the
+/// next item can follow without a blank line.
+pub fn ends_with_plain(item: &[Block]) -> bool {
+    let last = match item.last() {
+        Some(Block::Plain(_)) => return true,
+        Some(Block::BulletList(items)) => items.last(),
+        Some(Block::OrderedList(list)) => list.1.last(),
+        Some(Block::DefinitionList(items)) => {
+            items.last().and_then(|(_, definitions)| definitions.last())
+        }
+        _ => None,
+    };
+    last.is_some_and(|item| ends_with_plain(item))
 }
 
 #[cfg(test)]
@@ -110,6 +148,18 @@ mod tests {
                 delim,
             };
             assert_eq!(list_marker(attributes, 2), expected);
+        }
+    }
+
+    #[test]
+    fn roman_digits_count_in_any_order() {
+        for (text, value) in [
+            ("xiv", Some(14)),
+            ("IIX", Some(10)),
+            ("", None),
+            ("ivy", None),
+        ] {
+            assert_eq!(roman_digits_value(text), value, "{text}");
         }
     }
 }

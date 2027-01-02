@@ -385,20 +385,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
             if shown.is_empty() {
                 return;
             }
-            if let Some(error) = error
-                && shown
-                    .iter()
-                    .any(|diagnostic| diagnostic.message == error.to_string())
-            {
-                *SHOWN_ERROR.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some(error.to_string());
-            }
-            let text = render_terminal(
-                &shown,
-                context.source_map(),
-                crate::terminal::stderr_surface().styled(),
-            );
-            let _ = crate::stderr::styled(&text);
+            print_human(&shown, context, error);
             return;
         }
     };
@@ -410,19 +397,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
         .cloned()
         .collect_vec();
     if format == DiagnosticFormat::Human {
-        if let Some(error) = error
-            && diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.message == error.to_string())
-        {
-            *SHOWN_ERROR.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
-        }
-        let text = render_terminal(
-            &diagnostics,
-            context.source_map(),
-            crate::terminal::stderr_surface().styled(),
-        );
-        let _ = crate::stderr::styled(&text);
+        print_human(&diagnostics, context, error);
         return;
     }
     // One JSON document holds the log messages, the diagnostics and the
@@ -447,6 +422,24 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
         *SHOWN_ERROR.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
     }
     let _ = crate::stderr::text(&render_machine(&all, context.source_map(), format));
+}
+
+/// Writes diagnostics as text, and records the error when one of them shows
+/// its message.
+fn print_human(diagnostics: &[Diagnostic], context: &Context, error: Option<&Error>) {
+    let message = error.map(ToString::to_string);
+    if message
+        .as_ref()
+        .is_some_and(|message| diagnostics.iter().any(|shown| shown.message == *message))
+    {
+        *SHOWN_ERROR.lock().unwrap_or_else(PoisonError::into_inner) = message;
+    }
+    let text = render_terminal(
+        diagnostics,
+        context.source_map(),
+        crate::terminal::stderr_surface().styled(),
+    );
+    let _ = crate::stderr::styled(&text);
 }
 
 pub(super) fn emit_diagnostics(native: &NativeSettings, context: &Context, error: Option<&Error>) {

@@ -136,23 +136,11 @@ impl LatexWriter<'_> {
         let (png_bytes, _width, _height, unsupported) =
             weavon_vector::svg_to_png(&item.contents, SVG_RASTER_SCALE, &SvgLimits::default())
                 .ok()?;
-        if !unsupported.is_empty() {
-            let mut features = Vec::new();
-            for feat in &unsupported {
-                if !features.contains(&feat.feature.as_str()) {
-                    features.push(feat.feature.as_str());
-                }
-            }
-            self.diagnostics.push(Diagnostic::warning(
-                "W_SVG_FEATURE_UNSUPPORTED",
-                weavon_data::concat4(
-                    "SVG '",
-                    lookup_key,
-                    "' uses unsupported feature(s) skipped during rasterization: ",
-                    &features.join(", "),
-                ),
+        self.diagnostics
+            .extend(weavon_vector::skipped_features_warning(
+                lookup_key,
+                &unsupported,
             ));
-        }
         media.insert(
             png_path.clone(),
             MediaItem {

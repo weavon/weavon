@@ -1,6 +1,7 @@
 use weavon_ast::slicing::SliceExt as _;
 
 use super::characters::{CharClass, CharPred};
+use super::chars::Chars;
 use super::fast::{Direct, DirectCaptureAlt2, Fast, GROUPS, Node, Pred};
 use super::{Direction, MAX_FIRST_DEPTH, Regex};
 
@@ -41,22 +42,7 @@ fn pred_new(pred: Option<&CharPred>) -> Pred {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Chars {
-    ascii: u128,
-    wide: bool,
-}
-
 impl Chars {
-    const NONE: Chars = Chars {
-        ascii: 0,
-        wide: false,
-    };
-    const ALL: Chars = Chars {
-        ascii: u128::MAX,
-        wide: true,
-    };
-
     fn of(pred: &Pred) -> Chars {
         Chars {
             ascii: pred.ascii,
@@ -101,17 +87,6 @@ impl Chars {
             }
             _ => false,
         }
-    }
-
-    fn union(self, other: Chars) -> Chars {
-        Chars {
-            ascii: self.ascii | other.ascii,
-            wide: self.wide || other.wide,
-        }
-    }
-
-    fn disjoint(self, other: Chars) -> bool {
-        self.ascii & other.ascii == 0 && !(self.wide && other.wide)
     }
 }
 

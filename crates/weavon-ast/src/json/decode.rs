@@ -376,40 +376,7 @@ macro_rules! decode_enum {
     };
 }
 
-decode_enum!(ListNumberStyle {
-    DefaultStyle,
-    Example,
-    Decimal,
-    LowerRoman,
-    UpperRoman,
-    LowerAlpha,
-    UpperAlpha
-});
-decode_enum!(ListNumberDelim {
-    DefaultDelim,
-    Period,
-    OneParen,
-    TwoParens
-});
-decode_enum!(QuoteType {
-    SingleQuote,
-    DoubleQuote
-});
-decode_enum!(MathType {
-    DisplayMath,
-    InlineMath
-});
-decode_enum!(CitationMode {
-    AuthorInText,
-    SuppressAuthor,
-    NormalCitation
-});
-decode_enum!(Alignment {
-    AlignLeft,
-    AlignRight,
-    AlignCenter,
-    AlignDefault
-});
+weavon_ast_core::json_enums!(decode_enum);
 
 impl Decode for ColWidth {
     fn decode(value: Value<'_>) -> Decoded<Self> {

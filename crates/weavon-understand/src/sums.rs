@@ -88,26 +88,10 @@ impl Amount {
 
 impl fmt::Display for Amount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.units < 0 {
-            f.write_str("-")?;
-        }
-        let digits = self.units.unsigned_abs().to_string();
-        let scale = self.scale as usize;
-        if scale == 0 {
-            return f.write_str(&digits);
-        }
-        if digits.len() > scale {
-            let (whole, fraction) = digits.split_at(digits.len() - scale);
-            f.write_str(whole)?;
-            f.write_str(".")?;
-            f.write_str(fraction)
-        } else {
-            f.write_str("0.")?;
-            for _ in digits.len()..scale {
-                f.write_str("0")?;
-            }
-            f.write_str(&digits)
-        }
+        f.write_str(&weavon_core::shared::decimal_text(
+            self.units,
+            self.scale as usize,
+        ))
     }
 }
 
