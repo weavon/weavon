@@ -7,6 +7,8 @@
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> writes the marks
 //! next to each other, and compat mode keeps its bytes.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, from_html, write};
@@ -30,46 +32,28 @@ fn check(html: &str, pandoc: &str, native: &str) {
 
 #[test]
 fn inside_an_unconstrained_mark() {
-    for (html, pandoc, native) in [
-        (
-            "<p>x<s><mark>a</mark></s>y</p>",
-            "x[line-through]##a##y\n",
-            "x[line-through]##pass:[]#a#pass:[]##y\n",
-        ),
-        (
-            "<p>x<s>b<u>a</u>c</s>y</p>",
-            "x[line-through]#b[.underline]#a#c#y\n",
-            "x[line-through]##bpass:[][.underline]#a#pass:[]c##y\n",
-        ),
-        (
-            r#"<p>x<u><span class="smallcaps">a</span></u>y</p>"#,
-            "x[.underline]#[smallcaps]#a##y\n",
-            "x[.underline]##[smallcaps]#a#pass:[]##y\n",
-        ),
-    ] {
+    for (html, pandoc, native) in rows! {
+        "<p>x<s><mark>a</mark></s>y</p>", "x[line-through]##a##y\n"
+            => "x[line-through]##pass:[]#a#pass:[]##y\n";
+        "<p>x<s>b<u>a</u>c</s>y</p>", "x[line-through]#b[.underline]#a#c#y\n"
+            => "x[line-through]##bpass:[][.underline]#a#pass:[]c##y\n";
+        r#"<p>x<u><span class="smallcaps">a</span></u>y</p>"#, "x[.underline]#[smallcaps]#a##y\n"
+            => "x[.underline]##[smallcaps]#a#pass:[]##y\n";
+    } {
         check(html, pandoc, native);
     }
 }
 
 #[test]
 fn inside_a_constrained_mark() {
-    for (html, pandoc, native) in [
-        (
-            "<p>x <s><u>a</u></s> y</p>",
-            "x [line-through]#[.underline]#a## y\n",
-            "x [line-through]#[.underline]##a### y\n",
-        ),
-        (
-            "<p>x <s><mark>a</mark></s> y</p>",
-            "x [line-through]##a## y\n",
-            "x [line-through]#{empty}##a### y\n",
-        ),
-        (
-            "<p>x <s>b <u>a</u> c</s> y</p>",
-            "x [line-through]#b [.underline]#a# c# y\n",
-            "x [line-through]#b [.underline]##a## c# y\n",
-        ),
-    ] {
+    for (html, pandoc, native) in rows! {
+        "<p>x <s><u>a</u></s> y</p>", "x [line-through]#[.underline]#a## y\n"
+            => "x [line-through]#[.underline]##a### y\n";
+        "<p>x <s><mark>a</mark></s> y</p>", "x [line-through]##a## y\n"
+            => "x [line-through]#{empty}##a### y\n";
+        "<p>x <s>b <u>a</u> c</s> y</p>", "x [line-through]#b [.underline]#a# c# y\n"
+            => "x [line-through]#b [.underline]##a## c# y\n";
+    } {
         check(html, pandoc, native);
     }
 }

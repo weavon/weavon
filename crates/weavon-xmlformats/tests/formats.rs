@@ -10,6 +10,8 @@ use weavon_ast::*;
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_xmlformats::{reader, writer};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn read(format: &str, text: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let Some(Reader::Text(reader)) = reader(format) else {
         return Err(Error::App("Missing reader.".into()));
@@ -115,29 +117,15 @@ fn native_jats_inline_formula_images_take_a_graphic_and_the_formula_alt_text()
             Target::new(url, ""),
         )])
     };
-    let word = |text: &str| Inline::Str(text.into());
     let mut context = Context::pure();
     context.set_compat_mode(weavon_core::CompatMode::Native);
     let doc = read("jats", input, &mut context)?;
-    assert_eq!(
-        doc.blocks,
-        [
-            image("total.svg", vec![]),
-            image(
-                "total.svg",
-                vec![
-                    word("17"),
-                    Inline::Space,
-                    word("plus"),
-                    Inline::Space,
-                    word("24")
-                ],
-            ),
-            image("plain.svg", vec![word("sum")]),
-            image("own.svg", vec![word("own"), Inline::Space, word("text")]),
-            Block::Para(vec![Inline::Math(MathType::InlineMath, "17+24".into())]),
-        ]
-    );
+    assert_rows! {
+        doc.blocks
+            => [image("total.svg", vec![]), image("total.svg", ast! { "17" _ "plus" _ "24" }),
+                image("plain.svg", ast! { "sum" }), image("own.svg", ast! { "own" _ "text" }),
+                Block::Para(ast! { Math InlineMath "17+24" })];
+    }
     let doc = read("jats", input, &mut Context::pure())?;
     let math = Inline::Math(MathType::InlineMath, "17+24".into());
     assert_eq!(doc.blocks, [Block::Para(vec![math])]);
@@ -309,17 +297,10 @@ fn jats_divs_choose_the_wrapper_from_the_child_blocks() {
 fn fragment_boundaries() {
     let mut context = Context::pure();
     for format in ["docbook", "jats", "bits"] {
-        assert_eq!(
-            read(format, "<!--x-->", &mut context).unwrap(),
-            Pandoc::default()
-        );
-        assert_eq!(
-            read(format, "one<x>two</x>three", &mut context)
-                .unwrap()
-                .blocks
-                .len(),
-            3
-        );
+        assert_rows! {
+            read(format, "<!--x-->", &mut context).unwrap() => Pandoc::default();
+            read(format, "one<x>two</x>three", &mut context).unwrap().blocks.len() => 3;
+        }
     }
     assert!(read("fb2", "<FictionBook/><FictionBook/>", &mut context).is_err());
 }
@@ -382,23 +363,14 @@ fn docbook_entities() {
         &mut Context::pure(),
     )
     .unwrap();
-    assert_eq!(
-        doc.blocks,
-        vec![Block::Para(vec![Inline::Str("\u{a0}©𝛂".into())])]
-    );
+    assert_rows! { doc.blocks => ast! { Para["\u{a0}©𝛂"] }; }
 }
 
 #[test]
 fn jats_prefers_tex_to_mathml() {
     let text = "<p><inline-formula><alternatives><math><msup><mi>x</mi><mn>2</mn></msup></math><tex-math><![CDATA[$x^3$]]></tex-math></alternatives></inline-formula></p>";
     let doc = read("jats", text, &mut Context::pure()).unwrap();
-    assert_eq!(
-        doc.blocks,
-        vec![Block::Para(vec![Inline::Math(
-            MathType::InlineMath,
-            "x^3".into()
-        )])]
-    );
+    assert_rows! { doc.blocks => ast! { Para[Math InlineMath "x^3"] }; }
 }
 
 #[test]
@@ -417,29 +389,11 @@ fn empty_mathml_formulas_match_the_oracle() {
     let empty = |kind| Some(Inline::Math(kind, "".into()));
     let inline = empty(MathType::InlineMath);
     let display = empty(MathType::DisplayMath);
-    for (format, before, after, expected, unread) in [
-        (
-            "docbook",
-            "<para>a<inlineequation>",
-            "</inlineequation></para>",
-            &inline,
-            &None,
-        ),
-        (
-            "docbook",
-            "<para>a<equation>",
-            "</equation></para>",
-            &display,
-            &None,
-        ),
-        (
-            "jats",
-            "<p>a<inline-formula>",
-            "</inline-formula></p>",
-            &inline,
-            &inline,
-        ),
-    ] {
+    for (format, before, after, expected, unread) in rows! {
+        "docbook", "<para>a<inlineequation>", "</inlineequation></para>", &inline => &None;
+        "docbook", "<para>a<equation>", "</equation></para>", &display => &None;
+        "jats", "<p>a<inline-formula>", "</inline-formula></p>", &inline => &inline;
+    } {
         let cases = (EMPTY.iter().map(|math| (math, expected)))
             .chain(UNREAD.iter().map(|math| (math, unread)))
             .chain(OTHER_NAMESPACE.iter().map(|math| (math, &None)));
@@ -465,18 +419,10 @@ fn the_selection_of_an_action_matches_the_oracle() {
         let math = format!(
             r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><maction selection="{selection}"><mi>a</mi><mi>b</mi></maction></math>"#
         );
-        for (format, input, unread) in [
-            (
-                "docbook",
-                format!("<para>x<inlineequation>{math}</inlineequation></para>"),
-                None,
-            ),
-            (
-                "jats",
-                format!("<p>x<inline-formula>{math}</inline-formula></p>"),
-                Some(""),
-            ),
-        ] {
+        for (format, input, unread) in rows! {
+            "docbook", format!("<para>x<inlineequation>{math}</inlineequation></para>") => None;
+            "jats", format!("<p>x<inline-formula>{math}</inline-formula></p>") => Some("");
+        } {
             let doc = read(format, &input, &mut Context::pure()).unwrap();
             let mut inlines = vec![Inline::Str("x".into())];
             inlines.extend(
@@ -489,33 +435,18 @@ fn the_selection_of_an_action_matches_the_oracle() {
 
 #[test]
 fn a_fence_in_a_script_or_an_index_does_not_stretch_as_in_the_oracle() {
-    for (content, tex) in [
-        ("<msup><mi>x</mi><mfenced/></msup>", "x^{()}"),
-        ("<msub><mi>x</mi><mfenced/></msub>", "x_{()}"),
-        (
-            "<msubsup><mi>x</mi><mfenced/><mfenced/></msubsup>",
-            "x_{()}^{()}",
-        ),
-        (
-            r#"<msup><mi>x</mi><mfenced open="[" close="]"/></msup>"#,
-            "x^{\\lbrack\\rbrack}",
-        ),
-        (
-            "<mroot><mi>a</mi><mrow><mo>|</mo><mi>x</mi><mo>|</mo></mrow></mroot>",
-            "\\sqrt[|x|]{a}",
-        ),
-    ] {
+    for (content, tex) in rows! {
+        "<msup><mi>x</mi><mfenced/></msup>" => "x^{()}";
+        "<msub><mi>x</mi><mfenced/></msub>" => "x_{()}";
+        "<msubsup><mi>x</mi><mfenced/><mfenced/></msubsup>" => "x_{()}^{()}";
+        r#"<msup><mi>x</mi><mfenced open="[" close="]"/></msup>"# => "x^{\\lbrack\\rbrack}";
+        "<mroot><mi>a</mi><mrow><mo>|</mo><mi>x</mi><mo>|</mo></mrow></mroot>" => "\\sqrt[|x|]{a}";
+    } {
         let math = format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{content}</math>"#);
-        for (format, input) in [
-            (
-                "docbook",
-                format!("<para><inlineequation>{math}</inlineequation></para>"),
-            ),
-            (
-                "jats",
-                format!("<p><inline-formula>{math}</inline-formula></p>"),
-            ),
-        ] {
+        for (format, input) in rows! {
+            "docbook" => format!("<para><inlineequation>{math}</inlineequation></para>");
+            "jats" => format!("<p><inline-formula>{math}</inline-formula></p>");
+        } {
             let doc = read(format, &input, &mut Context::pure()).unwrap();
             let expected = Inline::Math(MathType::InlineMath, tex.into());
             assert_eq!(
@@ -531,23 +462,13 @@ fn a_fence_in_a_script_or_an_index_does_not_stretch_as_in_the_oracle() {
 fn the_element_of_a_formula_sets_its_math_type_as_in_the_oracle() {
     let math =
         r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>x</mi></math>"#;
-    for (format, input, expected) in [
-        (
-            "docbook",
-            format!("<para><inlineequation>{math}</inlineequation></para>"),
-            Inline::Math(MathType::InlineMath, "x".into()),
-        ),
-        (
-            "jats",
-            format!("<p><inline-formula>{math}</inline-formula></p>"),
-            Inline::Math(MathType::InlineMath, "x".into()),
-        ),
-        (
-            "docbook",
-            format!("<para>{math}</para>"),
-            Inline::Str("x".into()),
-        ),
-    ] {
+    for (format, input, expected) in rows! {
+        "docbook", format!("<para><inlineequation>{math}</inlineequation></para>")
+            => Inline::Math(MathType::InlineMath, "x".into());
+        "jats", format!("<p><inline-formula>{math}</inline-formula></p>")
+            => Inline::Math(MathType::InlineMath, "x".into());
+        "docbook", format!("<para>{math}</para>") => Inline::Str("x".into());
+    } {
         let doc = read(format, &input, &mut Context::pure()).unwrap();
         assert_eq!(doc.blocks, [Block::Para(vec![expected])], "{input}");
     }
@@ -555,13 +476,7 @@ fn the_element_of_a_formula_sets_its_math_type_as_in_the_oracle() {
 
 #[test]
 fn jats_writes_math_for_each_variant() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Math(
-            MathType::InlineMath,
-            "x^2".into(),
-        )])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[Math InlineMath "x^2"] };
     let mut context = Context::pure();
     for format in ["jats", "jats_archiving", "jats_publishing"] {
         let text = write(format, &doc, &mut context).unwrap();
@@ -615,10 +530,7 @@ fn docbook_omits_titles_and_ids_on_procedures_and_substeps() {
         panic!("expected a paragraph and a substep list");
     };
     let (_, substeps) = &**bx;
-    assert_eq!(
-        substeps,
-        &[vec![Block::Para(vec![Inline::Str("D".into())])]]
-    );
+    assert_rows! { substeps => &[ast! { Para["D"] }]; }
 }
 
 #[test]
@@ -642,10 +554,7 @@ fn input_size_is_bounded() {
     let mut context = Context::pure();
     context.limits.max_input_size = 8;
     assert!(read("jats", "<p>hello</p>", &mut context).is_err());
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str("abcdefgh".into())])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["abcdefgh"] };
     assert!(write("tei", &doc, &mut context).is_err());
 }
 
@@ -730,9 +639,7 @@ fn writers_on_two_mib_stack() {
             let mut context = Context::pure();
             let nested = |depth| Pandoc {
                 blocks: vec![
-                    (0..depth).fold(Block::Para(vec![Inline::Str("x".into())]), |b, _| {
-                        Block::BlockQuote(vec![b])
-                    }),
+                    (0..depth).fold(Block::Para(ast! { "x" }), |b, _| Block::BlockQuote(vec![b])),
                 ],
                 ..Pandoc::default()
             };
@@ -794,18 +701,14 @@ fn native_fb2_keeps_table_rows_and_columns() -> weavon_core::Result<()> {
     let [Block::Table(table)] = section.1.as_slice() else {
         panic!("Missing stock table");
     };
-    assert_eq!(table.attr.id, "counts");
-    assert_eq!(table.col_specs.len(), 3);
-    assert_eq!(table.head.rows[0].cells[0].col_span, 3);
-    assert_eq!(table.bodies[0].body[0].cells[0].row_span, 2);
-    assert_eq!(
-        table.bodies[0].body[0].cells[2].align,
-        Alignment::AlignRight
-    );
-    assert_eq!(
-        table.bodies[0].body[1].cells[1].content,
-        [Block::Plain(vec![Inline::Str("24".into())])]
-    );
+    assert_rows! {
+        table.attr.id => "counts";
+        table.col_specs.len() => 3;
+        table.head.rows[0].cells[0].col_span => 3;
+        table.bodies[0].body[0].cells[0].row_span => 2;
+        table.bodies[0].body[0].cells[2].align => Alignment::AlignRight;
+        table.bodies[0].body[1].cells[1].content => [Block::Plain(ast! { "24" })];
+    }
 
     context.set_compat_mode(weavon_core::CompatMode::Pandoc);
     let doc = read("fb2", input, &mut context)?;
@@ -840,10 +743,7 @@ fn fb2_writer_budgets_decoded_resources() {
         },
     );
     let image = Inline::image(Attr::default(), vec![], Target::new("image", ""));
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![image.clone(), image])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[(image.clone()) image] };
     assert!(write("fb2", &doc, &mut context).is_err());
 }
 
@@ -890,10 +790,7 @@ fn docbook_cals_keeps_cell_spans() {
 
 #[test]
 fn writers_escape_xml_text() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str("'\"<&>".into())])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["'\"<&>"] };
     let mut context = Context::pure();
     for format in [
         "docbook4",
@@ -917,27 +814,17 @@ fn writers_escape_xml_text() {
 
 #[test]
 fn docbook_widest_row_sets_column_count() {
-    for (group, expected) in [
-        (
-            "<tgroup cols='2'><row><entry/><entry/><entry>kept</entry></row></tgroup>",
-            3,
-        ),
-        ("<tgroup cols='4'><row><entry/><entry/></row></tgroup>", 2),
-        (
-            "<tgroup cols='2'><colspec colwidth='1*'/><colspec colwidth='1*'/><colspec colwidth='2*'/><row><entry/></row></tgroup>",
-            3,
-        ),
-        ("<tgroup cols='2'><tbody/></tgroup>", 0),
-        (
-            "<thead><tr><th/><th/><th/></tr></thead><tbody><tr><td/></tr></tbody>",
-            3,
-        ),
-        ("<tgroup cols='2'><colspec/><row><entry/></row></tgroup>", 1),
-        (
-            "<tgroup cols='3'><colspec align='left'/><colspec align='right'/><row><entry/></row></tgroup>",
-            1,
-        ),
-    ] {
+    for (group, expected) in rows! {
+        "<tgroup cols='2'><row><entry/><entry/><entry>kept</entry></row></tgroup>" => 3;
+        "<tgroup cols='4'><row><entry/><entry/></row></tgroup>" => 2;
+        "<tgroup cols='2'><colspec colwidth='1*'/><colspec colwidth='1*'/><colspec colwidth='2*'/><row><entry/></row></tgroup>"
+            => 3;
+        "<tgroup cols='2'><tbody/></tgroup>" => 0;
+        "<thead><tr><th/><th/><th/></tr></thead><tbody><tr><td/></tr></tbody>" => 3;
+        "<tgroup cols='2'><colspec/><row><entry/></row></tgroup>" => 1;
+        "<tgroup cols='3'><colspec align='left'/><colspec align='right'/><row><entry/></row></tgroup>"
+            => 1;
+    } {
         let doc = read(
             "docbook",
             &format!("<table>{group}</table>"),
@@ -949,10 +836,7 @@ fn docbook_widest_row_sets_column_count() {
         };
         assert_eq!(table.col_specs.len(), expected, "{group}");
         if group.contains("kept") {
-            assert_eq!(
-                table.bodies[0].body[0].cells[2].content,
-                vec![plain("kept")]
-            );
+            assert_rows! { table.bodies[0].body[0].cells[2].content => ast! { Plain["kept"] }; }
         }
         if group.contains("2*") {
             assert_eq!(
@@ -977,26 +861,16 @@ fn para(value: &str) -> Block {
 
 #[test]
 fn jats_back_sections_and_references() {
-    for (xml, expected) in [
-        (
-            "<back><ack><title>Ack</title><p>x</p></ack></back>",
-            vec![2],
-        ),
-        ("<back><sec><title>S</title></sec></back>", vec![2]),
-        ("<ack><sec><title>S</title></sec></ack>", vec![2]),
-        (
-            "<back><app-group><app><title>A</title></app></app-group></back>",
-            vec![3],
-        ),
-        (
-            "<article><body><sec><title>S</title></sec></body><back><sec><title>B</title></sec></back></article>",
-            vec![1, 2],
-        ),
-        (
-            "<back><ref-list><title>R</title></ref-list><sec><ref-list><title>S</title></ref-list></sec></back>",
-            vec![1, 1],
-        ),
-    ] {
+    for (xml, expected) in rows! {
+        "<back><ack><title>Ack</title><p>x</p></ack></back>" => vec![2];
+        "<back><sec><title>S</title></sec></back>" => vec![2];
+        "<ack><sec><title>S</title></sec></ack>" => vec![2];
+        "<back><app-group><app><title>A</title></app></app-group></back>" => vec![3];
+        "<article><body><sec><title>S</title></sec></body><back><sec><title>B</title></sec></back></article>"
+            => vec![1, 2];
+        "<back><ref-list><title>R</title></ref-list><sec><ref-list><title>S</title></ref-list></sec></back>"
+            => vec![1, 1];
+    } {
         let doc = read("jats", xml, &mut Context::pure()).unwrap();
         let levels = doc
             .blocks
@@ -1049,18 +923,12 @@ fn jats_boxed_text_skips_title() {
 
 #[test]
 fn xml_link_target_fallbacks() {
-    for (format, xml, urls) in [
-        (
-            "docbook",
-            "<para><link>x</link><ulink>y</ulink><link href=''>z</link></para>",
-            vec!["#", "", ""],
-        ),
-        (
-            "jats",
-            "<p xmlns:z='http://www.w3.org/1999/xlink'><ext-link>x</ext-link><ext-link href='y'>y</ext-link><ext-link xlink:href='u'>u</ext-link><ext-link z:href='z' z:title='Z'>z</ext-link><ext-link rid='id'/></p>",
-            vec!["#", "#", "#", "z", "#id"],
-        ),
-    ] {
+    for (format, xml, urls) in rows! {
+        "docbook", "<para><link>x</link><ulink>y</ulink><link href=''>z</link></para>"
+            => vec!["#", "", ""];
+        "jats", "<p xmlns:z='http://www.w3.org/1999/xlink'><ext-link>x</ext-link><ext-link href='y'>y</ext-link><ext-link xlink:href='u'>u</ext-link><ext-link z:href='z' z:title='Z'>z</ext-link><ext-link rid='id'/></p>"
+            => vec!["#", "#", "#", "z", "#id"];
+    } {
         let doc = read(format, xml, &mut Context::pure()).unwrap();
         let Block::Para(lines) = &doc.blocks[0] else {
             unreachable!()
@@ -1109,46 +977,27 @@ fn docbook_xref_labels() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    let str_ = |value: &str| Inline::Str(value.into());
-    assert_eq!(
-        labels,
-        vec![
-            vec![str_("???")],
-            vec![str_("???")],
-            vec![str_("Figure"), Inline::Space, str_("title")],
-            vec![str_("para_title")],
-            vec![str_("note_title")],
-            vec![str_("step_title")],
-            vec![str_("anchor_title")],
-        ]
-    );
+    assert_rows! {
+        labels
+            => vec![ast! { "???" }, ast! { "???" }, ast! { "Figure" _ "title" },
+                ast! { "para_title" }, ast! { "note_title" }, ast! { "step_title" },
+                ast! { "anchor_title" }];
+    }
 }
 
 #[test]
 fn docbook_author_metadata_shapes() {
     let name = |text: &str| MetaValue::MetaInlines(vec![Inline::Str(text.into())]);
-    for (xml, expected) in [
-        (
-            "<info><author><firstname>J</firstname></author><author><firstname>K</firstname></author></info>",
-            name("K"),
-        ),
-        (
-            "<info><authorgroup><author><firstname>J</firstname></author></authorgroup></info>",
-            MetaValue::MetaList(vec![name("J")]),
-        ),
-        (
-            "<article><author><firstname>J</firstname><surname>D</surname></author></article>",
-            MetaValue::MetaInlines(vec![
-                Inline::Str("J".into()),
-                Inline::Space,
-                Inline::Str("D".into()),
-            ]),
-        ),
-        (
-            "<info><author><personname><firstname>J</firstname><surname>D</surname></personname></author></info>",
-            name("JD"),
-        ),
-    ] {
+    for (xml, expected) in rows! {
+        "<info><author><firstname>J</firstname></author><author><firstname>K</firstname></author></info>"
+            => name("K");
+        "<info><authorgroup><author><firstname>J</firstname></author></authorgroup></info>"
+            => MetaValue::MetaList(vec![name("J")]);
+        "<article><author><firstname>J</firstname><surname>D</surname></author></article>"
+            => MetaValue::MetaInlines(ast! { "J" _ "D" });
+        "<info><author><personname><firstname>J</firstname><surname>D</surname></personname></author></info>"
+            => name("JD");
+    } {
         let doc = read("docbook", xml, &mut Context::pure()).unwrap();
         assert_eq!(doc.meta.get("author"), Some(&expected), "{xml}");
     }
@@ -1158,32 +1007,17 @@ fn docbook_author_metadata_shapes() {
 fn docbook_block_and_emphasis_elements() {
     let input = "<para>a<emphasis role='bold'>b</emphasis><emphasis role='underline'>u</emphasis><note><para>n</para></note><bridgehead>T</bridgehead><literallayout>x\n  y</literallayout>z</para><formalpara><title>F</title><para>f</para></formalpara><sidebar><title>S</title><para>s</para></sidebar><abstract><para>p</para></abstract><glosslist><glossentry><glossterm>t</glossterm><glossdef><para>d</para></glossdef></glossentry></glosslist><qandaset><qandaentry><question><para>q</para></question><answer><para>a</para></answer></qandaentry></qandaset>";
     let doc = read("docbook", input, &mut Context::pure()).unwrap();
-    let str_ = |value: &str| Inline::Str(value.into());
-    let strong = |value| Inline::Strong(vec![str_(value)]);
     let div = |class: &str, blocks| Block::div(Attr::new("", vec![class.into()], vec![]), blocks);
-    assert_eq!(
-        doc.blocks,
-        vec![
-            Block::Para(vec![
-                str_("a"),
-                strong("b"),
-                Inline::Underline(vec![str_("u")])
-            ]),
-            div("note", vec![div("title", vec![]), para("n")]),
-            Block::Para(vec![strong("T")]),
-            Block::LineBlock(vec![vec![str_("x")], vec![str_("\u{a0}\u{a0}y")]]),
-            para("z"),
-            div(
-                "formalpara",
-                vec![div("title", vec![plain("F")]), para("f")]
-            ),
-            div("sidebar", vec![div("title", vec![plain("S")]), para("s")]),
-            Block::BlockQuote(vec![para("p")]),
-            Block::DefinitionList(vec![(vec![str_("t")], vec![vec![para("d")]])]),
-            Block::Para(vec![strong("Q:"), str_(" q")]),
-            Block::Para(vec![strong("A:"), str_(" a")]),
-        ]
-    );
+    assert_rows! {
+        doc.blocks
+            => ast! { Para["a" Strong["b"] Underline["u"]]
+                div("note", ast! { div("title", vec![]) Para["n"] }) Para[Strong["T"]]
+                LineBlock[["x"] ["\u{a0}\u{a0}y"]] Para["z"]
+                div("formalpara", ast! { div("title", ast! { Plain["F"] }) Para["f"] })
+                div("sidebar", ast! { div("title", ast! { Plain["S"] }) Para["s"] })
+                BlockQuote[Para["p"]] DefinitionList[["t"] ([Para["d"]])] Para[Strong["Q:"] " q"]
+                Para[Strong["A:"] " a"] };
+    }
 }
 
 #[test]
@@ -1251,7 +1085,7 @@ fn fb2_writer_budgets_generated_prefixes() {
     let mut context = Context::pure();
     context.limits.max_input_size = 100;
     let nested = |wrap: fn(Vec<Block>) -> Block| {
-        (0..12).fold(para("x"), |block, _| wrap(vec![para("x"), block]))
+        (0..12).fold(para("x"), |block, _| wrap(ast! { Para["x"] block }))
     };
     for block in [
         nested(|blocks| Block::BulletList(vec![blocks])),
@@ -1329,16 +1163,10 @@ fn jats_element_citations_list_cited_references_in_metadata_order() {
     );
     let doc = Pandoc {
         meta,
-        blocks: vec![
-            Block::Para(vec![Inline::cite(vec![cite("b"), cite("c")], Vec::new())]),
-            Block::div(
-                Attr::new("refs", Vec::new(), Vec::new()),
-                vec![Block::div(
-                    Attr::new("ref-b", Vec::new(), Vec::new()),
-                    vec![para("B")],
-                )],
-            ),
-        ],
+        blocks: ast! {
+            Para[(Inline::cite(vec![cite("b"), cite("c")], Vec::new()))]
+            Div {"refs"} [Div {"ref-b"} [Para["B"]]]
+        },
     };
     let mut options = WriterOptions::default();
     options
@@ -1367,26 +1195,16 @@ fn jats_element_citations_list_cited_references_in_metadata_order() {
 fn docbook_gives_the_title_only_to_inline_images() {
     let image = Inline::image(
         Attr::default(),
-        vec![Inline::Str("Alt".into())],
+        ast! { "Alt" },
         Target::new("a.jpg", "Title"),
     );
-    let inline = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![image.clone()])],
-    };
+    let inline = doc! { Para[(image.clone())] };
     assert!(
         write("docbook5", &inline, &mut Context::pure())
             .unwrap()
             .contains("<objectinfo>")
     );
-    let figure = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::figure(
-            Attr::default(),
-            Caption::default(),
-            vec![Block::Plain(vec![image])],
-        )],
-    };
+    let figure = doc! { Figure[Plain[image]] };
     assert!(
         !write("docbook5", &figure, &mut Context::pure())
             .unwrap()
@@ -1403,20 +1221,13 @@ fn prefixes_ids_and_numbers_jats_sections() {
             vec![Inline::Str(id.into())],
         )
     };
-    let doc = Pandoc {
-        blocks: vec![
-            header(1, "a", vec![]),
-            header(2, "b", vec![]),
-            Block::Para(vec![Inline::link(
-                Attr::default(),
-                vec![Inline::Str("Link".into())],
-                Target::new("#a", ""),
-            )]),
-            header(1, "c", vec!["unnumbered".into()]),
-            header(1, "d", vec![]),
-            header(3, "e", vec![]),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        header(1, "a", vec![])
+        header(2, "b", vec![])
+        Para[Link["Link"] -> "#a"]
+        header(1, "c", vec!["unnumbered".into()])
+        header(1, "d", vec![])
+        header(3, "e", vec![])
     };
     let mut options = WriterOptions::default();
     options.identifier_prefix = "p-".into();
@@ -1461,29 +1272,13 @@ fn escapes_prefixed_ids_and_reads_unnumbered_from_the_heading() {
         Attr::new(id, classes.iter().map(|c| (*c).into()).collect(), vec![])
     };
     let header = |level, a, text: &str| Block::header(level, a, vec![Inline::Str(text.into())]);
-    let doc = Pandoc {
-        blocks: vec![
-            header(1, attr("1h&x", &[]), "H"),
-            Block::Para(vec![
-                Inline::span(attr("x&y", &[]), vec![Inline::Str("s".into())]),
-                Inline::link(
-                    Attr::default(),
-                    vec![Inline::Str("l".into())],
-                    Target::new("#1h&x", ""),
-                ),
-            ]),
-            header(2, attr("b", &["z"]), "B"),
-            header(2, attr("c", &["z", "unnumbered"]), "C"),
-            Block::div(
-                attr("dv", &["section", "unnumbered"]),
-                vec![header(1, attr("", &["y"]), "D")],
-            ),
-            Block::div(
-                attr("ev", &["section"]),
-                vec![header(1, attr("", &["unnumbered"]), "E")],
-            ),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        header(1, attr("1h&x", &[]), "H")
+        Para[(Inline::span(attr("x&y", &[]), ast! { "s" })) Link["l"] -> "#1h&x"]
+        header(2, attr("b", &["z"]), "B")
+        header(2, attr("c", &["z", "unnumbered"]), "C")
+        (Block::div(attr("dv", &["section", "unnumbered"]), vec![header(1, attr("", &["y"]), "D")]))
+        (Block::div(attr("ev", &["section"]), vec![header(1, attr("", &["unnumbered"]), "E")]))
     };
     let jats = r#"<sec id="p&lt;&amp;&gt;&quot;-U0031hU0026x">
   <label>1</label>
@@ -1639,25 +1434,13 @@ fn jats_places_bibliography_title_and_reference_fields_in_back() {
     );
     let doc = Pandoc {
         meta,
-        blocks: vec![
-            Block::Para(vec![Inline::cite(
-                vec![Citation {
-                    id: "b".into(),
-                    prefix: vec![],
-                    suffix: vec![],
-                    mode: CitationMode::NormalCitation,
-                    note_num: 0,
-                    hash: 0,
-                }],
-                vec![Inline::Str("Citation".into())],
-            )]),
-            Block::header(
-                1,
-                Attr::new("bibliography", vec![], vec![]),
-                vec![Inline::Str("Works".into())],
-            ),
-            Block::div(Attr::new("refs", vec![], vec![]), vec![]),
-        ],
+        blocks: ast! {
+            Para[(Inline::cite(vec![Citation { id: "b".into(), prefix: vec![], suffix: vec![],
+                mode: CitationMode::NormalCitation, note_num: 0, hash: 0, }],
+                ast! { "Citation" }))]
+            Header 1 {"bibliography"} ["Works"]
+            Div {"refs"} []
+        },
     };
     let mut options = WriterOptions::default();
     options.template = Some(
@@ -1688,27 +1471,10 @@ fn jats_places_bibliography_title_and_reference_fields_in_back() {
 
 #[test]
 fn jats_keeps_nested_references_in_their_section() {
-    let doc = Pandoc {
-        blocks: vec![
-            Block::header(
-                1,
-                Attr::new("research", vec![], vec![]),
-                vec![Inline::Str("Research".into())],
-            ),
-            Block::header(
-                2,
-                Attr::new("sources", vec![], vec![]),
-                vec![Inline::Str("Sources".into())],
-            ),
-            Block::div(
-                Attr::new("refs", vec![], vec![]),
-                vec![Block::div(
-                    Attr::new("ref-a", vec![], vec![]),
-                    vec![para("Entry.")],
-                )],
-            ),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        Header 1 {"research"} ["Research"]
+        Header 2 {"sources"} ["Sources"]
+        Div {"refs"} [Div {"ref-a"} [Para["Entry."]]]
     };
     let output = write_with("jats", &doc, &WriterOptions::default());
     assert!(output.contains("<title>Research</title>"));
@@ -1748,31 +1514,14 @@ fn tei_image_lengths_are_never_infinite() {
 
 #[test]
 fn fb2_small_capitals_show_in_capitals() {
-    use weavon_ast::{Attr, Block, Inline, Target};
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::SmallCaps(vec![
-            Inline::Str("ab".into()),
-            Inline::Emph(vec![Inline::SmallCaps(vec![Inline::Str("cd".into())])]),
-            Inline::Str("ef".into()),
-            Inline::Image(Box::new((
-                Attr::default(),
-                vec![Inline::Str("alt".into())],
-                Target::new("missing.png", ""),
-            ))),
-        ])])],
-        ..Pandoc::default()
+    let doc = doc! {
+        Para[SmallCaps["ab" Emph[SmallCaps["cd"]] "ef" Image["alt"] -> "missing.png"]]
     };
     let xml = write("fb2", &doc, &mut Context::pure()).unwrap();
     assert!(xml.contains("AB<emphasis>CD</emphasis>EF"), "{xml}");
     assert!(xml.contains("ALT"), "{xml}");
     // The flag ends with the small capitals.
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![
-            Inline::SmallCaps(vec![Inline::Str("x".into())]),
-            Inline::Str("y".into()),
-        ])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[SmallCaps["x"] "y"] };
     let xml = write("fb2", &doc, &mut Context::pure()).unwrap();
     assert!(xml.contains("Xy"), "{xml}");
 }
@@ -1780,7 +1529,7 @@ fn fb2_small_capitals_show_in_capitals() {
 #[test]
 fn fb2_nested_small_capitals_take_linear_time() {
     use std::time::{Duration, Instant};
-    use weavon_ast::{Block, Inline};
+    use weavon_ast::Inline;
     // Each level copied and walked its whole subtree: quadratic work.
     let worker = std::thread::Builder::new()
         .stack_size(256 << 20)
@@ -1789,10 +1538,7 @@ fn fb2_nested_small_capitals_take_linear_time() {
             for _ in 0..3000 {
                 inline = Inline::SmallCaps(vec![Inline::Str("a".into()), inline]);
             }
-            let doc = Pandoc {
-                blocks: vec![Block::Para(vec![inline])],
-                ..Pandoc::default()
-            };
+            let doc = doc! { Para[inline] };
             let mut context = Context::pure();
             context.limits.max_nesting_depth = 10_000;
             let start = Instant::now();
@@ -1823,7 +1569,7 @@ fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
     );
     let doc = Pandoc {
         meta,
-        blocks: vec![Block::Para(vec![Inline::Str("text".into())])],
+        blocks: ast! { Para["text"] },
     };
     let compat = write("fb2", &doc, &mut Context::pure()).unwrap();
     assert!(!compat.contains("<keywords>"), "{compat}");
@@ -1843,26 +1589,14 @@ fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
 
 #[test]
 fn docbook_indents_the_body_at_each_place_of_a_template() {
-    let doc = Pandoc {
-        blocks: vec![
-            para("one"),
-            Block::code_block(Attr::default(), "a\n b".into()),
-        ],
-        ..Default::default()
-    };
+    let doc = doc! { Para["one"] CodeBlock "a\n b" };
     let indented = "  <para>\n    one\n  </para>\n  <programlisting>\na\n b\n</programlisting>\n";
     let plain = "<para>\n  one\n</para>\n<programlisting>\na\n b\n</programlisting>\n";
-    for (template, expected) in [
-        ("<a>\n  $body$\n</a>\n", format!("<a>\n{indented}</a>\n")),
-        (
-            "<a>\n$if(body)$\n  $body$\n$endif$\n</a>\n",
-            format!("<a>\n{indented}</a>\n"),
-        ),
-        (
-            "<a>\n  $body$\n$body$\n</a>\n",
-            format!("<a>\n{indented}{plain}</a>\n"),
-        ),
-    ] {
+    for (template, expected) in rows! {
+        "<a>\n  $body$\n</a>\n" => format!("<a>\n{indented}</a>\n");
+        "<a>\n$if(body)$\n  $body$\n$endif$\n</a>\n" => format!("<a>\n{indented}</a>\n");
+        "<a>\n  $body$\n$body$\n</a>\n" => format!("<a>\n{indented}{plain}</a>\n");
+    } {
         let mut options = WriterOptions::default();
         options.template = Some(
             weavon_templates::Template::compile::<String>("t", template, 8, &mut |path| {
@@ -1882,10 +1616,7 @@ fn docbook_indents_the_body_at_each_place_of_a_template() {
 fn a_raw_block_of_an_unknown_format_shows_no_other_block() {
     let raw = Block::raw_block(Format::new("\u{f8ff}weavon-source-block"), "1".into());
     for name in ["docbook5", "jats", "tei"] {
-        let mut doc = Pandoc {
-            blocks: vec![Block::div(Attr::default(), Vec::new()), para("one")],
-            ..Default::default()
-        };
+        let mut doc = doc! { Div[] Para["one"] };
         let expected = write_with(name, &doc, &WriterOptions::default());
         doc.blocks[0] = Block::div(Attr::default(), vec![raw.clone()]);
         assert_eq!(
@@ -1905,8 +1636,8 @@ fn a_raw_block_of_an_unknown_format_shows_no_other_block() {
 #[test]
 fn docbook_uses_literallayout_for_line_break_in_image_citation_affixes() {
     for (prefix, suffix) in [
-        (vec![Inline::Str("a".into()), Inline::LineBreak], vec![]),
-        (vec![], vec![Inline::Str("a".into()), Inline::LineBreak]),
+        (ast! { "a" LineBreak }, vec![]),
+        (vec![], ast! { "a" LineBreak }),
     ] {
         let cite = Inline::Cite(Box::new((
             vec![Citation {
@@ -1917,18 +1648,11 @@ fn docbook_uses_literallayout_for_line_break_in_image_citation_affixes() {
                 note_num: 1,
                 hash: 0,
             }],
-            vec![Inline::Str("t".into())],
+            ast! { "t" },
         )));
-        let doc = Pandoc {
-            blocks: vec![Block::Para(vec![Inline::Image(Box::new((
-                Attr::default(),
-                vec![cite],
-                Target {
-                    url: "i.png".into(),
-                    title: Default::default(),
-                },
-            )))])],
-            ..Default::default()
+        let doc = doc! {
+            Para[(Inline::Image(Box::new((Attr::default(), vec![cite],
+                Target { url: "i.png".into(), title: Default::default(), }))))]
         };
         let out = write("docbook5", &doc, &mut Context::pure()).unwrap();
         assert!(

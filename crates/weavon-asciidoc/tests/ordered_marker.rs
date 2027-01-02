@@ -7,6 +7,8 @@
 //! Native mode also escapes a `Plain` block on its own lines, and any text
 //! that Asciidoctor reads as an ordered list.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, check, from_html, from_native, from_native_block, write};
@@ -29,19 +31,16 @@ fn check_modes(doc: &Pandoc, compat: &str, native: &str) {
 
 #[test]
 fn a_paragraph_that_starts_with_a_marker() {
-    for (inlines, expected) in [
-        (r#"Str "1.",Space,Str "x""#, "{empty}1. x\n"),
-        (r#"Str "a.",Space,Str "x""#, "{empty}a. x\n"),
-        (r#"Str "iv)",Space,Str "x""#, "{empty}iv) x\n"),
-        (r#"Str "(B)",Space,Str "x""#, "{empty}(B) x\n"),
-        (r#"Str "MCMXCIX.",Space,Str "x""#, "{empty}MCMXCIX. x\n"),
-        (r#"Str "1.",SoftBreak,Str "x""#, "{empty}1. x\n"),
-        (r#"Space,Str "1.",Space,Str "x""#, "{empty} 1. x\n"),
-        (
-            r#"Span ("",[],[]) [Str "1"],Str ".",Space,Str "x""#,
-            "{empty}1. x\n",
-        ),
-    ] {
+    for (inlines, expected) in rows! {
+        r#"Str "1.",Space,Str "x""# => "{empty}1. x\n";
+        r#"Str "a.",Space,Str "x""# => "{empty}a. x\n";
+        r#"Str "iv)",Space,Str "x""# => "{empty}iv) x\n";
+        r#"Str "(B)",Space,Str "x""# => "{empty}(B) x\n";
+        r#"Str "MCMXCIX.",Space,Str "x""# => "{empty}MCMXCIX. x\n";
+        r#"Str "1.",SoftBreak,Str "x""# => "{empty}1. x\n";
+        r#"Space,Str "1.",Space,Str "x""# => "{empty} 1. x\n";
+        r#"Span ("",[],[]) [Str "1"],Str ".",Space,Str "x""# => "{empty}1. x\n";
+    } {
         check(&from_native(inlines), WrapOption::WrapNone, expected);
     }
 }
@@ -82,13 +81,10 @@ fn native_mode_escapes_what_asciidoctor_reads_as_a_list() {
 
 #[test]
 fn native_mode_escapes_a_dash_that_asciidoctor_reads_as_a_bullet() {
-    for (inlines, compat) in [
-        (r#"Str "-",Space,Str "x""#, "- x\n"),
-        (
-            r#"Str "-",Space,Str "[x]",Space,Str "x""#,
-            "- ++[++x++]++ x\n",
-        ),
-    ] {
+    for (inlines, compat) in rows! {
+        r#"Str "-",Space,Str "x""# => "- x\n";
+        r#"Str "-",Space,Str "[x]",Space,Str "x""# => "- ++[++x++]++ x\n";
+    } {
         check_modes(&from_native(inlines), compat, &format!("{{empty}}{compat}"));
     }
     check_modes(
@@ -96,16 +92,13 @@ fn native_mode_escapes_a_dash_that_asciidoctor_reads_as_a_bullet() {
         "* a\n+\n- x\n",
         "* a\n+\n{empty}- x\n",
     );
-    for (doc, expected) in [
-        (from_native(r#"Str "--",Space,Str "x""#), "-- x\n"),
-        (from_native(r#"Str "-x""#), "-x\n"),
-        (from_native(r#"Str "-""#), "-\n"),
-        (from_html("<ul><li>- x</li></ul>"), "* - x\n"),
-        (
-            from_html("<table><tr><td>- x</td></tr></table>"),
-            "[cols=\"\",]\n|===\n|- x\n|===\n",
-        ),
-    ] {
+    for (doc, expected) in rows! {
+        from_native(r#"Str "--",Space,Str "x""#) => "-- x\n";
+        from_native(r#"Str "-x""#) => "-x\n";
+        from_native(r#"Str "-""#) => "-\n";
+        from_html("<ul><li>- x</li></ul>") => "* - x\n";
+        from_html("<table><tr><td>- x</td></tr></table>") => "[cols=\"\",]\n|===\n|- x\n|===\n";
+    } {
         check_modes(&doc, expected, expected);
     }
 }
@@ -120,43 +113,24 @@ fn native_mode_escapes_the_other_markers_of_asciidoctor() {
             &format!("{{empty}}{compat}"),
         );
     }
-    for (doc, expected) in [
-        (
-            from_native(r#"Str "\8226\8226",Space,Str "x""#),
-            "\u{2022}\u{2022} x\n",
-        ),
-        (from_native(r#"Str "\8226x""#), "\u{2022}x\n"),
-        (from_native(r#"Str "Ivy)",Space,Str "x""#), "Ivy) x\n"),
-    ] {
+    for (doc, expected) in rows! {
+        from_native(r#"Str "\8226\8226",Space,Str "x""#) => "\u{2022}\u{2022} x\n";
+        from_native(r#"Str "\8226x""#) => "\u{2022}x\n";
+        from_native(r#"Str "Ivy)",Space,Str "x""#) => "Ivy) x\n";
+    } {
         check_modes(&doc, expected, expected);
     }
 }
 
 #[test]
 fn native_mode_escapes_a_description_list_delimiter() {
-    for (inlines, compat, native) in [
-        (
-            r#"Str "term::",Space,Str "def""#,
-            "term:: def\n",
-            "term::{empty} def\n",
-        ),
-        (
-            r#"Str "a",Space,Str "b;;",Space,Str "c""#,
-            "a b;; c\n",
-            "a b;;{empty} c\n",
-        ),
-        (
-            r#"Str "x",Space,Str "::",Space,Str "y""#,
-            "x :: y\n",
-            "x ::{empty} y\n",
-        ),
-        (r#"Str "a::::""#, "a::::\n", "a::::{empty}\n"),
-        (
-            r#"Str "a:::",LineBreak,Str "b""#,
-            "a::: +\nb\n",
-            "a:::{empty} +\nb\n",
-        ),
-    ] {
+    for (inlines, compat, native) in rows! {
+        r#"Str "term::",Space,Str "def""#, "term:: def\n" => "term::{empty} def\n";
+        r#"Str "a",Space,Str "b;;",Space,Str "c""#, "a b;; c\n" => "a b;;{empty} c\n";
+        r#"Str "x",Space,Str "::",Space,Str "y""#, "x :: y\n" => "x ::{empty} y\n";
+        r#"Str "a::::""#, "a::::\n" => "a::::{empty}\n";
+        r#"Str "a:::",LineBreak,Str "b""#, "a::: +\nb\n" => "a:::{empty} +\nb\n";
+    } {
         check_modes(&from_native(inlines), compat, native);
     }
     for (inlines, expected) in [

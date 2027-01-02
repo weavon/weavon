@@ -8,11 +8,13 @@
 
 use weavon_ast::{
     Attr, Block, Cell, ColSpec, ColWidth, Inline, MathType, MetaValue, Pandoc, Row, Table,
-    TableBody, Target,
+    TableBody,
 };
 use weavon_core::{
     Context, Error, LogMessage, MediaItem, Reader, ReaderOptions, Sources, WriterOptions,
 };
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 fn read(text: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let Reader::Text(reader) = weavon_rtf::reader("rtf").unwrap() else {
@@ -48,39 +50,20 @@ fn native_rtf_keeps_named_joiners_and_direction_marks() {
         read(unicode, &mut native).unwrap().blocks,
     );
     let mut compat = Context::pure().with_compat(weavon_core::CompatMode::Pandoc);
-    assert_eq!(
-        read(named, &mut compat).unwrap().blocks,
-        [
-            Block::Para(vec![Inline::Str("میروم".into())]),
-            Block::Para(vec![Inline::Str("क्ष".into())]),
-            Block::Para(vec![Inline::Str("ABC".into())]),
-        ],
-    );
+    assert_rows! {
+        read(named, &mut compat).unwrap().blocks
+            => [Block::Para(ast! { "میروم" }), Block::Para(ast! { "क्ष" }),
+                Block::Para(ast! { "ABC" })];
+    }
 }
 
 #[test]
 fn reads_character_runs_and_unicode() {
     let input = r"{\rtf1 a{\b b{\i c}d}e\uc2\u55357??\u56832??\par X\u945\tab Y}";
     let doc = read(input, &mut Context::pure()).unwrap();
-    assert_eq!(
-        doc.blocks,
-        vec![
-            Block::Para(vec![
-                Inline::Str("a".into()),
-                Inline::Strong(vec![
-                    Inline::Str("b".into()),
-                    Inline::Emph(vec![Inline::Str("c".into())]),
-                    Inline::Str("d".into()),
-                ]),
-                Inline::Str("e😀".into()),
-            ]),
-            Block::Para(vec![
-                Inline::Str("Xα".into()),
-                Inline::Space,
-                Inline::Str("Y".into())
-            ]),
-        ]
-    );
+    assert_rows! {
+        doc.blocks => ast! { Para["a" Strong["b" Emph["c"] "d"] "e😀"] Para["Xα" _ "Y"] };
+    }
 }
 
 #[test]
@@ -108,10 +91,7 @@ fn native_keeps_explicit_rtf_paragraph_direction() {
 
 #[test]
 fn writes_fragment_and_round_trips_punctuation() {
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::Str("a’—é😀".into())])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["a’—é😀"] };
     let mut context = Context::pure();
     let bytes = write(&doc, &mut context).unwrap();
     assert_eq!(bytes, b"{\\pard \\ql \\f0 \\fs24 \\sa180 \\li0 \\fi0 a\\u8217'\\u8212-\\u233 ?\\u55357 ?\\u56832 ?\\par}\n");
@@ -125,14 +105,13 @@ fn writes_fragment_and_round_trips_punctuation() {
 
 #[test]
 fn code_blocks_omit_one_final_newline() {
-    let cases = [
+    for (input, body) in [
         ("", ""),
         ("x", "x"),
         ("x\n", "x"),
         ("x\ny\n", "x\\line\ny"),
         ("x\n\n", "x\\line\n"),
-    ];
-    for (input, body) in cases {
+    ] {
         let doc = Pandoc {
             blocks: vec![Block::code_block(Attr::default(), input.into())],
             ..Pandoc::default()
@@ -226,14 +205,7 @@ fn renders_embedded_png_with_dimensions() {
             contents: png,
         },
     );
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::image(
-            Attr::new("", vec![], vec![("width".into(), "2in".into())]),
-            vec![],
-            Target::new("p.png", ""),
-        )])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[Image {"", "width" = "2in"} [] -> "p.png"] };
     let rtf = String::from_utf8(write(&doc, &mut ctx).unwrap()).unwrap();
     assert!(rtf.contains(r"\pict\pngblip\picw96\pich48\picwgoal2880\pichgoal1440 89504e47"));
 }
@@ -291,14 +263,7 @@ fn finds_images_in_resource_paths_and_bounds_file_reads() {
     let mut ctx = Context::new(Box::new(host));
     ctx.state.resource_path = vec!["images".into()];
     ctx.limits.max_resource_size = size;
-    let doc = Pandoc {
-        blocks: vec![Block::Para(vec![Inline::image(
-            Attr::default(),
-            vec![],
-            Target::new("p.png", ""),
-        )])],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para[Image[] -> "p.png"] };
     let rtf = String::from_utf8(write(&doc, &mut ctx).unwrap()).unwrap();
     assert!(rtf.contains(r"\pict\pngblip\picw96\pich48"));
     ctx.limits.max_resource_size = size - 1;
@@ -338,17 +303,7 @@ fn empty_table_of_contents_adds_no_line_before_an_include() {
 
 #[test]
 fn includes_div_headings_in_the_table_of_contents() {
-    let doc = Pandoc {
-        blocks: vec![Block::div(
-            Attr::default(),
-            vec![Block::header(
-                1,
-                Attr::new("test", vec![], vec![]),
-                vec![Inline::Str("Heading".into())],
-            )],
-        )],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Div[Header 1 {"test"} ["Heading"]] };
     let template = weavon_templates::Template::compile::<String>(
         "default.rtf",
         weavon_data::default_template("rtf").unwrap(),
@@ -415,11 +370,7 @@ fn native_table_cell_notes_keep_their_paragraphs() {
     let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
     let block = table(
         &[ColWidth::ColWidthDefault],
-        vec![Block::Para(vec![
-            text("x"),
-            Inline::Note(vec![para("CellNote"), para("Second")]),
-            text("y"),
-        ])],
+        ast! { Para["x" Note[Para["CellNote"] Para["Second"]] "y"] },
     );
     let rtf = fragment(vec![block.clone()], &mut native);
     assert_eq!(read(&rtf, &mut native).unwrap().blocks, [block]);
@@ -434,11 +385,7 @@ fn native_cell_notes_ignore_table_depth_from_controls_and_styles() {
         );
         let expected = table(
             &[ColWidth::ColWidthDefault],
-            vec![Block::Para(vec![
-                text("x"),
-                Inline::Note(vec![para("Note")]),
-                text("y"),
-            ])],
+            ast! { Para["x" Note[Para["Note"]] "y"] },
         );
         assert_eq!(
             read(&rtf, &mut native).unwrap().blocks,
@@ -454,10 +401,7 @@ fn native_cell_note_formatting_does_not_split_a_paragraph() {
     let input = r"{\rtf1\intbl x{\*\footnote\pard\intbl A{\intbl\itap1 B}C\par}\cell\row}";
     let expected = table(
         &[ColWidth::ColWidthDefault],
-        vec![Block::Para(vec![
-            text("x"),
-            Inline::Note(vec![para("ABC")]),
-        ])],
+        ast! { Para["x" Note[Para["ABC"]]] },
     );
     assert_eq!(read(input, &mut native).unwrap().blocks, [expected]);
 }
@@ -489,11 +433,8 @@ fn native_cell_notes_keep_prose_around_tables_and_nested_notes() {
     let widths = [ColWidth::ColWidthDefault];
     let inner = table(&widths, vec![para("Inner")]);
     let nested = Block::Para(vec![text("Outer"), Inline::Note(vec![inner.clone()])]);
-    for note in [vec![para("Before"), inner, para("After")], vec![nested]] {
-        let outer = table(
-            &widths,
-            vec![Block::Para(vec![text("x"), Inline::Note(note)])],
-        );
+    for note in [ast! { Para["Before"] inner Para["After"] }, vec![nested]] {
+        let outer = table(&widths, ast! { Para["x" (Inline::Note(note))] });
         let rtf = fragment(vec![outer.clone()], &mut native);
         assert_eq!(read(&rtf, &mut native).unwrap().blocks, [outer]);
     }
@@ -511,13 +452,13 @@ fn keeps_lists_beside_tables_and_checks_container_depth_on_two_mib() {
             let inner = table(&default, vec![para("B")]);
             assert_eq!(
                 read(input, &mut context).unwrap().blocks,
-                [Block::BulletList(vec![vec![para("A")]]), table(&default, vec![inner])]
+                [Block::BulletList(vec![ast! { Para["A"] }]), table(&default, vec![inner])]
             );
 
             let input = r"{\rtf1 {\*\pn\pnlvlblt\ls1}\intbl\ls1 A\par\cell\row}";
             assert_eq!(
                 read(input, &mut context).unwrap().blocks,
-                [table(&default, vec![]), Block::BulletList(vec![vec![para("A")]])]
+                [table(&default, vec![]), Block::BulletList(vec![ast! { Para["A"] }])]
             );
 
             let with_table_note = r"{\rtf1 {\*\pn\pnlvlblt\ls1}\intbl\ls1 A\par\pard\intbl\itap2 B{\footnote N}\nestcell\nestrow\pard\intbl\cell\row}";
@@ -553,13 +494,7 @@ fn keeps_lists_beside_tables_and_checks_container_depth_on_two_mib() {
 #[test]
 fn writes_markers_for_empty_items_and_first_paragraphs() {
     let rtf = fragment(
-        vec![Block::BulletList(vec![
-            vec![],
-            vec![Block::BlockQuote(vec![
-                Block::header(2, Attr::default(), vec![text("A")]),
-                para("B"),
-            ])],
-        ])],
+        ast! { BulletList[[] [BlockQuote[Header 2 ["A"] Para["B"]]]] },
         &mut Context::pure(),
     );
     assert_eq!(
@@ -593,10 +528,9 @@ fn writes_nested_cell_indentation_and_block_spacing() {
     let widths = [ColWidth::ColWidthDefault];
     let nested = table(&widths, vec![para("B")]);
     let rtf = fragment(
-        vec![Block::BlockQuote(vec![table(
-            &widths,
-            vec![para("A"), Block::Plain(vec![text("P")]), nested],
-        )])],
+        ast! {
+            BlockQuote[table(&widths, ast! { Para["A"] Plain["P"] nested })]
+        },
         &mut Context::pure(),
     );
     for paragraph in [
@@ -621,15 +555,9 @@ fn reads_field_targets_and_preserves_result_run_spaces() {
             format!(r"{{\rtf1 X{{\field{{\*\fldinst {instruction}}}{{\fldrslt  label }}}}Y}}");
         assert_eq!(
             read(&rtf, &mut context).unwrap().blocks,
-            [Block::Para(vec![
-                text("X"),
-                Inline::link(
-                    Attr::default(),
-                    vec![Inline::Space, text("label"), Inline::Space],
-                    Target::new(target, ""),
-                ),
-                text("Y"),
-            ])]
+            [Block::Para(
+                ast! { "X" Link[_ "label" _] -> (target, "") "Y" }
+            )]
         );
     }
     let ungrouped = r#"{\rtf1 {\field\fldinst{HYPERLINK "https://e.test"}{\fldrslt A}}}"#;
@@ -659,14 +587,11 @@ fn reads_selected_picture_bytes_and_final_dimensions() {
             panic!("Expected a picture");
         };
         let (attr, _, target) = &**bx;
-        assert_eq!(
-            attr.attributes,
-            [
-                ("width".into(), "0.5in".into()),
-                ("height".into(), "1.0in".into())
-            ]
-        );
-        assert_eq!(context.media.get(&target.url).unwrap().contents, expected);
+        assert_rows! {
+            attr.attributes
+                => [("width".into(), "0.5in".into()), ("height".into(), "1.0in".into())];
+            context.media.get(&target.url).unwrap().contents => expected;
+        }
     }
 }
 
@@ -749,13 +674,10 @@ fn a_tex_parse_error_reports_its_place_and_an_unsupported_formula_does_not() {
 
 #[test]
 fn metadata_lists_use_simple_markers_and_body_ids_start_at_one() {
-    let mut doc = Pandoc {
-        blocks: vec![Block::BulletList(vec![vec![para("A")]])],
-        ..Pandoc::default()
-    };
+    let mut doc = doc! { BulletList[[Para["A"]]] };
     doc.meta.insert(
         "title",
-        MetaValue::MetaBlocks(vec![Block::BulletList(vec![vec![para("title")]])]),
+        MetaValue::MetaBlocks(ast! { BulletList[[Para["title"]]] }),
     );
     let source = weavon_data::default_template("rtf").unwrap();
     let mut options = WriterOptions::default();
@@ -783,7 +705,7 @@ fn metadata_lists_use_simple_markers_and_body_ids_start_at_one() {
     assert!(!rtf.contains(spacer));
 
     doc.meta
-        .insert("title", MetaValue::MetaBlocks(vec![para("title")]));
+        .insert("title", MetaValue::MetaBlocks(ast! { Para["title"] }));
     let rtf = render(&doc);
     assert!(rtf.contains(r"\b \fs36 title\par"));
     assert!(rtf.contains(spacer));
@@ -792,30 +714,18 @@ fn metadata_lists_use_simple_markers_and_body_ids_start_at_one() {
 #[test]
 fn preserves_unicode_fallback_count_and_surrogate_boundaries() {
     let mut context = Context::pure();
-    for (input, expected) in [
-        (r"{\rtf1 \uc2\uc\u945??X}", vec![text("αX")]),
-        (
-            "{\\rtf1 \\uc2\\u945?\t?X}",
-            vec![text("α"), Inline::Space, text("?X")],
-        ),
-        (r"{\rtf1 \uc0\u55357\emdash\u56832}", vec![text("—")]),
-        (r"{\rtf1 \uc0\u55357{}\u56832}", vec![text("😀")]),
-        (
-            r"{\rtf1 \uc0\u55357{\b\u56832}}",
-            vec![Inline::Strong(vec![text("😀")])],
-        ),
-        (
-            r"{\rtf1 \uc0\u55357\line\u56832 X}",
-            vec![Inline::LineBreak, text("X")],
-        ),
-        (r"{\rtf1 \uc0\u55357{\pard}\u56832}", vec![text("😀")]),
-        (r"{\rtf1 \uc0\u55357{\v hidden}\u56832 X}", vec![text("X")]),
-        (r"{\rtf1 \uc0\u9223372036854775808}", vec![text("\0")]),
-        (
-            r"{\rtf1 \uc0\u-9223372036854775809}",
-            vec![text("\u{ffff}")],
-        ),
-    ] {
+    for (input, expected) in rows! {
+        r"{\rtf1 \uc2\uc\u945??X}" => ast! { "αX" };
+        "{\\rtf1 \\uc2\\u945?\t?X}" => ast! { "α" _ "?X" };
+        r"{\rtf1 \uc0\u55357\emdash\u56832}" => ast! { "—" };
+        r"{\rtf1 \uc0\u55357{}\u56832}" => ast! { "😀" };
+        r"{\rtf1 \uc0\u55357{\b\u56832}}" => ast! { Strong["😀"] };
+        r"{\rtf1 \uc0\u55357\line\u56832 X}" => ast! { LineBreak "X" };
+        r"{\rtf1 \uc0\u55357{\pard}\u56832}" => ast! { "😀" };
+        r"{\rtf1 \uc0\u55357{\v hidden}\u56832 X}" => ast! { "X" };
+        r"{\rtf1 \uc0\u9223372036854775808}" => ast! { "\0" };
+        r"{\rtf1 \uc0\u-9223372036854775809}" => ast! { "\u{ffff}" };
+    } {
         assert_eq!(
             read(input, &mut context).unwrap().blocks,
             [Block::Para(expected)],
@@ -833,23 +743,15 @@ fn skips_hidden_footnotes_before_reading_the_body() {
     let visible = r"{\rtf1 {\b A{\footnote N}B}}";
     assert_eq!(
         read(visible, &mut context).unwrap().blocks,
-        [Block::Para(vec![
-            Inline::Strong(vec![text("A")]),
-            Inline::Note(vec![Block::Para(vec![Inline::Strong(vec![text("N")])])]),
-            Inline::Strong(vec![text("B")]),
-        ])],
+        [Block::Para(
+            ast! { Strong["A"] Note[Para[Strong["N"]]] Strong["B"] }
+        )],
     );
 }
 
 #[test]
 fn escapes_literal_tabs_and_aligns_the_error_caret() {
-    let rtf = fragment(
-        vec![
-            Block::code_block(Attr::default(), "A\tB".into()),
-            para("C\tD"),
-        ],
-        &mut Context::pure(),
-    );
+    let rtf = fragment(ast! { CodeBlock "A\tB" Para["C\tD"] }, &mut Context::pure());
     assert!(rtf.contains(r"\f1 \fs24 A\tab B\par"));
     assert!(rtf.contains(r"\fi0 C\tab D\par"));
     assert!(!rtf.contains('\t'));
@@ -864,15 +766,12 @@ fn escapes_literal_tabs_and_aligns_the_error_caret() {
 
 #[test]
 fn native_reads_declared_windows_code_pages() {
-    for (input, expected) in [
-        (r"{\rtf1\ansi\ansicpg1250 P\'f8\'edli\'9a \par}", "Příliš"),
-        (
-            r"{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2\par}",
-            "Привет",
-        ),
-        (r"{\rtf1\ansi\ansicpg1252 R\'e9sum\'e9\par}", "Résumé"),
-        (r"{\rtf1\ansi\ansicpg1258 Vi\'ea\'f2t\par}", "Viê\u{323}t"),
-    ] {
+    for (input, expected) in rows! {
+        r"{\rtf1\ansi\ansicpg1250 P\'f8\'edli\'9a \par}" => "Příliš";
+        r"{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2\par}" => "Привет";
+        r"{\rtf1\ansi\ansicpg1252 R\'e9sum\'e9\par}" => "Résumé";
+        r"{\rtf1\ansi\ansicpg1258 Vi\'ea\'f2t\par}" => "Viê\u{323}t";
+    } {
         let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
         let doc = read(input, &mut context).unwrap();
         assert_eq!(
@@ -891,10 +790,7 @@ fn pandoc_mode_keeps_the_unsupported_code_page_warning() {
         &mut context,
     )
     .unwrap();
-    assert_eq!(
-        doc.blocks,
-        [Block::Para(vec![Inline::Str("Ïðèâåò".into())])]
-    );
+    assert_rows! { doc.blocks => [Block::Para(ast! { "Ïðèâåò" })]; }
     assert!(matches!(
         context.log(),
         [LogMessage::UnsupportedCodePage(1251)]
@@ -903,20 +799,14 @@ fn pandoc_mode_keeps_the_unsupported_code_page_warning() {
 
 #[test]
 fn native_reads_the_code_page_of_the_selected_font() {
-    for (input, word) in [
-        (
-            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset204 Arial;}}\f0 Caf\'e9 \f1 \'cf\'f0\'e8\'e2\'e5\'f2 \f0 R\'e9sum\'e9\par}",
-            "Привет",
-        ),
-        (
-            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f2\fnil\fcharset238 Arial;}}\f0 Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
-            "Łódź",
-        ),
-        (
-            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl\f0\fnil\fcharset0 Arial;\f2\fnil\cpg1250\fcharset204 Arial;}Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
-            "Łódź",
-        ),
-    ] {
+    for (input, word) in rows! {
+        r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset204 Arial;}}\f0 Caf\'e9 \f1 \'cf\'f0\'e8\'e2\'e5\'f2 \f0 R\'e9sum\'e9\par}"
+            => "Привет";
+        r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f2\fnil\fcharset238 Arial;}}\f0 Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}"
+            => "Łódź";
+        r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl\f0\fnil\fcharset0 Arial;\f2\fnil\cpg1250\fcharset204 Arial;}Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}"
+            => "Łódź";
+    } {
         let doc = read(
             input,
             &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
@@ -924,13 +814,9 @@ fn native_reads_the_code_page_of_the_selected_font() {
         .unwrap();
         assert_eq!(
             doc.blocks,
-            [Block::Para(vec![
-                Inline::Str("Café".into()),
-                Inline::Space,
-                Inline::Str(word.into()),
-                Inline::Space,
-                Inline::Str("Résumé".into()),
-            ])],
+            [Block::Para(
+                ast! { "Café" _ (Inline::Str(word.into())) _ "Résumé" }
+            )],
             "{input}"
         );
     }
@@ -941,8 +827,6 @@ fn two_styles_with_each_other_as_the_base_take_both_formats() {
     let text = r"{\rtf1{\stylesheet{\s1\sbasedon2\b A;}{\s2\sbasedon1\i B;}}\pard\s1 x\par}";
     assert_eq!(
         read(text, &mut Context::pure()).unwrap().blocks,
-        [Block::Para(vec![Inline::Strong(vec![Inline::Emph(vec![
-            Inline::Str("x".into())
-        ])])])],
+        [Block::Para(ast! { Strong[Emph["x"]] })],
     );
 }

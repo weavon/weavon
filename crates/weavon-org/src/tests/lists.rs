@@ -22,33 +22,21 @@ fn block_after_a_nested_list_belongs_to_its_last_item() -> Result<()> {
     }
     let src = "#+begin_src\n{0}x\n{0}#+end_src";
     let block = |indent: &str| format!("{indent}{}", src.replace("{0}", indent));
-    for (input, depth, first) in [
-        (format!("- a\n  - b\n{}\n- d", block("  ")), 2, "b"),
-        (format!("- a\n  - b\n\n{}\n- d", block("  ")), 2, "b"),
-        (format!("- a\n  - b\n{}\n- d", block("   ")), 2, "b"),
-        (format!("- a\n  - b\n{}\n- d", block(" ")), 1, "a"),
-        (format!("- a\n  - b\n    - c\n{}", block("   ")), 3, "c"),
-        (format!("- a\n  - b\n    - c\n{}", block(" ")), 1, "a"),
-        (format!("- a\n  - b\n      - c\n{}", block("  ")), 2, "b"),
-        (format!("1. a\n   - b\n{}\n2. d", block("   ")), 2, "b"),
-        (format!("1. a\n   - b\n{}\n2. d", block("  ")), 1, "a"),
-        (
-            format!("- a\n  - b\n  #+name: n\n{}\n- d", block("  ")),
-            2,
-            "b",
-        ),
-        (
-            "- a\n  1. b\n  #+begin_quote\n  q\n  #+end_quote\n- d".into(),
-            2,
-            "b",
-        ),
-        ("- a\n  - b\n  : x\n- d".into(), 1, "a"),
-        (
-            "- a\n  - b\n  c\n  #+begin_src\n  x\n  #+end_src".into(),
-            1,
-            "a",
-        ),
-    ] {
+    for (input, depth, first) in rows! {
+        format!("- a\n  - b\n{}\n- d", block("  ")), 2 => "b";
+        format!("- a\n  - b\n\n{}\n- d", block("  ")), 2 => "b";
+        format!("- a\n  - b\n{}\n- d", block("   ")), 2 => "b";
+        format!("- a\n  - b\n{}\n- d", block(" ")), 1 => "a";
+        format!("- a\n  - b\n    - c\n{}", block("   ")), 3 => "c";
+        format!("- a\n  - b\n    - c\n{}", block(" ")), 1 => "a";
+        format!("- a\n  - b\n      - c\n{}", block("  ")), 2 => "b";
+        format!("1. a\n   - b\n{}\n2. d", block("   ")), 2 => "b";
+        format!("1. a\n   - b\n{}\n2. d", block("  ")), 1 => "a";
+        format!("- a\n  - b\n  #+name: n\n{}\n- d", block("  ")), 2 => "b";
+        "- a\n  1. b\n  #+begin_quote\n  q\n  #+end_quote\n- d".into(), 2 => "b";
+        "- a\n  - b\n  : x\n- d".into(), 1 => "a";
+        "- a\n  - b\n  c\n  #+begin_src\n  x\n  #+end_src".into(), 1 => "a";
+    } {
         let doc = read(&input, &mut Context::pure())?;
         let Some((found, item)) = owner(&doc.blocks, 0) else {
             return Err(Error::App(format!("No block in {input:?}.").into()));
@@ -202,54 +190,28 @@ fn table_line_after_a_nested_list_starts_a_paragraph() -> Result<()> {
             })
             .collect()
     }
-    for (input, expected) in [
-        ("- a\n  - b\n  | t |\n- d", &["text | t |"][..]),
-        ("- a\n  - b\n\n  | t |\n- d", &["text | t |"]),
-        (
-            "- a\n  - b\n  | t |\n  | u |\n- d",
-            &["text | t |", "table "],
-        ),
-        ("- a\n  - b\n  | t |\n  c\n- d", &["text | t | c"]),
-        ("- a\n  - b\n  |t\n- d", &["text |t"]),
-        ("- a\n  - b\n    - c\n  | t |\n- d", &["text | t |"]),
-        ("1. a\n   - b\n   | t |\n2. d", &["text | t |"]),
-        ("- a\n  1. b\n  | t |\n- d", &["text | t |"]),
-        ("- a\n  - b :: c\n  | t |\n- d", &["text | t |"]),
-        (
-            "- a\n  - b\n  | t |\n  - c\n  | u |\n- d",
-            &["text | t |", "list", "text | u |"],
-        ),
-        (
-            "- a\n  - b\n  #+name: x\n  | t |\n- d",
-            &["raw #+name: x", "table "],
-        ),
-        (
-            "- a\n  - b\n  #+name: x\n  #+name: y\n  | t |\n- d",
-            &["raw #+name: x", "table y"],
-        ),
-        (
-            "- a\n  - b\n  #+name: x\n  c\n- d",
-            &["raw #+name: x", "text c"],
-        ),
-        (
-            "#+begin_quote\n- a\n  - b\n  | t |\n#+end_quote",
-            &["text | t |"],
-        ),
+    for (input, expected) in rows! {
+        "- a\n  - b\n  | t |\n- d" => &["text | t |"][..];
+        "- a\n  - b\n\n  | t |\n- d" => &["text | t |"];
+        "- a\n  - b\n  | t |\n  | u |\n- d" => &["text | t |", "table "];
+        "- a\n  - b\n  | t |\n  c\n- d" => &["text | t | c"];
+        "- a\n  - b\n  |t\n- d" => &["text |t"];
+        "- a\n  - b\n    - c\n  | t |\n- d" => &["text | t |"];
+        "1. a\n   - b\n   | t |\n2. d" => &["text | t |"];
+        "- a\n  1. b\n  | t |\n- d" => &["text | t |"];
+        "- a\n  - b :: c\n  | t |\n- d" => &["text | t |"];
+        "- a\n  - b\n  | t |\n  - c\n  | u |\n- d" => &["text | t |", "list", "text | u |"];
+        "- a\n  - b\n  #+name: x\n  | t |\n- d" => &["raw #+name: x", "table "];
+        "- a\n  - b\n  #+name: x\n  #+name: y\n  | t |\n- d" => &["raw #+name: x", "table y"];
+        "- a\n  - b\n  #+name: x\n  c\n- d" => &["raw #+name: x", "text c"];
+        "#+begin_quote\n- a\n  - b\n  | t |\n#+end_quote" => &["text | t |"];
         // A paragraph, a fixed-width line or a rule in between, or a nested
         // list that is not in a bullet or ordered list item, keeps the table.
-        ("- a\n  - b\n  c\n\n  | t |\n- d", &["text c", "table "]),
-        (
-            "- a\n  - b\n  : y\n  | t |\n- d",
-            &[
-                "CodeBlock((Attr { id: \"\", classes: [], attributes: [] }, \"y\\n\"))",
-                "table ",
-            ],
-        ),
-        (
-            "- a\n  - b\n  -----\n  | t |\n- d",
-            &["HorizontalRule", "table "],
-        ),
-    ] {
+        "- a\n  - b\n  c\n\n  | t |\n- d" => &["text c", "table "];
+        "- a\n  - b\n  : y\n  | t |\n- d"
+            => &["CodeBlock((Attr { id: \"\", classes: [], attributes: [] }, \"y\\n\"))", "table "];
+        "- a\n  - b\n  -----\n  | t |\n- d" => &["HorizontalRule", "table "];
+    } {
         let doc = read(input, &mut Context::pure())?;
         assert_eq!(after_nested(&doc.blocks), expected, "{input:?}");
     }
@@ -268,13 +230,10 @@ fn table_line_after_a_nested_list_starts_a_paragraph() -> Result<()> {
 
 #[test]
 fn footnote_referenced_in_list_keeps_table_after_definition_nested_list() -> Result<()> {
-    for (input, expected_id) in [
-        ("- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  | t |\n", ""),
-        (
-            "- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  #+name: x\n  | t |\n",
-            "x",
-        ),
-    ] {
+    for (input, expected_id) in rows! {
+        "- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  | t |\n" => "";
+        "- a[fn:1]\n\n[fn:1] - k :: v\n\n  - b\n  #+name: x\n  | t |\n" => "x";
+    } {
         let doc = read(input, &mut Context::pure())?;
         let Some(Block::BulletList(items)) = doc.blocks.first() else {
             return Err(Error::App(
@@ -312,31 +271,28 @@ fn footnote_referenced_in_list_keeps_table_after_definition_nested_list() -> Res
 
 #[test]
 fn list_stays_tight_when_content_follows_a_nested_list() -> Result<()> {
-    for (input, loose) in [
-        ("- a\n  - b\n  c\n- d", false),
-        ("- a\n  1. x\n  c\n- d", false),
-        ("- a\n  - x :: y\n  c\n- d", false),
-        ("- a\n  - b\n  c\nText", false),
-        ("- \n  : x\n  c\n- d", false),
-        ("- \n  : x\n\n  c\n- d", false),
-        ("- \n  -----\n\n- d", false),
-        ("- a\n  - b\n\n  -----\n- d", false),
-        ("- a\n  # x\n- d\n- e", true),
-        ("- a\n  -----\n- d", true),
-        ("- a\n  : x\n\n  c\n- d", true),
-        ("- a\n  #+begin_src\n  x\n  #+end_src\n  c\n- d", true),
-        (
-            "- a\n  - b\n  c\n  #+begin_src\n  x\n  #+end_src\n- d",
-            true,
-        ),
-        ("- a\n  - b\n  c\n\n  e\n- d", true),
-        ("- a\n  - b\n  c\n- d\n\n- e", true),
-        ("- a\n  - b\n\n  c\n\n- d", true),
-        ("1. a\n   - b\n   c\n2. d", false),
-        ("1) a\n   1. x\n   c\n2) d", false),
-        ("1. a\n   - b\n   c\n\n   e\n2. d", true),
-        ("1. a\n   - b\n   c\n2. d\n\n3. e", true),
-    ] {
+    for (input, loose) in rows! {
+        "- a\n  - b\n  c\n- d" => false;
+        "- a\n  1. x\n  c\n- d" => false;
+        "- a\n  - x :: y\n  c\n- d" => false;
+        "- a\n  - b\n  c\nText" => false;
+        "- \n  : x\n  c\n- d" => false;
+        "- \n  : x\n\n  c\n- d" => false;
+        "- \n  -----\n\n- d" => false;
+        "- a\n  - b\n\n  -----\n- d" => false;
+        "- a\n  # x\n- d\n- e" => true;
+        "- a\n  -----\n- d" => true;
+        "- a\n  : x\n\n  c\n- d" => true;
+        "- a\n  #+begin_src\n  x\n  #+end_src\n  c\n- d" => true;
+        "- a\n  - b\n  c\n  #+begin_src\n  x\n  #+end_src\n- d" => true;
+        "- a\n  - b\n  c\n\n  e\n- d" => true;
+        "- a\n  - b\n  c\n- d\n\n- e" => true;
+        "- a\n  - b\n\n  c\n\n- d" => true;
+        "1. a\n   - b\n   c\n2. d" => false;
+        "1) a\n   1. x\n   c\n2) d" => false;
+        "1. a\n   - b\n   c\n\n   e\n2. d" => true;
+        "1. a\n   - b\n   c\n2. d\n\n3. e" => true;
+    } {
         let doc = read(input, &mut Context::pure())?;
         let items = match doc.blocks.first() {
             Some(Block::BulletList(items)) => items,
@@ -430,62 +386,36 @@ fn two_blank_lines_after_item_content_keep_the_item_open() -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     }
-    for (input, expected) in [
-        ("- a\n  - b\n\n\n  c\n- d", "L[Pl a, L[Pl b], Pl c][Pl d]"),
-        ("- a\n  - b\n\n\n\n  c\n- d", "L[Pl a, L[Pl b], Pl c][Pl d]"),
-        (
-            "1. a\n   1. b\n\n\n   c\n2. d",
-            "L[Pl a, L[Pl b], Pl c][Pl d]",
-        ),
-        ("- a\n  - b\n\n\n- d", "L[Pl a, L[Pl b]][Pl d]"),
-        (
-            "- a\n  - b\n\n\n  - e\n- d",
-            "L[Pl a, L[Pl b], L[Pl e]][Pl d]",
-        ),
-        ("- a\n  - b\n\n\n    c\n- d", "L[Pl a, L[Pl b], Pl c][Pl d]"),
-        (
-            "- a\n  - b\n    y\n\n\n    c\n- d",
-            "L[Pl a, L[P b y, P c]][Pl d]",
-        ),
-        ("- a\n  - b :: z\n\n\n  c\n- d", "L[Pl a, D, Pl c][Pl d]"),
-        ("- a\n  b\n\n\n  c\n- d", "L[P a b, P c][P d]"),
-        ("- a\n  b\n\n\n- d", "L[P a b][P d]"),
-        ("1. a\n   b\n\n\n2. d", "L[P a b][P d]"),
-        ("- a\n  : fix\n\n\n  c\n- d", "L[P a, C, P c][P d]"),
-        (
-            "- a\n  #+begin_quote\n  q\n  #+end_quote\n\n\n  c\n- d",
-            "L[P a, Q, P c][P d]",
-        ),
-        (
-            "- a\n  - b\n\n\n  c\n\n\n  e\n- d",
-            "L[P a, L[Pl b], P c, P e][P d]",
-        ),
+    for (input, expected) in rows! {
+        "- a\n  - b\n\n\n  c\n- d" => "L[Pl a, L[Pl b], Pl c][Pl d]";
+        "- a\n  - b\n\n\n\n  c\n- d" => "L[Pl a, L[Pl b], Pl c][Pl d]";
+        "1. a\n   1. b\n\n\n   c\n2. d" => "L[Pl a, L[Pl b], Pl c][Pl d]";
+        "- a\n  - b\n\n\n- d" => "L[Pl a, L[Pl b]][Pl d]";
+        "- a\n  - b\n\n\n  - e\n- d" => "L[Pl a, L[Pl b], L[Pl e]][Pl d]";
+        "- a\n  - b\n\n\n    c\n- d" => "L[Pl a, L[Pl b], Pl c][Pl d]";
+        "- a\n  - b\n    y\n\n\n    c\n- d" => "L[Pl a, L[P b y, P c]][Pl d]";
+        "- a\n  - b :: z\n\n\n  c\n- d" => "L[Pl a, D, Pl c][Pl d]";
+        "- a\n  b\n\n\n  c\n- d" => "L[P a b, P c][P d]";
+        "- a\n  b\n\n\n- d" => "L[P a b][P d]";
+        "1. a\n   b\n\n\n2. d" => "L[P a b][P d]";
+        "- a\n  : fix\n\n\n  c\n- d" => "L[P a, C, P c][P d]";
+        "- a\n  #+begin_quote\n  q\n  #+end_quote\n\n\n  c\n- d" => "L[P a, Q, P c][P d]";
+        "- a\n  - b\n\n\n  c\n\n\n  e\n- d" => "L[P a, L[Pl b], P c, P e][P d]";
         // Two blank lines right after the marker line still end the list.
-        ("- a\n\n\n  c\n- d", "L[Pl a], P c, L[Pl d]"),
-        ("- a\n\n\n- d", "L[Pl a], L[Pl d]"),
-        ("- a\n  b\n\n\nc", "L[Pl a b], P c"),
-        ("- a\n  - b\n\n\nc", "L[Pl a, L[Pl b]], P c"),
+        "- a\n\n\n  c\n- d" => "L[Pl a], P c, L[Pl d]";
+        "- a\n\n\n- d" => "L[Pl a], L[Pl d]";
+        "- a\n  b\n\n\nc" => "L[Pl a b], P c";
+        "- a\n  - b\n\n\nc" => "L[Pl a, L[Pl b]], P c";
         // Two blank lines end a nested list, so a table or block that follows
         // belongs to the item that holds that list.
-        ("- a\n  - b\n\n\n  | x |", "L[Pl a, L[Pl b], T]"),
-        (
-            "- a\n  - b\n\n\n  #+name: n\n  | x |",
-            "L[Pl a, L[Pl b], T]",
-        ),
-        (
-            "- a\n  - b\n    - c\n\n\n  #+begin_quote\n  q\n  #+end_quote",
-            "L[Pl a, L[Pl b, L[Pl c], Q]]",
-        ),
+        "- a\n  - b\n\n\n  | x |" => "L[Pl a, L[Pl b], T]";
+        "- a\n  - b\n\n\n  #+name: n\n  | x |" => "L[Pl a, L[Pl b], T]";
+        "- a\n  - b\n    - c\n\n\n  #+begin_quote\n  q\n  #+end_quote"
+            => "L[Pl a, L[Pl b, L[Pl c], Q]]";
         // An indented keyword takes its block into the item.
-        (
-            "- a\n  b\n\n\n  #+name: n\n#+begin_comment\nz\n#+end_comment",
-            "L[Pl a b]",
-        ),
-        (
-            "- a\n  #+name: n\n#+begin_quote\nz\n#+end_quote\n- d",
-            "L[P a, Q][P d]",
-        ),
-    ] {
+        "- a\n  b\n\n\n  #+name: n\n#+begin_comment\nz\n#+end_comment" => "L[Pl a b]";
+        "- a\n  #+name: n\n#+begin_quote\nz\n#+end_quote\n- d" => "L[P a, Q][P d]";
+    } {
         let doc = read(input, &mut Context::pure())?;
         assert_eq!(shape(&doc.blocks), expected, "{input:?}");
     }
@@ -494,34 +424,19 @@ fn two_blank_lines_after_item_content_keep_the_item_open() -> Result<()> {
 
 #[test]
 fn list_tightness_with_exported_results_and_silent_blocks() -> Result<()> {
-    for (input, loose) in [
-        (
-            "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n\n- b",
-            true,
-        ),
-        (
-            "- \n  #+begin_src python :exports both\n  1\n  #+end_src\n  #+results:\n  res\n\n- b",
-            true,
-        ),
-        (
-            "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n- b",
-            false,
-        ),
-        (
-            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src",
-            false,
-        ),
-        (
-            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\nText",
-            false,
-        ),
-        (
-            "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\n- b",
-            true,
-        ),
-        ("- a\n  #+begin_comment\n  x\n  #+end_comment", false),
-        ("- a\n  #+begin_comment\n  x\n  #+end_comment\n- b", true),
-    ] {
+    for (input, loose) in rows! {
+        "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n\n- b"
+            => true;
+        "- \n  #+begin_src python :exports both\n  1\n  #+end_src\n  #+results:\n  res\n\n- b"
+            => true;
+        "- \n  #+begin_src python :exports results\n  1\n  #+end_src\n  #+results:\n  res\n- b"
+            => false;
+        "- a\n  #+begin_src python :exports none\n  x\n  #+end_src" => false;
+        "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\nText" => false;
+        "- a\n  #+begin_src python :exports none\n  x\n  #+end_src\n- b" => true;
+        "- a\n  #+begin_comment\n  x\n  #+end_comment" => false;
+        "- a\n  #+begin_comment\n  x\n  #+end_comment\n- b" => true;
+    } {
         let doc = read(input, &mut Context::pure())?;
         let Some(Block::BulletList(items)) = doc.blocks.first() else {
             return Err(Error::App(format!("Expected a list for {input:?}.").into()));
@@ -609,50 +524,32 @@ fn definition_text_before_a_block_stays_a_paragraph() -> Result<()> {
             })
             .collect()
     }
-    for (input, expected) in [
-        (
-            "- a :: b\n  #+begin_quote\n  q\n  #+end_quote\n- d :: e",
-            "[P B][Pl]",
-        ),
-        ("- a :: b\n  #+begin_quote\n  q\n  #+end_quote", "[P B]"),
-        ("- a :: b\n  : fix\n- d :: e", "[P B][Pl]"),
-        ("- a :: b\n  : fix", "[P B]"),
-        ("- a :: b\n  c\n  : fix\n- d :: e", "[P B][Pl]"),
-        (
-            "- a :: b\n  #+begin_src sh\n  x\n  #+end_src\n- d :: e",
-            "[P B][Pl]",
-        ),
-        (
-            "- a :: b\n  #+begin_example\n  q\n  #+end_example\n- d :: e",
-            "[P B][Pl]",
-        ),
-        ("- a :: b\n  - n\n- d :: e", "[P B][Pl]"),
-        ("- a :: b\n  - n\n  c\n- d :: e", "[P B Pl][Pl]"),
-        ("- a :: b\n  | x |\n- d :: e", "[P B][Pl]"),
-        ("- a :: b\n  -----\n- d :: e", "[P B][Pl]"),
-        ("- a :: b\n  #+name: n\n- d :: e", "[P B][Pl]"),
-        ("- a :: b\n  : x\n  c\n  : y\n- d :: e", "[P B P B][Pl]"),
-        ("- a :: b\n  : x\n  c\n- d :: e", "[P B Pl][Pl]"),
-        ("- a ::\n  b\n  : x\n- d :: e", "[P B][Pl]"),
-        (
-            "- a ::\n  #+begin_quote\n  q\n  #+end_quote\n- d :: e",
-            "[B][Pl]",
-        ),
+    for (input, expected) in rows! {
+        "- a :: b\n  #+begin_quote\n  q\n  #+end_quote\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  #+begin_quote\n  q\n  #+end_quote" => "[P B]";
+        "- a :: b\n  : fix\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  : fix" => "[P B]";
+        "- a :: b\n  c\n  : fix\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  #+begin_src sh\n  x\n  #+end_src\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  #+begin_example\n  q\n  #+end_example\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  - n\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  - n\n  c\n- d :: e" => "[P B Pl][Pl]";
+        "- a :: b\n  | x |\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  -----\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  #+name: n\n- d :: e" => "[P B][Pl]";
+        "- a :: b\n  : x\n  c\n  : y\n- d :: e" => "[P B P B][Pl]";
+        "- a :: b\n  : x\n  c\n- d :: e" => "[P B Pl][Pl]";
+        "- a ::\n  b\n  : x\n- d :: e" => "[P B][Pl]";
+        "- a ::\n  #+begin_quote\n  q\n  #+end_quote\n- d :: e" => "[B][Pl]";
         // A comment or a silent block between the text and the next item.
-        ("- a :: b\n  c\n  # note\n- d :: e", "[P][Pl]"),
-        (
-            "- a :: b\n  #+begin_comment\n  q\n  #+end_comment\n- d :: e",
-            "[P][Pl]",
-        ),
-        (
-            "- a :: b\n  :PROPERTIES:\n  :k: v\n  :END:\n- d :: e",
-            "[P][Pl]",
-        ),
+        "- a :: b\n  c\n  # note\n- d :: e" => "[P][Pl]";
+        "- a :: b\n  #+begin_comment\n  q\n  #+end_comment\n- d :: e" => "[P][Pl]";
+        "- a :: b\n  :PROPERTIES:\n  :k: v\n  :END:\n- d :: e" => "[P][Pl]";
         // Without a next item the text stays plain.
-        ("- a :: b\n  # note", "[Pl]"),
-        ("- a :: b\n  #+begin_comment\n  q\n  #+end_comment", "[Pl]"),
-        ("- a :: b\n  c\n- e :: f", "[Pl][Pl]"),
-    ] {
+        "- a :: b\n  # note" => "[Pl]";
+        "- a :: b\n  #+begin_comment\n  q\n  #+end_comment" => "[Pl]";
+        "- a :: b\n  c\n- e :: f" => "[Pl][Pl]";
+    } {
         let doc = read(input, &mut Context::pure())?;
         assert_eq!(shape(&doc.blocks), expected, "{input:?}");
     }
@@ -715,288 +612,163 @@ fn checkbox_parses_without_trailing_space() -> Result<()> {
 
 #[test]
 fn two_blank_lines_split_a_definition_list_into_plain_definitions() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "- t :: a\n\n\n- u :: d",
-            "[ DefinitionList [ ( [ Str \"t\" ] , [ [ Plain [ Str \"a\" ] ] ] ) ] , DefinitionList [ ( [ Str \"u\" ] , [ [ Plain [ Str \"d\" ] ] ] ) ] ]",
-        ),
-        (
-            "- t :: a\n\n- u :: d",
-            "[ DefinitionList [ ( [ Str \"t\" ] , [ [ Para [ Str \"a\" ] ] ] ) , ( [ Str \"u\" ] , [ [ Plain [ Str \"d\" ] ] ] ) ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- t :: a\n\n\n- u :: d"
+            => "[ DefinitionList [ ( [ Str \"t\" ] , [ [ Plain [ Str \"a\" ] ] ] ) ] , DefinitionList [ ( [ Str \"u\" ] , [ [ Plain [ Str \"d\" ] ] ] ) ] ]";
+        "- t :: a\n\n- u :: d"
+            => "[ DefinitionList [ ( [ Str \"t\" ] , [ [ Para [ Str \"a\" ] ] ] ) , ( [ Str \"u\" ] , [ [ Plain [ Str \"d\" ] ] ] ) ] ]";
+    })
 }
 
 #[test]
 fn a_list_keeps_a_footnote_definition_open_after_two_blank_lines() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "text[fn:1]\n\n[fn:1] n\n- a\n  b\n\n\n  c\n- d",
-            "[ Para [ Str \"text\" , Note [ Para [ Str \"n\" ] , BulletList [ [ Para [ Str \"a\" , SoftBreak , Str \"b\" ] , Para [ Str \"c\" ] ] , [ Para [ Str \"d\" ] ] ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n\n\nq",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , Para [ Str \"q\" ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n\n\n  c\n\n\nd",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , Para [ Str \"c\" ] ] ] , Para [ Str \"d\" ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n\n\n\nq",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] ] ] , Para [ Str \"q\" ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n  - k\n\n\n\nq",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] , BulletList [ [ Plain [ Str \"k\" ] ] ] ] ] , Para [ Str \"q\" ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n  #+begin_quote\n  q\n  #+end_quote\n\n  c\n\n\nd",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Para [ Str \"a\" ] , BlockQuote [ Para [ Str \"q\" ] ] , Para [ Str \"c\" ] ] ] , Para [ Str \"d\" ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n#+begin_quote\nq\n#+end_quote\n\nw",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , BlockQuote [ Para [ Str \"q\" ] ] ] ] , Para [ Str \"w\" ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] n\n+---+\n| a |\n+---+\n\n\nq\n\n\nr",
-            "[ Para [ Str \"z\" , Note [ Para [ Str \"n\" ] , Table ( \"\" , [] , [] ) (Caption Nothing []) [ ( AlignDefault , ColWidth 5.555555555555555e-2 ) ] (TableHead ( \"\" , [] , [] ) []) [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [ Row ( \"\" , [] , [] ) [ Cell ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) [ Plain [ Str \"a\" ] ] ] ] ] (TableFoot ( \"\" , [] , [] ) []) , Para [ Str \"q\" ] ] ] , Para [ Str \"r\" ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] n\n\n\nq",
-            "[ Para [ Str \"z\" , Note [ Para [ Str \"n\" ] ] ] , Para [ Str \"q\" ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n#+title: T\n- b",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , BulletList [ [ Plain [ Str \"b\" ] ] ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a\n  #+title: T\n\n\n  c",
-            "[ Para [ Str \"z\" , Note [ BulletList [ [ Para [ Str \"a\" ] , Para [ Str \"c\" ] ] ] ] ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "text[fn:1]\n\n[fn:1] n\n- a\n  b\n\n\n  c\n- d"
+            => "[ Para [ Str \"text\" , Note [ Para [ Str \"n\" ] , BulletList [ [ Para [ Str \"a\" , SoftBreak , Str \"b\" ] , Para [ Str \"c\" ] ] , [ Para [ Str \"d\" ] ] ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n\n\nq"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , Para [ Str \"q\" ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n\n\n  c\n\n\nd"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , Para [ Str \"c\" ] ] ] , Para [ Str \"d\" ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n\n\n\nq"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] ] ] , Para [ Str \"q\" ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n  - k\n\n\n\nq"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] , BulletList [ [ Plain [ Str \"k\" ] ] ] ] ] , Para [ Str \"q\" ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n  #+begin_quote\n  q\n  #+end_quote\n\n  c\n\n\nd"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Para [ Str \"a\" ] , BlockQuote [ Para [ Str \"q\" ] ] , Para [ Str \"c\" ] ] ] , Para [ Str \"d\" ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n#+begin_quote\nq\n#+end_quote\n\nw"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , BlockQuote [ Para [ Str \"q\" ] ] ] ] , Para [ Str \"w\" ] ]";
+        "z[fn:1]\n\n[fn:1] n\n+---+\n| a |\n+---+\n\n\nq\n\n\nr"
+            => "[ Para [ Str \"z\" , Note [ Para [ Str \"n\" ] , Table ( \"\" , [] , [] ) (Caption Nothing []) [ ( AlignDefault , ColWidth 5.555555555555555e-2 ) ] (TableHead ( \"\" , [] , [] ) []) [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [ Row ( \"\" , [] , [] ) [ Cell ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) [ Plain [ Str \"a\" ] ] ] ] ] (TableFoot ( \"\" , [] , [] ) []) , Para [ Str \"q\" ] ] ] , Para [ Str \"r\" ] ]";
+        "z[fn:1]\n\n[fn:1] n\n\n\nq"
+            => "[ Para [ Str \"z\" , Note [ Para [ Str \"n\" ] ] ] , Para [ Str \"q\" ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n#+title: T\n- b"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Plain [ Str \"a\" ] ] ] , BulletList [ [ Plain [ Str \"b\" ] ] ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a\n  #+title: T\n\n\n  c"
+            => "[ Para [ Str \"z\" , Note [ BulletList [ [ Para [ Str \"a\" ] , Para [ Str \"c\" ] ] ] ] ] ]";
+    })
 }
 
 #[test]
 fn the_last_definition_keeps_a_second_paragraph_after_a_block() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "- a :: b\n  : x\n  c",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Para [ Str \"c\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a ::\n  : x\n  c",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: b\n  : x\n  c\n- d :: e",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]",
-        ),
-        (
-            "- o\n  - a :: b\n    - n\n    c",
-            "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"b\" ] , BulletList [ [ Plain [ Str \"n\" ] ] ] , Plain [ Str \"c\" ] ] ] ) ] ] ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- a :: b\n  : x\n  c"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Para [ Str \"c\" ] ] ] ) ] ]";
+        "- a ::\n  : x\n  c"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]";
+        "- a :: b\n  : x\n  c\n- d :: e"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]";
+        "- o\n  - a :: b\n    - n\n    c"
+            => "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"b\" ] , BulletList [ [ Plain [ Str \"n\" ] ] ] , Plain [ Str \"c\" ] ] ] ) ] ] ] ]";
+    })
 }
 
 #[test]
 fn the_last_definition_keeps_a_second_paragraph_after_a_blank_line() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "- a :: b\n\n  c",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: b\n\n  c\n- d :: e",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a ::\n\n  c\n\nz",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"z\" ] ]",
-        ),
-        (
-            "- a ::\n\n  c\n\n- d :: e",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: b\n\n  c\ng",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"g\" ] ]",
-        ),
-        (
-            "- o\n  - a :: b\n\n    c\n- p",
-            "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] ] , [ Plain [ Str \"p\" ] ] ] ]",
-        ),
-        (
-            "- o\n  - a :: b\n\n    c",
-            "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n[fn:2] m",
-            "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n\n[fn:2] m",
-            "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ] ] ]",
-        ),
-        (
-            "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n#+title: T\nm",
-            "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"m\" ] ] ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- a :: b\n\n  c"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ]";
+        "- a :: b\n\n  c\n- d :: e"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]";
+        "- a ::\n\n  c\n\nz"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"z\" ] ]";
+        "- a ::\n\n  c\n\n- d :: e"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"c\" ] ] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]";
+        "- a :: b\n\n  c\ng"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"g\" ] ]";
+        "- o\n  - a :: b\n\n    c\n- p"
+            => "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] ] , [ Plain [ Str \"p\" ] ] ] ]";
+        "- o\n  - a :: b\n\n    c"
+            => "[ BulletList [ [ Plain [ Str \"o\" ] , DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n[fn:2] m"
+            => "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n\n[fn:2] m"
+            => "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Para [ Str \"c\" ] ] ] ) ] ] ] ]";
+        "z[fn:1]\n\n[fn:1] - a :: b\n\n  c\n#+title: T\nm"
+            => "[ Para [ Str \"z\" , Note [ DefinitionList [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] , Plain [ Str \"c\" ] ] ] ) ] , Para [ Str \"m\" ] ] ] ]";
+    })
 }
 
 #[test]
 fn text_before_a_list_is_plain_in_a_block_in_a_list_item() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "- o\n  #+begin_quote\n  t\n  - m\n  #+end_quote\n\n- p",
-            "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] , [ Para [ Str \"p\" ] ] ] ]",
-        ),
-        (
-            "- o\n  :d:\n  t\n  - m\n  :end:",
-            "[ BulletList [ [ Para [ Str \"o\" ] , Div ( \"\" , [ \"D\" , \"drawer\" ] , [] ) [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ]",
-        ),
-        (
-            "- o\n  #+begin_quote\n  #+begin_center\n  t\n  - m\n  u\n  - k\n  v\n  #+end_center\n  #+end_quote",
-            "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Div ( \"\" , [ \"center\" ] , [] ) [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] , Plain [ Str \"u\" ] , BulletList [ [ Plain [ Str \"k\" ] ] ] , Para [ Str \"v\" ] ] ] ] ] ]",
-        ),
-        (
-            "- o\n  #+begin_quote\n  t\n\n  - m\n  #+end_quote",
-            "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ]",
-        ),
-        (
-            "- o :: p\n  #+begin_quote\n  t\n  - m\n  #+end_quote",
-            "[ DefinitionList [ ( [ Str \"o\" ] , [ [ Para [ Str \"p\" ] , BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ) ] ]",
-        ),
-        (
-            "#+begin_quote\nt\n- m\n#+end_quote",
-            "[ BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- o\n  #+begin_quote\n  t\n  - m\n  #+end_quote\n\n- p"
+            => "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] , [ Para [ Str \"p\" ] ] ] ]";
+        "- o\n  :d:\n  t\n  - m\n  :end:"
+            => "[ BulletList [ [ Para [ Str \"o\" ] , Div ( \"\" , [ \"D\" , \"drawer\" ] , [] ) [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ]";
+        "- o\n  #+begin_quote\n  #+begin_center\n  t\n  - m\n  u\n  - k\n  v\n  #+end_center\n  #+end_quote"
+            => "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Div ( \"\" , [ \"center\" ] , [] ) [ Plain [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] , Plain [ Str \"u\" ] , BulletList [ [ Plain [ Str \"k\" ] ] ] , Para [ Str \"v\" ] ] ] ] ] ]";
+        "- o\n  #+begin_quote\n  t\n\n  - m\n  #+end_quote"
+            => "[ BulletList [ [ Para [ Str \"o\" ] , BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ]";
+        "- o :: p\n  #+begin_quote\n  t\n  - m\n  #+end_quote"
+            => "[ DefinitionList [ ( [ Str \"o\" ] , [ [ Para [ Str \"p\" ] , BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ] ] ) ] ]";
+        "#+begin_quote\nt\n- m\n#+end_quote"
+            => "[ BlockQuote [ Para [ Str \"t\" ] , BulletList [ [ Plain [ Str \"m\" ] ] ] ] ]";
+    })
 }
 
 #[test]
 fn the_text_after_a_definition_term_starts_a_block() -> Result<()> {
-    assert_pandoc_blocks(&[
-        (
-            "- a :: : x",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" ] ] ) ] ]",
-        ),
-        (
-            "- a :: : x\n  c",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: #+begin_quote\n  q\n  #+end_quote",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ BlockQuote [ Para [ Str \"q\" ] ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: | x |",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Table ( \"\" , [] , [] ) (Caption Nothing []) [ ( AlignDefault , ColWidthDefault ) ] (TableHead ( \"\" , [] , [] ) []) [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [ Row ( \"\" , [] , [] ) [ Cell ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) [ Plain [ Str \"x\" ] ] ] ] ] (TableFoot ( \"\" , [] , [] ) []) ] ] ) ] ]",
-        ),
-        (
-            "- a :: - b",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ BulletList [ [ Plain [ Str \"b\" ] ] ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: -----",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ HorizontalRule ] ] ) ] ]",
-        ),
-        (
-            "- a :: #+key: v",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ RawBlock (Format \"org\") \"#+key: v\" ] ] ) ] ]",
-        ),
-        (
-            "- a :: :d:\n  x\n  :end:",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Div ( \"\" , [ \"D\" , \"drawer\" ] , [] ) [ Para [ Str \"x\" ] ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: \\begin{x}\n  y\n  \\end{x}",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ RawBlock (Format \"latex\") \"\\\\begin{x}\\n y\\n \\\\end{x}\\n\" ] ] ) ] ]",
-        ),
-        (
-            "- a :: 1. b",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"b\" ] ] ] ] ] ) ] ]",
-        ),
-        (
-            "- a :: :",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"\\n\" ] ] ) ] ]",
-        ),
-        (
-            "- a :: : x\n- b :: : y",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" ] ] ) , ( [ Str \"b\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"y\\n\" ] ] ) ] ]",
-        ),
-        (
-            "- a :: : x\n\n  c",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- a :: : x"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" ] ] ) ] ]";
+        "- a :: : x\n  c"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]";
+        "- a :: #+begin_quote\n  q\n  #+end_quote"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ BlockQuote [ Para [ Str \"q\" ] ] ] ] ) ] ]";
+        "- a :: | x |"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Table ( \"\" , [] , [] ) (Caption Nothing []) [ ( AlignDefault , ColWidthDefault ) ] (TableHead ( \"\" , [] , [] ) []) [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [ Row ( \"\" , [] , [] ) [ Cell ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) [ Plain [ Str \"x\" ] ] ] ] ] (TableFoot ( \"\" , [] , [] ) []) ] ] ) ] ]";
+        "- a :: - b"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ BulletList [ [ Plain [ Str \"b\" ] ] ] ] ] ) ] ]";
+        "- a :: -----" => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ HorizontalRule ] ] ) ] ]";
+        "- a :: #+key: v"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ RawBlock (Format \"org\") \"#+key: v\" ] ] ) ] ]";
+        "- a :: :d:\n  x\n  :end:"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Div ( \"\" , [ \"D\" , \"drawer\" ] , [] ) [ Para [ Str \"x\" ] ] ] ] ) ] ]";
+        "- a :: \\begin{x}\n  y\n  \\end{x}"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ RawBlock (Format \"latex\") \"\\\\begin{x}\\n y\\n \\\\end{x}\\n\" ] ] ) ] ]";
+        "- a :: 1. b"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"b\" ] ] ] ] ] ) ] ]";
+        "- a :: :"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"\\n\" ] ] ) ] ]";
+        "- a :: : x\n- b :: : y"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" ] ] ) , ( [ Str \"b\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"y\\n\" ] ] ) ] ]";
+        "- a :: : x\n\n  c"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ CodeBlock ( \"\" , [] , [] ) \"x\\n\" , Plain [ Str \"c\" ] ] ] ) ] ]";
+    })
 }
 
 #[test]
 fn an_item_with_a_headline_as_its_text_has_no_content() -> Result<()> {
-    assert_pandoc_blocks(&[
-        ("- * b\n  c", "[ BulletList [ [] ] ]"),
-        (
-            "- a\n  - * b\n  - d",
-            "[ BulletList [ [ Plain [ Str \"a\" ] , BulletList [ [] , [ Plain [ Str \"d\" ] ] ] ] ] ]",
-        ),
-        (
-            "- a :: * b",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [] ] ) ] ]",
-        ),
-        (
-            "- a :: * b\n  c\n- d :: e",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]",
-        ),
-        (
-            "1. * b",
-            "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [] ] ]",
-        ),
-        (
-            "- [ ] * b",
-            "[ BulletList [ [ Plain [ Str \"\\9744\" , Space , Str \"*\" , Space , Str \"b\" ] ] ] ]",
-        ),
-        ("- ** b", "[ BulletList [ [] ] ]"),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- * b\n  c" => "[ BulletList [ [] ] ]";
+        "- a\n  - * b\n  - d"
+            => "[ BulletList [ [ Plain [ Str \"a\" ] , BulletList [ [] , [ Plain [ Str \"d\" ] ] ] ] ] ]";
+        "- a :: * b" => "[ DefinitionList [ ( [ Str \"a\" ] , [ [] ] ) ] ]";
+        "- a :: * b\n  c\n- d :: e"
+            => "[ DefinitionList [ ( [ Str \"a\" ] , [ [] ] ) , ( [ Str \"d\" ] , [ [ Plain [ Str \"e\" ] ] ] ) ] ]";
+        "1. * b" => "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [] ] ]";
+        "- [ ] * b"
+            => "[ BulletList [ [ Plain [ Str \"\\9744\" , Space , Str \"*\" , Space , Str \"b\" ] ] ] ]";
+        "- ** b" => "[ BulletList [ [] ] ]";
+    })
 }
 
 #[test]
 fn a_counter_cookie_is_digits_or_one_letter_and_a_bullet_item_drops_it() -> Result<()> {
-    assert_pandoc_blocks(&[
-        ("- [@3] a", "[ BulletList [ [ Plain [ Str \"a\" ] ] ] ]"),
-        ("- [@3]", "[ BulletList [ [] ] ]"),
-        (
-            "- [@3] [ ] a",
-            "[ BulletList [ [ Plain [ Str \"\\9744\" , Space , Str \"a\" ] ] ] ]",
-        ),
-        (
-            "- [@3] a :: b",
-            "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"b\" ] ] ] ) ] ]",
-        ),
-        (
-            "- a\n- [@x] b",
-            "[ BulletList [ [ Plain [ Str \"a\" ] ] , [ Plain [ Str \"b\" ] ] ] ]",
-        ),
-        (
-            "1. [@x] a",
-            "[ OrderedList ( 24 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]",
-        ),
-        (
-            "1. [@A] a",
-            "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]",
-        ),
-        (
-            "1. [@99999999999999999999] a",
-            "[ OrderedList ( 7766279631452241919 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]",
-        ),
-        (
-            "1. [@ab] a",
-            "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"[@ab]\" , Space , Str \"a\" ] ] ] ]",
-        ),
-        (
-            "- [@-1] a",
-            "[ BulletList [ [ Plain [ Str \"[@-1]\" , Space , Str \"a\" ] ] ] ]",
-        ),
-    ])
+    assert_pandoc_blocks(&rows! {
+        "- [@3] a" => "[ BulletList [ [ Plain [ Str \"a\" ] ] ] ]";
+        "- [@3]" => "[ BulletList [ [] ] ]";
+        "- [@3] [ ] a" => "[ BulletList [ [ Plain [ Str \"\\9744\" , Space , Str \"a\" ] ] ] ]";
+        "- [@3] a :: b" => "[ DefinitionList [ ( [ Str \"a\" ] , [ [ Plain [ Str \"b\" ] ] ] ) ] ]";
+        "- a\n- [@x] b" => "[ BulletList [ [ Plain [ Str \"a\" ] ] , [ Plain [ Str \"b\" ] ] ] ]";
+        "1. [@x] a"
+            => "[ OrderedList ( 24 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]";
+        "1. [@A] a"
+            => "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]";
+        "1. [@99999999999999999999] a"
+            => "[ OrderedList ( 7766279631452241919 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"a\" ] ] ] ]";
+        "1. [@ab] a"
+            => "[ OrderedList ( 1 , DefaultStyle , DefaultDelim ) [ [ Plain [ Str \"[@ab]\" , Space , Str \"a\" ] ] ] ]";
+        "- [@-1] a" => "[ BulletList [ [ Plain [ Str \"[@-1]\" , Space , Str \"a\" ] ] ] ]";
+    })
 }

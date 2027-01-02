@@ -13,57 +13,23 @@ fn inlines(input: &str) -> Vec<Inline> {
     }
 }
 
-fn s(text: &str) -> Inline {
-    Inline::Str(text.into())
-}
-
 #[test]
 fn emphasis_ends_at_the_first_marker() {
     let emph = Inline::Emph;
     let strong = Inline::Strong;
-    let cases = [
-        ("*a *b", vec![emph(vec![s("a")]), s("b")]),
-        (
-            "*a ** b*",
-            vec![emph(vec![s("a")]), s("*"), Inline::Space, s("b*")],
-        ),
-        (
-            "*a*b c*",
-            vec![emph(vec![s("a")]), s("b"), Inline::Space, s("c*")],
-        ),
-        ("*a\n*b*", vec![emph(vec![s("a")]), s("b*")]),
-        ("(*a *)", vec![s("("), emph(vec![s("a")]), s(")")]),
-        (
-            "*a ``b*c`` d*",
-            vec![
-                emph(vec![s("a"), Inline::Space, s("``b")]),
-                s("c``"),
-                Inline::Space,
-                s("d*"),
-            ],
-        ),
-        (
-            "*a :sub:`x` *",
-            vec![emph(vec![s("a"), Inline::Space, s(":sub:`x`")])],
-        ),
-        (
-            "**a **b** c**",
-            vec![strong(vec![s("a")]), s("b**"), Inline::Space, s("c**")],
-        ),
-        ("***a***", vec![strong(vec![s("*a")]), s("*")]),
-        (
-            "*a ***b*** c*",
-            vec![
-                emph(vec![s("a")]),
-                strong(vec![s("b")]),
-                s("*"),
-                Inline::Space,
-                s("c*"),
-            ],
-        ),
-        ("**a *b*", vec![s("**a"), Inline::Space, emph(vec![s("b")])]),
-    ];
-    for (input, expected) in cases {
+    for (input, expected) in rows! {
+        "*a *b" => ast! { emph(ast! { "a" }) "b" };
+        "*a ** b*" => ast! { emph(ast! { "a" }) "*" _ "b*" };
+        "*a*b c*" => ast! { emph(ast! { "a" }) "b" _ "c*" };
+        "*a\n*b*" => ast! { emph(ast! { "a" }) "b*" };
+        "(*a *)" => ast! { "(" emph(ast! { "a" }) ")" };
+        "*a ``b*c`` d*" => ast! { emph(ast! { "a" _ "``b" }) "c``" _ "d*" };
+        "*a :sub:`x` *" => vec![emph(ast! { "a" _ ":sub:`x`" })];
+        "**a **b** c**" => ast! { strong(ast! { "a" }) "b**" _ "c**" };
+        "***a***" => ast! { strong(ast! { "*a" }) "*" };
+        "*a ***b*** c*" => ast! { emph(ast! { "a" }) strong(ast! { "b" }) "*" _ "c*" };
+        "**a *b*" => ast! { "**a" _ emph(ast! { "b" }) };
+    } {
         assert_eq!(inlines(input), expected, "{input}");
     }
 }
@@ -71,27 +37,14 @@ fn emphasis_ends_at_the_first_marker() {
 #[test]
 fn adjacent_inlines_of_one_kind_join() {
     let emph = Inline::Emph;
-    let cases = [
-        (
-            "*a **b** c*",
-            vec![emph(vec![s("a"), s("b")]), s("*"), Inline::Space, s("c*")],
-        ),
-        ("*a*\\ *b*\\ *c*", vec![emph(vec![s("a"), s("b"), s("c")])]),
-        (
-            ":sub:`a`\\ :sub:`b`",
-            vec![Inline::Subscript(vec![s("a"), s("b")])],
-        ),
-        (
-            ":sup:`a`\\ :sup:`b`",
-            vec![Inline::Superscript(vec![s("a"), s("b")])],
-        ),
-        ("**a**\\ **b**", vec![Inline::Strong(vec![s("a"), s("b")])]),
-        (
-            "**a**\\ *b*",
-            vec![Inline::Strong(vec![s("a")]), emph(vec![s("b")])],
-        ),
-    ];
-    for (input, expected) in cases {
+    for (input, expected) in rows! {
+        "*a **b** c*" => ast! { emph(ast! { "a" "b" }) "*" _ "c*" };
+        "*a*\\ *b*\\ *c*" => vec![emph(ast! { "a" "b" "c" })];
+        ":sub:`a`\\ :sub:`b`" => ast! { Subscript["a" "b"] };
+        ":sup:`a`\\ :sup:`b`" => ast! { Superscript["a" "b"] };
+        "**a**\\ **b**" => ast! { Strong["a" "b"] };
+        "**a**\\ *b*" => ast! { Strong["a"] emph(ast! { "b" }) };
+    } {
         assert_eq!(inlines(input), expected, "{input}");
     }
 }

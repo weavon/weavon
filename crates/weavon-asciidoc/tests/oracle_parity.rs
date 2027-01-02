@@ -15,6 +15,8 @@ use weavon_testkit::parity::{
     self, TestResult, json_difference, oracle, passes, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const DIALECTS: &[&str] = &["asciidoc", "asciidoctor", "asciidoc_legacy"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -306,21 +308,11 @@ fn corpus() -> TestResult {
 #[ignore = "Requires the Pandoc 3.14 binary for error and writer probes"]
 fn error_and_dialect_cases() -> TestResult {
     let dir = suite_dir();
-    let error_cases = [
-        ("second title", "== First\n\n= Later\n", false, 64),
-        (
-            "missing include",
-            "include::absent-weavon-test.adoc[]\n",
-            false,
-            1,
-        ),
-        (
-            "sandboxed include",
-            "include::asciidoc-reader-include.adoc[]\n",
-            true,
-            99,
-        ),
-    ];
+    let error_cases = rows! {
+        "second title", "== First\n\n= Later\n", false => 64;
+        "missing include", "include::absent-weavon-test.adoc[]\n", false => 1;
+        "sandboxed include", "include::asciidoc-reader-include.adoc[]\n", true => 99;
+    };
     let mut passed = 0;
     for (name, text, sandbox, code) in error_cases {
         let mut args = vec!["-f", "asciidoc", "-t", "json"];
@@ -357,17 +349,13 @@ fn error_and_dialect_cases() -> TestResult {
 fn review_cases() -> TestResult {
     let dir = env::temp_dir().join(format!("weavon-asciidoc-review-{}", std::process::id()));
     fs::create_dir_all(dir.join("sub"))?;
-    let file_cases = [
-        ("top.adoc", "First\n\n= Later\n", 64),
-        ("sub/main.adoc", "= Document\n\ninclude::bad.adoc[]\n", 64),
-        ("sub/self.adoc", "include::self.adoc[]\n", 0),
-        ("sub/c1.adoc", "include::c2.adoc[]\n", 0),
-        (
-            "sub/path.adoc",
-            ":target: bad.adoc\n\ninclude::{target}[]\n",
-            1,
-        ),
-    ];
+    let file_cases = rows! {
+        "top.adoc", "First\n\n= Later\n" => 64;
+        "sub/main.adoc", "= Document\n\ninclude::bad.adoc[]\n" => 64;
+        "sub/self.adoc", "include::self.adoc[]\n" => 0;
+        "sub/c1.adoc", "include::c2.adoc[]\n" => 0;
+        "sub/path.adoc", ":target: bad.adoc\n\ninclude::{target}[]\n" => 1;
+    };
     for (name, content) in [
         ("sub/bad.adoc", "== Inc\n\n= Top\n"),
         ("sub/c2.adoc", "include::c1.adoc[]\n"),
@@ -387,52 +375,26 @@ fn review_cases() -> TestResult {
         count += 1;
         passed += usize::from(compare(name, &expected, &actual, status == 0)?);
     }
-    let read_cases = [
-        (
-            "row-local copies",
-            "[cols=\"3*\"]\n|===\n|x 5*|y\n|z|w|u\n|===\n",
-        ),
-        ("copy styles", "[cols=\"e,s,d\"]\n|===\n3*|value\n|===\n"),
-        ("copy heading IDs", "[cols=\"2*a\"]\n|===\n2*|== X\n|===\n"),
-        (
-            "paragraphs after a description",
-            "a:: x\ny\n\np1\n\np2\n\nb:: z\n",
-        ),
-        (
-            "headings in delimited blocks",
-            "====\nStart\n== Sub\n====\n\n****\n= Later\n****\n\n--\n= Later\n--\n\n____\n== Sub\n____\n",
-        ),
-        (
-            "headings in list continuations",
-            "* a\n+\n= Later\n\nb:: y\n+\n== Sub\n",
-        ),
-        (
-            "body attribute entries",
-            "para\n\n:foo: a \\\n b\n:other: {foo}\n:flag:\n:stem:\n\n{foo} {other}\n",
-        ),
-        (
-            "attribute entry after list continuation",
-            "* a\n+\n:foo: bar\n\n{foo}\n",
-        ),
-        (
-            "generated heading IDs",
-            "== a.b-c_d/e:f(g)h+i#j&k\n\n== *Bold* `code` x.y\n\n== a . b\n\n== -lead\n\n== _\n\n== Hello, Élan!\n\n== Hello, Élan!\n",
-        ),
-        (
-            "custom heading ID separator",
-            ":idprefix:\n:idseparator: -\n\n== A b\n\n== A b\n",
-        ),
-        (
-            "first named footnote",
-            "a footnote:n[One] b footnote:n[Two] c footnote:n[] footnoteref:[n]\n",
-        ),
-        (
-            "literal macro targets",
-            ":f: p.png\n\nlink:{f}[x] xref:{f}[y] image:{f}[z]\n\nimage::{f}[]\n",
-        ),
-        ("zero-width space after dash", "x--y\n\n== x--y\n"),
-    ];
-    for (name, content) in read_cases {
+    for (name, content) in rows! {
+        "row-local copies" => "[cols=\"3*\"]\n|===\n|x 5*|y\n|z|w|u\n|===\n";
+        "copy styles" => "[cols=\"e,s,d\"]\n|===\n3*|value\n|===\n";
+        "copy heading IDs" => "[cols=\"2*a\"]\n|===\n2*|== X\n|===\n";
+        "paragraphs after a description" => "a:: x\ny\n\np1\n\np2\n\nb:: z\n";
+        "headings in delimited blocks"
+            => "====\nStart\n== Sub\n====\n\n****\n= Later\n****\n\n--\n= Later\n--\n\n____\n== Sub\n____\n";
+        "headings in list continuations" => "* a\n+\n= Later\n\nb:: y\n+\n== Sub\n";
+        "body attribute entries"
+            => "para\n\n:foo: a \\\n b\n:other: {foo}\n:flag:\n:stem:\n\n{foo} {other}\n";
+        "attribute entry after list continuation" => "* a\n+\n:foo: bar\n\n{foo}\n";
+        "generated heading IDs"
+            => "== a.b-c_d/e:f(g)h+i#j&k\n\n== *Bold* `code` x.y\n\n== a . b\n\n== -lead\n\n== _\n\n== Hello, Élan!\n\n== Hello, Élan!\n";
+        "custom heading ID separator" => ":idprefix:\n:idseparator: -\n\n== A b\n\n== A b\n";
+        "first named footnote"
+            => "a footnote:n[One] b footnote:n[Two] c footnote:n[] footnoteref:[n]\n";
+        "literal macro targets"
+            => ":f: p.png\n\nlink:{f}[x] xref:{f}[y] image:{f}[z]\n\nimage::{f}[]\n";
+        "zero-width space after dash" => "x--y\n\n== x--y\n";
+    } {
         let args = ["-f", "asciidoc", "-t", "json"];
         let expected = run(&dir, &args, content)?;
         let actual = convert(&dir, &args, "", content)?;

@@ -1,5 +1,7 @@
 //! Blocks that render empty in a list item.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, check, from_html, from_native_block as native, write};
@@ -43,14 +45,10 @@ fn nothing_follows_the_plus_of_an_empty_block() {
     let doc =
         native(r#"BulletList [[Plain [Str "a"],RawBlock (Format "html") "<x>",Plain [Str "b"]]]"#);
     for format in DIALECTS {
-        assert_eq!(
-            write(&doc, format, WrapOption::WrapNone, false),
-            "* a\n+\n+\nb\n"
-        );
-        assert_eq!(
-            write(&doc, format, WrapOption::WrapNone, true),
-            "* a\n+\n\n+\nb\n"
-        );
+        assert_rows! { write(&doc, format, WrapOption::WrapNone):
+            false => "* a\n+\n+\nb\n";
+            true => "* a\n+\n\n+\nb\n";
+        }
     }
 }
 

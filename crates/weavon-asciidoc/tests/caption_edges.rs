@@ -3,10 +3,12 @@
 //! Native mode writes a caption as one title line, because Asciidoctor reads
 //! a line after the title as a paragraph and `. x` as a list item.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, check, from_native_block, write};
-use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody};
+use weavon_ast::{Block, Cell, ColSpec, Pandoc, Row, Table, TableBody};
 use weavon_core::WrapOption;
 
 const IMAGE: &str = "image::a.png[alt]\n";
@@ -26,7 +28,7 @@ fn table(caption: &str) -> Pandoc {
     };
     let (_, caption, _) = *figure;
     let cell = Cell {
-        content: vec![Block::Plain(vec![Inline::Str("b".into())])],
+        content: ast! { Plain["b"] },
         ..Cell::default()
     };
     doc.blocks.push(Block::Table(Box::new(Table {
@@ -60,51 +62,22 @@ fn check_modes(doc: &Pandoc, compat: &str, native: &str) {
 fn caption_edges() {
     // The caption, then the figure title and the table title in compat mode,
     // then the title in native mode.
-    for (caption, figure_title, table_title, native_title) in [
-        (r#"Plain [Space,Str "x"]"#, ". x\n", ". x\n", ".x\n"),
-        (r#"Plain [SoftBreak,Str "x"]"#, ". x\n", ". x\n", ".x\n"),
-        (
-            r#"Plain [LineBreak,Str "x"]"#,
-            ". +\nx\n",
-            ". +\nx\n",
-            ".x\n",
-        ),
-        (r#"Plain [Str "x",Space]"#, ".x \n", ".x\n", ".x\n"),
-        (r#"Plain [Str "x",SoftBreak]"#, ".x \n", ".x\n", ".x\n"),
-        (r#"Plain [Str "x",LineBreak]"#, ".x +\n", ".x +\n", ".x\n"),
-        (
-            r#"Plain [Space,Space,Str "x",Space,Space]"#,
-            ".  x  \n",
-            ". x\n",
-            ".x\n",
-        ),
-        (
-            r#"Plain [Space,LineBreak,Space,Str "y"]"#,
-            ".  +\n y\n",
-            ".  +\ny\n",
-            ".y\n",
-        ),
-        (
-            r#"Plain [Str "x"],Plain [Str "y"]"#,
-            ".x +\ny\n",
-            ".x +\ny\n",
-            ".x y\n",
-        ),
-        (
-            r#"Plain [Str "x",Space],Plain [Space,Str "y"]"#,
-            ".x +\ny\n",
-            ".x +\ny\n",
-            ".x y\n",
-        ),
-        (
-            r#"Plain [Str "x",LineBreak],Plain [Str "y"]"#,
-            ".x +\n +\ny\n",
-            ".x +\n +\ny\n",
-            ".x y\n",
-        ),
-        (r#"Plain [Str "x"],Plain []"#, ".x +\n", ".x +\n", ".x\n"),
-        (r#"Plain []"#, ".\n", "", ""),
-    ] {
+    for (caption, figure_title, table_title, native_title) in rows! {
+        r#"Plain [Space,Str "x"]"#, ". x\n", ". x\n" => ".x\n";
+        r#"Plain [SoftBreak,Str "x"]"#, ". x\n", ". x\n" => ".x\n";
+        r#"Plain [LineBreak,Str "x"]"#, ". +\nx\n", ". +\nx\n" => ".x\n";
+        r#"Plain [Str "x",Space]"#, ".x \n", ".x\n" => ".x\n";
+        r#"Plain [Str "x",SoftBreak]"#, ".x \n", ".x\n" => ".x\n";
+        r#"Plain [Str "x",LineBreak]"#, ".x +\n", ".x +\n" => ".x\n";
+        r#"Plain [Space,Space,Str "x",Space,Space]"#, ".  x  \n", ". x\n" => ".x\n";
+        r#"Plain [Space,LineBreak,Space,Str "y"]"#, ".  +\n y\n", ".  +\ny\n" => ".y\n";
+        r#"Plain [Str "x"],Plain [Str "y"]"#, ".x +\ny\n", ".x +\ny\n" => ".x y\n";
+        r#"Plain [Str "x",Space],Plain [Space,Str "y"]"#, ".x +\ny\n", ".x +\ny\n" => ".x y\n";
+        r#"Plain [Str "x",LineBreak],Plain [Str "y"]"#, ".x +\n +\ny\n", ".x +\n +\ny\n"
+            => ".x y\n";
+        r#"Plain [Str "x"],Plain []"#, ".x +\n", ".x +\n" => ".x\n";
+        r#"Plain []"#, ".\n", "" => "";
+    } {
         check_modes(
             &figure(caption),
             &format!("{figure_title}{IMAGE}"),

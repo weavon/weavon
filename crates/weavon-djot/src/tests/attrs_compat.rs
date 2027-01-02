@@ -49,11 +49,7 @@ fn closed_djot_attrs_blank_lines_and_multiline_quotes_match_pandoc() {
 
     for input in ["{.a}\n\nhi\n", "{.a\n .b}\n\nhi\n", "{.a\n .b}\n   \nhi\n"] {
         let doc = read(input, &mut compat).unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![Block::Para(vec![plain("hi")])],
-            "{input:?}"
-        );
+        assert_eq!(doc.blocks, ast! { Para["hi"] }, "{input:?}");
     }
     let heading_blank = read("{.a\n .b}\n\n# Hi\n", &mut compat).unwrap();
     let [Block::Div(sec)] = heading_blank.blocks.as_slice() else {
@@ -89,13 +85,9 @@ fn closed_djot_attrs_blank_lines_and_multiline_quotes_match_pandoc() {
     );
 
     let comment_brace = read("{.a\n  % a } b %\n  .b}\ntext\n", &mut compat).unwrap();
-    assert_eq!(
-        comment_brace.blocks,
-        vec![
-            Block::Para(vec![Inline::Space, plain("b"), Inline::Space, plain("%")]),
-            Block::Para(vec![plain(".b}"), Inline::SoftBreak, plain("text")]),
-        ]
-    );
+    assert_rows! {
+        comment_brace.blocks => ast! { Para[_ "b" _ "%"] Para[".b}" SoftBreak "text"] };
+    }
 }
 
 #[test]
@@ -124,18 +116,11 @@ fn blank_lines_preserve_chained_block_attrs_and_discard_before_blocks() {
 
     for input in ["{.a}\n\n{.b}\n\nhi\n", "{.a\n .b}\n\nhi\n"] {
         let doc = read(input, &mut compat).unwrap();
-        assert_eq!(
-            doc.blocks,
-            vec![Block::Para(vec![plain("hi")])],
-            "{input:?}"
-        );
+        assert_eq!(doc.blocks, ast! { Para["hi"] }, "{input:?}");
     }
 
     let attr_with_tail = read("{.a}\n\n{.b} x\n", &mut compat).unwrap();
-    assert_eq!(
-        attr_with_tail.blocks,
-        vec![Block::Para(vec![Inline::Space, plain("x")])]
-    );
+    assert_rows! { attr_with_tail.blocks => ast! { Para[_ "x"] }; }
 }
 
 #[test]
@@ -200,10 +185,7 @@ fn multiline_brace_para_scans_linearly_and_handles_edge_cases() {
     let _ = crate::attrs::take_parse_stats();
     let doc = read(&big, &mut compat).unwrap();
     let (calls, bytes) = crate::attrs::take_parse_stats();
-    assert_eq!(
-        doc.blocks,
-        vec![Block::Para(vec![Inline::Space, plain("tail")])]
-    );
+    assert_rows! { doc.blocks => ast! { Para[_ "tail"] }; }
     assert!(
         calls <= 6,
         "expected O(1) attrs::parse calls on {n}-line attr para, got {calls}"

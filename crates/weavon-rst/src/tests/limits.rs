@@ -88,22 +88,14 @@ fn links_with_text_between(count: usize) -> Vec<Inline> {
 
 #[test]
 fn nested_markup_applies_the_depth_limit_on_a_small_stack() {
-    let cases: [(&str, Wrap); 6] = [
-        ("emphasis", |inline| Inline::Emph(vec![inline])),
-        ("span", |inline| Inline::span(Attr::default(), vec![inline])),
-        ("span with an attribute", |inline| {
-            Inline::span(attribute("v"), vec![inline])
-        }),
-        ("quote", |inline| {
-            Inline::Quoted(weavon_ast::QuoteType::DoubleQuote, vec![inline])
-        }),
-        ("link", |inline| {
-            Inline::link(Attr::default(), vec![inline], Target::new("u", ""))
-        }),
-        ("note", |inline| {
-            Inline::Note(vec![Block::Para(vec![inline])])
-        }),
-    ];
+    let cases: [(&str, Wrap); 6] = rows! {
+        "emphasis" => |inline| Inline::Emph(vec![inline]);
+        "span" => |inline| Inline::span(Attr::default(), vec![inline]);
+        "span with an attribute" => |inline| { Inline::span(attribute("v"), vec![inline]) };
+        "quote" => |inline| { Inline::Quoted(weavon_ast::QuoteType::DoubleQuote, vec![inline]) };
+        "link" => |inline| { Inline::link(Attr::default(), vec![inline], Target::new("u", "")) };
+        "note" => |inline| { Inline::Note(ast! { Para[inline] }) };
+    };
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(move || {
@@ -273,7 +265,7 @@ fn divided_markup_has_a_limit_on_its_copies() {
     let link = |inner, url: &str| Inline::link(Attr::default(), inner, Target::new(url, ""));
     let in_markup = |inlines: Vec<Inline>, layers| {
         let inlines = (0..layers).fold(inlines, |inner, _| {
-            vec![Inline::Emph(vec![Inline::Strong(inner)])]
+            ast! { Emph[(Inline::Strong(inner))] }
         });
         doc(vec![Block::Para(inlines)])
     };
@@ -372,8 +364,8 @@ fn a_table_without_columns_applies_the_cell_and_output_limits() {
 fn a_table_can_use_the_whole_output_limit() {
     let lines = Block::LineBlock(vec![vec![string("é")]; 3]);
     let rows = vec![
-        row(vec![lines, para("b")]),
-        row(vec![para("漢字"), para("d")]),
+        row(ast! { lines Para["b"] }),
+        row(ast! { Para["漢字"] Para["d"] }),
     ];
     for width in [0.5, 0.0] {
         let doc = doc(vec![table(2, ColWidth::ColWidth(width), rows.clone())]);

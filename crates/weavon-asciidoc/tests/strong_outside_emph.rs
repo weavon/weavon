@@ -1,6 +1,8 @@
 //! Strong goes outside emphasis, as in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. Asciidoctor does not
 //! parse `_*y*_` as bold, because a constrained `*` cannot follow `_`.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, check, from_html, write};
@@ -23,13 +25,9 @@ fn strong_goes_outside_emphasis() {
 fn strong_at_the_start_of_emphasis() {
     let doc = from_html("<p><i><b>y</b> z</i></p>");
     for format in DIALECTS {
-        assert_eq!(
-            write(&doc, format, WrapOption::WrapNone, false),
-            "_*y* z_\n"
-        );
-        assert_eq!(
-            write(&doc, format, WrapOption::WrapNone, true),
-            "_**y** z_\n"
-        );
+        assert_rows! { write(&doc, format, WrapOption::WrapNone):
+            false => "_*y* z_\n";
+            true => "_**y** z_\n";
+        }
     }
 }

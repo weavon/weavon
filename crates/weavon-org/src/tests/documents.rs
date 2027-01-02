@@ -201,21 +201,11 @@ fn locator_labels_use_a_normal_space() -> Result<()> {
             Vec::new(),
         )
     };
-    let doc = Pandoc {
-        meta: weavon_ast::Meta::default(),
-        blocks: vec![Block::Para(vec![
-            cite(vec![Inline::Str("p.\u{a0}12".into())]),
-            Inline::Space,
-            cite(vec![
-                Inline::Str(",".into()),
-                Inline::Space,
-                Inline::Str("p.\u{a0}12".into()),
-            ]),
-            Inline::Space,
-            cite(vec![Inline::Space, Inline::Str("p.\u{a0}12".into())]),
-            Inline::Space,
-            cite(vec![Inline::Str("a\u{a0}b".into())]),
-        ])],
+    let doc = doc! {
+        Para[cite(ast! { "p.\u{a0}12" }) _
+            cite(ast! { "," _ "p.\u{a0}12" }) _
+            cite(ast! { _ "p.\u{a0}12" }) _
+            cite(ast! { "a\u{a0}b" })]
     };
     let mut options = WriterOptions::default();
     options.extensions = default_extensions("org");

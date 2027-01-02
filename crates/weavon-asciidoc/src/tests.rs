@@ -1,7 +1,9 @@
-use weavon_ast::{Attr, Block, Inline, MathType, Pandoc, QuoteType};
+use weavon_ast::{Attr, Block, Inline, MathType, Pandoc};
 use weavon_core::{Context, PureHost, ReaderOptions, Source, Sources, WriterOptions};
 
 use super::{reader, writer};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 fn read(text: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     reader::read(
@@ -77,10 +79,6 @@ fn word(text: &str) -> Inline {
     Inline::Str(text.into())
 }
 
-fn anchor(id: &str) -> Inline {
-    Inline::span(Attr::new(id, vec![], vec![]), vec![])
-}
-
 fn image(url: &str, alt: Vec<Inline>) -> Inline {
     Inline::image(Attr::default(), alt, weavon_ast::Target::new(url, ""))
 }
@@ -99,11 +97,9 @@ fn a_space_after_a_block_anchor_keeps_the_figure_only_in_native_mode() -> weavon
     let doc = read(input, &mut Context::pure())?;
     assert_eq!(
         doc.blocks,
-        [Block::Para(vec![
-            anchor("kit"),
-            Inline::SoftBreak,
-            image(":kit.png", vec![word("Parts")]),
-        ])]
+        [Block::Para(
+            ast! { Span {"kit"} [] SoftBreak image(":kit.png", ast! { "Parts" }) }
+        )]
     );
     Ok(())
 }
@@ -118,76 +114,24 @@ fn compat_text_continues_over_anchor_title_and_block_macro_lines() -> weavon_cor
         vec![Block::Para(inlines)]
     };
     let item = |blocks: Vec<Block>| vec![Block::BulletList(vec![blocks])];
-    for (input, expected) in [
-        (
-            "[[kit]] \n\nMore\n",
-            vec![
-                Block::Para(vec![anchor("kit")]),
-                Block::Para(vec![word("More")]),
-            ],
-        ),
-        (
-            "Text\n[[kit]]\nMore\n",
-            text_then(vec![anchor("kit"), Inline::SoftBreak, word("More")]),
-        ),
-        (
-            "Text\n== Head\n",
-            text_then(vec![word("=="), Inline::Space, word("Head")]),
-        ),
-        (
-            "Text\n.Title\nMore\n",
-            text_then(vec![word(".Title"), Inline::SoftBreak, word("More")]),
-        ),
-        (
-            "Text\nimage::kit.png[Parts]\n",
-            text_then(vec![image(":kit.png", vec![word("Parts")])]),
-        ),
-        (
-            "Text\nvideo::a.mp4[]\n",
-            text_then(vec![word("video::a.mp4[]")]),
-        ),
-        ("Text\ntoc::[]\n", text_then(vec![word("toc::[]")])),
-        (
-            "* item\nimage::kit.png[]\n",
-            item(vec![Block::Para(vec![
-                word("item"),
-                Inline::SoftBreak,
-                image(":kit.png", vec![]),
-            ])]),
-        ),
-        (
-            "Term:: def\nimage::kit.png[]\n",
-            vec![Block::DefinitionList(vec![(
-                vec![word("Term")],
-                vec![vec![Block::Para(vec![
-                    word("def"),
-                    Inline::SoftBreak,
-                    image(":kit.png", vec![]),
-                ])]],
-            )])],
-        ),
-        (
-            "* item\n.Title\nmore\n",
-            item(vec![Block::Para(vec![
-                word("item"),
-                Inline::SoftBreak,
-                word(".Title"),
-                Inline::SoftBreak,
-                word("more"),
-            ])]),
-        ),
-        (
-            "* item\n+\n[[kit]] \nimage::kit.png[]\n",
-            item(vec![
-                Block::Para(vec![word("item")]),
-                Block::Para(vec![
-                    anchor("kit"),
-                    Inline::SoftBreak,
-                    image(":kit.png", vec![]),
-                ]),
-            ]),
-        ),
-    ] {
+    for (input, expected) in rows! {
+        "[[kit]] \n\nMore\n" => ast! { Para[Span {"kit"} []] Para["More"] };
+        "Text\n[[kit]]\nMore\n" => text_then(ast! { Span {"kit"} [] SoftBreak "More" });
+        "Text\n== Head\n" => text_then(ast! { "==" _ "Head" });
+        "Text\n.Title\nMore\n" => text_then(ast! { ".Title" SoftBreak "More" });
+        "Text\nimage::kit.png[Parts]\n" => text_then(vec![image(":kit.png", ast! { "Parts" })]);
+        "Text\nvideo::a.mp4[]\n" => text_then(ast! { "video::a.mp4[]" });
+        "Text\ntoc::[]\n" => text_then(ast! { "toc::[]" });
+        "* item\nimage::kit.png[]\n"
+            => item(ast! { Para["item" SoftBreak image(":kit.png", vec![])] });
+        "Term:: def\nimage::kit.png[]\n"
+            => ast! { DefinitionList[["Term"] ([Para["def" SoftBreak
+                image(":kit.png", vec![])]])] };
+        "* item\n.Title\nmore\n" => item(ast! { Para["item" SoftBreak ".Title" SoftBreak "more"] });
+        "* item\n+\n[[kit]] \nimage::kit.png[]\n"
+            => item(ast! { Para["item"] Para[Span {"kit"} [] SoftBreak
+                image(":kit.png", vec![])] });
+    } {
         let doc = read(input, &mut Context::pure())?;
         assert_eq!(doc.blocks, expected, "{input:?}");
     }
@@ -207,17 +151,9 @@ fn literal_attribute_value() -> weavon_core::Result<()> {
         ":value: a *b*\n:reference: {value}\n\n{value}\n\n{reference}",
         &mut Context::pure(),
     )?;
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::Para(vec![
-                Inline::Str("a".into()),
-                Inline::Space,
-                Inline::Str("*b*".into())
-            ]),
-            Block::Para(vec![Inline::Str("{value}".into())]),
-        ]
-    );
+    assert_rows! {
+        doc.blocks => [Block::Para(ast! { "a" _ "*b*" }), Block::Para(ast! { "{value}" })];
+    }
     Ok(())
 }
 
@@ -363,11 +299,7 @@ fn named_notes_resolve_and_charge_each_copy() -> weavon_core::Result<()> {
         .iter()
         .filter(|inline| matches!(inline, Inline::Note(_)))
         .collect();
-    let note = Inline::Note(vec![Block::Para(vec![Inline::Strong(vec![
-        Inline::Str("A".into()),
-        Inline::Space,
-        Inline::Str("note".into()),
-    ])])]);
+    let note = Inline::Note(ast! { Para[Strong["A" _ "note"]] });
     assert_eq!(notes, vec![&note; 4]);
     let note = "long text ".repeat(180);
     let text = format!("footnote:a[{note}] {}", "footnote:a[] ".repeat(90));
@@ -380,27 +312,14 @@ fn named_notes_resolve_and_charge_each_copy() -> weavon_core::Result<()> {
 
 #[test]
 fn writer_dialects() -> weavon_core::Result<()> {
-    let document = Pandoc {
-        blocks: vec![Block::Para(vec![
-            Inline::Quoted(QuoteType::DoubleQuote, vec![Inline::Str("q".into())]),
-            Inline::Space,
-            Inline::Math(MathType::InlineMath, "x".into()),
-        ])],
-        ..Pandoc::default()
-    };
+    let document = doc! { Para[Quoted DoubleQuote["q"] _ Math InlineMath "x"] };
     let mut context = Context::pure();
     let options = WriterOptions::default();
     let modern = writer::write(&document, &options, &mut context, writer::Dialect::Modern)?;
-    assert_eq!(modern, "\"\x60q\x60\" latexmath:[x]\n");
-    assert_eq!(
-        writer::write(
-            &document,
-            &options,
-            &mut context,
-            writer::Dialect::Asciidoctor
-        )?,
-        modern
-    );
+    assert_rows! {
+        modern => "\"\x60q\x60\" latexmath:[x]\n";
+        writer::write(&document, &options, &mut context, writer::Dialect::Asciidoctor)? => modern;
+    }
     assert!(context.log().is_empty());
     assert_eq!(
         writer::write(&document, &options, &mut context, writer::Dialect::Legacy)?,
@@ -551,18 +470,14 @@ fn caption_and_table_occupancy() -> weavon_core::Result<()> {
     let [Block::Table(table)] = doc.blocks.as_slice() else {
         panic!("Missing table");
     };
-    assert_eq!(
-        table.col_specs[0].width,
-        weavon_ast::ColWidth::ColWidth(2.0 / 3.0)
-    );
-    assert_eq!(table.col_specs[1].align, weavon_ast::Alignment::AlignRight);
-    assert_eq!(
-        table.caption.long,
-        [Block::Plain(vec![Inline::Str("Caption".into())])]
-    );
-    assert_eq!(table.head.rows.len(), 1);
-    assert_eq!(table.bodies[0].body[0].cells[0].row_span, 2);
-    assert_eq!(table.bodies[0].body[1].cells.len(), 1);
+    assert_rows! {
+        table.col_specs[0].width => weavon_ast::ColWidth::ColWidth(2.0 / 3.0);
+        table.col_specs[1].align => weavon_ast::Alignment::AlignRight;
+        table.caption.long => [Block::Plain(ast! { "Caption" })];
+        table.head.rows.len() => 1;
+        table.bodies[0].body[0].cells[0].row_span => 2;
+        table.bodies[0].body[1].cells.len() => 1;
+    }
     Ok(())
 }
 
@@ -714,27 +629,10 @@ fn description_list_paragraphs_scale_linearly() -> weavon_core::Result<()> {
 
 #[test]
 fn metadata_rendering_reports_messages() -> weavon_core::Result<()> {
-    use weavon_ast::{Alignment, Cell, ColSpec, ColWidth, MetaValue, Row, Table, TableBody};
+    use weavon_ast::MetaValue;
 
     fn table(content: Vec<Block>) -> Block {
-        Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec {
-                align: Alignment::AlignDefault,
-                width: ColWidth::ColWidthDefault,
-            }]
-            .into(),
-            bodies: vec![TableBody {
-                body: vec![Row {
-                    cells: vec![Cell {
-                        content,
-                        ..Cell::default()
-                    }],
-                    ..Row::default()
-                }],
-                ..TableBody::default()
-            }],
-            ..Table::default()
-        }))
+        table! { [AlignDefault], body: vec![row![cell!(content)]] }
     }
     let mut document = Pandoc::default();
     document.meta.insert(
@@ -798,35 +696,23 @@ fn revision_lines_need_a_space_after_the_comma() -> weavon_core::Result<()> {
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
     };
-    assert_eq!(meta("a,b")?, pairs(&[]));
-    assert_eq!(meta("v1.0,2024")?, pairs(&[]));
-    assert_eq!(meta("v1, 2024:x")?, pairs(&[]));
-    assert_eq!(
-        meta("x: y, z")?,
-        pairs(&[("version", "x: y"), ("date", "z")])
-    );
-    assert_eq!(
-        meta("v1.0, 2024: re, mark")?,
-        pairs(&[("version", "1.0"), ("date", "2024"), ("remark", "re, mark")])
-    );
-    assert_eq!(
-        meta("v1, 2024:")?,
-        pairs(&[("version", "1"), ("date", "2024"), ("remark", "")])
-    );
-    assert_eq!(meta("v2: remark")?, pairs(&[("version", "2: remark")]));
+    assert_rows! { meta?:
+        "a,b" => pairs(&[]);
+        "v1.0,2024" => pairs(&[]);
+        "v1, 2024:x" => pairs(&[]);
+        "x: y, z" => pairs(&[("version", "x: y"), ("date", "z")]);
+        "v1.0, 2024: re, mark"
+            => pairs(&[("version", "1.0"), ("date", "2024"), ("remark", "re, mark")]);
+        "v1, 2024:" => pairs(&[("version", "1"), ("date", "2024"), ("remark", "")]);
+        "v2: remark" => pairs(&[("version", "2: remark")]);
+    }
     Ok(())
 }
 
 #[test]
 fn attribute_lines_end_paragraphs() -> weavon_core::Result<()> {
     let doc = read("text\n[foo]\nmore\n", &mut Context::pure())?;
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::Para(vec![Inline::Str("text".into())]),
-            Block::Para(vec![Inline::Str("more".into())]),
-        ]
-    );
+    assert_rows! { doc.blocks => [Block::Para(ast! { "text" }), Block::Para(ast! { "more" })]; }
     Ok(())
 }
 
@@ -835,25 +721,9 @@ fn image_alt_text_keeps_commas_and_inline_markup() -> weavon_core::Result<()> {
     let image = |alt: Vec<Inline>| {
         Inline::image(Attr::default(), alt, weavon_ast::Target::new("x.png", ""))
     };
-    let document = Pandoc {
-        meta: weavon_ast::Meta::default(),
-        blocks: vec![Block::Para(vec![
-            image(vec![
-                Inline::Str("a,".into()),
-                Inline::Space,
-                Inline::Emph(vec![Inline::Str("b".into())]),
-            ]),
-            Inline::Space,
-            Inline::link(
-                Attr::default(),
-                vec![image(vec![
-                    Inline::Str("c,".into()),
-                    Inline::Space,
-                    Inline::Str("d".into()),
-                ])],
-                weavon_ast::Target::new("u", ""),
-            ),
-        ])],
+    let document = doc! {
+        Para[image(ast! { "a," _ Emph["b"] }) _
+            Link[image(ast! { "c," _ "d" })] -> "u"]
     };
     let output = writer::write(
         &document,
@@ -880,7 +750,7 @@ fn table_width_floors_and_example_list_omits_arabic() -> weavon_core::Result<()>
         align: Alignment::AlignDefault,
         row_span: 1,
         col_span: 1,
-        content: vec![Block::Plain(vec![Inline::Str(t.into())])],
+        content: ast! { Plain[(Inline::Str(t.into()))] },
     };
     let table = Table {
         attr: Attr::default(),
@@ -925,7 +795,7 @@ fn table_width_floors_and_example_list_omits_arabic() -> weavon_core::Result<()>
             style: ListNumberStyle::Example,
             delim: ListNumberDelim::TwoParens,
         },
-        vec![vec![Block::Plain(vec![Inline::Str("first".into())])]],
+        vec![ast! { Plain["first"] }],
     );
     let example_2 = Block::ordered_list(
         ListAttributes {
@@ -933,7 +803,7 @@ fn table_width_floors_and_example_list_omits_arabic() -> weavon_core::Result<()>
             style: ListNumberStyle::Example,
             delim: ListNumberDelim::TwoParens,
         },
-        vec![vec![Block::Plain(vec![Inline::Str("second".into())])]],
+        vec![ast! { Plain["second"] }],
     );
 
     let doc = Pandoc {

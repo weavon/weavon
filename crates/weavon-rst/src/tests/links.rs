@@ -17,10 +17,6 @@ fn image(label: Vec<Inline>, url: &str) -> Inline {
     Inline::image(Attr::default(), label, Target::new(url, ""))
 }
 
-fn span(inlines: Vec<Inline>) -> Inline {
-    Inline::span(Attr::default(), inlines)
-}
-
 fn para(inlines: Vec<Inline>) -> Vec<Block> {
     vec![Block::Para(inlines)]
 }
@@ -28,61 +24,24 @@ fn para(inlines: Vec<Inline>) -> Vec<Block> {
 #[test]
 fn a_label_is_inline_text_without_emphasis() {
     let icon = || image(vec![s("i")], "i.png");
-    let cases = [
-        (link(vec![s("a_"), s("b")]), "`a\\_b <u>`__\n"),
-        (
-            link(vec![s("a"), Inline::code(Attr::default(), "x_".into())]),
-            "`a\\ ``x_`` <u>`__\n",
-        ),
-        (
-            link(vec![s("a"), Inline::Emph(vec![s("b")]), s("c")]),
-            "`a\\ b\\ c <u>`__\n",
-        ),
-        (
-            link(vec![span(vec![Inline::Emph(vec![s("a")])])]),
-            "`*a* <u>`__\n",
-        ),
-        (
-            link(vec![s("a"), Inline::LineBreak, s("b")]),
-            "`a\nb <u>`__\n",
-        ),
-        (
-            link(vec![Inline::Emph(vec![s("x"), icon()])]),
-            "`x\\ i <u>`__\n",
-        ),
-        (
-            link(vec![s("x"), icon()]),
-            "`x\\ |i| <u>`__\n\n.. |i| image:: i.png\n",
-        ),
-        (link(vec![Inline::Space]), "` <u>`__\n"),
-        (link(vec![Inline::Space, s("a")]), "`a <u>`__\n"),
-        (
-            link(vec![Inline::Emph(vec![Inline::Space, s("a")])]),
-            "`a <u>`__\n",
-        ),
-        (link(vec![s(" a ")]), "` a  <u>`__\n"),
-        (
-            image(vec![s("a_"), s("b")], "u"),
-            "|a\\_b|\n\n.. |a\\_b| image:: u\n",
-        ),
-        (
-            image(vec![s("x"), icon()], "u"),
-            "|x\\ i|\n\n.. |x\\ i| image:: u\n",
-        ),
-        (
-            image(vec![span(vec![icon()])], "u"),
-            "||i||\n\n.. ||i|| image:: u\n.. |i| image:: i.png\n",
-        ),
-        (
-            image(vec![Inline::Space], "u"),
-            "|image1|\n\n.. |image1| image:: u\n",
-        ),
-        (
-            image(vec![s("a"), Inline::Emph(vec![s("b"), Inline::Space])], "u"),
-            "|a\\ b|\n\n.. |a\\ b| image:: u\n",
-        ),
-    ];
-    for (inline, expected) in cases {
+    for (inline, expected) in rows! {
+        link(ast! { "a_" "b" }) => "`a\\_b <u>`__\n";
+        link(ast! { "a" Code "x_" }) => "`a\\ ``x_`` <u>`__\n";
+        link(ast! { "a" Emph["b"] "c" }) => "`a\\ b\\ c <u>`__\n";
+        link(ast! { Span[Emph["a"]] }) => "`*a* <u>`__\n";
+        link(ast! { "a" LineBreak "b" }) => "`a\nb <u>`__\n";
+        link(ast! { Emph["x" icon()] }) => "`x\\ i <u>`__\n";
+        link(ast! { "x" icon() }) => "`x\\ |i| <u>`__\n\n.. |i| image:: i.png\n";
+        link(ast! { _ }) => "` <u>`__\n";
+        link(ast! { _ "a" }) => "`a <u>`__\n";
+        link(ast! { Emph[_ "a"] }) => "`a <u>`__\n";
+        link(ast! { " a " }) => "` a  <u>`__\n";
+        image(ast! { "a_" "b" }, "u") => "|a\\_b|\n\n.. |a\\_b| image:: u\n";
+        image(ast! { "x" icon() }, "u") => "|x\\ i|\n\n.. |x\\ i| image:: u\n";
+        image(ast! { Span[icon()] }, "u") => "||i||\n\n.. ||i|| image:: u\n.. |i| image:: i.png\n";
+        image(ast! { _ }, "u") => "|image1|\n\n.. |image1| image:: u\n";
+        image(ast! { "a" Emph["b" _] }, "u") => "|a\\ b|\n\n.. |a\\ b| image:: u\n";
+    } {
         let text = format!("{inline:?}");
         assert_eq!(
             write(para(vec![inline]), &WriterOptions::default()),
@@ -96,16 +55,12 @@ fn a_label_is_inline_text_without_emphasis() {
 fn a_reference_link_repeats_its_label() {
     let mut options = WriterOptions::default();
     options.reference_links = true;
-    let cases = [
-        (vec![s("a_"), s("b")], "`a\\_b`_\n\n.. _a\\_b: u"),
-        (vec![s("a:b")], "`a:b`_\n\n.. _`a:b`: u"),
-        (
-            vec![Inline::Math(weavon_ast::MathType::InlineMath, "x".into())],
-            "`:math:`x``_\n\n.. _`:math:`x``: u",
-        ),
-        (vec![Inline::Subscript(vec![s("x")])], "`x`_\n\n.. _x: u"),
-    ];
-    for (label, expected) in cases {
+    for (label, expected) in rows! {
+        ast! { "a_" "b" } => "`a\\_b`_\n\n.. _a\\_b: u";
+        ast! { "a:b" } => "`a:b`_\n\n.. _`a:b`: u";
+        ast! { Math InlineMath "x" } => "`:math:`x``_\n\n.. _`:math:`x``: u";
+        ast! { Subscript["x"] } => "`x`_\n\n.. _x: u";
+    } {
         assert_eq!(write(para(vec![link(label)]), &options), expected);
     }
 }
@@ -114,22 +69,8 @@ fn a_reference_link_repeats_its_label() {
 fn an_image_name_wraps_in_text_but_not_in_its_definition() {
     let mut options = WriterOptions::default();
     options.columns = 12;
-    let words = vec![
-        s("aaaa"),
-        Inline::Space,
-        s("bbbb"),
-        Inline::Space,
-        s("cccc"),
-        Inline::Space,
-        s("dddd"),
-    ];
-    let inlines = vec![
-        s("xx"),
-        Inline::Space,
-        image(words, "u"),
-        Inline::Space,
-        s("yy"),
-    ];
+    let words = ast! { "aaaa" _ "bbbb" _ "cccc" _ "dddd" };
+    let inlines = ast! { "xx" _ image(words, "u") _ "yy" };
     assert_eq!(
         write(para(inlines), &options),
         "xx |aaaa\nbbbb cccc\ndddd| yy\n\n.. |aaaa bbbb cccc dddd| image:: u\n"
@@ -145,28 +86,21 @@ fn a_link_is_bare_when_its_label_is_its_uri() {
             Target::new(url, ""),
         )])
     };
-    let bare = [
-        (vec![s("http://x.org")], "http://x.org"),
-        (vec![s("HTTP://X.ORG")], "HTTP://X.ORG"),
-        (vec![s("http:x")], "http:x"),
-        (vec![s("http:")], "http:"),
-        (vec![s("http://")], "http://"),
-        (vec![s("http://x/a%20")], "http://x/a%20"),
-        (vec![s("http://x/é")], "http://x/é"),
-        (vec![s("http://x/a?b?c")], "http://x/a?b?c"),
-        (vec![s("ftp://a:b@c:21/d?e#f")], "ftp://a:b@c:21/d?e#f"),
-        (vec![s("a@b")], "mailto:a@b"),
-        (
-            vec![Inline::Emph(vec![Inline::Strong(vec![s("http://x.org")])])],
-            "http://x.org",
-        ),
-        (
-            vec![Inline::Space, s("http://x.org"), Inline::SoftBreak],
-            "http://x.org",
-        ),
-        (vec![s(""), s("http://x.org")], "http://x.org"),
-    ];
-    for (label, url) in bare {
+    for (label, url) in rows! {
+        ast! { "http://x.org" } => "http://x.org";
+        ast! { "HTTP://X.ORG" } => "HTTP://X.ORG";
+        ast! { "http:x" } => "http:x";
+        ast! { "http:" } => "http:";
+        ast! { "http://" } => "http://";
+        ast! { "http://x/a%20" } => "http://x/a%20";
+        ast! { "http://x/é" } => "http://x/é";
+        ast! { "http://x/a?b?c" } => "http://x/a?b?c";
+        ast! { "ftp://a:b@c:21/d?e#f" } => "ftp://a:b@c:21/d?e#f";
+        ast! { "a@b" } => "mailto:a@b";
+        ast! { Emph[Strong["http://x.org"]] } => "http://x.org";
+        ast! { _ "http://x.org" SoftBreak } => "http://x.org";
+        ast! { "" "http://x.org" } => "http://x.org";
+    } {
         let text = format!("{label:?}");
         let expected = format!("{}\n", url.strip_prefix("mailto:").unwrap_or(url));
         assert_eq!(
@@ -175,30 +109,26 @@ fn a_link_is_bare_when_its_label_is_its_uri() {
             "{text}"
         );
     }
-    let explicit = [
-        (vec![s("a")], "a"),
-        (vec![s("a.html")], "a.html"),
-        (vec![s("#a")], "#a"),
-        (vec![s("//x.org")], "//x.org"),
-        (vec![s("x:y")], "x:y"),
-        (vec![s("mailto:a@b")], "mailto:a@b"),
-        (vec![s("a b")], "mailto:a b"),
-        (vec![s("a@b")], "MAILTO:a@b"),
-        (vec![s("https://x.org/a b")], "https://x.org/a b"),
-        (vec![s("http://x/a%zz")], "http://x/a%zz"),
-        (vec![s("http://x/a{b")], "http://x/a{b"),
-        (vec![s("http://x/a#b#c")], "http://x/a#b#c"),
-        (vec![s("http://x:80a/")], "http://x:80a/"),
-        (vec![s("http://a@b@c/")], "http://a@b@c/"),
-        (vec![s("http://[::1]/")], "http://[::1]/"),
-        (vec![s("http://x"), s(".org")], "http://x.org"),
-        (vec![span(vec![s("http://x.org")])], "http://x.org"),
-        (
-            vec![Inline::code(Attr::default(), "http://x.org".into())],
-            "http://x.org",
-        ),
-    ];
-    for (label, url) in explicit {
+    for (label, url) in rows! {
+        ast! { "a" } => "a";
+        ast! { "a.html" } => "a.html";
+        ast! { "#a" } => "#a";
+        ast! { "//x.org" } => "//x.org";
+        ast! { "x:y" } => "x:y";
+        ast! { "mailto:a@b" } => "mailto:a@b";
+        ast! { "a b" } => "mailto:a b";
+        ast! { "a@b" } => "MAILTO:a@b";
+        ast! { "https://x.org/a b" } => "https://x.org/a b";
+        ast! { "http://x/a%zz" } => "http://x/a%zz";
+        ast! { "http://x/a{b" } => "http://x/a{b";
+        ast! { "http://x/a#b#c" } => "http://x/a#b#c";
+        ast! { "http://x:80a/" } => "http://x:80a/";
+        ast! { "http://a@b@c/" } => "http://a@b@c/";
+        ast! { "http://[::1]/" } => "http://[::1]/";
+        ast! { "http://x" ".org" } => "http://x.org";
+        ast! { Span["http://x.org"] } => "http://x.org";
+        ast! { Code "http://x.org" } => "http://x.org";
+    } {
         let text = format!("{label:?}");
         let out = write(to(label, url), &WriterOptions::default());
         assert!(

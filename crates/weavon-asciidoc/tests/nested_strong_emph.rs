@@ -6,6 +6,8 @@
 //! Asciidoctor misparses. AsciiDoc shows two levels the same as one, so
 //! native mode drops the inner level, and likewise for emphasis.
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 mod support;
 
 use support::{DIALECTS, from_html, from_native, write};
@@ -29,18 +31,10 @@ fn check(doc: &Pandoc, pandoc: &str, native: &str) {
 
 #[test]
 fn emphasis_around_two_levels_of_strong() {
-    for (html, pandoc, native) in [
-        (
-            "<p>x <i><b><strong>y</strong></b></i> z</p>",
-            "x **_y_** z\n",
-            "x *_y_* z\n",
-        ),
-        (
-            "<p>x<i><b><strong>y</strong></b></i>z</p>",
-            "x***_y_***z\n",
-            "x**_y_**z\n",
-        ),
-    ] {
+    for (html, pandoc, native) in rows! {
+        "<p>x <i><b><strong>y</strong></b></i> z</p>", "x **_y_** z\n" => "x *_y_* z\n";
+        "<p>x<i><b><strong>y</strong></b></i>z</p>", "x***_y_***z\n" => "x**_y_**z\n";
+    } {
         check(&from_html(html), pandoc, native);
     }
 }
@@ -62,19 +56,11 @@ fn single_level_swaps_are_unchanged_in_pandoc_mode() {
 
 #[test]
 fn native_mode_drops_the_inner_level() {
-    for (html, pandoc, native) in [
-        (
-            "<p>x<b><strong>y</strong></b>z</p>",
-            "x***y***z\n",
-            "x**y**z\n",
-        ),
-        ("<p>x<i><em>y</em></i>z</p>", "x___y___z\n", "x__y__z\n"),
-        (
-            "<p>x<i><em>y</em>s</i>z</p>",
-            "x____y__s__z\n",
-            "x__ys__z\n",
-        ),
-    ] {
+    for (html, pandoc, native) in rows! {
+        "<p>x<b><strong>y</strong></b>z</p>", "x***y***z\n" => "x**y**z\n";
+        "<p>x<i><em>y</em></i>z</p>", "x___y___z\n" => "x__y__z\n";
+        "<p>x<i><em>y</em>s</i>z</p>", "x____y__s__z\n" => "x__ys__z\n";
+    } {
         check(&from_html(html), pandoc, native);
     }
 }

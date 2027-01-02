@@ -18,6 +18,8 @@ use weavon_testkit::parity::{
     env_path, json_difference, oracle, passes, success_bytes, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn run(dir: &Path, flags: &[&str], bytes: &[u8]) -> Vec<u8> {
     success_bytes(oracle(flags, bytes, dir))
 }
@@ -205,7 +207,7 @@ fn oracle_parity() {
 #[ignore = "Requires the pinned Pandoc executable"]
 fn review_reader_cases() {
     let directory = Path::new(".");
-    let cases = [
+    for input in [
         r"{\rtf1 {\*\pn\pnlvlblt\ls1}\pard\intbl\itap1\ls1 A\par\pard\intbl\itap2 B\nestcell\nestrow\pard\intbl\itap1\cell\row}",
         r"{\rtf1 {\*\pn\pnlvlblt\ls1}\intbl\ls1 A\par\cell\row}",
         r#"{\rtf1 X{\field{\*\fldinst HYPERLINK "https://e.test/a  b"}{\fldrslt  label }}Y}"#,
@@ -228,8 +230,7 @@ fn review_reader_cases() {
         r"{\rtf1 A{\v {\footnote secret}}B}",
         r"{\rtf1 \uc0\u9223372036854775808}",
         r"{\rtf1 \uc0\u-9223372036854775809}",
-    ];
-    for input in cases {
+    ] {
         let expected = run(directory, &["-f", "rtf", "-t", "json"], input.as_bytes());
         assert!(compare_json(
             &json(&read_rtf(input.as_bytes())),
@@ -302,25 +303,15 @@ fn review_writer_cases() {
     ));
     let fractional = document(table(&[ColWidth::ColWidth(0.3333); 3], Vec::new()));
     let inside = table(&default, vec![Block::Para(vec![Inline::Str("B".into())])]);
-    let outside = table(
-        &default,
-        vec![
-            Block::Para(vec![Inline::Str("A".into())]),
-            Block::Plain(vec![Inline::Str("P".into())]),
-            inside,
-        ],
-    );
+    let outside = table(&default, ast! { Para["A"] Plain["P"] inside });
     let nested = document(Block::BlockQuote(vec![outside]));
-    let Block::Table(mut headers) = table(
-        &default,
-        vec![Block::Plain(vec![Inline::Str("Body".into())])],
-    ) else {
+    let Block::Table(mut headers) = table(&default, ast! { Plain["Body"] }) else {
         unreachable!()
     };
     for name in ["First", "Second"] {
         headers.head.rows.push(Row {
             cells: vec![Cell {
-                content: vec![Block::Plain(vec![Inline::Str(name.into())])],
+                content: ast! { Plain[(Inline::Str(name.into()))] },
                 ..Default::default()
             }],
             ..Default::default()
@@ -328,10 +319,7 @@ fn review_writer_cases() {
     }
     let headers = Block::Table(headers);
     let list_table = document(Block::BulletList(vec![
-        vec![
-            Block::Para(vec![Inline::Str("Item".into())]),
-            headers.clone(),
-        ],
+        ast! { Para["Item"] (headers.clone()) },
         vec![headers.clone()],
     ]));
     let mut options = WriterOptions::default();

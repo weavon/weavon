@@ -1,6 +1,6 @@
 //! The Pandoc oracle gave each expected text.
 
-use weavon_ast::{Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody, TableHead};
+use weavon_ast::{Block, Cell, ColSpec, ColWidth, Inline, Row};
 use weavon_core::{WrapOption, WriterOptions};
 
 use super::write;
@@ -31,21 +31,10 @@ fn table() -> Vec<Block> {
         width: ColWidth::ColWidth(0.25),
         ..Default::default()
     };
-    vec![Block::Table(Box::new(Table {
-        col_specs: vec![column, column].into(),
-        head: TableHead {
-            rows: vec![row(vec![cell(&["a"]), cell(&["b"])])],
-            ..Default::default()
-        },
-        bodies: vec![TableBody {
-            body: vec![row(vec![
-                cell(&["one", "two", "three", "four", "five"]),
-                cell(&["x"]),
-            ])],
-            ..Default::default()
-        }],
-        ..Default::default()
-    }))]
+    ast! {
+        table!(vec![column, column], head: vec![row(vec![cell(&["a"]), cell(&["b"])])],
+            body: vec![row(vec![cell(&["one", "two", "three", "four", "five"]), cell(&["x"])])])
+    }
 }
 
 #[test]
@@ -72,10 +61,7 @@ fn a_nested_grid_stays_in_its_cell_under_a_spanning_header() {
     let [Block::Table(outer)] = doc.blocks.as_slice() else {
         panic!("expected a table, got {:?}", doc.blocks);
     };
-    assert_eq!(
-        outer.caption.long,
-        [Block::Plain(vec![Inline::Str("SpanCap".into())])]
-    );
+    assert_rows! { outer.caption.long => [Block::Plain(ast! { "SpanCap" })]; }
     let rows = &outer.bodies[0].body;
     assert_eq!(rows[0].cells[0].row_span, 2);
     assert_eq!(rows[0].cells[1].col_span, 2);
@@ -190,7 +176,7 @@ fn an_interrupted_column_does_not_split_a_spanning_cell_at_an_inner_grid() {
 
 #[test]
 fn a_column_without_wrapping_is_as_wide_as_its_widest_line() {
-    let cases = [
+    for (wrap_text, expected) in [
         (
             WrapOption::WrapAuto,
             "+-----------------+-----------------+\n\
@@ -217,8 +203,7 @@ fn a_column_without_wrapping_is_as_wide_as_its_widest_line() {
              | four five       |                 |\n\
              +-----------------+-----------------+\n",
         ),
-    ];
-    for (wrap_text, expected) in cases {
+    ] {
         let mut options = WriterOptions::default();
         options.wrap_text = wrap_text;
         assert_eq!(write(table(), &options), expected, "{wrap_text:?}");
@@ -239,14 +224,7 @@ fn notes_of_nested_tables(levels: usize, cells: usize) -> usize {
         let content = vec![Block::Para(text)];
         let mut row_cells = vec![Cell::default(); cells];
         row_cells[0].content = content;
-        blocks = vec![Block::Table(Box::new(Table {
-            col_specs: vec![ColSpec::default(); 2].into(),
-            bodies: vec![TableBody {
-                body: vec![row(row_cells)],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }))];
+        blocks = ast! { table!(vec![ColSpec::default(); 2], body: vec![row(row_cells)]) };
     }
     write(blocks, &WriterOptions::default())
         .lines()

@@ -3,6 +3,8 @@
 use weavon_ast::source::{LineIndex, resolve};
 use weavon_core::{Context, Extension, Reader, ReaderOptions, Sources, default_extensions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn spans(format: &str, text: &str) -> Vec<String> {
     spans_with(format, &[], text)
 }
@@ -199,32 +201,18 @@ fn a_position_attribute_of_the_document_is_not_a_place() {
 
 #[test]
 fn a_wrapper_attribute_of_the_document_keeps_the_inner_spans() {
-    assert_eq!(
-        spans("djot", "{wrapper=\"1\"}\n:::\npara1\n\npara2\n:::\n"),
-        [
-            "/0 Div 2:1-6:4 :::\npara1\n\npara2\n:::",
-            "/0/0 Para 3:1-3:6 para1",
-            "/0/1 Para 5:1-5:6 para2",
-        ]
-    );
-    assert_eq!(
-        spans("djot", "[*a* _b_]{wrapper=\"1\"}\n"),
-        [
-            "/0 Para 1:1-1:23 [*a* _b_]{wrapper=\"1\"}",
-            "/0/0 Span 1:1-1:10 [*a* _b_]",
-            "/0/0/0 Strong 1:2-1:5 *a*",
-            "/0/0/2 Emph 1:6-1:9 _b_",
-        ]
-    );
-    assert_eq!(
-        spans("djot", "{wrapper=\"1\"}\npara _c_{wrapper=\"1\"}\n"),
-        [
-            "/0 Div 2:1-2:22 para _c_{wrapper=\"1\"}",
-            "/0/0 Para 2:1-2:22 para _c_{wrapper=\"1\"}",
-            "/0/0/2 Span 2:6-2:9 _c_",
-            "/0/0/2/0 Emph 2:6-2:9 _c_",
-        ]
-    );
+    assert_rows! { spans("djot"):
+        "{wrapper=\"1\"}\n:::\npara1\n\npara2\n:::\n"
+            => ["/0 Div 2:1-6:4 :::\npara1\n\npara2\n:::", "/0/0 Para 3:1-3:6 para1",
+                "/0/1 Para 5:1-5:6 para2"];
+        "[*a* _b_]{wrapper=\"1\"}\n"
+            => ["/0 Para 1:1-1:23 [*a* _b_]{wrapper=\"1\"}", "/0/0 Span 1:1-1:10 [*a* _b_]",
+                "/0/0/0 Strong 1:2-1:5 *a*", "/0/0/2 Emph 1:6-1:9 _b_"];
+        "{wrapper=\"1\"}\npara _c_{wrapper=\"1\"}\n"
+            => ["/0 Div 2:1-2:22 para _c_{wrapper=\"1\"}",
+                "/0/0 Para 2:1-2:22 para _c_{wrapper=\"1\"}", "/0/0/2 Span 2:6-2:9 _c_",
+                "/0/0/2/0 Emph 2:6-2:9 _c_"];
+    }
 }
 
 #[test]
