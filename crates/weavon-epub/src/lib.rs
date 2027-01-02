@@ -34,21 +34,7 @@ pub fn writer(format: &str) -> Option<Writer> {
     }
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err};
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_from(msg))
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
-}
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err, parse_err, parse_err_fmt};
 
 #[cfg(test)]
 mod accessibility_tests;

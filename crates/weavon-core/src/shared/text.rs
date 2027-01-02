@@ -267,7 +267,7 @@ fn push_blocks<'a>(blocks: &'a [Block], stack: &mut Vec<Node<'a>>) {
     stack.extend(blocks.iter().rev().map(Node::Block));
 }
 
-fn emoji_alias(attr: &Attr) -> Option<&str> {
+pub(super) fn emoji_alias(attr: &Attr) -> Option<&str> {
     match (
         attr.id.as_str(),
         attr.classes.as_slice(),

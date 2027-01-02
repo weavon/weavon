@@ -6,7 +6,10 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, MetaValue};
 use weavon_core::shared::json::{Escapes, push_string};
 use weavon_core::{Host, PathKind};
-pub(crate) use weavon_data::push_u64;
+pub(crate) use weavon_data::{
+    concat_slices as concat_parts, concat2 as cat2, concat3 as cat3, push_slices as push_parts,
+    push_u64,
+};
 
 /// Returns the plain text of inlines. A space, a soft break and a line
 /// break give one space. Notes give no text.
@@ -188,23 +191,6 @@ pub(crate) fn child_block_lists_mut(block: &mut Block) -> Vec<&mut Vec<Block>> {
     }
 }
 
-/// Appends a slice of string parts without `core::fmt`.
-#[inline(never)]
-pub(crate) fn push_parts(out: &mut String, parts: &[&str]) {
-    for part in parts {
-        out.push_str(part);
-    }
-}
-
-/// Concatenates string parts into a `String` without `core::fmt`.
-#[inline(never)]
-pub(crate) fn concat_parts(parts: &[&str]) -> String {
-    let cap: usize = parts.iter().map(|p| p.len()).sum();
-    let mut out = String::with_capacity(cap);
-    push_parts(&mut out, parts);
-    out
-}
-
 /// Appends uppercase `%XX` percent-encoding for one byte without `core::fmt`.
 #[inline(never)]
 pub(crate) fn push_pct_hex(out: &mut String, byte: u8) {
@@ -235,25 +221,6 @@ pub(crate) fn file_uri_ref(name: &str) -> String {
         }
     }
     uri
-}
-
-/// Concatenates two slices into a `String` using register arguments only.
-#[inline(never)]
-pub(crate) fn cat2(a: &str, b: &str) -> String {
-    let mut out = String::with_capacity(a.len() + b.len());
-    out.push_str(a);
-    out.push_str(b);
-    out
-}
-
-/// Concatenates three slices into a `String` using register arguments only.
-#[inline(never)]
-pub(crate) fn cat3(a: &str, b: &str, c: &str) -> String {
-    let mut out = String::with_capacity(a.len() + b.len() + c.len());
-    out.push_str(a);
-    out.push_str(b);
-    out.push_str(c);
-    out
 }
 
 /// Joins a directory and a relative path with `/`, and removes `.` and

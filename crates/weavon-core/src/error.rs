@@ -491,12 +491,47 @@ pub fn app_err_fmt(args: fmt::Arguments<'_>) -> Error {
     Error::App(crate::shared::text_owned(args.to_string()))
 }
 
+/// Returns an [`Error::Parse`] with the message `msg`.
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn parse_err(msg: &str) -> Error {
+    Error::Parse(text_from(msg))
+}
+
+/// Returns an [`Error::Parse`] with a formatted message.
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn parse_err_fmt(args: fmt::Arguments<'_>) -> Error {
+    Error::Parse(crate::shared::text_owned(args.to_string()))
+}
+
 /// An [`Error`] in a box, for the internal functions of a crate.
 ///
 /// A `Result<(), BoxError>` has the size of one pointer, and a `Result<(), Error>`
 /// is several times larger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoxError(pub Box<Error>);
+
+/// The result of an internal function of a crate.
+#[doc(hidden)]
+pub type CrateResult<T> = std::result::Result<T, BoxError>;
+
+/// Takes the error of an internal function out of its box.
+#[doc(hidden)]
+#[inline(never)]
+pub fn unboxed<T>(result: CrateResult<T>) -> Result<T> {
+    result.map_err(Into::into)
+}
+
+/// Calls [`Context::check_deadline`](crate::Context::check_deadline) for an
+/// internal function.
+#[doc(hidden)]
+#[inline(never)]
+pub fn check_deadline(context: &crate::Context) -> CrateResult<()> {
+    Ok(context.check_deadline()?)
+}
 
 impl std::ops::Deref for BoxError {
     type Target = Error;

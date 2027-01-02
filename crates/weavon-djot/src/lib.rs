@@ -98,19 +98,7 @@ fn size_error() -> BoxError {
     weavon_core::error::app_err("Djot exceeds the conversion size limit").into()
 }
 
-pub(crate) use weavon_core::error::BoxError;
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-#[inline(never)]
-fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
-    result.map_err(Into::into)
-}
-
-#[inline(never)]
-fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
-    Ok(context.check_deadline()?)
-}
+pub(crate) use weavon_core::error::{BoxError, CrateResult, check_deadline, unboxed};
 
 #[cfg(test)]
 mod tests;

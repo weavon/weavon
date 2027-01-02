@@ -81,7 +81,7 @@ pub fn writer(format: &str) -> Option<weavon_core::Writer> {
     writer::writer(format)
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err_fmt};
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err_fmt, parse_err, parse_err_fmt};
 
 /// Returns `false` for a text that has only white space, control characters,
 /// and characters that Unicode ignores by default or uses only as a format
@@ -113,20 +113,6 @@ pub(crate) fn has_visible_text(text: &str) -> bool {
     };
     !text.chars().all(is_invisible)
 }
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_from(msg))
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(weavon_core::shared::text_owned(args.to_string()))
-}
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
 #[cfg(test)]
 const INVISIBLE_TEXTS: [&str; 21] = [

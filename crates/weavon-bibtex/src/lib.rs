@@ -344,19 +344,7 @@ enum EndOfInput {
     Ris,
 }
 
-pub(crate) use weavon_core::error::{BoxError, app_err};
-
-pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
-
-#[inline(never)]
-fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
-    result.map_err(Into::into)
-}
-
-#[inline(never)]
-fn check_deadline(context: &weavon_core::Context) -> CrateResult<()> {
-    Ok(context.check_deadline()?)
-}
+pub(crate) use weavon_core::error::{BoxError, CrateResult, app_err, check_deadline, unboxed};
 
 #[cfg(test)]
 mod tests {
