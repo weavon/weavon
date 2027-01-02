@@ -385,6 +385,8 @@ struct DivStyle {
     string_set: Option<Vec<StringSet>>,
     direction: Option<Direction>,
     page: Option<Option<String>>,
+    orphans: Option<u16>,
+    widows: Option<u16>,
 }
 
 impl DivStyle {
@@ -953,6 +955,12 @@ struct Layout<'d, 'c> {
     known_page_blanks: Vec<bool>,
     /// The page name that the next block restores after a named box ends.
     page_after: Option<Option<String>>,
+    /// The CSS `orphans` and `widows` counts of the paragraph being laid out.
+    para_orphans: Option<u16>,
+    para_widows: Option<u16>,
+    /// The inherited `orphans` and `widows` counts of the enclosing boxes.
+    inherited_orphans: Option<u16>,
+    inherited_widows: Option<u16>,
     /// The leader of the last emitted link `::after` content, set while
     /// `inline_pieces` turns the following page number into a `Piece::TocPage`.
     pending_leader: Option<LeaderKind>,

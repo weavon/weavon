@@ -137,6 +137,8 @@ fn div_style_resolved(
         string_set: rule.string_set,
         direction: rule.direction,
         page: rule.page,
+        orphans: rule.orphans,
+        widows: rule.widows,
     };
     (style, attr_has_box)
 }
@@ -459,7 +461,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn apply_break_before(&mut self, br: Option<BreakBefore>) -> Result<()> {
-        let Some(br) = br.filter(|b| *b != BreakBefore::Auto) else {
+        let Some(br) = br.filter(|b| !matches!(b, BreakBefore::Auto | BreakBefore::Avoid)) else {
             return Ok(());
         };
         if !self.at_physical_page_top() {
@@ -484,6 +486,35 @@ impl<'d> Layout<'d, '_> {
         (next_g.height - next_g.top - next_g.bottom - 2.0 * self.reserved_bottom_pad()).max(1.0)
     }
 
+    /// Returns `true` when the block at `idx` must stay with the next block,
+    /// through `break-after: avoid` or a `break-before: avoid` on the next
+    /// block.
+    fn keeps_next(&self, blocks: &[Block], idx: usize) -> bool {
+        let Some(block) = blocks.get(idx) else {
+            return false;
+        };
+        let (_, _, after) = self.block_breaks(block);
+        let next_before = self
+            .next_in_text(blocks, idx)
+            .and_then(|next| blocks.get(next))
+            .and_then(|next| self.block_breaks(next).0);
+        if after == Some(BreakAfter::Page)
+            || matches!(
+                next_before,
+                Some(BreakBefore::Page | BreakBefore::Left | BreakBefore::Right)
+            )
+        {
+            return false;
+        }
+        after == Some(BreakAfter::Avoid)
+            || self
+                .s
+                .source
+                .block(block)
+                .is_some_and(|format| format.keep_next)
+            || next_before == Some(BreakBefore::Avoid)
+    }
+
     pub(super) fn kept_height(
         &mut self,
         blocks: &'d [Block],
@@ -492,18 +523,28 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         after: f64,
     ) -> Result<f64> {
-        let source = &self.s.source;
-        let keeps = |block| source.block(block).filter(|f| f.keep_next).copied();
         let room = self.fresh_room();
         let (mut height, mut at) = (0.0, idx);
         while let Some(index) = self.next_in_text(blocks, at)
             && let Some(next) = blocks.get(index)
         {
-            let format = blocks.get(at).and_then(keeps);
+            let format = blocks
+                .get(at)
+                .and_then(|block| self.s.source.block(block))
+                .filter(|format| format.keep_next)
+                .copied();
             let gap = format.map_or(after, |f| f.after);
-            let chained = format.is_some() && keeps(next).is_some() && index + 1 < blocks.len();
+            let chained = self.keeps_next(blocks, at)
+                && self.keeps_next(blocks, index)
+                && self.next_in_text(blocks, index).is_some();
             if !chained || height > room {
                 let (first, _) = self.block_initial_fit_height(next, w, 0.0, depth)?;
+                let (_, next_inside, next_after) = self.block_breaks(next);
+                let joined =
+                    self.joined_height(blocks, index, w, depth, (next_inside, next_after))?;
+                let first = joined
+                    .filter(|joined| *joined <= room)
+                    .map_or(first, |joined| joined.max(first));
                 return Ok(height + gap + first);
             }
             height += gap + self.measure_block_height(next, w, depth)?;
@@ -522,7 +563,19 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         (inside, after): (Option<BreakInside>, Option<BreakAfter>),
     ) -> Result<Option<f64>> {
-        let with_next = after == Some(BreakAfter::Avoid) && idx + 1 < blocks.len();
+        let next_before = self
+            .next_in_text(blocks, idx)
+            .and_then(|next| blocks.get(next))
+            .and_then(|next| self.block_breaks(next).0);
+        let next_avoids_before = next_before == Some(BreakBefore::Avoid);
+        let next_forces_break = matches!(
+            next_before,
+            Some(BreakBefore::Page | BreakBefore::Left | BreakBefore::Right)
+        );
+        let with_next = after != Some(BreakAfter::Page)
+            && !next_forces_break
+            && (after == Some(BreakAfter::Avoid) || next_avoids_before)
+            && self.next_in_text(blocks, idx).is_some();
         if inside != Some(BreakInside::Avoid) && !with_next {
             return Ok(None);
         }
@@ -595,6 +648,14 @@ impl<'d> Layout<'d, '_> {
         }
         let page_before = self.start_page_group(style.page.as_ref())?;
         let prev = self.push_ancestors(attr);
+        let saved_orphans = self.inherited_orphans;
+        let saved_widows = self.inherited_widows;
+        if let Some(orphans) = style.orphans {
+            self.inherited_orphans = Some(orphans);
+        }
+        if let Some(widows) = style.widows {
+            self.inherited_widows = Some(widows);
+        }
         let res = if let Some(callout) = callout_for_attr(attr) {
             self.callout(&callout, children, x, w, depth)
         } else if attr.classes.iter().any(|class| class == "columns")
@@ -607,6 +668,8 @@ impl<'d> Layout<'d, '_> {
             self.styled_div_with(attr, &style, children, x, w, depth, false)
                 .map(|_| ())
         };
+        self.inherited_orphans = saved_orphans;
+        self.inherited_widows = saved_widows;
         self.pop_ancestors(prev);
         self.end_page_group(page_before);
         if pushed_dir.is_some() {
@@ -794,11 +857,21 @@ impl<'d> Layout<'d, '_> {
             let text = stringify_blocks(children);
             self.record_string_sets(sets, page, "div", attr, &text, at_top);
         }
+        let saved_orphans = self.inherited_orphans;
+        let saved_widows = self.inherited_widows;
+        if let Some(orphans) = style.orphans {
+            self.inherited_orphans = Some(orphans);
+        }
+        if let Some(widows) = style.widows {
+            self.inherited_widows = Some(widows);
+        }
         let result = if multicol {
             self.flow_columns(style, children, cx, cw, depth + 1)
         } else {
             self.blocks(children, cx, cw, depth + 1)
         };
+        self.inherited_orphans = saved_orphans;
+        self.inherited_widows = saved_widows;
         let deferred = if framed {
             self.close_div_frame(start_page, start_col, defer_box_frame, style.margin_bottom)
         } else {

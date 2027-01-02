@@ -177,7 +177,10 @@ impl<'d> Layout<'d, '_> {
             return None;
         }
         let rule = self.resolve_element_box_rule(tag, attr);
-        if rule.break_before.is_some() || rule.break_after == Some(BreakAfter::Page) {
+        let forced_before = rule
+            .break_before
+            .is_some_and(|br| !matches!(br, BreakBefore::Auto | BreakBefore::Avoid));
+        if forced_before || rule.break_after == Some(BreakAfter::Page) {
             return None;
         }
         match rule.float {

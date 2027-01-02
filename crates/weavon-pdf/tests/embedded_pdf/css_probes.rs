@@ -9,6 +9,9 @@
 use super::css_paged_media::{find_text_xy, media_boxes};
 use super::*;
 
+#[path = "css_pagination_probes.rs"]
+mod pagination;
+
 /// One rendered probe, decoded for observation.
 struct Rendered {
     /// Decoded text of the whole file.

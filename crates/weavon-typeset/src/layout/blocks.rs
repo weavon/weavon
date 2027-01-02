@@ -20,6 +20,8 @@ struct ParaContext<'a> {
     framed: bool,
     handle_page_and_dir: bool,
     inline_bg: Option<Rgb>,
+    orphans: Option<u16>,
+    widows: Option<u16>,
 }
 
 impl<'d> Layout<'d, '_> {
@@ -429,6 +431,14 @@ impl<'d> Layout<'d, '_> {
             framed,
             handle_page_and_dir: false,
             inline_bg: style.inline_bg,
+            orphans: style
+                .orphans
+                .or(self.s.sheet.para.orphans)
+                .or(self.inherited_orphans),
+            widows: style
+                .widows
+                .or(self.s.sheet.para.widows)
+                .or(self.inherited_widows),
         };
         let result = if multicol {
             let para_gap = self.para_gap();
@@ -472,6 +482,14 @@ impl<'d> Layout<'d, '_> {
             self.gap(margin_top);
         }
         let margin_bottom = self.paragraph_margin_bottom(Some(&rule), size);
+        let orphans = rule
+            .orphans
+            .or(self.s.sheet.para.orphans)
+            .or(self.inherited_orphans);
+        let widows = rule
+            .widows
+            .or(self.s.sheet.para.widows)
+            .or(self.inherited_widows);
         self.render_paragraph(
             block,
             inlines,
@@ -482,6 +500,8 @@ impl<'d> Layout<'d, '_> {
                 framed: false,
                 handle_page_and_dir: true,
                 inline_bg: None,
+                orphans,
+                widows,
             },
             (x, w),
             depth,
@@ -556,6 +576,9 @@ impl<'d> Layout<'d, '_> {
             self.dir_stack.push(d);
         }
         let boxed = source.filter(BlockFormat::boxed);
+        let saved_lines = (self.para_orphans, self.para_widows);
+        self.para_orphans = ctx.orphans;
+        self.para_widows = ctx.widows;
         let result = self.tagged("P", |layout| {
             if boxed.is_none()
                 && let Some(prose) = layout.as_prose(inlines)?
@@ -573,6 +596,8 @@ impl<'d> Layout<'d, '_> {
             }
             Ok(())
         });
+        self.para_orphans = saved_lines.0;
+        self.para_widows = saved_lines.1;
         self.inline_block = prev_inline_block;
         self.drawn_para_format = None;
         self.end_page_group(page_before);

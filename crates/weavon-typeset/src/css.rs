@@ -44,7 +44,7 @@ use box_declarations::parse_box_declarations_with;
 pub(crate) use box_declarations::parse_padding_value;
 use box_declarations::{
     border_edge, parse_break_after, parse_break_before, parse_break_inside, parse_display,
-    parse_hanging_punctuation,
+    parse_frag_lines, parse_hanging_punctuation,
 };
 pub use box_declarations::{parse_bool_flag, parse_direction};
 pub use box_rule::Rule;
@@ -143,6 +143,7 @@ impl Gap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BreakBefore {
     Auto,
+    Avoid,
     Page,
     Left,
     Right,
@@ -768,10 +769,12 @@ pub(super) enum CssProp {
     WhiteSpace,
     Overflow,
     TextOverflow,
+    Orphans,
+    Widows,
 }
 
 impl CssProp {
-    const ALL: [Self; 70] = [
+    const ALL: [Self; 72] = [
         Self::FontSize,
         Self::LineHeight,
         Self::Margin,
@@ -842,6 +845,8 @@ impl CssProp {
         Self::WhiteSpace,
         Self::Overflow,
         Self::TextOverflow,
+        Self::Orphans,
+        Self::Widows,
     ];
 
     pub(super) fn parse(name: &str) -> Option<Self> {
@@ -937,6 +942,8 @@ fn apply(
             Some(CssProp::BreakInside) => set(&mut rule.break_inside, parse_break_inside(value)),
             Some(CssProp::BreakAfter) => set(&mut rule.break_after, parse_break_after(value)),
             Some(CssProp::StringSet) => set(&mut rule.string_set, parse_string_sets(value)),
+            Some(CssProp::Orphans) => set(&mut rule.orphans, parse_frag_lines(value)),
+            Some(CssProp::Widows) => set(&mut rule.widows, parse_frag_lines(value)),
             Some(CssProp::Page) => set(&mut rule.page, parse_page_name(value)),
             Some(CssProp::Display) => set(
                 &mut rule.display,

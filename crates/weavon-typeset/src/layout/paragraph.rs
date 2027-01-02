@@ -363,6 +363,9 @@ impl<'d> Layout<'d, '_> {
         align: Align,
         wrap: &mut dyn FnMut(&mut Self, f64) -> Result<Vec<Line>>,
     ) -> Result<Option<Vec<Line>>> {
+        if self.para_orphans.is_some() || self.para_widows.is_some() {
+            return self.flow_lines_with_orphans(x, w, base, lh, align, wrap);
+        }
         let mut cur_w = self.effective_width(x, w);
         let mut lines = wrap(self, cur_w)?;
         if lines.len() >= 2 {
@@ -408,5 +411,193 @@ impl<'d> Layout<'d, '_> {
             idx += 1;
         }
         Ok(whole.then_some(lines))
+    }
+
+    /// Lays out the lines while keeping the CSS `orphans` and `widows`
+    /// minimums at the end and start of each fragmentainer.
+    #[inline(never)]
+    fn flow_lines_with_orphans(
+        &mut self,
+        x: f64,
+        w: f64,
+        base: f64,
+        lh: f64,
+        align: Align,
+        wrap: &mut dyn FnMut(&mut Self, f64) -> Result<Vec<Line>>,
+    ) -> Result<Option<Vec<Line>>> {
+        let orphans = usize::from(self.para_orphans.unwrap_or(2).max(1));
+        let widows = usize::from(self.para_widows.unwrap_or(2).max(1));
+        let mut cur_w = self.effective_width(x, w);
+        let mut lines = wrap(self, cur_w)?;
+        if lines.len() >= 2 {
+            let floor = orphans.min(widows).min(lines.len());
+            self.ensure(floor as f64 * lh)?;
+            let next_w = self.effective_width(x, w);
+            if (next_w - cur_w).abs() >= 0.5 {
+                cur_w = next_w;
+                lines = wrap(self, cur_w)?;
+            }
+        }
+        let mut total = lines.len();
+        let mut whole = true;
+        let mut idx = 0usize;
+        let mut limit: Option<usize> = None;
+        let mut decided = false;
+        while idx < total {
+            if idx.is_multiple_of(32) {
+                self.ctx.check_deadline()?;
+            }
+            if limit.is_some_and(|stop| idx >= stop) {
+                let page_before = self.page;
+                self.new_page()?;
+                limit = None;
+                decided = false;
+                if self.page != page_before {
+                    self.rewrap_after_break(
+                        &mut lines,
+                        &mut idx,
+                        &mut total,
+                        &mut cur_w,
+                        &mut whole,
+                        &mut limit,
+                        &mut decided,
+                        x,
+                        w,
+                        base,
+                        align,
+                    )?;
+                }
+                continue;
+            }
+            if !decided {
+                decided = true;
+                let avail = self.y - self.content_bottom();
+                let mut used = 0.0;
+                let mut fit = 0usize;
+                for line in lines.get(idx..total).unwrap_or(&[]) {
+                    let (above, below) = line.line_vertical_extra(base, lh, &self.ts);
+                    let height = lh + above.max(0.0) + below.max(0.0);
+                    if used + height <= avail + 0.01 {
+                        used += height;
+                        fit += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if fit == 0 && self.at_fresh_top() {
+                    fit = 1;
+                }
+                let remaining = total.saturating_sub(idx);
+                if fit < remaining {
+                    if fit < orphans && !self.at_column_top() {
+                        let before = (self.page, self.col);
+                        self.new_page()?;
+                        limit = None;
+                        if (self.page, self.col) != before {
+                            decided = false;
+                            if self.page != before.0 {
+                                self.rewrap_after_break(
+                                    &mut lines,
+                                    &mut idx,
+                                    &mut total,
+                                    &mut cur_w,
+                                    &mut whole,
+                                    &mut limit,
+                                    &mut decided,
+                                    x,
+                                    w,
+                                    base,
+                                    align,
+                                )?;
+                            }
+                            continue;
+                        }
+                    }
+                    if fit >= orphans && remaining - fit < widows {
+                        let short = widows - (remaining - fit);
+                        let pulled = fit.saturating_sub(short);
+                        if pulled >= orphans && pulled >= 1 {
+                            limit = Some(idx + pulled);
+                        }
+                    }
+                }
+            }
+            let Some(cur_line) = lines.get(idx) else {
+                break;
+            };
+            let (above, below) = cur_line.line_vertical_extra(base, lh, &self.ts);
+            let (above, below) = (above.max(0.0), below.max(0.0));
+            let page_before = self.page;
+            let col_before = self.col;
+            self.ensure(lh + above + below)?;
+            let admitted = self.admit_notes(cur_line, lh + above + below)?;
+            if self.page != page_before || self.col != col_before {
+                decided = false;
+                limit = None;
+                if self.page != page_before {
+                    self.rewrap_after_break(
+                        &mut lines,
+                        &mut idx,
+                        &mut total,
+                        &mut cur_w,
+                        &mut whole,
+                        &mut limit,
+                        &mut decided,
+                        x,
+                        w,
+                        base,
+                        align,
+                    )?;
+                }
+                continue;
+            }
+            if !admitted {
+                decided = false;
+                continue;
+            }
+            let top = self.y - above;
+            self.draw_marked_line(cur_line, x, cur_w, top, lh, base, align);
+            self.y -= lh + above + below;
+            self.check_size()?;
+            idx += 1;
+        }
+        Ok(whole.then_some(lines))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "re-wrapping a paragraph after a page change needs the flow state and geometry"
+    )]
+    fn rewrap_after_break(
+        &mut self,
+        lines: &mut Vec<Line>,
+        idx: &mut usize,
+        total: &mut usize,
+        cur_w: &mut f64,
+        whole: &mut bool,
+        limit: &mut Option<usize>,
+        decided: &mut bool,
+        x: f64,
+        w: f64,
+        base: f64,
+        align: Align,
+    ) -> Result<()> {
+        let next_w = self.effective_width(x, w);
+        let Some(cur_line) = lines.get(*idx) else {
+            return Ok(());
+        };
+        if (next_w - *cur_w).abs() < 0.5 {
+            return Ok(());
+        }
+        let remaining = self.lines_to_pieces(lines.get(*idx..).unwrap_or(&[]));
+        let base_dir = cur_line.base_dir;
+        *cur_w = next_w;
+        *whole = false;
+        *lines = self.wrap_prose_with_dir(&remaining, x, *cur_w, base, align, base_dir)?;
+        *idx = 0;
+        *total = lines.len();
+        *limit = None;
+        *decided = false;
+        Ok(())
     }
 }

@@ -26,6 +26,14 @@ impl<'d> Layout<'d, '_> {
         let justify = style.justify_content;
         let align = style.align_items;
 
+        let saved_orphans = self.inherited_orphans;
+        let saved_widows = self.inherited_widows;
+        if let Some(orphans) = style.orphans {
+            self.inherited_orphans = Some(orphans);
+        }
+        if let Some(widows) = style.widows {
+            self.inherited_widows = Some(widows);
+        }
         let result = self.tagged("Div", |layout| match direction {
             FlexDirection::Column => {
                 let visible: Vec<&Block> = children
@@ -89,6 +97,8 @@ impl<'d> Layout<'d, '_> {
                 Ok(())
             }
         });
+        self.inherited_orphans = saved_orphans;
+        self.inherited_widows = saved_widows;
 
         if framed {
             self.end_frame();

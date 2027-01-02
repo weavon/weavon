@@ -199,6 +199,37 @@ fn parses_target_counter_break_and_flex_rules() {
 }
 
 #[test]
+fn parses_orphans_widows_and_avoid_breaks_and_reports_margin_break() {
+    let (sheet, warnings) = parse_sheet_with_warnings(
+        "body { orphans: 3; widows: 4 } \
+         p.keep { break-before: avoid; break-inside: avoid; break-after: avoid } \
+         tr { break-inside: avoid }",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(sheet.body.orphans, Some(3));
+    assert_eq!(sheet.body.widows, Some(4));
+    let keep = sheet.resolve_box("p", &Attr::new("", vec!["keep".into()], vec![]), &[]);
+    assert_eq!(keep.orphans, None);
+    assert_eq!(keep.break_before, Some(BreakBefore::Avoid));
+    assert_eq!(keep.break_inside, Some(BreakInside::Avoid));
+    assert_eq!(keep.break_after, Some(BreakAfter::Avoid));
+    let row = sheet.resolve_box("tr", &Attr::default(), &[]);
+    assert_eq!(row.break_inside, Some(BreakInside::Avoid));
+
+    let (_, warnings) = parse_sheet_with_warnings("p { orphans: 0; widows: -1 }");
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings
+            .iter()
+            .all(|w| w.summary.contains("orphans") || w.summary.contains("widows"))
+    );
+
+    let (_, warnings) = parse_sheet_with_warnings("h1 { margin-break: discard }");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].summary.contains("margin-break"), "{warnings:?}");
+}
+
+#[test]
 fn parses_page_size_landscape_and_two_lengths() {
     assert_eq!(
         parse_page_size("A4 landscape"),

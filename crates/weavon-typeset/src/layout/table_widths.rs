@@ -10,6 +10,8 @@ pub(super) struct BuiltTableFlows {
     pub(super) natural: Vec<f64>,
     pub(super) minimum: Vec<f64>,
     pub(super) spanned_metrics: Vec<(usize, usize, f64, f64)>,
+    /// The CSS `break-inside` of each row, in table order.
+    pub(super) row_breaks: Vec<Option<BreakInside>>,
 }
 
 pub(super) fn collect_table_sections(table: &Table) -> Vec<Vec<(&Row, RowHeads)>> {

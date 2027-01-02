@@ -94,6 +94,10 @@ impl<'d, 'c> Layout<'d, 'c> {
             known_page_names,
             known_page_blanks,
             page_after: None,
+            para_orphans: None,
+            para_widows: None,
+            inherited_orphans: settings.sheet.body.orphans,
+            inherited_widows: settings.sheet.body.widows,
             pending_leader: None,
         }
     }

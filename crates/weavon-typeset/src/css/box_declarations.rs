@@ -135,6 +135,8 @@ pub(super) fn parse_box_declarations_with(
                 Some(CssProp::BreakBefore) => set(&mut out.break_before, parse_break_before(value)),
                 Some(CssProp::BreakInside) => set(&mut out.break_inside, parse_break_inside(value)),
                 Some(CssProp::BreakAfter) => set(&mut out.break_after, parse_break_after(value)),
+                Some(CssProp::Orphans) => set(&mut out.orphans, parse_frag_lines(value)),
+                Some(CssProp::Widows) => set(&mut out.widows, parse_frag_lines(value)),
                 Some(CssProp::Float) => set(&mut out.float, parse_page_float(&lower)),
                 Some(CssProp::StringSet) => set(&mut out.string_set, parse_string_sets(value)),
                 _ => {
@@ -426,8 +428,15 @@ pub(super) fn parse_break_before(value: &str) -> Option<BreakBefore> {
         1 | 2 => Some(BreakBefore::Page),
         3 | 4 => Some(BreakBefore::Left),
         5 | 6 => Some(BreakBefore::Right),
+        7 | 8 => Some(BreakBefore::Avoid),
         _ => None,
     }
+}
+
+/// Parses a CSS `orphans` or `widows` count: a positive integer.
+pub(super) fn parse_frag_lines(value: &str) -> Option<u16> {
+    let count: u32 = value.trim().parse().ok()?;
+    (count > 0).then(|| u16::try_from(count).unwrap_or(u16::MAX))
 }
 
 pub(super) fn parse_break_inside(value: &str) -> Option<BreakInside> {

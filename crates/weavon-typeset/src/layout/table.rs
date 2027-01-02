@@ -131,6 +131,7 @@ impl<'d> Layout<'d, '_> {
             natural,
             minimum,
             spanned_metrics,
+            row_breaks,
         } = self.build_table_flows(table, &sections, size, eff_pad, depth, false)?;
 
         let minimum_total: f64 = minimum.iter().map(|m| m + 2.0 * eff_pad).sum();
@@ -224,9 +225,14 @@ impl<'d> Layout<'d, '_> {
             let rows: Vec<TableRow> = layouts
                 .into_iter()
                 .enumerate()
-                .map(|(index, cells)| TableRow {
-                    cells,
-                    rule: source.map_or_else(RowRule::default, |source| source.row(index)),
+                .map(|(index, cells)| {
+                    let mut rule = source.map_or_else(RowRule::default, |source| source.row(index));
+                    match row_breaks.get(index).copied().flatten() {
+                        Some(BreakInside::Auto) => rule.splits = true,
+                        Some(BreakInside::Avoid) => rule.splits = false,
+                        None => {}
+                    }
+                    TableRow { cells, rule }
                 })
                 .collect();
             let geometry = TableGeometry {
@@ -406,6 +412,7 @@ impl<'d> Layout<'d, '_> {
         let mut natural = vec![0.0f64; columns];
         let mut minimum = vec![0.0f64; columns];
         let mut spanned_metrics: Vec<(usize, usize, f64, f64)> = Vec::new();
+        let mut row_breaks: Vec<Option<BreakInside>> = Vec::new();
         let base_style = self.style(size);
         let settings = self.s;
         let source = settings.source.table(table);
@@ -431,6 +438,7 @@ impl<'d> Layout<'d, '_> {
                 }
 
                 let row_rule = self.resolve_element_box_rule("tr", &row.attr);
+                row_breaks.push(row_rule.break_inside);
                 let row_text = DivTextStyle::of(&row_rule);
                 let mut col = 0usize;
                 let mut cells = Vec::new();
@@ -572,6 +580,7 @@ impl<'d> Layout<'d, '_> {
             natural,
             minimum,
             spanned_metrics,
+            row_breaks,
         })
     }
 
