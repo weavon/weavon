@@ -8,7 +8,7 @@
 /// Declares [`Theme`]. The values of a field are the colors of the default, the
 /// dark, the forest and the neutral theme of Mermaid 12.4.1.
 macro_rules! themes {
-    ($($(#[$doc:meta])* $field:ident: $values:expr;)+) => {
+    ($($(#[$doc:meta])* $field:ident: [$($color:literal),+];)+) => {
         /// A named set of colors for drawing one diagram.
         ///
         /// The fields name a purpose, not a Mermaid variable. Only the purposes
@@ -22,8 +22,17 @@ macro_rules! themes {
         }
 
         impl Theme {
-            const fn mermaid_column(index: usize, neo: bool) -> Theme {
-                Theme { $($field: $values[index],)+ neo }
+            /// Reads the colors from one text, because a constant `Theme` needs a
+            /// relocated pointer for each color.
+            fn mermaid_column(index: usize, neo: bool) -> Theme {
+                const COLORS: &str = concat!($($($color),+),+);
+                let mut start = 7 * index;
+                let mut next = || {
+                    let color = COLORS.get(start..start + 7).unwrap_or_default();
+                    start += 4 * 7;
+                    color
+                };
+                Theme { $($field: next(),)+ neo }
             }
         }
     };
@@ -122,8 +131,8 @@ impl Theme {
     }
 
     /// The default theme of Mermaid 12.4.1.
-    pub(crate) const fn mermaid_default() -> Theme {
-        const { Theme::mermaid_column(0, true) }
+    pub(crate) fn mermaid_default() -> Theme {
+        Theme::mermaid_column(0, true)
     }
 
     /// The dark theme of Mermaid 12.4.1.
@@ -133,20 +142,20 @@ impl Theme {
     /// `warning`, `header_fill` and `surface_alt` reuse its primary blue,
     /// critical red and surface. The milestone marker has no Mermaid
     /// counterpart and keeps the default gold.
-    pub(crate) const fn mermaid_dark() -> Theme {
-        const { Theme::mermaid_column(1, false) }
+    pub(crate) fn mermaid_dark() -> Theme {
+        Theme::mermaid_column(1, false)
     }
 
     /// The forest theme of Mermaid 12.4.1. The same derivation as
     /// [`Theme::mermaid_dark`].
-    pub(crate) const fn mermaid_forest() -> Theme {
-        const { Theme::mermaid_column(2, false) }
+    pub(crate) fn mermaid_forest() -> Theme {
+        Theme::mermaid_column(2, false)
     }
 
     /// The neutral theme of Mermaid 12.4.1. The same derivation as
     /// [`Theme::mermaid_dark`].
-    pub(crate) const fn mermaid_neutral() -> Theme {
-        const { Theme::mermaid_column(3, false) }
+    pub(crate) fn mermaid_neutral() -> Theme {
+        Theme::mermaid_column(3, false)
     }
 
     /// The theme of a Mermaid theme name, if it is one that Weavon draws.
@@ -163,7 +172,7 @@ impl Theme {
     /// The colors of a diagram language that has no oracle theme yet. A
     /// language takes its own values from its own reference renderer, not
     /// from the Mermaid theme.
-    pub(crate) const fn weavon_default() -> Theme {
+    pub(crate) fn weavon_default() -> Theme {
         Theme {
             ink: "#333333",
             node_fill: "#eef2ff",
