@@ -17,6 +17,17 @@ sha256sums_aarch64=('4c7dfde29bcdc55f23796bb846a985c3ccc582b560d4579fe84a6f1f15d
 package() {
   cd "weavon-v$pkgver-$CARCH-unknown-linux-musl"
   install -Dm755 weavon "$pkgdir/usr/bin/weavon"
+  install -d \
+    "$pkgdir/usr/share/bash-completion/completions" \
+    "$pkgdir/usr/share/zsh/site-functions" \
+    "$pkgdir/usr/share/fish/vendor_completions.d"
+  ./weavon completions bash > "$pkgdir/usr/share/bash-completion/completions/weavon"
+  ./weavon completions zsh > "$pkgdir/usr/share/zsh/site-functions/_weavon"
+  ./weavon completions fish > "$pkgdir/usr/share/fish/vendor_completions.d/weavon.fish"
+  chmod 644 \
+    "$pkgdir/usr/share/bash-completion/completions/weavon" \
+    "$pkgdir/usr/share/zsh/site-functions/_weavon" \
+    "$pkgdir/usr/share/fish/vendor_completions.d/weavon.fish"
   install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname"
   install -Dm644 README.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.html -t "$pkgdir/usr/share/doc/$pkgname"
   cp -R third_party "$pkgdir/usr/share/doc/$pkgname/"

@@ -156,15 +156,23 @@ CARGO_BINSTALL_PANDOC = f"{CARGO_BINSTALL} && weavon setup pandoc"
 CARGO_INSTALL = "cargo install --locked weavon-cli"
 PANDOC_LINK = 'ln -s "$(command -v weavon)" ~/.local/bin/pandoc'
 PYTHON_INSTALL = "pip install weavon"
+PYTHON_CARD_INSTALL = "pip install weavon\nuv pip install weavon"
 NODE_INSTALL = "npm install weavon"
 BREW_INSTALL = "brew install weavon/tap/weavon"
 BREW_INSTALL_PANDOC = f"{BREW_INSTALL} && weavon setup pandoc"
 SCOOP_INSTALL = "scoop bucket add weavon https://github.com/weavon/scoop-bucket\nscoop install weavon/weavon"
+WINGET_INSTALL = "winget install Weavon.Weavon"
+AUR_INSTALL = "yay -S weavon-bin"
 MISE_INSTALL = "mise use -g github:weavon/weavon"
 ACTION_STEP = f"- uses: weavon/weavon@v{D.WEAVON_VERSION}\n  with:\n    as-pandoc: true"
 DOCKER_RUN = 'docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/weavon/weavon notes.md -o notes.pdf'
 PRE_COMMIT = f"repos:\n  - repo: https://github.com/weavon/weavon\n    rev: v{D.WEAVON_VERSION}\n    hooks:\n      - id: weavon-lint\n      - id: weavon-fmt"
-VSCODE_INSTALL = f"cd plugins/vscode\nnpx @vscode/vsce package\ncode --install-extension weavon-{D.WEAVON_VERSION}.vsix"
+VSCODE_INSTALL = (
+    "git clone https://github.com/weavon/weavon\n"
+    "cd weavon/plugins/vscode\n"
+    "npx @vscode/vsce package\n"
+    f"code --install-extension weavon-{D.WEAVON_VERSION}.vsix"
+)
 NEOVIM_SPEC = """{
   "weavon/weavon",
   config = function(plugin)
@@ -189,6 +197,8 @@ INSTALL_MORE = [
     ("packages", "Package managers", [
         ("homebrew", "package", "Homebrew", "Installs from the Weavon tap with bash, zsh, and fish completions.", BREW_INSTALL),
         ("scoop", "windows", "Scoop", "Add the Weavon bucket once, then install on Windows.", SCOOP_INSTALL),
+        ("winget", "windows", "winget", "Installs the Windows x86_64 release through Windows Package Manager.", WINGET_INSTALL),
+        ("aur", "package", "AUR", "Installs the static Linux binary with bash, zsh, and fish completions on Arch Linux.", AUR_INSTALL),
         ("mise", "package", "mise", "Installs the prebuilt binary from the GitHub release and verifies SHA-256.", MISE_INSTALL),
         ("cargo", "package", "Cargo", "Downloads the prebuilt binary. Use `cargo install --locked` to build from source.", CARGO_BINSTALL),
     ]),
@@ -196,12 +206,12 @@ INSTALL_MORE = [
         ("github-action", "actions", "GitHub Actions", "Installs Weavon on each runner. `as-pandoc: true` routes Pandoc steps to it.", ACTION_STEP),
         ("docker", "container", "Docker", "Writes PDF with no TeX. Mount your folder at `/data`.", DOCKER_RUN),
         ("pre-commit", "commit", "pre-commit", "Runs `weavon` from PATH with no Python or Node setup.", PRE_COMMIT),
-        ("vscode", "editor", "VS Code", "Converts files, exports PDF with no TeX, and reports lint findings from `weavon lint`.", VSCODE_INSTALL),
+        ("vscode", "editor", "VS Code", "Clone the repository and build the VSIX package from `plugins/vscode`. Converts files, exports PDF with no TeX, and connects to `weavon lsp` and live preview.", VSCODE_INSTALL),
         ("neovim", "editor", "Neovim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` via lazy.nvim.", NEOVIM_SPEC),
         ("vim", "editor", "Vim", "Adds `:WeavonConvert`, `:WeavonPdf`, `:WeavonLint`, and `:WeavonDiff` as a Vim package.", VIM_SPEC),
     ]),
     ("bindings", "Bindings", [
-        ("python", "python", "Python", "Installs prebuilt wheels with the native PyO3 extension, `libweavon_c`, and a `pypandoc` compat module, plus sdist for other platforms.", PYTHON_INSTALL),
+        ("python", "python", "Python", "Installs prebuilt wheels with the native PyO3 extension, `libweavon_c`, and a `pypandoc` compat module, plus sdist for other platforms. Works with `pip` or `uv` (`uv add weavon`).", PYTHON_CARD_INSTALL),
         ("node", "node", "Node.js", "Installs the WebAssembly package with TypeScript AST types and Vite plugin. Optional N-API native bindings build from source.", NODE_INSTALL),
     ]),
 ]
@@ -1107,7 +1117,20 @@ cargo build --release -p weavon-cli</code></pre>
 </section>
 <section id="completions" aria-labelledby="completions-title">
 <h2 id="completions-title">Shell completions</h2>
-<pre><code>weavon completions zsh &gt; "${{fpath[1]}}/_weavon"</code></pre>
+<p class="prose">For zsh, add <code>fpath=(~/.zfunc $fpath)</code> before <code>compinit</code> in <code>~/.zshrc</code> so completions write to a user-owned folder.</p>
+<pre><code># zsh
+mkdir -p ~/.zfunc &amp;&amp; weavon completions zsh &gt; ~/.zfunc/_weavon
+
+# bash
+mkdir -p ~/.local/share/bash-completion/completions
+weavon completions bash &gt; ~/.local/share/bash-completion/completions/weavon
+
+# fish
+mkdir -p ~/.config/fish/completions
+weavon completions fish &gt; ~/.config/fish/completions/weavon.fish
+
+# PowerShell
+weavon completions powershell &gt;&gt; $PROFILE</code></pre>
 </section>""",
     "howto": {
         "name": "Install Weavon and use it as pandoc",
@@ -1124,9 +1147,9 @@ cargo build --release -p weavon-cli</code></pre>
     "faqs": [
         ("Which platforms have prebuilt Weavon binaries?", f"Version {V} ships macOS (ARM64, x86_64), Linux GNU (`GLIBC_2.35`), static Linux `musl` (`x86_64`, `aarch64`), and Windows x86_64 binaries, plus `manylinux_2_28` PyPI wheels. The v{RB} binaries are {RELEASE_BIN_RANGE}."),
         ("What do I need to build Weavon from source?", "You need Rust [[msrv]] or later and a C compiler, which compiles the bundled Lua 5.4.8 and LPeg 1.1.0 C sources."),
-        ("How do I install the Python package?", "Run `pip install weavon`. Prebuilt wheels bundle the native PyO3 extension `weavon._native` and `libweavon_c` for macOS, Linux, and Windows, alongside a source distribution for unsupported platforms."),
+        ("How do I install the Python package?", "Run `pip install weavon`, `uv pip install weavon`, or `uv add weavon`. Prebuilt wheels bundle the native PyO3 extension `weavon._native` and `libweavon_c` for macOS, Linux, and Windows, alongside a source distribution for unsupported platforms."),
         ("How do I install the Node package?", "Run `npm install weavon` on Node.js 22 or later. The package bundles `weavon_wasm.wasm` with TypeScript types, and the optional N-API native addon builds from `bindings/node/native`."),
-        ("How do I uninstall Weavon?", "Run `weavon setup pandoc --undo` to remove the `pandoc` link and put back a `pandoc` that the link replaced. Then delete the `weavon` binary, or run `cargo uninstall weavon-cli` for Cargo installs."),
+        ("How do I uninstall Weavon?", f"Run `curl -fsSL {D.SITE_URL}/install.sh | sh -s -- --uninstall` on macOS or Linux, or `install.ps1 -Uninstall` in PowerShell. For package managers, run `weavon setup pandoc --undo` then uninstall via Homebrew, Scoop, winget, AUR, or `cargo uninstall weavon-cli`."),
     ],
 }
 
