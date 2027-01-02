@@ -161,6 +161,28 @@ impl Sink {
         }
     }
 
+    /// The layout engine and the count of events, while the events go to the
+    /// engine at once.
+    #[inline(always)]
+    fn direct(&mut self) -> Option<(&mut Engine, &mut usize)> {
+        match &mut self.base {
+            Base::Layout(engine) if self.stack.is_empty() && self.base_deferred.is_empty() => {
+                Some((engine, &mut self.count))
+            }
+            _ => None,
+        }
+    }
+
+    #[inline(always)]
+    fn line_break(&mut self, line_break: Break) {
+        if let Some((engine, count)) = self.direct() {
+            *count += 1;
+            engine.feed_break(line_break);
+            return;
+        }
+        self.ev(Ev::Break(line_break));
+    }
+
     fn current_deferred_mut(&mut self) -> &mut Vec<Deferred> {
         match self.stack.last_mut() {
             Some((_, _, deferred)) => deferred,
@@ -278,9 +300,7 @@ impl Sink {
             if all_printable
                 && bytes[0] != b'\n'
                 && bytes[bytes.len() - 1] != b'\n'
-                && self.stack.is_empty()
-                && self.base_deferred.is_empty()
-                && let Base::Layout(engine) = &mut self.base
+                && let Some((engine, count)) = self.direct()
                 && !engine.count_only
                 && engine.pending.is_empty()
                 && engine.look.is_none()
@@ -288,23 +308,11 @@ impl Sink {
                 && engine.prefix.is_empty()
                 && engine.runs.last().is_some_and(|r| !r.space)
             {
-                if engine.stopped_for(text.len()) {
+                if engine.stopped_for(text.len()) || !engine.flush_open_run() {
                     return;
                 }
-                if let Some(run) = engine.runs.last_mut()
-                    && !run.is_empty()
-                {
-                    let mut taken = std::mem::take(run);
-                    if !engine.flush_simple_run(&mut taken) {
-                        return;
-                    }
-                }
-                if !engine.exceeded && engine.written.saturating_add(text.len()) <= engine.limit {
-                    engine.out.push_str(text);
-                    engine.written += text.len();
-                    engine.column = to_isize(bytes.len() - last_nl_pos - 1);
-                    engine.newlines = 0;
-                    self.count += 1;
+                if engine.write_lines(text, bytes.len() - last_nl_pos - 1) {
+                    *count += 1;
                     return;
                 }
             }
@@ -316,11 +324,8 @@ impl Sink {
         } else {
             str_length(text)
         };
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
+        if let Some((engine, count)) = self.direct() {
+            *count += 1;
             engine.feed_text_one(text, width);
             return;
         }
@@ -340,9 +345,7 @@ impl Sink {
         let bytes = text.as_bytes();
         if bytes[0] != b'\n'
             && bytes[bytes.len() - 1] != b'\n'
-            && self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
+            && let Some((engine, count)) = self.direct()
             && !engine.count_only
             && engine.look.is_none()
             && engine.in_place.is_none()
@@ -353,32 +356,16 @@ impl Sink {
             && (engine.prefix.is_empty() || !engine.use_prefix || !engine.pending.is_empty())
             && engine.runs.last().is_some_and(|r| !r.space)
         {
-            if engine.stopped_for(text.len()) {
+            if engine.stopped_for(text.len()) || !engine.flush_open_run() {
                 return;
             }
-            if let Some(run) = engine.runs.last_mut()
-                && !run.is_empty()
-            {
-                let mut taken = std::mem::take(run);
-                if !engine.flush_simple_run(&mut taken) {
-                    return;
-                }
+            for _ in engine.pending.drain(..) {
+                engine.restores.push(Restore::UsePrefix(engine.use_prefix));
+                engine.use_prefix = false;
+                engine.runs.push(Run::default());
             }
-            if !engine.pending.is_empty() {
-                let count = engine.pending.len();
-                engine.pending.clear();
-                for _ in 0..count {
-                    engine.restores.push(Restore::UsePrefix(engine.use_prefix));
-                    engine.use_prefix = false;
-                    engine.runs.push(Run::default());
-                }
-            }
-            if !engine.exceeded && engine.written.saturating_add(text.len()) <= engine.limit {
-                engine.out.push_str(text);
-                engine.written += text.len();
-                engine.column = to_isize(last_line_len);
-                engine.newlines = 0;
-                self.count += 1;
+            if engine.write_lines(text, last_line_len) {
+                *count += 1;
                 return;
             }
         }
@@ -391,12 +378,7 @@ impl Sink {
     #[inline]
     #[cfg_attr(weavon_dist, optimize(speed))]
     pub fn try_fast_line(&mut self) -> Option<FastLine<'_>> {
-        if !self.stack.is_empty() || !self.base_deferred.is_empty() {
-            return None;
-        }
-        let Base::Layout(engine) = &mut self.base else {
-            return None;
-        };
+        let (engine, count) = self.direct()?;
         if engine.stopped()
             || engine.count_only
             || !engine.pending.is_empty()
@@ -429,7 +411,7 @@ impl Sink {
         let in_place = engine.in_place;
         Some(FastLine {
             engine,
-            count: &mut self.count,
+            count,
             col,
             limit,
             prefix_len,
@@ -444,10 +426,7 @@ impl Sink {
     /// Adds the joined parts as one literal text, as
     /// `Doc::literal_parts` does.
     pub fn text_parts(&mut self, parts: &[&str]) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
+        if let Some((engine, count)) = self.direct() {
             let mut total_len = 0usize;
             let mut all_printable = true;
             let mut has_newline = false;
@@ -473,7 +452,7 @@ impl Sink {
                     } else {
                         parts_width(parts)
                     };
-                    self.count += 1;
+                    *count += 1;
                     engine.feed_text_parts(parts, total_len, width);
                 }
                 return;
@@ -487,11 +466,8 @@ impl Sink {
     #[inline]
     pub fn text_parts_sized(&mut self, parts: &[&str], total_len: usize, width: usize) {
         let width = to_isize(width);
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
+        if let Some((engine, count)) = self.direct() {
+            *count += 1;
             engine.feed_text_parts(parts, total_len, width);
             return;
         }
@@ -517,11 +493,8 @@ impl Sink {
     #[inline]
     pub fn text_sized(&mut self, text: &str, width: usize) {
         let width = to_isize(width);
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
+        if let Some((engine, count)) = self.direct() {
+            *count += 1;
             engine.feed_text_one(text, width);
             return;
         }
@@ -574,11 +547,8 @@ impl Sink {
     /// Adds a breakable space, as `space` does.
     #[inline]
     pub fn space(&mut self) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
+        if let Some((engine, count)) = self.direct() {
+            *count += 1;
             engine.feed_space();
             return;
         }
@@ -596,56 +566,24 @@ impl Sink {
     /// `cr` does.
     #[inline]
     pub fn cr(&mut self) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
-            engine.feed_break(Break::Cr);
-            return;
-        }
-        self.ev(Ev::Break(Break::Cr));
+        self.line_break(Break::Cr);
     }
 
     /// Adds a forced line break, as a newline in a literal text does.
     #[inline]
     pub fn newline(&mut self) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
-            engine.feed_break(Break::NewLine);
-            return;
-        }
-        self.ev(Ev::Break(Break::NewLine));
+        self.line_break(Break::NewLine);
     }
 
     /// Adds a blank line, as `blankline` does.
     #[inline]
     pub fn blankline(&mut self) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
-            engine.feed_break(Break::Blank(1));
-            return;
-        }
-        self.ev(Ev::Break(Break::Blank(1)));
+        self.line_break(Break::Blank(1));
     }
 
     /// Adds `n` blank lines, as `blanklines` does.
     pub fn blanklines(&mut self, n: usize) {
-        if self.stack.is_empty()
-            && self.base_deferred.is_empty()
-            && let Base::Layout(engine) = &mut self.base
-        {
-            self.count += 1;
-            engine.feed_break(Break::Blank(n));
-            return;
-        }
-        self.ev(Ev::Break(Break::Blank(n)));
+        self.line_break(Break::Blank(n));
     }
 
     /// Opens an indent of `indent` spaces, as `nest` does, up to
