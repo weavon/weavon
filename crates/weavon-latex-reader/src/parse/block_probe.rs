@@ -9,6 +9,13 @@ pub(super) enum ArgBlockProbe {
     HasInclude,
 }
 
+/// What [`ColdRef::near_group`] finds.
+enum NearGroup {
+    Inline { has_include: bool },
+    Block,
+    Unclosed,
+}
+
 /// What the group of a box such as `\scalebox` holds.
 #[derive(Clone, Copy, Default)]
 pub(super) struct BoxContent {
@@ -100,9 +107,13 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     if !is_group_word
                         && self.next_block_tokens.get().is_none()
                         && self.group_ends.get().is_none()
-                        && let Some(answer) = self.fast_group_mode(base)
+                        && let Some(near) = self.near_group(base, false)
                     {
-                        return answer;
+                        return match near {
+                            NearGroup::Block => GroupMode::Block,
+                            NearGroup::Inline { .. } => GroupMode::Inline,
+                            NearGroup::Unclosed => GroupMode::UnclosedNoBlock,
+                        };
                     }
                     let (next_blocks, _) = self.cached_next_block_tokens();
                     if self.late.get() {
@@ -113,37 +124,19 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     if self.late.get() {
                         return GroupMode::Inline;
                     }
-                    return match ends.entry(base) {
+                    let holds_block = match ends.entry(base) {
                         Some((end, unmatched_end)) => {
-                            if next_block < end || (!self.native_features && unmatched_end) {
-                                GroupMode::Block
-                            } else {
-                                GroupMode::Inline
-                            }
+                            next_block < end || (!self.native_features && unmatched_end)
                         }
-                        None if self.native_features => {
-                            if next_block != usize::MAX {
-                                GroupMode::Block
-                            } else {
-                                GroupMode::Inline
-                            }
-                        }
-                        None if !is_group_word => {
-                            if self.group_close_in_expansion().is_some() {
-                                GroupMode::Inline
-                            } else if next_block != usize::MAX {
-                                GroupMode::Block
-                            } else {
-                                GroupMode::UnclosedNoBlock
-                            }
-                        }
-                        None => {
-                            if next_block != usize::MAX {
-                                GroupMode::Block
-                            } else {
-                                GroupMode::Inline
-                            }
-                        }
+                        None if self.native_features || is_group_word => next_block != usize::MAX,
+                        None if self.group_close_in_expansion().is_some() => false,
+                        None if next_block == usize::MAX => return GroupMode::UnclosedNoBlock,
+                        None => true,
+                    };
+                    return if holds_block {
+                        GroupMode::Block
+                    } else {
+                        GroupMode::Inline
                     };
                 }
             } else if !is_group_word
@@ -344,9 +337,13 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             {
                 if self.next_block_tokens.get().is_none()
                     && self.group_ends.get().is_none()
-                    && let Some(answer) = self.fast_arg_holds_block(base)
+                    && let Some(near) = self.near_group(base, true)
                 {
-                    return answer;
+                    return match near {
+                        NearGroup::Block => ArgBlockProbe::Block,
+                        NearGroup::Inline { has_include: true } => ArgBlockProbe::HasInclude,
+                        _ => ArgBlockProbe::Inline,
+                    };
                 }
                 let (next_blocks, has_dynamic) = self.cached_next_block_tokens();
                 if self.late.get() {
@@ -408,91 +405,28 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
-    fn fast_arg_holds_block(&self, base: usize) -> Option<ArgBlockProbe> {
-        const LOCAL_LIMIT: usize = 64;
-        let total_budget = (self.tokens.len() / 2).max(4096);
+    /// Reads the tokens near the group at BASE, so that a short group does not
+    /// need the index of all blocks. Returns `None` when the answer needs it.
+    fn near_group(&self, base: usize, is_argument: bool) -> Option<NearGroup> {
         let used = self.group_block_scans.get();
-        if used >= total_budget {
+        if used >= (self.tokens.len() / 2).max(4096) {
             return None;
         }
-        let tokens = &self.tokens;
-        let end = tokens.len().min(base + 1 + LOCAL_LIMIT);
-        let mut nesting = 1usize;
-        let mut saw_include = false;
         let mut pos = base + 1;
-        while pos < end {
-            let tok = tokens[pos];
-            if tok.is_group_word() {
-                self.group_block_scans.set(used + (pos - base));
-                return None;
-            }
-            match tok.tag() {
-                KindTag::Open => nesting += 1,
-                KindTag::Close => {
-                    nesting -= 1;
-                    if nesting == 0 {
-                        self.group_block_scans.set(used + (pos - base));
-                        return Some(if saw_include {
-                            ArgBlockProbe::HasInclude
-                        } else {
-                            ArgBlockProbe::Inline
-                        });
-                    }
-                }
-                KindTag::Par if tok.span.len() > 1 || self.tok_text(&tok) != "\n" => {
-                    self.group_block_scans.set(used + (pos - base));
-                    return Some(ArgBlockProbe::Block);
-                }
-                KindTag::Word => {
-                    if let Some(word) = self.tok_word(&tok) {
-                        if self.conditional_word(&tok).is_some()
-                            || (!self.native_features
-                                && (matches!(word, "bgroup" | "egroup")
-                                    || box_groups(word).is_some()))
-                        {
-                            self.group_block_scans.set(used + (pos - base));
-                            return None;
-                        }
-                        if matches!(word, "input" | "expandableinput") {
-                            saw_include = true;
-                        } else if word == "begin" {
-                            if self.begin_starts_block(pos) {
-                                self.group_block_scans.set(used + (pos - base));
-                                return Some(ArgBlockProbe::Block);
-                            }
-                        } else if self.word_starts_block(word, tokens.at(pos + 1..).iter()) {
-                            self.group_block_scans.set(used + (pos - base));
-                            return Some(ArgBlockProbe::Block);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            pos += 1;
-        }
+        let found = self.scan_near_group(&mut pos, is_argument);
         self.group_block_scans.set(used + (pos - base));
-        None
+        found
     }
 
-    fn fast_group_mode(&self, base: usize) -> Option<GroupMode> {
+    fn scan_near_group(&self, pos: &mut usize, is_argument: bool) -> Option<NearGroup> {
         const LOCAL_LIMIT: usize = 64;
-        let total_budget = (self.tokens.len() / 2).max(4096);
-        let used = self.group_block_scans.get();
-        if used >= total_budget {
-            return None;
-        }
-        let tokens = &self.tokens;
-        if tokens.get(base).is_none_or(Tok::is_group_word) {
-            return None;
-        }
-        let end = tokens.len().min(base + 1 + LOCAL_LIMIT);
+        let end = self.tokens.len().min(*pos + LOCAL_LIMIT);
         let mut nesting = 1usize;
         let mut env_depth = 0usize;
-        let mut pos = base + 1;
-        while pos < end {
-            let tok = tokens[pos];
+        let mut has_include = false;
+        while *pos < end {
+            let (tok, rest) = self.tokens.get(*pos..)?.split_first()?;
             if tok.is_group_word() {
-                self.group_block_scans.set(used + (pos - base));
                 return None;
             }
             match tok.tag() {
@@ -500,53 +434,54 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 KindTag::Close => {
                     nesting -= 1;
                     if nesting == 0 {
-                        self.group_block_scans.set(used + (pos - base));
-                        return Some(GroupMode::Inline);
+                        return Some(NearGroup::Inline { has_include });
                     }
                 }
-                KindTag::Par if tok.span.len() > 1 || self.tok_text(&tok) != "\n" => {
-                    self.group_block_scans.set(used + (pos - base));
-                    return Some(GroupMode::Block);
+                KindTag::Par if tok.span.len() > 1 || self.tok_text(tok) != "\n" => {
+                    return Some(NearGroup::Block);
                 }
-                KindTag::Word => {
-                    if let Some(word) = self.tok_word(&tok) {
+                KindTag::Word => match self.tok_word(tok) {
+                    None => {}
+                    Some(_) if is_argument && self.conditional_word(tok).is_some() => return None,
+                    Some(word)
                         if !self.native_features
-                            && (matches!(word, "bgroup" | "egroup") || box_groups(word).is_some())
+                            && (matches!(word, "bgroup" | "egroup")
+                                || box_groups(word).is_some()) =>
+                    {
+                        return None;
+                    }
+                    Some("input" | "expandableinput") if is_argument => has_include = true,
+                    Some("begin") => {
+                        if name_in_cow(rest.iter().take(64), self.input, &self.pool)
+                            .is_some_and(|env| !self.is_non_block_environment(&env))
                         {
-                            self.group_block_scans.set(used + (pos - base));
+                            return Some(NearGroup::Block);
+                        }
+                        env_depth += 1;
+                    }
+                    Some("end") if !is_argument => {
+                        if self.native_features {
                             return None;
                         }
-                        if word == "end" {
-                            if self.native_features {
-                                self.group_block_scans.set(used + (pos - base));
-                                return None;
-                            }
-                            if env_depth == 0 {
-                                self.group_block_scans.set(used + (pos - base));
-                                return Some(GroupMode::Block);
-                            }
-                            env_depth -= 1;
-                        } else if word == "begin" {
-                            if self.begin_starts_block(pos) {
-                                self.group_block_scans.set(used + (pos - base));
-                                return Some(GroupMode::Block);
-                            }
-                            env_depth += 1;
-                        } else if self.word_starts_block(word, tokens.at(pos + 1..).iter()) {
-                            self.group_block_scans.set(used + (pos - base));
-                            return Some(GroupMode::Block);
+                        if env_depth == 0 {
+                            return Some(NearGroup::Block);
                         }
+                        env_depth -= 1;
                     }
-                }
+                    Some(word) if self.word_starts_block(word, rest.iter()) => {
+                        return Some(NearGroup::Block);
+                    }
+                    Some(_) => {}
+                },
                 _ => {}
             }
-            pos += 1;
+            *pos += 1;
         }
-        self.group_block_scans.set(used + (pos - base));
-        if pos == tokens.len() && !self.native_features && self.macros.is_empty() {
-            return Some(GroupMode::UnclosedNoBlock);
-        }
-        None
+        let is_unclosed = !is_argument
+            && *pos == self.tokens.len()
+            && !self.native_features
+            && self.macros.is_empty();
+        is_unclosed.then_some(NearGroup::Unclosed)
     }
 
     /// For each input token, `index + 1` of the first token at or after it
@@ -641,36 +576,16 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         Some(end)
     }
 
-    /// True when the `\begin` at `pos` names an environment that is a block.
-    fn begin_starts_block(&self, pos: usize) -> bool {
-        let tokens = &self.tokens;
-        if let Some([open, letters, close]) = tokens.get(pos + 1..pos + 4)
-            && open.tag() == KindTag::Open
-            && letters.tag() == KindTag::Letters
-            && letters.span.is_source()
-            && close.tag() == KindTag::Close
-        {
-            let s = letters.span.byte_start();
-            !self.is_non_block_environment(self.input.at(s..s + letters.span.len()))
-        } else {
-            name_in(
-                tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
-                self.input,
-                &self.pool,
-            )
-            .is_some_and(|env| !self.is_non_block_environment(&env))
-        }
-    }
-
     fn is_non_block_environment(&self, name: &str) -> bool {
         if is_inline_environment(name) {
             return true;
         }
         self.environments.get(name).is_some_and(|def| {
-            !def.begin.iter().enumerate().any(|(i, tok)| {
-                self.is_direct_block_token(tok, def.begin.get(i + 1..).unwrap_or_default().iter())
-            }) && !def.end.iter().enumerate().any(|(i, tok)| {
-                self.is_direct_block_token(tok, def.end.get(i + 1..).unwrap_or_default().iter())
+            [&def.begin, &def.end].into_iter().all(|tokens| {
+                !tokens.iter().enumerate().any(|(i, tok)| {
+                    let rest = tokens.get(i + 1..).unwrap_or_default().iter();
+                    self.starts_block(tok, rest, is_inline_environment)
+                })
             })
         })
     }
@@ -752,30 +667,24 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         })
     }
 
-    fn is_direct_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
-        match tok.kind() {
-            Kind::Par => tok.span.len() > 1 || self.tok_text(tok) != "\n",
-            Kind::Word => self.tok_word(tok).is_some_and(|name| {
-                if name == "begin" {
-                    name_in(rest.take(64), self.input, &self.pool)
-                        .is_some_and(|name| !is_inline_environment(&name))
-                } else {
-                    self.word_starts_block(name, rest)
-                }
-            }),
-            _ => false,
-        }
-    }
-
     /// True when TOK is a paragraph break or starts a block. REST are the
     /// tokens after it.
     fn is_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
+        self.starts_block(tok, rest, |name| self.is_non_block_environment(name))
+    }
+
+    fn starts_block<'t>(
+        &self,
+        tok: &Tok,
+        rest: impl Iterator<Item = &'t Tok>,
+        is_inline: impl Fn(&str) -> bool,
+    ) -> bool {
         match tok.kind() {
             Kind::Par => tok.span.len() > 1 || self.tok_text(tok) != "\n",
             Kind::Word => self.tok_word(tok).is_some_and(|name| {
                 if name == "begin" {
                     name_in(rest.take(64), self.input, &self.pool)
-                        .is_some_and(|name| !self.is_non_block_environment(&name))
+                        .is_some_and(|name| !is_inline(&name))
                 } else {
                     self.word_starts_block(name, rest)
                 }

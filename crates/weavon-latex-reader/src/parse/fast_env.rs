@@ -75,80 +75,42 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(false)
     }
 
-    fn rollback_fast_env(
-        &mut self,
-        saved_pos: usize,
-        saved_bumps: usize,
-        saved_unread: Option<usize>,
-        saved_quotes: usize,
-        numbers: NumberMark,
-    ) {
-        self.position = saved_pos;
-        if let Some(unread) = saved_unread {
-            self.bumps = saved_bumps;
-            self.unread = unread;
-            self.overlay_end = usize::MAX;
-        }
-        self.pending.clear();
-        self.pending_origins.clear();
-        self.last_origin = None;
-        self.expansion_call = None;
-        self.truncate_pending_tables(0);
-        self.math_failed = false;
-        self.forget_conditionals_since(saved_bumps);
-        self.quote_kinds.truncate(saved_quotes);
-        self.restore_numbers(numbers);
-    }
-
     #[cfg_attr(weavon_dist, optimize(speed))]
     fn run_fast_list_group(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
-        let saved_pos = self.position;
-        let saved_bumps = self.bumps;
-        let saved_unread = self.unread;
-        let saved_quotes = self.quote_kinds.len();
-        let numbers = self.number_mark();
-        let prev_len = blocks.len();
-        let res = self.group(|parser| {
+        let Some(start) = self.snapshot() else {
+            return Ok(false);
+        };
+        let (bumps, unread, prev_len) = (self.bumps, self.unread, blocks.len());
+        let result = self.group(|parser| {
             let parsed = if environment == "description" {
                 parser.fast_description_inner(blocks)
             } else {
                 parser.fast_list(environment, blocks)
             };
-            match parsed {
-                Ok(handled) => Ok(handled),
-                Err(Stop::Unexpected(_)) => {
-                    blocks.truncate(prev_len);
-                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
-                    if parser.native_features {
-                        parser.skip_raw_environment(environment, RawEnd::Own)?;
-                        return Ok(true);
-                    }
-                    if let Some(position) = parser.source_position() {
-                        parser.div_rule.failed.insert(position, ());
-                    }
-                    Ok(false)
-                }
-                Err(err) => Err(err),
+            if !matches!(parsed, Err(Stop::Unexpected(_))) {
+                return parsed;
             }
+            blocks.truncate(prev_len);
+            parser.restore(start.clone());
+            if parser.native_features {
+                parser.skip_raw_environment(environment, RawEnd::Own)?;
+                return Ok(true);
+            }
+            if let Some(position) = parser.source_position() {
+                parser.div_rule.failed.insert(position, ());
+            }
+            Ok(false)
         });
-        match res {
-            Ok(true) => Ok(true),
-            Ok(false) => {
-                blocks.truncate(prev_len);
-                self.rollback_fast_env(
-                    saved_pos,
-                    saved_bumps,
-                    Some(saved_unread),
-                    saved_quotes,
-                    numbers,
-                );
-                Ok(false)
-            }
-            Err(err) => {
-                blocks.truncate(prev_len);
-                Err(err)
-            }
+        if !matches!(result, Ok(true)) {
+            blocks.truncate(prev_len);
         }
+        if matches!(result, Ok(false)) {
+            self.restore(start);
+            self.bumps = bumps;
+            self.unread = unread;
+            self.overlay_end = usize::MAX;
+        }
+        result
     }
 
     fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
@@ -163,55 +125,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
-        let saved_pos = self.position;
-        let saved_bumps = self.bumps;
-        let saved_quotes = self.quote_kinds.len();
-        let numbers = self.number_mark();
-        let prev_len = blocks.len();
-        let res = self.group(|parser| {
-            let body_res: R<()> = (|| {
-                parser.bump();
-                parser.skip_argument_tokens();
-                parser.skip_options()?;
-                let inner = parser.blocks(End::Environment(environment))?;
-                blocks.push(class_div(environment, inner));
-                if parser.peek_raw().is_none() {
-                    parser.unclosed_env(environment)?;
-                }
-                parser.end_environment();
-                Ok(())
-            })();
-            match body_res {
-                Ok(()) => Ok(()),
-                Err(Stop::Unexpected(_)) => {
-                    blocks.truncate(prev_len);
-                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
-                    let end = if parser.native_features {
-                        RawEnd::Own
-                    } else {
-                        RawEnd::First
-                    };
-                    parser.skip_raw_environment(environment, end)
-                }
-                Err(err) => Err(err),
-            }
-        });
-        if let Err(err) = res {
-            blocks.truncate(prev_len);
-            return Err(err);
-        }
-        Ok(())
+        self.read_or_skip(environment, blocks, |parser| {
+            let inner =
+                (parser.skip_options()).and_then(|()| parser.environment_blocks(environment));
+            (inner.map(|inner| class_div(environment, inner)), true)
+        })
     }
 
     fn fast_quote(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
-        let saved_pos = self.position;
-        let saved_bumps = self.bumps;
-        let saved_quotes = self.quote_kinds.len();
-        let numbers = self.number_mark();
-        let prev_len = blocks.len();
-        let res = self.group(|parser| {
-            parser.bump();
-            parser.skip_argument_tokens();
+        self.read_or_skip(environment, blocks, |parser| {
             let body = Body {
                 bumps: parser.bumps,
                 depth: parser.depth,
@@ -219,36 +141,51 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 figure: false,
             };
             let outer = parser.body.replace(body);
-            let inner_res: R<()> = (|| {
-                let inner = parser.blocks(End::Environment(environment))?;
-                if parser.peek_raw().is_none() {
-                    parser.unclosed_env(environment)?;
-                }
-                parser.end_environment();
-                blocks.push(Block::BlockQuote(inner));
-                Ok(())
-            })();
+            let inner = parser.environment_blocks(environment);
             let body = std::mem::replace(&mut parser.body, outer);
-            let failed_first = inner_res.is_err() && body.is_some_and(|b| !b.committed);
-            match (inner_res, failed_first) {
-                (Err(Stop::Unexpected(message)), true) if message != NO_LIST => {
-                    blocks.truncate(prev_len);
-                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
+            let can_skip = body.is_some_and(|body| !body.committed)
+                && !matches!(&inner, Err(Stop::Unexpected(message)) if *message == NO_LIST);
+            (inner.map(Block::BlockQuote), can_skip)
+        })
+    }
+
+    /// Adds the block that READ gives for an environment. When the content has
+    /// an error and READ says that the environment can be skipped, passes over
+    /// it as Pandoc does.
+    fn read_or_skip(
+        &mut self,
+        environment: &str,
+        blocks: &mut Vec<Block>,
+        read: impl FnOnce(&mut Cold<'_, 'a, 'c>) -> (R<Block>, bool),
+    ) -> R<()> {
+        let start = self.snapshot();
+        self.group(|parser| {
+            parser.bump();
+            parser.skip_argument_tokens();
+            match (read(parser), start) {
+                ((Ok(block), _), _) => blocks.push(block),
+                ((Err(Stop::Unexpected(_)), true), Some(start)) => {
+                    parser.restore(start);
                     let end = if parser.native_features {
                         RawEnd::Own
                     } else {
                         RawEnd::First
                     };
-                    parser.skip_raw_environment(environment, end)
+                    parser.skip_raw_environment(environment, end)?;
                 }
-                (result, _) => result,
+                ((Err(err), _), _) => return Err(err),
             }
-        });
-        if let Err(err) = res {
-            blocks.truncate(prev_len);
-            return Err(err);
+            Ok(())
+        })
+    }
+
+    fn environment_blocks(&mut self, environment: &str) -> R<Vec<Block>> {
+        let inner = self.blocks(End::Environment(environment))?;
+        if self.peek_raw().is_none() {
+            self.unclosed_env(environment)?;
         }
-        Ok(())
+        self.end_environment();
+        Ok(inner)
     }
 
     fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
