@@ -1,13 +1,39 @@
 //! All 63 Folio and Purl animation moves as a deterministic clock-driven state machine.
 
+use std::ops::Range;
+
+use crate::faces::SmallFace;
+use crate::folio::{ActiveSmallFace, Folio, SpringId, TextSpan};
+use crate::thread::{ThreadItem, ThreadItemId};
+
+/// Calls methods of [`Folio`] as part of the next beat of a [`Script`].
+macro_rules! cue {
+    ($t:ident $($call:ident $args:tt),+) => {
+        if $t.due() { $($t.f.$call $args;)+ }
+    };
+}
+
+/// Plays one beat of a [`Script`]. A beat calls methods of [`Folio`], and then
+/// it waits some seconds or plays the frame of a constructor of [`MoveFrame`].
+macro_rules! beat {
+    ($t:ident $wait:literal $(, $call:ident $args:tt)*) => {
+        beat!($t ($wait) $(, $call $args)*)
+    };
+    ($t:ident ($wait:expr) $(, $call:ident $args:tt)*) => {
+        if $t.turn() { $($t.f.$call $args;)* $t.next = Some(StepOutcome::Wait($wait)); }
+    };
+    ($t:ident $frame:ident $with:tt $(, $call:ident $args:tt)*) => {
+        if $t.turn() {
+            $($t.f.$call $args;)*
+            $t.next = Some(StepOutcome::Push(MoveFrame::$frame $with));
+        }
+    };
+}
+
 mod alone;
 mod thread_moves;
 mod with_you;
 mod work;
-
-use crate::faces::SmallFace;
-use crate::folio::{ActiveSmallFace, Folio, SpringId, TextSpan};
-use crate::thread::ThreadItemId;
 
 /// Logical category of a move matching the reference prototype groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,17 +64,17 @@ impl MoveGroup {
     }
 }
 
-/// Declares [`MoveId`] from the moves of each group and their names in the
-/// reference prototype.
+/// Declares [`MoveId`] from the moves of each group and the functions that
+/// play them, which have the names of the reference prototype.
 macro_rules! moves {
-    ($($group:ident { $($(#[$doc:meta])* $id:ident $name:literal)+ })+) => {
+    ($($group:ident $module:ident { $($(#[$doc:meta])* $id:ident $name:ident)+ })+) => {
         /// Identifier for all 63 approved Folio and Purl moves.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum MoveId { $($($(#[$doc])* $id,)+)+ }
 
         impl MoveId {
             /// Total number of moves (`63`).
-            pub const COUNT: usize = [$($($name),+),+].len();
+            pub const COUNT: usize = [$($(Self::$id),+),+].len();
 
             /// Ordered list of all 63 moves matching `MOVES` registration order.
             pub const ALL: [Self; Self::COUNT] = [$($(Self::$id),+),+];
@@ -56,7 +82,7 @@ macro_rules! moves {
             /// Canonical snake_case identifier matching the Python function name.
             #[must_use]
             pub const fn name(self) -> &'static str {
-                match self { $($(Self::$id => $name,)+)+ }
+                match self { $($(Self::$id => stringify!($name),)+)+ }
             }
 
             /// Parses a snake_case move name into a [`MoveId`].
@@ -70,146 +96,150 @@ macro_rules! moves {
             pub const fn group(self) -> MoveGroup {
                 match self { $($(Self::$id)|+ => MoveGroup::$group,)+ }
             }
+
+            fn play(self, t: &mut Script<'_>) {
+                match self { $($(Self::$id => $module::$name(t),)+)+ }
+            }
         }
     };
 }
 
 moves! {
-    Alone {
+    Alone alone {
         /// Single blink.
-        Blink "blink"
+        Blink blink
         /// Double blink.
-        BlinkTwice "blink_twice"
+        BlinkTwice blink_twice
         /// Looks left, down-left, right, up, and centre.
-        LookAround "look_around"
+        LookAround look_around
         /// Flicks the right ear and glances over.
-        EarFlick "ear_flick"
+        EarFlick ear_flick
         /// Crosses eyes and wiggles nose.
-        Sniff "sniff"
+        Sniff sniff
         /// Tilts head right then left.
-        Tilt "tilt"
+        Tilt tilt
         /// Stretches upward and spreads paws.
-        Stretch "stretch"
+        Stretch stretch
         /// Wide yawn.
-        Yawn "yawn"
+        Yawn yawn
         /// Hums with swaying ears and alternating paws.
-        Hum "hum"
+        Hum hum
         /// Covers eyes with paws and pops out.
-        Peekaboo "peekaboo"
+        Peekaboo peekaboo
         /// Ducks under the thread and pops up elsewhere.
-        Hide "hide"
+        Hide hide
         /// Winks right eye.
-        Wink "wink"
+        Wink wink
         /// Builds up and sneezes a bump along the thread.
-        Sneeze "sneeze"
+        Sneeze sneeze
         /// Circles eyes in dizziness.
-        Dizzy "dizzy"
+        Dizzy dizzy
         /// Short bouncy giggle.
-        Giggle "giggle"
+        Giggle giggle
         /// Shy glances with folded ears.
-        Shy "shy"
+        Shy shy
         /// Heart eyes with gentle head tilt.
-        Love "love"
+        Love love
         /// Happy three-nod yes.
-        Yes "yes"
+        Yes yes
         /// Side-to-side head shake no.
-        No "no"
+        No no
     }
-    WithTheThread {
+    WithTheThread thread_moves {
         /// Plucks the thread and reacts to the returning bump.
-        Pluck "pluck"
+        Pluck pluck
         /// Purl opens two loop eyes and Folio waves at them.
-        Purl "purl"
+        Purl purl
         /// Pulls bumps in along the thread.
-        Pull "pull"
+        Pull pull
         /// Slides across the thread and returns home.
-        Slide "slide"
+        Slide slide
         /// Chases a bump down the thread and hops back.
-        Chase "chase"
+        Chase chase
         /// Rides a bump passing underneath.
-        Ride "ride"
+        Ride ride
     }
-    AtWork {
+    AtWork work {
         /// Startup greeting: Purl's eyes open, then Folio rises and waves.
-        Hello "hello"
+        Hello hello
         /// Multi-file build progress with thread stitches.
-        Build "build"
+        Build build
         /// Long single-file conversion pulling the thread.
-        Convert "convert"
+        Convert convert
         /// Thoughtful glances upward.
-        Think "think"
+        Think think
         /// Impatient paw tapping while waiting.
-        Bored "bored"
+        Bored bored
         /// File-change bump alert in watch mode.
-        Change "change"
+        Change change
     }
-    HowItEnds {
+    HowItEnds work {
         /// Standard completion with bow tie.
-        Success "success"
+        Success success
         /// Sub-second completion with four rotating joys (calm after 12 wins).
-        Quick "quick"
+        Quick quick
         /// Third consecutive error: sad, deep breath, determined nods.
-        Courage "courage"
+        Courage courage
         /// Long (>30s) completion celebration.
-        Party "party"
+        Party party
         /// Warning snag loop on the thread.
-        Warning "warning"
+        Warning warning
         /// First error: knot ties on the thread.
-        Error "error"
+        Error error
         /// Second consecutive error: hides face behind paws.
-        Again "again"
+        Again again
         /// First success after an error: knot unties and thread fills.
-        Relief "relief"
+        Relief relief
         /// Drifts off to sleep with a breathing loop bubble.
-        Sleep "sleep"
+        Sleep sleep
         /// Wakes up with a bump and head shake.
-        Wake "wake"
+        Wake wake
         /// Farewell wave and dip below the thread.
-        Goodbye "goodbye"
+        Goodbye goodbye
     }
-    WithYou {
+    WithYou with_you {
         /// Startled jump on first touch or double click.
-        Startle "startle"
+        Startle startle
         /// Nose wiggle reaction.
-        Boop "boop"
+        Boop boop
         /// Rubs poked eye.
-        PokeEye "poke_eye"
+        PokeEye poke_eye
         /// Covers both eyes and peeks with one.
-        Guard "guard"
+        Guard guard
         /// Flicks touched ear.
-        TouchEar "touch_ear"
+        TouchEar touch_ear
         /// Folds both ears down after repeated ear pokes.
-        FoldEars "fold_ears"
+        FoldEars fold_ears
         /// Enjoys a head pat.
-        Pat "pat"
+        Pat pat
         /// Laughs and wiggles when tickled.
-        Tickle "tickle"
+        Tickle tickle
         /// Shows off the bow tie.
-        ShowBow "show_bow"
+        ShowBow show_bow
         /// Gives a high five with one paw.
-        HighFive "high_five"
+        HighFive high_five
         /// Gives a high ten with both paws.
-        HighTen "high_ten"
+        HighTen high_ten
         /// Springs upward after being held down.
-        Pop "pop"
+        Pop pop
         /// Quick nod during active work before returning to the thread.
-        Busy "busy"
+        Busy busy
         /// Comforted response after an error.
-        Comfort "comfort"
+        Comfort comfort
         /// Sleepy smile when touched while tired.
-        Drowsy "drowsy"
+        Drowsy drowsy
         /// Big yawn when touched repeatedly while tired.
-        BigYawn "big_yawn"
+        BigYawn big_yawn
         /// Dizzy retreat after excessive touches.
-        Enough "enough"
+        Enough enough
         /// Flinches away from a fast incoming pointer.
-        Flinch "flinch"
+        Flinch flinch
         /// Recovery after being dragged and dropped.
-        Drop "drop"
+        Drop drop
         /// Joyful welcome back after absence.
-        HelloAgain "hello_again"
+        HelloAgain hello_again
         /// Loses balance on terminal resize.
-        Wobble "wobble"
+        Wobble wobble
     }
 }
 
@@ -316,7 +346,7 @@ pub fn set_ending(f: &mut Folio, face: SmallFace, title: &str, detail: &str, not
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum FrameKind {
+enum FrameKind {
     Home,
     Hop { high: f64 },
     Nod { times: u32 },
@@ -324,50 +354,115 @@ pub(crate) enum FrameKind {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct MoveFrame {
-    pub(crate) kind: FrameKind,
-    pub(crate) step: u32,
-    pub(crate) items: [Option<ThreadItemId>; 2],
+struct MoveFrame {
+    kind: FrameKind,
+    step: u32,
+    items: [Option<ThreadItemId>; 2],
 }
 
 impl MoveFrame {
-    pub(crate) const fn new_move(id: MoveId, params: MoveParams) -> Self {
+    const fn new(kind: FrameKind) -> Self {
         Self {
-            kind: FrameKind::Move { id, params },
+            kind,
             step: 0,
             items: [None, None],
         }
     }
 
-    pub(crate) const fn home() -> Self {
-        Self {
-            kind: FrameKind::Home,
-            step: 0,
-            items: [None, None],
+    const fn new_move(id: MoveId, params: MoveParams) -> Self {
+        Self::new(FrameKind::Move { id, params })
+    }
+
+    fn play(id: MoveId) -> Self {
+        Self::new_move(id, MoveParams::default())
+    }
+
+    const fn hop(high: f64) -> Self {
+        Self::new(FrameKind::Hop { high })
+    }
+
+    const fn nod(times: u32) -> Self {
+        Self::new(FrameKind::Nod { times })
+    }
+}
+
+enum StepOutcome {
+    Wait(f64),
+    /// Waits for the last time in this frame.
+    End(f64),
+    Push(MoveFrame),
+}
+
+/// The script of a move. A script runs from its start for each beat, passes
+/// over the beats that it played before and plays the next one. So the code
+/// between two beats runs again each time and must not change Folio.
+struct Script<'a> {
+    f: &'a mut Folio,
+    params: MoveParams,
+    items: &'a mut [Option<ThreadItemId>; 2],
+    step: u32,
+    seen: u32,
+    next: Option<StepOutcome>,
+}
+
+impl Script<'_> {
+    /// Tells whether the next beat of the script is the one to play.
+    fn due(&self) -> bool {
+        self.next.is_none() && self.seen == self.step
+    }
+
+    /// [`Self::due`], and passes over the beat.
+    fn turn(&mut self) -> bool {
+        let due = self.due();
+        self.seen += 1;
+        due
+    }
+
+    /// The rounds of a loop that can hold the beat to play. A script for an
+    /// endless loop would not return without this limit.
+    fn rounds(&self, times: u32) -> Range<u32> {
+        0..times.min(self.step.saturating_add(1))
+    }
+
+    /// The side of the move as an index and as a direction.
+    fn side(&self) -> (usize, f64) {
+        match self.params.side {
+            0 => (0, -1.0),
+            _ => (1, 1.0),
         }
     }
 
-    pub(crate) const fn hop(high: f64) -> Self {
-        Self {
-            kind: FrameKind::Hop { high },
-            step: 0,
-            items: [None, None],
+    fn px(&self, x: f64) -> f64 {
+        f64::from(self.f.px(x))
+    }
+
+    /// The pixel column `dx` pixels from the home of the page.
+    fn beside(&self, dx: i32) -> f64 {
+        f64::from(2 * self.f.home + dx)
+    }
+
+    /// Opens the two eyes of Purl as part of the next beat.
+    fn open_eyes(&mut self, at: [f64; 2], hertz: f64) {
+        if self.due() {
+            *self.items = at.map(|x| Some(self.f.push_loop(x, 5.0, hertz, 0.5, Some(0))));
         }
     }
 
-    pub(crate) const fn nod(times: u32) -> Self {
-        Self {
-            kind: FrameKind::Nod { times },
-            step: 0,
-            items: [None, None],
+    /// Changes the thread items of this move as part of the next beat.
+    fn items(&mut self, change: impl Fn(&mut ThreadItem)) {
+        if self.due() {
+            for id in self.items.iter().flatten() {
+                if let Some(item) = self.f.thread_item_mut(*id) {
+                    change(item);
+                }
+            }
         }
     }
 }
 
-pub(crate) enum StepOutcome {
-    Wait(f64),
-    Push(MoveFrame),
-    Done,
+/// `-1` for an even beat and `1` for an odd one.
+fn swing(i: u32) -> f64 {
+    if i.is_multiple_of(2) { -1.0 } else { 1.0 }
 }
 
 /// Stack-based deterministic runner executing a move and its composed sub-moves.
@@ -381,7 +476,7 @@ impl MoveRunner {
         let mut stack = Vec::with_capacity(4);
         stack.push(MoveFrame::new_move(id, params));
         if return_home_first {
-            stack.push(MoveFrame::home());
+            stack.push(MoveFrame::new(FrameKind::Home));
         }
         Self { stack }
     }
@@ -390,21 +485,33 @@ impl MoveRunner {
     pub(crate) fn next_wait(&mut self, f: &mut Folio) -> Option<f64> {
         loop {
             let top = self.stack.last_mut()?;
-            let outcome = match top.kind {
-                FrameKind::Home => step_home(top, f),
-                FrameKind::Hop { high } => step_hop(top, f, high),
-                FrameKind::Nod { times } => step_nod(top, f, times),
-                FrameKind::Move { id, params } => match id.group() {
-                    MoveGroup::Alone => alone::step_alone(top, f, id),
-                    MoveGroup::WithTheThread => thread_moves::step_thread_move(top, f, id, params),
-                    MoveGroup::AtWork | MoveGroup::HowItEnds => work::step_work(top, f, id, params),
-                    MoveGroup::WithYou => with_you::step_with_you(top, f, id, params),
-                },
+            let mut script = Script {
+                f: &mut *f,
+                params: MoveParams::default(),
+                items: &mut top.items,
+                step: top.step,
+                seen: 0,
+                next: None,
             };
-            match outcome {
-                StepOutcome::Wait(seconds) => return Some(seconds),
-                StepOutcome::Push(child) => self.stack.push(child),
-                StepOutcome::Done => {
+            match top.kind {
+                FrameKind::Home => home(&mut script),
+                FrameKind::Hop { high } => hop(&mut script, high),
+                FrameKind::Nod { times } => nod(&mut script, times),
+                FrameKind::Move { id, params } => {
+                    script.params = params;
+                    id.play(&mut script);
+                }
+            }
+            let next = script.next;
+            top.step += 1;
+            match next {
+                Some(StepOutcome::Wait(seconds)) => return Some(seconds),
+                Some(StepOutcome::Push(child)) => self.stack.push(child),
+                Some(StepOutcome::End(seconds)) => {
+                    self.stack.pop();
+                    return Some(seconds);
+                }
+                None => {
                     self.stack.pop();
                 }
             }
@@ -412,46 +519,22 @@ impl MoveRunner {
     }
 }
 
-fn step_home(frame: &mut MoveFrame, f: &mut Folio) -> StepOutcome {
-    if frame.step == 0 && f.x() != f.home {
-        f.to(SpringId::X, f64::from(f.home));
-        frame.step = 1;
-        return StepOutcome::Wait(0.7);
-    }
-    StepOutcome::Done
-}
-
-fn step_hop(frame: &mut MoveFrame, f: &mut Folio, high: f64) -> StepOutcome {
-    let s = frame.step;
-    frame.step += 1;
-    match s {
-        0 => {
-            f.kick(SpringId::H, -0.45 * high);
-            StepOutcome::Wait(0.1)
-        }
-        1 => {
-            f.kick_many(&[
-                (SpringId::H, high),
-                (SpringId::EarL, -3.0),
-                (SpringId::EarR, -3.0),
-            ]);
-            StepOutcome::Wait(0.32)
-        }
-        _ => StepOutcome::Done,
+fn home(t: &mut Script<'_>) {
+    if t.due() && t.f.x() != t.f.home {
+        t.f.to(SpringId::X, f64::from(t.f.home));
+        t.next = Some(StepOutcome::End(0.7));
     }
 }
 
-fn step_nod(frame: &mut MoveFrame, f: &mut Folio, times: u32) -> StepOutcome {
-    let s = frame.step;
-    if s >= times * 2 {
-        return StepOutcome::Done;
-    }
-    frame.step += 1;
-    if s.is_multiple_of(2) {
-        f.to(SpringId::Fy, 1.0);
-        StepOutcome::Wait(0.13)
-    } else {
-        f.to(SpringId::Fy, 0.0);
-        StepOutcome::Wait(0.15)
+fn hop(t: &mut Script<'_>, high: f64) {
+    beat!(t 0.1, kick(SpringId::H, -0.45 * high));
+    cue!(t kick(SpringId::H, high));
+    beat!(t 0.32, kick(SpringId::EarL, -3.0), kick(SpringId::EarR, -3.0));
+}
+
+fn nod(t: &mut Script<'_>, times: u32) {
+    for _ in t.rounds(times) {
+        beat!(t 0.13, to(SpringId::Fy, 1.0));
+        beat!(t 0.15, to(SpringId::Fy, 0.0));
     }
 }
