@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use weavon_ast::Text;
 
+#[cfg(any(unix, windows))]
 use crate::byte_source::ByteSource;
 use crate::compat::CompatMode;
 use crate::error::Result;
