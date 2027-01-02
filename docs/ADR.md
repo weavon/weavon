@@ -1899,7 +1899,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   function.
 - **Record.** `tools/measure/function_order.py` writes the list. It samples a
   program with symbols with samply, for an empty document and for each
-  conversion of the speed suite.
+  conversion of the speed suite. It runs the empty document 12,000 times and
+  each conversion 1,000 times. With 200 runs, the list misses functions that a
+  conversion calls one time, and each missing page costs about 1.5 µs.
 - **Alternatives.** A temporal profile of LLVM (`llvm-profdata order`) names
   the functions before LTO inlines them, and its order saved no page fault. A
   rule that puts whole crates first saved half of the page faults.
