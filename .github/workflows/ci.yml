@@ -72,11 +72,11 @@ jobs:
           if [[ "$WASM" == true ]]; then
             rustup target add wasm32-unknown-unknown
           fi
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: matrix.part != 'docs'
         with:
           key: part-${{ strategy.job-index }}
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         if: steps.tools.outputs.cargo != ''
         with:
           tool: ${{ steps.tools.outputs.cargo }}
@@ -150,7 +150,7 @@ jobs:
           python-version: "3.12"
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.runner }}-${{ strategy.job-index }}
       - name: Install open CJK fonts for embedded PDF tests
@@ -187,7 +187,7 @@ jobs:
         run: |
           rustup show
           rustup target add x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run the unified musl gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -209,7 +209,7 @@ jobs:
         run: |
           rustup show
           rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             . -> target
@@ -262,7 +262,7 @@ jobs:
               echo "WEAVON_DIST_BASE=$RUNNER_TEMP/weavon-base" >> "$GITHUB_ENV"
             fi
           fi
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.features }}
       - name: Run the unified dist gate
@@ -276,7 +276,7 @@ jobs:
         with:
           path: target/dist/weavon
           key: ${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         if: ${{ !cancelled() && matrix.features == 'default' }}
         with:
           tool: cargo-deb@3.8.0
@@ -345,7 +345,7 @@ jobs:
           python-version: "3.12"
       - name: Select the minimum Rust version from Cargo.toml
         run: python3 -B scripts/gate.py --install-msrv
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.features }}
       - name: Run the unified MSRV gate
@@ -368,8 +368,8 @@ jobs:
           python-version: "3.12"
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-semver-checks@0.52.0
       - name: Run the unified semver gate
@@ -394,7 +394,7 @@ jobs:
           node-version: 22
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
-      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run the unified native bindings gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
