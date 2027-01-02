@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 
 use weavon_ast::{
     Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, Inline, ListAttributes, Pandoc,
-    QuoteType, Row, Table, TableBody, Target,
+    QuoteType, Target,
 };
 use weavon_core::{CancelToken, Context, Error, FormatSpec, WriterOptions};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 const FORMATS: &[&str] = &[
     "markdown",
@@ -41,22 +43,7 @@ fn cell(blocks: Vec<Block>) -> Cell {
 }
 
 fn table(blocks: Vec<Block>) -> Block {
-    Block::Table(Box::new(Table {
-        attr: Attr::default(),
-        caption: Caption::default(),
-        col_specs: vec![ColSpec::default()].into(),
-        head: Default::default(),
-        bodies: vec![TableBody {
-            attr: Attr::default(),
-            row_head_columns: 0,
-            head: Vec::new(),
-            body: vec![Row {
-                attr: Attr::default(),
-                cells: vec![cell(blocks)],
-            }],
-        }],
-        foot: Default::default(),
-    }))
+    table! { [AlignDefault], body: vec![row![cell(blocks)]] }
 }
 
 /// Each kind of inline container, as a function that wraps its content.
@@ -107,7 +94,7 @@ fn block_kinds() -> Vec<BlockKind> {
             Block::ordered_list(ListAttributes::default(), vec![c])
         }),
         ("definition", |c| {
-            Block::DefinitionList(vec![(vec![Inline::Str("t".into())], vec![c])])
+            Block::DefinitionList(vec![(ast! { "t" }, vec![c])])
         }),
         ("figure", |c| {
             Block::figure(Attr::default(), Caption::default(), c)
@@ -264,23 +251,20 @@ fn deep_figure_alternative_text_does_not_overflow_a_small_stack() {
             let image = Inline::image(Attr::default(), emph(n), Target::new("i", ""));
             let caption = Caption {
                 short: None,
-                long: vec![Block::Plain(vec![Inline::Str("c".into())])],
+                long: ast! { Plain["c"] },
             };
             let doc = blocks(vec![Block::figure(
                 Attr::default(),
                 caption,
-                vec![Block::Plain(vec![image])],
+                ast! { Plain[image] },
             )]);
-            let expected = [
-                ("markdown_mmd", "<img src=\"i\" alt=\"x\" />"),
-                ("markdown", "![c](i){alt=\"x\"}"),
-                ("plain", "[c]"),
-                (
-                    "gfm",
-                    "<figure>\n<img src=\"i\" alt=\"x\" />\n<figcaption>c</figcaption>\n</figure>",
-                ),
-            ];
-            for (format, text) in expected {
+            for (format, text) in rows! {
+                "markdown_mmd" => "<img src=\"i\" alt=\"x\" />";
+                "markdown" => "![c](i){alt=\"x\"}";
+                "plain" => "[c]";
+                "gfm"
+                    => "<figure>\n<img src=\"i\" alt=\"x\" />\n<figcaption>c</figcaption>\n</figure>";
+            } {
                 assert_eq!(
                     write_text(&doc, format, None, false).unwrap(),
                     format!("{text}\n"),
@@ -308,11 +292,7 @@ fn a_deep_citation_in_a_heading_does_not_overflow_the_table_of_contents() {
                 note_num: 0,
                 hash: 0,
             };
-            let doc = blocks(vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::cite(vec![citation], emph(n))],
-            )]);
+            let doc = blocks(ast! { Header 1 {"h"} [(Inline::cite(vec![citation], emph(n)))] });
             let text = write_text(&doc, "markdown", Some("$toc$\n$body$\n"), true);
             assert_eq!(
                 text.unwrap(),
@@ -330,9 +310,7 @@ fn rising_heading_levels_give_the_depth_error_in_the_table_of_contents() {
         for count in [4_678_i64, 100_000] {
             let rising = blocks(
                 (0..count)
-                    .map(|i| {
-                        Block::header(i - count, Attr::default(), vec![Inline::Str("x".into())])
-                    })
+                    .map(|i| Block::header(i - count, Attr::default(), ast! { "x" }))
                     .collect(),
             );
             let result = write_text(&rising, "markdown", Some("$toc$\n$body$\n"), true);
@@ -343,7 +321,7 @@ fn rising_heading_levels_give_the_depth_error_in_the_table_of_contents() {
         // Headings of one level make a flat list.
         let flat = blocks(
             (0..4_678)
-                .map(|_| Block::header(1, Attr::default(), vec![Inline::Str("x".into())]))
+                .map(|_| Block::header(1, Attr::default(), ast! { "x" }))
                 .collect(),
         );
         assert!(write_text(&flat, "markdown", Some("$toc$\n$body$\n"), true).is_ok());
@@ -372,12 +350,8 @@ fn repeated(kind: &str, n: usize) -> Pandoc {
                 })
                 .collect(),
         ),
-        "notes" => para(
-            (0..n)
-                .map(|_| Inline::Note(vec![Block::Para(vec![s("n")])]))
-                .collect(),
-        ),
-        "emph" => para((0..n).map(|_| Inline::Emph(vec![s("e")])).collect()),
+        "notes" => para((0..n).map(|_| Inline::Note(ast! { Para["n"] })).collect()),
+        "emph" => para((0..n).map(|_| Inline::Emph(ast! { "e" })).collect()),
         "attributes" => para(
             (0..n)
                 .map(|i| {
@@ -387,7 +361,7 @@ fn repeated(kind: &str, n: usize) -> Pandoc {
                             vec!["c".into()],
                             vec![("k".into(), "v".into())],
                         ),
-                        vec![s("x")],
+                        ast! { "x" },
                     )
                 })
                 .collect(),
@@ -395,14 +369,14 @@ fn repeated(kind: &str, n: usize) -> Pandoc {
         "lists" => Pandoc {
             meta: Default::default(),
             blocks: (0..n)
-                .map(|_| Block::BulletList(vec![vec![Block::Plain(vec![s("i")])]]))
+                .map(|_| Block::BulletList(vec![ast! { Plain["i"] }]))
                 .collect(),
         },
         "items" => Pandoc {
             meta: Default::default(),
             blocks: vec![Block::ordered_list(
                 ListAttributes::default(),
-                (0..n).map(|_| vec![Block::Plain(vec![s("i")])]).collect(),
+                (0..n).map(|_| ast! { Plain["i"] }).collect(),
             )],
         },
         "headings" => Pandoc {
@@ -412,13 +386,13 @@ fn repeated(kind: &str, n: usize) -> Pandoc {
                     Block::header(
                         i64::try_from(i % 6 + 1).unwrap(),
                         Attr::new(format!("h{i}"), vec![], vec![]),
-                        vec![s("h")],
+                        ast! { "h" },
                     )
                 })
                 .collect(),
         },
         "table rows" => {
-            let Block::Table(mut t) = table(vec![Block::Plain(vec![s("c")])]) else {
+            let Block::Table(mut t) = table(ast! { Plain["c"] }) else {
                 unreachable!()
             };
             let row = t.bodies[0].body[0].clone();
@@ -522,7 +496,7 @@ fn wide_table(columns: usize, rows: usize, span: usize) -> Pandoc {
         align: weavon_ast::Alignment::AlignLeft,
         width: weavon_ast::ColWidth::ColWidthDefault,
     };
-    let Block::Table(mut t) = table(vec![Block::Plain(vec![Inline::Str("c".into())])]) else {
+    let Block::Table(mut t) = table(ast! { Plain["c"] }) else {
         unreachable!()
     };
     t.col_specs = vec![spec; columns].into();
@@ -641,22 +615,22 @@ fn each_writer_accepts_an_output_at_the_limit_and_refuses_a_larger_one() {
                     vec![word(format!("l{i}"))],
                     Target::new(format!("u{i}"), ""),
                 ),
-                Inline::Note(vec![Block::Para(vec![word("n".into())])]),
+                Inline::Note(ast! { Para[word("n".into())] }),
             ]
         })
         .collect();
     let quotes = nested_blocks(Block::BlockQuote, 60).blocks;
-    let documents = [
-        ("words", vec![Block::Para(paragraph)]),
-        ("rules", vec![Block::HorizontalRule; 10]),
-        ("references", vec![Block::Para(notes_and_references)]),
-        ("grid", vec![table(vec![Block::HorizontalRule; 20])]),
-        ("quotes", quotes),
-        (
-            "nested emphasis",
-            nested_inlines(|c| Inline::Emph(vec![Inline::Space, Inline::Strong(c)]), 50).blocks,
-        ),
-    ];
+    let documents = rows! {
+        "words" => vec![Block::Para(paragraph)];
+        "rules" => vec![Block::HorizontalRule; 10];
+        "references" => vec![Block::Para(notes_and_references)];
+        "grid"
+            => ast! { table!([AlignDefault], body: vec![
+                row![cell(vec![Block::HorizontalRule; 20])]]) };
+        "quotes" => quotes;
+        "nested emphasis"
+            => nested_inlines(|c| Inline::Emph(ast! { _ (Inline::Strong(c)) }), 50).blocks;
+    };
     let formats = FORMATS.iter().copied().chain(["llm", "ssg", "round trip"]);
     for format in formats {
         let mut options = WriterOptions::default();

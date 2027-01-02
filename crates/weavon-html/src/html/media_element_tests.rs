@@ -1,14 +1,9 @@
 use super::*;
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 fn image(url: &str, version: Version) -> String {
-    let doc = Pandoc {
-        meta: Default::default(),
-        blocks: vec![Block::Para(vec![Inline::image(
-            Attr::default(),
-            vec![],
-            Target::new(url, ""),
-        )])],
-    };
+    let doc = doc! { Para[Image[] -> (url, "")] };
     let html = write(
         &doc,
         &WriterOptions::default(),

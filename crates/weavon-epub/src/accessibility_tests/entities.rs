@@ -184,16 +184,12 @@ fn read(book: &Files, mode: CompatMode, max_input_size: u64) -> weavon_core::Res
 
 #[test]
 fn native_epub_stops_at_the_entity_limit_of_a_book() {
-    for (book, limit, chapter) in [
-        (with_entities(5, 8, "<p>&lol8;</p>"), 512 << 10, PAGES[0]),
-        (with_entities(5, 8, "<p>&lol8;</p>"), 40 << 20, PAGES[0]),
-        (with_entities(5, 6, "<p>&lol6;</p>"), 40 << 20, PAGES[4]),
-        (
-            with_entities(5, 4, "<br><p>&nbsp;<br>&lol4;"),
-            5 * entity_bytes() - 1,
-            PAGES[4],
-        ),
-    ] {
+    for (book, limit, chapter) in rows! {
+        with_entities(5, 8, "<p>&lol8;</p>"), 512 << 10 => PAGES[0];
+        with_entities(5, 8, "<p>&lol8;</p>"), 40 << 20 => PAGES[0];
+        with_entities(5, 6, "<p>&lol6;</p>"), 40 << 20 => PAGES[4];
+        with_entities(5, 4, "<br><p>&nbsp;<br>&lol4;"), 5 * entity_bytes() - 1 => PAGES[4];
+    } {
         let error = read(&book, CompatMode::Native, limit).unwrap_err();
         assert!(error.to_string().contains(chapter), "{error}");
         assert!(error.to_string().contains("entity expansion"), "{error}");
@@ -216,42 +212,24 @@ fn native_epub_refuses_each_use_of_an_external_entity() {
     let public = "<!DOCTYPE html [<!ENTITY x PUBLIC '-//X' 'x.txt'><!ENTITY x 'y'>]>";
     let parameter = "<!DOCTYPE html [<!ENTITY % x SYSTEM 'x.txt'> %x; ]>";
     let many_breaks = "<br>".repeat(300) + "&x;";
-    for (prologue, html, name) in [
-        (&*doctype, "<p>&x;</p>", "&x;"),
-        (
-            &*format!("<!-- <!DOCTYPE --> {doctype}"),
-            "<p>&x;</p>",
-            "&x;",
-        ),
-        (
-            &*format!("<!-- <!DOCTYPE html [] --><?a <!DOCTYPE ?>{doctype}"),
-            "<p>&x;</p>",
-            "&x;",
-        ),
-        (&*format!("<!doctype html {subset}>"), "<p>&x;</p>", "&x;"),
-        (&*doctype, "<p>&nbsp;&none;&x;</p>", "&x;"),
-        (&*doctype, "<p>one<br>&x;", "&x;"),
-        (&*doctype, &*many_breaks, "&x;"),
-        (&*doctype, "<p title=\"&x;\">x</p>", "&x;"),
-        (&*doctype, "<p>&in;</p>", "&x;"),
-        (public, "<p>&x;</p>", "&x;"),
-        (
-            "<!DOCTYPE html [<!ENTITY x \u{A0}SYSTEM 'x.txt'>]>",
-            "<p>&x;</p>",
-            "&x;",
-        ),
-        (parameter, "<p>x</p>", "%x;"),
-        (
-            &*format!("<!-- <!DOCTYPE a [ <? -->{doctype}"),
-            "<p>&x;</p><?a ?>]>",
-            "&x;",
-        ),
-        (
-            &*format!("<!-- <!DOCTYPE a [ <? -->{doctype}"),
-            "<p><![CDATA[<!ENTITY a \"]]>&x;<i title='\"'/></p><?a ?>]>",
-            "&x;",
-        ),
-    ] {
+    for (prologue, html, name) in rows! {
+        &*doctype, "<p>&x;</p>" => "&x;";
+        &*format!("<!-- <!DOCTYPE --> {doctype}"), "<p>&x;</p>" => "&x;";
+        &*format!("<!-- <!DOCTYPE html [] --><?a <!DOCTYPE ?>{doctype}"), "<p>&x;</p>" => "&x;";
+        &*format!("<!doctype html {subset}>"), "<p>&x;</p>" => "&x;";
+        &*doctype, "<p>&nbsp;&none;&x;</p>" => "&x;";
+        &*doctype, "<p>one<br>&x;" => "&x;";
+        &*doctype, &*many_breaks => "&x;";
+        &*doctype, "<p title=\"&x;\">x</p>" => "&x;";
+        &*doctype, "<p>&in;</p>" => "&x;";
+        public, "<p>&x;</p>" => "&x;";
+        "<!DOCTYPE html [<!ENTITY x \u{A0}SYSTEM 'x.txt'>]>", "<p>&x;</p>" => "&x;";
+        parameter, "<p>x</p>" => "%x;";
+        &*format!("<!-- <!DOCTYPE a [ <? -->{doctype}"), "<p>&x;</p><?a ?>]>" => "&x;";
+        &*format!("<!-- <!DOCTYPE a [ <? -->{doctype}"),
+            "<p><![CDATA[<!ENTITY a \"]]>&x;<i title='\"'/></p><?a ?>]>"
+            => "&x;";
+    } {
         let book = chapter(prologue, html);
         let error = native_error(&book);
         let expected = format!("external entity {name} (system identifier \"x.txt\")");
@@ -264,31 +242,16 @@ fn native_epub_refuses_each_use_of_an_external_entity() {
 fn native_epub_reads_a_chapter_that_uses_no_external_entity() {
     let declared = "<!DOCTYPE html [<!ENTITY x SYSTEM \"x.txt\"><!ENTITY % y SYSTEM \"y.txt\">]>";
     let breaks = "<p>one<br>&nbsp;two<p>three".to_owned() + &"<br>".repeat(300);
-    for (prologue, html) in [
-        ("<!DOCTYPE html [<!ENTITY a \"A\">]>", &*breaks),
-        (declared, &*breaks),
-        (
-            declared,
-            "<p>one<!-- &x; --><![CDATA[&x;]]> 5 %y; &amp;x;</p>",
-        ),
-        (declared, "<p>one<?a > &x; ?></p>"),
-        (
-            "<!DOCTYPE html [<!ENTITY x 'y'><!ENTITY x SYSTEM 'x.txt'>]>",
-            "<p>one&x;</p>",
-        ),
-        (
-            "<!DOCTYPE html [<!ENTITY x SYSTEMX 'x.txt'>]>",
-            "<p>one&x;</p>",
-        ),
-        (
-            "<!-- <!DOCTYPE html [<!ENTITY x SYSTEM 'x.txt'>]> -->",
-            "<p>one<!-- &x; --></p>",
-        ),
-        (
-            "<!DOCTYPE html [<!ENTITY amp SYSTEM 'x.txt'>]>",
-            "<br><p>one&amp;",
-        ),
-    ] {
+    for (prologue, html) in rows! {
+        "<!DOCTYPE html [<!ENTITY a \"A\">]>" => &*breaks;
+        declared => &*breaks;
+        declared => "<p>one<!-- &x; --><![CDATA[&x;]]> 5 %y; &amp;x;</p>";
+        declared => "<p>one<?a > &x; ?></p>";
+        "<!DOCTYPE html [<!ENTITY x 'y'><!ENTITY x SYSTEM 'x.txt'>]>" => "<p>one&x;</p>";
+        "<!DOCTYPE html [<!ENTITY x SYSTEMX 'x.txt'>]>" => "<p>one&x;</p>";
+        "<!-- <!DOCTYPE html [<!ENTITY x SYSTEM 'x.txt'>]> -->" => "<p>one<!-- &x; --></p>";
+        "<!DOCTYPE html [<!ENTITY amp SYSTEM 'x.txt'>]>" => "<br><p>one&amp;";
+    } {
         let book = chapter(prologue, html);
         let doc =
             read(&book, CompatMode::Native, 1 << 20).map_err(|error| format!("{html}: {error}"));

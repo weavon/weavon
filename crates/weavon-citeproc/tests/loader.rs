@@ -12,6 +12,8 @@
 
 use weavon_core::Context;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const PARENT: &str = "<style xmlns=\"http://purl.org/net/xbiblio/csl\" class=\"in-text\" version=\"1.0\"><citation><layout><text value=\"p\"/></layout></citation></style>";
 
 #[test]
@@ -103,132 +105,53 @@ fn the_loader_gives_the_oracle_result_for_each_form() {
     // The file name of a link is found in `D` first, so each absolute
     // `file:` URL of `D/parent.csl` gives the parent, also when the folder
     // name has a space.
-    let parents: [(&str, String, i32, &str); 33] = [
-        (
-            "missing-escape",
-            "missing%65.csl".into(),
-            99,
-            "File 'missinge.csl' not found in resource path",
-        ),
-        ("file-upper", "FILE:parent.csl".into(), 0, "ok"),
-        ("file-mixed", "File:parent.csl".into(), 0, "ok"),
-        (
-            "file-upper-escape",
-            "FILE:par%65nt.csl".into(),
-            99,
-            "File 'par%65nt.csl' not found in resource path",
-        ),
-        (
-            "file-query-slash",
-            "file://h?x=/dev/null".into(),
-            99,
-            "File '' not found in resource path",
-        ),
-        (
-            "file-fragment-slash",
-            "file://h#/dev/null".into(),
-            99,
-            "File '' not found in resource path",
-        ),
-        ("rel", "parent.csl".into(), 0, "ok"),
-        (
-            "rel-missing",
-            "nope.csl".into(),
-            99,
-            "File 'nope.csl' not found in resource path",
-        ),
-        (
-            "abs-missing",
-            "/nonexistent/p.csl".into(),
-            1,
-            "/nonexistent/p.csl: withBinaryFile: does not exist (No such file or directory)",
-        ),
-        ("abs-ok", format!("{folder}/parent.csl"), 0, "ok"),
-        (
-            "folder-abs",
-            format!("{folder}/dir"),
-            1,
-            "D/dir: withBinaryFile: inappropriate type (is a directory)",
-        ),
-        (
-            "folder-rel",
-            "dir".into(),
-            99,
-            "File 'dir' not found in resource path",
-        ),
-        ("file-rel", "file:parent.csl".into(), 0, "ok"),
-        ("file-abs", format!("file://{folder}/parent.csl"), 0, "ok"),
-        (
-            "file-abs-missing",
-            "file:///nonexistent/p.csl".into(),
-            1,
-            "/nonexistent/p.csl: withBinaryFile: does not exist (No such file or directory)",
-        ),
-        (
-            "file-localhost",
-            format!("file://localhost{folder}/parent.csl"),
-            0,
-            "ok",
-        ),
-        (
-            "file-one-slash",
-            format!("file:{folder}/parent.csl"),
-            0,
-            "ok",
-        ),
-        (
-            "file-encoded",
-            format!("file://{folder}/par%65nt.csl"),
-            0,
-            "ok",
-        ),
-        (
-            "file-rel-space",
-            "file:sp ace/p.csl".into(),
-            99,
-            "File 'sp%20ace/p.csl' not found in resource path",
-        ),
-        (
-            "file-rel-escape",
-            "file:par%65nt.csl".into(),
-            99,
-            "File 'par%65nt.csl' not found in resource path",
-        ),
+    let parents: [(&str, String, i32, &str); 33] = rows! {
+        "missing-escape", "missing%65.csl".into(), 99
+            => "File 'missinge.csl' not found in resource path";
+        "file-upper", "FILE:parent.csl".into(), 0 => "ok";
+        "file-mixed", "File:parent.csl".into(), 0 => "ok";
+        "file-upper-escape", "FILE:par%65nt.csl".into(), 99
+            => "File 'par%65nt.csl' not found in resource path";
+        "file-query-slash", "file://h?x=/dev/null".into(), 99
+            => "File '' not found in resource path";
+        "file-fragment-slash", "file://h#/dev/null".into(), 99
+            => "File '' not found in resource path";
+        "rel", "parent.csl".into(), 0 => "ok";
+        "rel-missing", "nope.csl".into(), 99 => "File 'nope.csl' not found in resource path";
+        "abs-missing", "/nonexistent/p.csl".into(), 1
+            => "/nonexistent/p.csl: withBinaryFile: does not exist (No such file or directory)";
+        "abs-ok", format!("{folder}/parent.csl"), 0 => "ok";
+        "folder-abs", format!("{folder}/dir"), 1
+            => "D/dir: withBinaryFile: inappropriate type (is a directory)";
+        "folder-rel", "dir".into(), 99 => "File 'dir' not found in resource path";
+        "file-rel", "file:parent.csl".into(), 0 => "ok";
+        "file-abs", format!("file://{folder}/parent.csl"), 0 => "ok";
+        "file-abs-missing", "file:///nonexistent/p.csl".into(), 1
+            => "/nonexistent/p.csl: withBinaryFile: does not exist (No such file or directory)";
+        "file-localhost", format!("file://localhost{folder}/parent.csl"), 0 => "ok";
+        "file-one-slash", format!("file:{folder}/parent.csl"), 0 => "ok";
+        "file-encoded", format!("file://{folder}/par%65nt.csl"), 0 => "ok";
+        "file-rel-space", "file:sp ace/p.csl".into(), 99
+            => "File 'sp%20ace/p.csl' not found in resource path";
+        "file-rel-escape", "file:par%65nt.csl".into(), 99
+            => "File 'par%65nt.csl' not found in resource path";
         // The file name of the link is found first in `D`.
-        ("file-host", "file://dir/parent.csl".into(), 0, "ok"),
-        ("name-abs", "/nonexistent/dir/parent.csl".into(), 0, "ok"),
-        (
-            "name-file-url",
-            "file:///nonexistent/dir/parent.csl".into(),
-            0,
-            "ok",
-        ),
-        ("name-no-extension", "nonexistent/parent".into(), 0, "ok"),
-        ("name-escape", "x/par%65nt.csl".into(), 0, "ok"),
-        (
-            "name-fragment",
-            "x/parent.csl#frag".into(),
-            99,
-            "File 'x/parent.csl#frag' not found in resource path",
-        ),
-        ("file-fragment", "file:parent.csl#x".into(), 0, "ok"),
-        ("file-query", "file:parent.csl?x".into(), 0, "ok"),
-        (
-            "file-bad-escape",
-            "file:par%zz.csl".into(),
-            99,
-            "File 'file:par%zz.csl' not found in resource path",
-        ),
-        ("plain-space", "sp ace/p.csl".into(), 0, "ok"),
-        ("plain-escape", "sp%20ace/p.csl".into(), 0, "ok"),
-        (
-            "file-dir",
-            "file:dir".into(),
-            99,
-            "File 'dir' not found in resource path",
-        ),
-        ("dot", "./parent.csl".into(), 0, "ok"),
-    ];
+        "file-host", "file://dir/parent.csl".into(), 0 => "ok";
+        "name-abs", "/nonexistent/dir/parent.csl".into(), 0 => "ok";
+        "name-file-url", "file:///nonexistent/dir/parent.csl".into(), 0 => "ok";
+        "name-no-extension", "nonexistent/parent".into(), 0 => "ok";
+        "name-escape", "x/par%65nt.csl".into(), 0 => "ok";
+        "name-fragment", "x/parent.csl#frag".into(), 99
+            => "File 'x/parent.csl#frag' not found in resource path";
+        "file-fragment", "file:parent.csl#x".into(), 0 => "ok";
+        "file-query", "file:parent.csl?x".into(), 0 => "ok";
+        "file-bad-escape", "file:par%zz.csl".into(), 99
+            => "File 'file:par%zz.csl' not found in resource path";
+        "plain-space", "sp ace/p.csl".into(), 0 => "ok";
+        "plain-escape", "sp%20ace/p.csl".into(), 0 => "ok";
+        "file-dir", "file:dir".into(), 99 => "File 'dir' not found in resource path";
+        "dot", "./parent.csl".into(), 0 => "ok";
+    };
     let mut failures = Vec::new();
     for (name, href, code, text) in parents {
         std::fs::write(format!("{folder}/dep.csl"), dependent(&href)).unwrap();
@@ -254,39 +177,16 @@ fn the_loader_gives_the_oracle_result_for_each_form() {
             failures.push(format!("file {name}: {got:?}"));
         }
     }
-    let paths: [(&str, String, i32, &str); 6] = [
-        (
-            "missing-rel",
-            "nope.csl".into(),
-            99,
-            "File 'nope.csl' not found in resource path",
-        ),
-        (
-            "missing-abs",
-            "/nonexistent/s.csl".into(),
-            1,
-            "/nonexistent/s.csl: withBinaryFile: does not exist (No such file or directory)",
-        ),
-        (
-            "folder",
-            "dir".into(),
-            99,
-            "File 'dir.csl' not found in resource path",
-        ),
-        (
-            "folder-abs",
-            format!("{folder}/x.y/dir"),
-            1,
-            "D/x.y/dir: withBinaryFile: inappropriate type (is a directory)",
-        ),
-        (
-            "dot-folder",
-            "x.y/dir".into(),
-            99,
-            "File 'x.y/dir' not found in resource path",
-        ),
-        ("file-url", "file:s.csl".into(), 0, "ok"),
-    ];
+    let paths: [(&str, String, i32, &str); 6] = rows! {
+        "missing-rel", "nope.csl".into(), 99 => "File 'nope.csl' not found in resource path";
+        "missing-abs", "/nonexistent/s.csl".into(), 1
+            => "/nonexistent/s.csl: withBinaryFile: does not exist (No such file or directory)";
+        "folder", "dir".into(), 99 => "File 'dir.csl' not found in resource path";
+        "folder-abs", format!("{folder}/x.y/dir"), 1
+            => "D/x.y/dir: withBinaryFile: inappropriate type (is a directory)";
+        "dot-folder", "x.y/dir".into(), 99 => "File 'x.y/dir' not found in resource path";
+        "file-url", "file:s.csl".into(), 0 => "ok";
+    };
     for (name, path, code, text) in paths {
         let got = load(&folder, &path);
         if got != (code, text.to_owned()) {

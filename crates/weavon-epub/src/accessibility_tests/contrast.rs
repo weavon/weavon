@@ -162,54 +162,36 @@ fn epub_a11y_applies_the_cascade() {
     let low = "color: #eee; background-color: #fff";
     let good = "color: #000; background-color: #fff";
     let html = "<div class=\"box wide\" id=\"d\"><p class=\"note\">Some words</p></div>";
-    for (css, expected) in [
-        (format!("p {{ {low} }}"), true),
-        (format!(".note {{ {low} }}"), true),
-        (format!("p.note {{ {low} }}"), true),
-        (format!("#d {{ {low} }}"), true),
-        (format!("* {{ {low} }}"), true),
-        (format!("body {{ {low} }}"), true),
-        (format!(":root {{ {low} }}"), true),
-        (format!("div p {{ {low} }}"), true),
-        (format!("div > .note {{ {low} }}"), true),
-        (format!("body .wide.box p {{ {low} }}"), true),
-        (format!("h1, .note {{ {low} }}"), true),
-        (format!("body > p {{ {low} }}"), false),
-        (format!("section p {{ {low} }}"), false),
-        (format!(".note.box {{ {low} }}"), false),
-        (format!("P {{ {low} }}"), false),
-        (format!("p {{ {low} }} p {{ {good} }}"), false),
-        (format!("p {{ {good} }} p {{ {low} }}"), true),
-        (format!(".note {{ {good} }} p {{ {low} }}"), false),
-        (
-            format!("#d p {{ {good} }} body div p.note {{ {low} }}"),
-            false,
-        ),
-        (
-            format!("p {{ color: #eee !important }} .note {{ {good} }}"),
-            true,
-        ),
-        (format!("p {{ {low} }} /* p {{ {good} }} */"), true),
-        (format!("p {{ content: '}}'; {low} }}"), true),
-        (
-            format!("@charset 'utf-8'; @page {{ margin: 1em }} p {{ {low} }}"),
-            true,
-        ),
-        (
-            format!("@font-face {{ src: url(a;b.ttf) }} p {{ {low} }}"),
-            true,
-        ),
-        (format!("@media screen {{ p {{ {low} }} }}"), true),
-        (format!("@media print {{ p {{ {low} }} }}"), false),
-        (
-            format!("@media (prefers-color-scheme: dark) {{ p {{ {low} }} }}"),
-            false,
-        ),
-        (
-            format!("p {{ {low} }} @media print {{ p {{ {good} }} }}"),
-            true,
-        ),
-    ] {
+    for (css, expected) in rows! {
+        format!("p {{ {low} }}") => true;
+        format!(".note {{ {low} }}") => true;
+        format!("p.note {{ {low} }}") => true;
+        format!("#d {{ {low} }}") => true;
+        format!("* {{ {low} }}") => true;
+        format!("body {{ {low} }}") => true;
+        format!(":root {{ {low} }}") => true;
+        format!("div p {{ {low} }}") => true;
+        format!("div > .note {{ {low} }}") => true;
+        format!("body .wide.box p {{ {low} }}") => true;
+        format!("h1, .note {{ {low} }}") => true;
+        format!("body > p {{ {low} }}") => false;
+        format!("section p {{ {low} }}") => false;
+        format!(".note.box {{ {low} }}") => false;
+        format!("P {{ {low} }}") => false;
+        format!("p {{ {low} }} p {{ {good} }}") => false;
+        format!("p {{ {good} }} p {{ {low} }}") => true;
+        format!(".note {{ {good} }} p {{ {low} }}") => false;
+        format!("#d p {{ {good} }} body div p.note {{ {low} }}") => false;
+        format!("p {{ color: #eee !important }} .note {{ {good} }}") => true;
+        format!("p {{ {low} }} /* p {{ {good} }} */") => true;
+        format!("p {{ content: '}}'; {low} }}") => true;
+        format!("@charset 'utf-8'; @page {{ margin: 1em }} p {{ {low} }}") => true;
+        format!("@font-face {{ src: url(a;b.ttf) }} p {{ {low} }}") => true;
+        format!("@media screen {{ p {{ {low} }} }}") => true;
+        format!("@media print {{ p {{ {low} }} }}") => false;
+        format!("@media (prefers-color-scheme: dark) {{ p {{ {low} }} }}") => false;
+        format!("p {{ {low} }} @media print {{ p {{ {good} }} }}") => true;
+    } {
         assert_eq!(is_low(&css, html), expected, "{css}");
     }
     let css = format!(".note {{ {low} }}");
@@ -484,38 +466,20 @@ fn epub_a11y_ranks_a_style_attribute_and_an_id_above_classes() {
     let low = "color: #eee; background: #fff;";
     let good = "color: #000; background: #fff;";
     let first = "p { margin: 0; }";
-    for (css, attributes, expected) in [
-        (
-            format!("{first} p:not(.a):not(.b) {{ color: #000; }}"),
-            format!("style=\"{low}\""),
-            true,
-        ),
-        (
-            format!("{first} {} {{ {low} }}", "#a".repeat(4096)),
-            format!("id=\"a\" style=\"{good}\""),
-            false,
-        ),
-        (
-            format!("#good {{ {good} }} {} {{ {low} }}", ".a".repeat(1024)),
-            "id=\"good\" class=\"a\"".into(),
-            false,
-        ),
-        (
-            format!(".a {{ {good} }} body p {{ {low} }}"),
-            "class=\"a\"".into(),
-            false,
-        ),
-        (
-            format!("{first} #a {{ color: #000 !important; }}"),
-            format!("id=\"a\" style=\"{low}\""),
-            false,
-        ),
-        (
-            format!("{first} #a {{ color: #000 !important; }}"),
-            "id=\"a\" style=\"color: #eee !important; background: #fff;\"".into(),
-            true,
-        ),
-    ] {
+    for (css, attributes, expected) in rows! {
+        format!("{first} p:not(.a):not(.b) {{ color: #000; }}"), format!("style=\"{low}\"") => true;
+        format!("{first} {} {{ {low} }}", "#a".repeat(4096)), format!("id=\"a\" style=\"{good}\"")
+            => false;
+        format!("#good {{ {good} }} {} {{ {low} }}", ".a".repeat(1024)),
+            "id=\"good\" class=\"a\"".into()
+            => false;
+        format!(".a {{ {good} }} body p {{ {low} }}"), "class=\"a\"".into() => false;
+        format!("{first} #a {{ color: #000 !important; }}"), format!("id=\"a\" style=\"{low}\"")
+            => false;
+        format!("{first} #a {{ color: #000 !important; }}"),
+            "id=\"a\" style=\"color: #eee !important; background: #fff;\"".into()
+            => true;
+    } {
         let html = format!("<p {attributes}>Words</p>");
         assert_eq!(is_low(&css, &html), expected, "{css:.80} {html}");
     }
@@ -580,36 +544,20 @@ fn epub_a11y_contrast_check_has_bounds() {
             .collect()
     };
     let count = 20_000;
-    let cases = [
-        (numbered(count, ".a.cN { color: #eee }"), words(count)),
-        (numbered(count, ".cN .a { color: #eee }"), deep(count)),
-        (
-            numbered(count, ".cN > .a > .a .a { color: #eee }"),
-            deep(count),
-        ),
-        ("(".repeat(200_000), words(1)),
-        ("a{".repeat(200_000), words(1)),
-        ("@media x {".repeat(100_000), words(1)),
-        (
-            format!("{} {{ color: red }}", "a,".repeat(200_000)),
-            words(1),
-        ),
-        (
-            format!("{} {{ color: red }}", "a ".repeat(200_000)),
-            words(1),
-        ),
-        ("/*".repeat(200_000), words(1)),
-        ("p { color: rgb(1,2,3".repeat(50_000), words(1)),
-        (
-            format!("p {{ {} }}", "color: #eee;".repeat(100_000)),
-            words(1),
-        ),
-        (
-            String::new(),
-            format!("<p class=\"{}\">x</p>", "a ".repeat(200_000)).repeat(4),
-        ),
-    ];
-    for (css, html) in cases {
+    for (css, html) in rows! {
+        numbered(count, ".a.cN { color: #eee }") => words(count);
+        numbered(count, ".cN .a { color: #eee }") => deep(count);
+        numbered(count, ".cN > .a > .a .a { color: #eee }") => deep(count);
+        "(".repeat(200_000) => words(1);
+        "a{".repeat(200_000) => words(1);
+        "@media x {".repeat(100_000) => words(1);
+        format!("{} {{ color: red }}", "a,".repeat(200_000)) => words(1);
+        format!("{} {{ color: red }}", "a ".repeat(200_000)) => words(1);
+        "/*".repeat(200_000) => words(1);
+        "p { color: rgb(1,2,3".repeat(50_000) => words(1);
+        format!("p {{ {} }}", "color: #eee;".repeat(100_000)) => words(1);
+        String::new() => format!("<p class=\"{}\">x</p>", "a ".repeat(200_000)).repeat(4);
+    } {
         let book = styled(&css, &html).zip();
         let mut context = Context::pure();
         context.set_deadline(Some(Instant::now() + Duration::from_secs(20)));
@@ -638,28 +586,14 @@ fn error_after_deadline(book: &Files) -> weavon_core::Error {
 #[test]
 fn epub_a11y_contrast_check_reports_the_deadline_in_long_styles() {
     let long_attribute = "margin:0;".repeat(600_000);
-    for (css, html) in [
-        (
-            format!("{}* {{ color: #000 }}", "*,".repeat(500_000)),
-            WORDS.repeat(200),
-        ),
-        (
-            format!("{}a {{ color: #000 }}", "a,".repeat(1_900_000)),
-            WORDS.into(),
-        ),
-        (
-            format!("p {{ {} }}", "color:#000;".repeat(350_000)),
-            WORDS.into(),
-        ),
-        (
-            String::new(),
-            format!("<p style=\"{long_attribute}\">Words</p>").repeat(4),
-        ),
-        (
-            String::new(),
-            format!("<p style=\"{}\">Words</p>", &long_attribute[..1_000_000]).repeat(3),
-        ),
-    ] {
+    for (css, html) in rows! {
+        format!("{}* {{ color: #000 }}", "*,".repeat(500_000)) => WORDS.repeat(200);
+        format!("{}a {{ color: #000 }}", "a,".repeat(1_900_000)) => WORDS.into();
+        format!("p {{ {} }}", "color:#000;".repeat(350_000)) => WORDS.into();
+        String::new() => format!("<p style=\"{long_attribute}\">Words</p>").repeat(4);
+        String::new()
+            => format!("<p style=\"{}\">Words</p>", &long_attribute[..1_000_000]).repeat(3);
+    } {
         let error = error_after_deadline(&styled(&css, &html));
         assert!(
             matches!(error, weavon_core::Error::Timeout),
@@ -672,23 +606,12 @@ fn epub_a11y_contrast_check_reports_the_deadline_in_long_styles() {
 fn epub_a11y_contrast_check_ends_at_its_limits_without_a_finding() {
     let good = "p { color: #000 }";
     let long_attribute = format!("{}color:#000", "margin:0;".repeat(600_000));
-    for (css, html) in [
-        (
-            format!(
-                "{LOW} {} * {{ margin: 0; color: #ccc }} {good}",
-                "*,".repeat(1_900_000)
-            ),
-            WORDS.repeat(200),
-        ),
-        (
-            format!("{LOW} {} p {{ color: #ccc }} {good}", "p,".repeat(10_000)),
-            WORDS.repeat(10_000),
-        ),
-        (
-            LOW.into(),
-            format!("<p style=\"{long_attribute}\">Words</p>").repeat(2),
-        ),
-    ] {
+    for (css, html) in rows! {
+        format!("{LOW} {} * {{ margin: 0; color: #ccc }} {good}", "*,".repeat(1_900_000))
+            => WORDS.repeat(200);
+        format!("{LOW} {} p {{ color: #ccc }} {good}", "p,".repeat(10_000)) => WORDS.repeat(10_000);
+        LOW.into() => format!("<p style=\"{long_attribute}\">Words</p>").repeat(2);
+    } {
         let findings = styled(&css, &html).findings();
         assert_eq!(findings, [], "{css:.60}");
     }

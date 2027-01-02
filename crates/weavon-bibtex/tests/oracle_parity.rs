@@ -20,6 +20,8 @@ use weavon_testkit::parity::{
     oracle, oracle_document, recorded_cases, root, suite_dir,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn read(input: &str, format: &str) -> weavon_core::Result<Pandoc> {
     let Reader::Text(reader) = weavon_bibtex::reader(format).unwrap() else {
         panic!()
@@ -293,91 +295,52 @@ fn syntax_and_type_probes() {
         .collect::<String>();
     cases.push(("ris", &types, "RIS entry types"));
     let duplicate_ids = "TY  - BOOK\nID  - x\nER  -\n".repeat(29);
-    cases.extend([
-        (
-            "biblatex",
-            r"@xdata{x,title={\def\Z{abab}\def\Y{\Z\Z}\def\X{\Y\Y}\X}}
-@book{k,xdata=x,note={ok}} @book{l,xdata=x}",
-            "inherited macro definitions",
-        ),
-        (
-            "biblatex",
-            r"@book{k,title={\def\a{xy}\def\b{\a\a}A \b{} \newcommand{\c}{zz}\c}}
-@book{l,title={\textbf{\newcommand\x{QQ}}\x \renewcommand{\emph}[1]{Z}\emph{e}}}",
-            "definitions after text and in groups",
-        ),
-        (
-            "biblatex",
-            r"@book{k,title={$x},subtitle={Sub},note={ok}}
+    cases.extend(rows! {
+        "biblatex", r"@xdata{x,title={\def\Z{abab}\def\Y{\Z\Z}\def\X{\Y\Y}\X}}
+@book{k,xdata=x,note={ok}} @book{l,xdata=x}" => "inherited macro definitions";
+        "biblatex", r"@book{k,title={\def\a{xy}\def\b{\a\a}A \b{} \newcommand{\c}{zz}\c}}
+@book{l,title={\textbf{\newcommand\x{QQ}}\x \renewcommand{\emph}[1]{Z}\emph{e}}}" => "definitions after text and in groups";
+        "biblatex", r"@book{k,title={$x},subtitle={Sub},note={ok}}
 @book{l,title={#1},author={$x and Doe, J.}}
 @book{m,title={\begin{itemize}},publisher={Press and $x}}
 @book{n,title={\verb\|a}}
-@book{o,title={a \section\| b}}",
-            "malformed fields",
-        ),
-        (
-            "bibtex",
-            "@book{a,year={forthcoming}} @book{b,year={Forthcoming}}
+@book{o,title={a \section\| b}}" => "malformed fields";
+        "bibtex", "@book{a,year={forthcoming}} @book{b,year={Forthcoming}}
 @book{c,year={1999a}} @book{d,year={n.d.}} @book{e,year={in press}}
 @book{f,year={inpress}} @book{g,year={submitted}}
 @book{h,year={inpreparation}} @book{i,year={c. 1900}}
-@book{j,year={abc},pubstate={inpress}}",
-            "year and publication status",
-        ),
-        (
-            "biblatex",
-            "@book{a,year={2020--2021},month=mar}
+@book{j,year={abc},pubstate={inpress}}" => "year and publication status";
+        "biblatex", "@book{a,year={2020--2021},month=mar}
 @book{b,year=2020,month={January}} @book{c,year=2020,month={September}}
 @book{d,year=2020,month={Sept.}} @book{e,year=2020,month={Sep}}
 @book{f,year=2020,month={jan}} @book{g,year=2020,month=feb}
-@book{h,year=-44} @book{i,year=-5,month=mar} @book{j,year=-1} @book{k,year=0}",
-            "legacy dates and months",
-        ),
-        (
-            "biblatex",
-            r#"@book{k,author={Jean de la Fontaine du Bois and Charles Louis de Secondat baron de Montesquieu and De la Cruz, Ana and {\"O}zg{\"u}r Smith and {\'e}tienne X and {\AA}ngstr{\"o}m Y and {d}e V and Ana {von}x Cruz and John {von} Neumann and {Mc}Donald W}}"#,
-            "BibLaTeX name particles",
-        ),
-        (
-            "bibtex",
-            r#"@book{k(1)@x,title="Schr\"odinger" # { cat}} @book{a=b,} @book{a(b,}"#,
-            "entry keys and escaped quotes",
-        ),
-        ("bibtex", "@book{a#b,}", "hash in key"),
-        ("bibtex", "@book{a\"b,}", "quote in key"),
-        ("bibtex", "@book{a%b,}", "percent in key"),
-        ("bibtex", "@book{a}b,}", "brace in key"),
-        ("bibtex", "@book{k,ti(t)le={T}}", "parenthesis in field name"),
-        (
-            "biblatex",
-            "@book{a,crossref={p},author={van Gogh, Vincent}}
+@book{h,year=-44} @book{i,year=-5,month=mar} @book{j,year=-1} @book{k,year=0}" => "legacy dates and months";
+        "biblatex", r#"@book{k,author={Jean de la Fontaine du Bois and Charles Louis de Secondat baron de Montesquieu and De la Cruz, Ana and {\"O}zg{\"u}r Smith and {\'e}tienne X and {\AA}ngstr{\"o}m Y and {d}e V and Ana {von}x Cruz and John {von} Neumann and {Mc}Donald W}}"#
+            => "BibLaTeX name particles";
+        "bibtex", r#"@book{k(1)@x,title="Schr\"odinger" # { cat}} @book{a=b,} @book{a(b,}"#
+            => "entry keys and escaped quotes";
+        "bibtex", "@book{a#b,}" => "hash in key";
+        "bibtex", "@book{a\"b,}" => "quote in key";
+        "bibtex", "@book{a%b,}" => "percent in key";
+        "bibtex", "@book{a}b,}" => "brace in key";
+        "bibtex", "@book{k,ti(t)le={T}}" => "parenthesis in field name";
+        "biblatex", "@book{a,crossref={p},author={van Gogh, Vincent}}
 @book{b,xdata={x},author={van Gogh, Vincent}}
 @book{c,options={useprefix=true},author={van Gogh, Vincent}}
-@book{p,options={useprefix=true}} @xdata{x,options={useprefix=true}}",
-            "BibLaTeX inheritance of options",
-        ),
-        (
-            "bibtex",
-            "@book{c,crossref={p},author={van Gogh, Vincent}} @book{p,options={useprefix=true}}",
-            "BibTeX inheritance of options",
-        ),
-        (
-            "ris",
-            "AU  - Doe, John, Jr.\nAU  - Mary Ann van Dyke\nAU  - De la Cruz, Ana\nER  -",
-            "RIS name parts",
-        ),
-        (
-            "ris",
-            "TY  - \nID  - a\nER  -\n\nID  - b\nER  -\n\n",
-            "empty RIS type and blank lines between and after records",
-        ),
-        ("ris", &duplicate_ids, "RIS suffixes after z"),
-        ("ris", "\nTY  - BOOK\nER  -", "leading blank RIS line"),
-        ("ris", "   \nTY  - BOOK\nER  -", "leading RIS white space"),
-        ("bibtex", "@string{a=\"x\",}", "trailing string comma"),
-        ("bibtex", "@string{a=\"x\", b=\"y\"}", "multiple strings"),
-        ("bibtex", "@comment junk", "comment without braces"),
-    ]);
+@book{p,options={useprefix=true}} @xdata{x,options={useprefix=true}}" => "BibLaTeX inheritance of options";
+        "bibtex", "@book{c,crossref={p},author={van Gogh, Vincent}} @book{p,options={useprefix=true}}"
+            => "BibTeX inheritance of options";
+        "ris", "AU  - Doe, John, Jr.\nAU  - Mary Ann van Dyke\nAU  - De la Cruz, Ana\nER  -"
+            => "RIS name parts";
+        "ris", "TY  - \nID  - a\nER  -\n\nID  - b\nER  -\n\n"
+            => "empty RIS type and blank lines between and after records";
+        "ris", &duplicate_ids => "RIS suffixes after z";
+        "ris", "\nTY  - BOOK\nER  -" => "leading blank RIS line";
+        "ris", "   \nTY  - BOOK\nER  -" => "leading RIS white space";
+        "bibtex", "@string{a=\"x\",}" => "trailing string comma";
+        "bibtex", "@string{a=\"x\", b=\"y\"}" => "multiple strings";
+        "bibtex", "@comment junk" => "comment without braces";
+    });
     let count = cases.len();
     for (format, input, label) in cases {
         if let Some(diff) = check_read(input, format, "json", &root()) {

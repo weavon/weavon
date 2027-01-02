@@ -5,6 +5,8 @@ use std::{error::Error, process::Command};
 use weavon_ast::MathType::{self, DisplayMath, InlineMath};
 use weavon_math::{MathError, to_eqn, to_omml, to_typst};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type Renderer = fn(MathType, &str, usize) -> Result<String, MathError>;
 const RENDERERS: [Renderer; 3] = [to_typst, to_omml, to_eqn];
 const CASES: &str = include_str!("wave3.tex");
@@ -14,13 +16,7 @@ fn ensuremath_parses_as_a_math_group() {
     for tex in [r"1-{\ensuremath{r}}", r"1-{\ensuremath{\ensuremath{r}}}"] {
         assert_eq!(
             weavon_math::to_inlines(InlineMath, tex, 128),
-            Ok(vec![
-                weavon_ast::Inline::Str("1".into()),
-                weavon_ast::Inline::Str("\u{2005}".into()),
-                weavon_ast::Inline::Str("−".into()),
-                weavon_ast::Inline::Str("\u{2005}".into()),
-                weavon_ast::Inline::Emph(vec![weavon_ast::Inline::Str("r".into())]),
-            ])
+            Ok(ast! { "1" "\u{2005}" "−" "\u{2005}" Emph["r"] })
         );
     }
     assert!(weavon_math::to_inlines(InlineMath, r"\ensuremath x", 128).is_err());

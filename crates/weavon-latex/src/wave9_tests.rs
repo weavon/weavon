@@ -11,6 +11,8 @@ use weavon_templates::{Template, Val};
 
 use crate::{write_beamer, write_latex};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn options() -> WriterOptions {
     let mut options = WriterOptions::default();
     options.extensions = default_extensions("latex");
@@ -67,7 +69,7 @@ fn sample_table(attr: Attr, caption: Vec<Block>) -> Table {
         },
         col_specs: vec![ColSpec::default()].into(),
         bodies: vec![TableBody {
-            body: vec![row(vec![text("24")])],
+            body: vec![row(ast! { "24" })],
             ..TableBody::default()
         }],
         ..Table::default()
@@ -78,7 +80,7 @@ fn sample_table(attr: Attr, caption: Vec<Block>) -> Table {
 fn float_with_placement_and_caption() {
     let mut table = sample_table(
         attr("data", &["float"], &[("latex-placement", "!ht")]),
-        vec![paragraph("Measurements")],
+        ast! { Para["Measurements"] },
     );
     table.head.rows = vec![row(vec![text("Length")])];
     assert_eq!(
@@ -126,10 +128,7 @@ fn float_with_no_header() {
 #[test]
 fn float_with_notes_and_footer() {
     let mut table = sample_table(attr("", &["float"], &[]), vec![paragraph("Lengths")]);
-    table.head.rows = vec![row(vec![
-        text("cm"),
-        Inline::Note(vec![paragraph("Centimeters.")]),
-    ])];
+    table.head.rows = vec![row(ast! { "cm" Note[Para["Centimeters."]] })];
     table.foot.rows = vec![row(vec![text("Total")])];
     assert_eq!(
         latex(vec![Block::Table(Box::new(table))], &options()),
@@ -265,31 +264,19 @@ fn pdf_standard_variable_overrides_metadata_and_reports_unknown_values() {
     doc.meta
         .insert("pdfstandard", MetaValue::MetaString("a-1b".into()));
     let mut context = Context::pure();
-    assert_eq!(write_latex(&doc, &options, &mut context).unwrap(), "x-6");
-    assert_eq!(
-        context
-            .log()
-            .iter()
-            .map(|message| message.text())
-            .collect::<Vec<_>>(),
-        [
-            "PDF standard 'x-3' is not supported by LaTeX and will be ignored.",
-            "PDF standard 'a-1a' is not supported by LaTeX and will be ignored.",
-        ]
-    );
+    assert_rows! {
+        write_latex(&doc, &options, &mut context).unwrap() => "x-6";
+        context.log().iter().map(|message| message.text()).collect::<Vec<_>>()
+            => ["PDF standard 'x-3' is not supported by LaTeX and will be ignored.",
+                "PDF standard 'a-1a' is not supported by LaTeX and will be ignored."];
+    }
 }
 
 #[test]
 fn definition_labels_with_equals_signs_use_braces() {
     let list = Block::DefinitionList(vec![
-        (
-            vec![text("x = 3")],
-            vec![vec![Block::Plain(vec![text("First")])]],
-        ),
-        (
-            vec![text("Mode [A]")],
-            vec![vec![Block::Plain(vec![text("Second")])]],
-        ),
+        (ast! { "x = 3" }, vec![ast! { Plain["First"] }]),
+        (ast! { "Mode [A]" }, vec![ast! { Plain["Second"] }]),
     ]);
     assert_eq!(
         latex(vec![list], &options()),
@@ -305,27 +292,15 @@ Second
 
 #[test]
 fn definition_labels_ignore_equals_signs_in_nested_inlines() {
-    for (term, label) in [
-        (Inline::Math(MathType::InlineMath, "x=1".into()), r"\(x=1\)"),
-        (Inline::code(Attr::default(), "a=b".into()), r"\texttt{a=b}"),
-        (
-            Inline::link(
-                Attr::default(),
-                vec![text("a=b")],
-                Target::new("http://a?b=c", ""),
-            ),
-            r"\href{http://a?b=c}{a=b}",
-        ),
-        (Inline::Emph(vec![text("a=b")]), r"\emph{a=b}"),
-        (
-            Inline::Quoted(QuoteType::DoubleQuote, vec![text("a=b")]),
-            "\x60\x60a=b''",
-        ),
-        (
-            Inline::span(attr("", &["x"], &[]), vec![text("a=b")]),
-            "{a=b}",
-        ),
-    ] {
+    for (term, label) in rows! {
+        Inline::Math(MathType::InlineMath, "x=1".into()) => r"\(x=1\)";
+        Inline::code(Attr::default(), "a=b".into()) => r"\texttt{a=b}";
+        Inline::link(Attr::default(), ast! { "a=b" }, Target::new("http://a?b=c", ""))
+            => r"\href{http://a?b=c}{a=b}";
+        Inline::Emph(ast! { "a=b" }) => r"\emph{a=b}";
+        Inline::Quoted(QuoteType::DoubleQuote, ast! { "a=b" }) => "\x60\x60a=b''";
+        Inline::span(attr("", &["x"], &[]), ast! { "a=b" }) => "{a=b}";
+    } {
         let list = Block::DefinitionList(vec![(vec![term], vec![vec![paragraph("Definition.")]])]);
         let output = latex(vec![list], &options());
         assert!(output.contains(&format!("\\item[{label}]\n")), "{output}");
@@ -336,16 +311,13 @@ fn definition_labels_ignore_equals_signs_in_nested_inlines() {
 fn single_section_note_has_no_frame() {
     let mut options = options();
     options.slide_level = Some(2);
-    let note = Block::div(
-        attr("", &["notes"], &[]),
-        vec![paragraph("Check the timer.")],
-    );
-    let doc = document(vec![
-        Block::header(1, attr("setup", &[], &[]), vec![text("Setup")]),
-        note.clone(),
-        Block::header(2, attr("run", &[], &[]), vec![text("Run")]),
-        paragraph("Start."),
-    ]);
+    let note = Block::div(attr("", &["notes"], &[]), ast! { Para["Check the timer."] });
+    let doc = document(ast! {
+        (Block::header(1, attr("setup", &[], &[]), ast! { "Setup" }))
+        (note.clone())
+        (Block::header(2, attr("run", &[], &[]), ast! { "Run" }))
+        Para["Start."]
+    });
     assert_eq!(
         write_beamer(&doc, &options, &mut Context::pure()).unwrap(),
         r"\section{Setup}\label{setup}
@@ -381,10 +353,10 @@ fn listings_preserve_inline_and_block_options_in_order() {
     );
     let mut options = options();
     options.listings = true;
-    let blocks = vec![
-        Block::Para(vec![Inline::code(code_attr.clone(), "n++;".into())]),
-        Block::code_block(code_attr, "n++;".into()),
-    ];
+    let blocks = ast! {
+        Para[(Inline::code(code_attr.clone(), "n++;".into()))]
+        (Block::code_block(code_attr, "n++;".into()))
+    };
     assert_eq!(
         latex(blocks, &options),
         r"\passthrough{\lstinline[language={C++}, style=compact, startFrom=4, caption=First, second, value=x=y]!n++;!}
@@ -408,17 +380,11 @@ fn display_math_keeps_its_environment_and_spacing() {
         ("dgroup*", "m = n"),
     ] {
         let tex = format!(" \t\\begin{{{env}}}\n{body}\n  \\end{{{env}}}");
-        let blocks = vec![Block::Para(vec![Inline::Math(
-            MathType::DisplayMath,
-            tex.clone().into(),
-        )])];
+        let blocks = ast! { Para[(Inline::Math(MathType::DisplayMath, tex.clone().into()))] };
         assert_eq!(latex(blocks, &options()), format!("{}\n", tex.trim()));
     }
     let tex = r"\begin{aligned}a&=b\end{aligned}";
-    let blocks = vec![Block::Para(vec![Inline::Math(
-        MathType::DisplayMath,
-        tex.into(),
-    )])];
+    let blocks = ast! { Para[(Inline::Math(MathType::DisplayMath, tex.into()))] };
     assert_eq!(latex(blocks, &options()), format!("\\[{tex}\\]"));
 }
 
@@ -435,10 +401,7 @@ fn display_math_keeps_its_environment_in_cells_and_underlines() {
 
     let align = r"\begin{align}x\end{align}";
     let underline = Inline::Underline(vec![Inline::Math(MathType::DisplayMath, align.into())]);
-    assert_eq!(
-        latex(vec![Block::Para(vec![underline])], &options()),
-        format!("\\ul{{\n{align}\n}}")
-    );
+    assert_rows! { latex: ast! { Para[underline] }, &options() => format!("\\ul{{\n{align}\n}}"); }
 }
 
 #[test]
@@ -446,28 +409,17 @@ fn biblatex_groups_only_contiguous_unqualified_keys() {
     let mut options = options();
     options.cite_method = CiteMethod::Biblatex;
     let affix = |s: &str| if s.is_empty() { vec![] } else { vec![text(s)] };
-    for (affixes, expected) in [
-        (
-            [("see", ""), ("", ""), ("compare", ""), ("", "")],
-            r"\autocites[see][]{a,b}[compare][]{c,d}",
-        ),
-        (
-            [("see", ""), ("see", ""), ("", ""), ("compare", "")],
-            r"\autocites[see][]{a}[see][]{b,c}[compare][]{d}",
-        ),
-        (
-            [("see", "p.\u{a0}9"), ("", ""), ("", ""), ("compare", "")],
-            r"\autocites[see][9]{a}{b,c}[compare][]{d}",
-        ),
-        (
-            [("see", ""), ("", "ch. 7"), ("", ""), ("", "")],
-            r"\autocites[see][]{a}[ch. 7]{b}{c,d}",
-        ),
-        (
-            [("see", "note"), ("", "ch. 7"), ("", ""), ("compare", "")],
-            r"\autocites[see][note]{a}[ch. 7]{b}{c}[compare][]{d}",
-        ),
-    ] {
+    for (affixes, expected) in rows! {
+        [("see", ""), ("", ""), ("compare", ""), ("", "")]
+            => r"\autocites[see][]{a,b}[compare][]{c,d}";
+        [("see", ""), ("see", ""), ("", ""), ("compare", "")]
+            => r"\autocites[see][]{a}[see][]{b,c}[compare][]{d}";
+        [("see", "p.\u{a0}9"), ("", ""), ("", ""), ("compare", "")]
+            => r"\autocites[see][9]{a}{b,c}[compare][]{d}";
+        [("see", ""), ("", "ch. 7"), ("", ""), ("", "")] => r"\autocites[see][]{a}[ch. 7]{b}{c,d}";
+        [("see", "note"), ("", "ch. 7"), ("", ""), ("compare", "")]
+            => r"\autocites[see][note]{a}[ch. 7]{b}{c}[compare][]{d}";
+    } {
         let citations = ["a", "b", "c", "d"]
             .into_iter()
             .zip(affixes)
@@ -480,13 +432,9 @@ fn biblatex_groups_only_contiguous_unqualified_keys() {
                 hash: 0,
             })
             .collect();
-        assert_eq!(
-            latex(
-                vec![Block::Para(vec![Inline::cite(citations, vec![])])],
-                &options
-            ),
-            expected
-        );
+        assert_rows! { latex:
+            ast! { Para[(Inline::cite(citations, vec![]))] }, &options => expected;
+        }
     }
 }
 
@@ -508,15 +456,9 @@ fn punctuation_before_opening_quotes_gets_a_kern() {
 #[test]
 fn a_quote_at_either_edge_of_a_nested_span_gets_a_thin_space() {
     let quoted = Inline::Quoted(QuoteType::DoubleQuote, vec![text("inner")]);
-    let span = Inline::span(
-        Attr::default(),
-        vec![Inline::span(Attr::default(), vec![quoted])],
-    );
+    let span = Inline::span(Attr::default(), ast! { Span[quoted] });
     let outer = Inline::Quoted(QuoteType::SingleQuote, vec![span]);
-    assert_eq!(
-        latex(vec![Block::Para(vec![outer])], &options()),
-        "\x60\\,{{\x60\x60inner''}}\\,'"
-    );
+    assert_rows! { latex: ast! { Para[outer] }, &options() => "\x60\\,{{\x60\x60inner''}}\\,'"; }
 }
 
 #[test]
@@ -554,18 +496,13 @@ fn ascii_option_escapes_latin_accents_and_dotless_i() {
 fn ascii_option_escapes_extended_latin_accents_and_symbols() {
     let mut options = options();
     options.prefer_ascii = true;
-    assert_eq!(
-        latex(
-            vec![paragraph(
-                "ǹ Ǎ ǎ ǰ ȁ ȩ ẽ ỳ ẁ ẅ Ḃ ḍ ṭ ḏ ả ȃ e\u{301} æe\u{301} € £ © ® ™"
-            )],
-            &options,
-        ),
-        r#"\`{n} \v{A} \v{a} \v{j} \G{a} \c{e} \~{e} \`{y} \`{w} \"{w} \.{B} \d{d} \d{t} \b{d} \h{a} \f{a} \'{e} \ae\'{e} \euro{} \pounds{} \copyright{} ® ™"#
-    );
+    assert_rows! { latex:
+        ast! { Para["ǹ Ǎ ǎ ǰ ȁ ȩ ẽ ỳ ẁ ẅ Ḃ ḍ ṭ ḏ ả ȃ e\u{301} æe\u{301} € £ © ® ™"] }, &options
+            => r#"\`{n} \v{A} \v{a} \v{j} \G{a} \c{e} \~{e} \`{y} \`{w} \"{w} \.{B} \d{d} \d{t} \b{d} \h{a} \f{a} \'{e} \ae\'{e} \euro{} \pounds{} \copyright{} ® ™"#;
+    }
     let code = Inline::code(Attr::default(), "ǎḍȁe\u{301}€£©".into());
     assert_eq!(
-        latex(vec![Block::Para(vec![code])], &options),
+        latex(ast! { Para[code] }, &options),
         "\\texttt{a\u{30c}d\u{323}a\u{30f}e\u{301}\\euro{}\\pounds{}\\copyright{}}"
     );
 }
@@ -580,7 +517,7 @@ fn highlights_in_figure_and_table_captions_get_protect() {
             short: None,
             long: caption.clone(),
         },
-        vec![Block::Plain(vec![text("Figure contents")])],
+        ast! { Plain["Figure contents"] },
     );
     let table = Block::Table(Box::new(sample_table(Attr::default(), caption)));
     let out = latex(vec![Block::Para(vec![code]), figure, table], &options());
@@ -595,20 +532,11 @@ fn highlights_in_figure_and_table_captions_get_protect() {
 
 #[test]
 fn discarded_raw_nodes_are_reported_in_render_order() {
-    use weavon_ast::Format;
     use weavon_core::LogMessage;
-    let blocks = vec![
-        Block::header(
-            1,
-            Attr::default(),
-            vec![
-                text("topic"),
-                Inline::raw_inline(Format::new("html"), "<x>".into()),
-                Inline::Note(vec![paragraph("note")]),
-            ],
-        ),
-        Block::raw_block(Format::new("markdown"), "x".into()),
-    ];
+    let blocks = ast! {
+        Header 1 ["topic" RawInline "html" "<x>" Note[Para["note"]]]
+        RawBlock "markdown" "x"
+    };
     let mut context = Context::pure();
     write_latex(&document(blocks), &options(), &mut context).unwrap();
     assert_eq!(
@@ -623,14 +551,10 @@ fn discarded_raw_nodes_are_reported_in_render_order() {
 
 #[test]
 fn a_fragment_keeps_the_final_line_of_a_verbatim_environment() {
-    assert_eq!(
-        latex(
-            vec![Block::code_block(Attr::default(), "v".into())],
-            &options()
-        ),
-        "\\begin{verbatim}\nv\n\\end{verbatim}\n"
-    );
-    assert_eq!(latex(vec![paragraph("v")], &options()), "v");
+    assert_rows! { latex:
+        ast! { CodeBlock "v" }, &options() => "\\begin{verbatim}\nv\n\\end{verbatim}\n";
+        vec![paragraph("v")], &options() => "v";
+    }
 }
 
 #[test]

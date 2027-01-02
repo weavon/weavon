@@ -7,6 +7,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
 use weavon_core::{CompatMode, Context, FormatSpec, PureHost, ReaderOptions, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 pub(super) struct Book {
     pub zip: Vec<u8>,
 }
@@ -126,10 +128,7 @@ fn native_mode_writes_separate_publication_languages() {
 
 #[test]
 fn native_mode_gives_a_language_tag_for_the_c_locale() {
-    let doc = Pandoc {
-        blocks: vec![para("Text.")],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["Text."] };
     for (lang, expected) in [
         (None, "en-US"),
         (Some(""), "en-US"),
@@ -163,10 +162,7 @@ fn native_mode_gives_a_language_tag_for_the_c_locale() {
 
 #[test]
 fn native_mode_names_an_untitled_book_after_its_source_file() {
-    let doc = Pandoc {
-        blocks: vec![para("Only text.")],
-        ..Pandoc::default()
-    };
+    let doc = doc! { Para["Only text."] };
     let book = native(&doc);
     let package = book.part("content.opf");
     assert!(
@@ -206,10 +202,7 @@ fn native_mode_keeps_the_given_title_metadata() {
 
 #[test]
 fn native_mode_lists_no_heading_without_text() {
-    let doc = Pandoc {
-        blocks: vec![heading("", ""), para("Text."), heading("", "Two")],
-        ..Pandoc::default()
-    };
+    let doc = doc! { heading("", "") Para["Text."] heading("", "Two") };
     let nav = native(&doc).part("nav.xhtml");
     assert_eq!(empty_anchors(&nav), 0, "{nav}");
     assert!(
@@ -217,10 +210,7 @@ fn native_mode_lists_no_heading_without_text() {
         "{nav}"
     );
 
-    let blank = Pandoc {
-        blocks: vec![heading("", ""), para("Text.")],
-        ..Pandoc::default()
-    };
+    let blank = doc! { heading("", "") Para["Text."] };
     let nav = native(&blank).part("nav.xhtml");
     assert!(
         nav.contains("<a href=\"text/ch001.xhtml\">report</a>"),
@@ -232,7 +222,7 @@ fn native_mode_lists_no_heading_without_text() {
 fn native_round_trip_adds_no_heading() {
     let doc = titled(
         "My Book",
-        vec![para("Intro."), heading("", "One"), para("Body.")],
+        ast! { Para["Intro."] heading("", "One") Para["Body."] },
     );
     let book = native(&doc);
     let nav = book.part("nav.xhtml");
@@ -269,16 +259,7 @@ fn native_mode_gives_the_notes_section_a_free_identifier() {
     let note = Inline::Note(vec![para("A note.")]);
     let doc = titled(
         "Notes",
-        vec![
-            heading("footnotes", "Footnotes"),
-            Block::Para(vec![
-                Inline::span(
-                    Attr::new("footnotes-1", Vec::new(), Vec::new()),
-                    vec![Inline::Str("Claim.".into())],
-                ),
-                note,
-            ]),
-        ],
+        ast! { heading("footnotes", "Footnotes") Para[Span {"footnotes-1"} ["Claim."] note] },
     );
     let chapter = native(&doc).part("text/ch001.xhtml");
     assert!(

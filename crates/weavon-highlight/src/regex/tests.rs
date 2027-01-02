@@ -6,6 +6,8 @@ use super::compile_expression as compile;
 use super::match_set::{MAX_EXEC_STACK, MatchStats, Path, run_match_stats};
 use super::*;
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 pub(super) const MAX_STEPS: usize = 1_000_000;
 
 /// Runs the set search alone, and then with the probe where it applies, and
@@ -570,13 +572,12 @@ fn steps_grow_linearly() {
     for n in [500, 1000, 2000] {
         let word = "a".repeat(n);
         let line = "x = ".repeat(n / 4);
-        let cases = [
+        for (pat, input) in [
             ("[a-z]+", word.clone()),
             ("\\b\\w+\\b", word.clone()),
             ("(?:x|=| )*", line.clone()),
             (".*?;", line.clone()),
-        ];
-        for (pat, input) in cases {
+        ] {
             let got = steps(pat, &input);
             assert!(got.is_some_and(|s| s <= 20 * n + 64), "{pat} {n} {got:?}");
         }
@@ -695,25 +696,21 @@ fn class_steps_per_second() {
 /// these assertions.
 #[test]
 fn probe_agrees_with_the_set_search() {
-    let cases = [
-        ("(?:(?!\\w[\\w.]*@x).)+", "ab.cd ef@x gh", "ab.cd "),
-        ("(?:(?!(?:a?)+b).)+", "aaacab", "aaac"),
-        ("(?:(?!(?:\\w+\\s)*x).)+", "ab cd x", ""),
-        ("(?:(?!(?:\\w+\\s)*=).)+", "ab cd, =e", "ab cd, "),
-        (
-            "(?:(?!a*?b|(c)d|(?>e+)f|\\bg$).)+",
-            "aacxeeh gaab",
-            "aacxeeh g",
-        ),
-        ("(?=.*z)a+", "aaa", ""),
-        ("(?=.*z)a+", "aaaz", "aaa"),
-        ("(?!(?=a)b|(?<=a)c)..", "ab", "ab"),
-        ("[^ ]*!?(?=\\.?\\()", "++++ f(", ""),
-        ("[^ ]*!?(?=\\.?\\()", "f!.(x", "f!."),
-        ("(?:(?=(?:a?)+b)a|c)+", "caabc", "caa"),
-        ("(a)(?!\\1)..", "aab", ""),
-        ("(a)(?!\\1)..", "abb", "abb"),
-    ];
+    let cases = rows! {
+        "(?:(?!\\w[\\w.]*@x).)+", "ab.cd ef@x gh" => "ab.cd ";
+        "(?:(?!(?:a?)+b).)+", "aaacab" => "aaac";
+        "(?:(?!(?:\\w+\\s)*x).)+", "ab cd x" => "";
+        "(?:(?!(?:\\w+\\s)*=).)+", "ab cd, =e" => "ab cd, ";
+        "(?:(?!a*?b|(c)d|(?>e+)f|\\bg$).)+", "aacxeeh gaab" => "aacxeeh g";
+        "(?=.*z)a+", "aaa" => "";
+        "(?=.*z)a+", "aaaz" => "aaa";
+        "(?!(?=a)b|(?<=a)c)..", "ab" => "ab";
+        "[^ ]*!?(?=\\.?\\()", "++++ f(" => "";
+        "[^ ]*!?(?=\\.?\\()", "f!.(x" => "f!.";
+        "(?:(?=(?:a?)+b)a|c)+", "caabc" => "caa";
+        "(a)(?!\\1)..", "aab" => "";
+        "(a)(?!\\1)..", "abb" => "abb";
+    };
     let mut checked = 0;
     for (pattern, input, expected) in cases {
         let ((), n, wrong) = with_probe_check(|| {

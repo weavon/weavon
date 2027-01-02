@@ -15,6 +15,8 @@ use weavon_testkit::parity::{
     assert_version, oracle_document, oracle_text, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const FORMATS: [&str; 5] = ["revealjs", "slidy", "dzslides", "slideous", "s5"];
 const LOCAL_REVEAL: &str = "./reveal.js";
 const MATHJAX: &str = "https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js";
@@ -290,63 +292,26 @@ A pause in notes.
     let mut failures = Vec::new();
     let mut cases = 0;
     for format in FORMATS {
-        for (label, source, args) in [
-            (
-                "fragment",
-                DECK,
-                &["--slide-level=2", "-i", "--id-prefix=p-", "-N"][..],
-            ),
-            (
-                "standalone",
-                DECK,
-                &[
-                    "-s",
-                    "--toc",
-                    "--slide-level=2",
-                    "-i",
-                    "--id-prefix=p-",
-                    "-N",
-                ][..],
-            ),
-            ("breaks", BREAKS, &["--slide-level=2"][..]),
-            (
-                "heading level zero",
-                DECK,
-                &["--slide-level=0", "--section-divs"][..],
-            ),
-            (
-                "slide attributes and lists",
-                LISTS,
-                &["--slide-level=2", "-i", "--id-prefix=p-"][..],
-            ),
-            (
-                "standalone MathJax",
-                DECK,
-                &["-s", "--mathjax", "--slide-level=2", "-Vtheme=white"][..],
-            ),
-            ("empty deck", "", &[][..]),
-            ("pause-only slide", "## T\n\n. . .\n", &[][..]),
-            (
-                "pause-only untitled slide",
-                "a\n\n---\n\n. . .\n\n---\n\nb\n",
-                &[][..],
-            ),
-            (
-                "pause-only subsection",
-                "## S\n\n### X\n\n. . .\n\n### Y\n\ny\n",
-                &["--slide-level=2"][..],
-            ),
-            (
-                "pause-only slide with a heading note",
-                "## T[^note]\n\n. . .\n\n[^note]: A note.\n",
-                &["--reference-location=section"][..],
-            ),
-            (
-                "pause-only section inside a quote",
-                "## S\n\n> ::: {.section}\n> ### X\n>\n> . . .\n> :::\n>\n> End\n",
-                &["--slide-level=2"][..],
-            ),
-        ] {
+        for (label, source, args) in rows! {
+            "fragment", DECK => &["--slide-level=2", "-i", "--id-prefix=p-", "-N"][..];
+            "standalone", DECK
+                => &["-s", "--toc", "--slide-level=2", "-i", "--id-prefix=p-", "-N"][..];
+            "breaks", BREAKS => &["--slide-level=2"][..];
+            "heading level zero", DECK => &["--slide-level=0", "--section-divs"][..];
+            "slide attributes and lists", LISTS => &["--slide-level=2", "-i", "--id-prefix=p-"][..];
+            "standalone MathJax", DECK
+                => &["-s", "--mathjax", "--slide-level=2", "-Vtheme=white"][..];
+            "empty deck", "" => &[][..];
+            "pause-only slide", "## T\n\n. . .\n" => &[][..];
+            "pause-only untitled slide", "a\n\n---\n\n. . .\n\n---\n\nb\n" => &[][..];
+            "pause-only subsection", "## S\n\n### X\n\n. . .\n\n### Y\n\ny\n"
+                => &["--slide-level=2"][..];
+            "pause-only slide with a heading note", "## T[^note]\n\n. . .\n\n[^note]: A note.\n"
+                => &["--reference-location=section"][..];
+            "pause-only section inside a quote",
+                "## S\n\n> ::: {.section}\n> ### X\n>\n> . . .\n> :::\n>\n> End\n"
+                => &["--slide-level=2"][..];
+        } {
             let (actual, expected) = compare(format, source, "markdown", args);
             record(
                 &mut failures,
@@ -357,16 +322,12 @@ A pause in notes.
             cases += 1;
         }
     }
-    for (label, source) in [
-        (
-            "revealjs long code attributes",
-            "``` {#codeblockidentifier .python .numberLines data-line-numbers=\"1|2|3\" startFrom=3 other=value}\nx\n```\n",
-        ),
-        (
-            "revealjs long wrapper attributes",
-            "::: {#pre .x wrapper=1 data-detail=\"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\"}\n``` {.python}\nx\n```\n:::\n",
-        ),
-    ] {
+    for (label, source) in rows! {
+        "revealjs long code attributes"
+            => "``` {#codeblockidentifier .python .numberLines data-line-numbers=\"1|2|3\" startFrom=3 other=value}\nx\n```\n";
+        "revealjs long wrapper attributes"
+            => "::: {#pre .x wrapper=1 data-detail=\"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\"}\n``` {.python}\nx\n```\n:::\n";
+    } {
         let (actual, expected) = compare(
             "revealjs",
             source,

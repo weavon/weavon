@@ -9,6 +9,8 @@
 use weavon_ast::OrderedMap;
 use weavon_core::Context;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const NS: &str = "xmlns=\"http://purl.org/net/xbiblio/csl\"";
 
 fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -318,11 +320,7 @@ fn deep_inlines_in_a_text_case_give_the_depth_error() {
         let result = on_small_stack(move || {
             let mut inlines = vec![Inline::Str("word".into())];
             for _ in 0..levels {
-                inlines = vec![
-                    Inline::Emph(inlines),
-                    Inline::Space,
-                    Inline::Str("x".into()),
-                ];
+                inlines = ast! { (Inline::Emph(inlines)) _ "x" };
             }
             add_text_case(None, TextCase::TitleCase, inlines, 128).is_ok()
         });
@@ -586,7 +584,7 @@ fn tagged_output(levels: usize) -> (String, bool) {
                 Box::default(),
                 vec![
                     Output::Tagged(Tag::Title, Box::new(tree)),
-                    Output::Literal(vec![weavon_ast::Inline::Str("y".into())]),
+                    Output::Literal(ast! { "y" }),
                 ],
             );
         }

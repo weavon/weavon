@@ -7,6 +7,8 @@ use weavon_templates::Template;
 use crate::Version;
 use crate::html::write;
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 fn doc(math: Vec<Inline>) -> Pandoc {
     Pandoc {
         blocks: vec![Block::Para(math)],
@@ -45,11 +47,7 @@ fn render(doc: &Pandoc, options: &WriterOptions) -> (String, Vec<String>) {
 #[test]
 fn inline_and_display_math_become_svg_elements() {
     let (html, log) = render(
-        &doc(vec![
-            Inline::Math(MathType::InlineMath, "x^2".into()),
-            Inline::Space,
-            Inline::Math(MathType::DisplayMath, "\\frac{a}{b}".into()),
-        ]),
+        &doc(ast! { Math InlineMath "x^2" _ Math DisplayMath "\\frac{a}{b}" }),
         &svg_options(),
     );
     assert!(log.is_empty(), "{log:?}");
@@ -69,10 +67,7 @@ fn a_standalone_page_has_no_script_and_centres_display_math() {
     let mut options = svg_options();
     options.template = Some(default_template());
     options.variables.insert("pagetitle", "T");
-    let (html, _) = render(
-        &doc(vec![Inline::Math(MathType::DisplayMath, "a+b".into())]),
-        &options,
-    );
+    let (html, _) = render(&doc(ast! { Math DisplayMath "a+b" }), &options);
     assert!(html.contains("<svg "), "{html}");
     assert!(!html.contains("<script"), "{html}");
     assert!(!html.contains("<link rel=\"stylesheet\""), "{html}");
@@ -93,10 +88,7 @@ fn markup_in_tex_text_stays_escaped() {
 
 #[test]
 fn invalid_tex_falls_back_to_the_source_with_a_warning() {
-    let (html, log) = render(
-        &doc(vec![Inline::Math(MathType::InlineMath, "x^".into())]),
-        &svg_options(),
-    );
+    let (html, log) = render(&doc(ast! { Math InlineMath "x^" }), &svg_options());
     assert_eq!(html, "<p><span class=\"math inline\">$x^$</span></p>");
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(
@@ -111,7 +103,7 @@ fn an_email_link_obfuscates_the_svg_text() {
     options.email_obfuscation = weavon_core::ObfuscationMethod::ReferenceObfuscation;
     let link = Inline::link(
         weavon_ast::Attr::default(),
-        vec![Inline::Math(MathType::InlineMath, "x".into())],
+        ast! { Math InlineMath "x" },
         weavon_ast::Target::new("mailto:me@x.org", ""),
     );
     let (html, _) = render(&doc(vec![link]), &options);

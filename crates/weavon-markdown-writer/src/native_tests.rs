@@ -1,9 +1,11 @@
 //! Tests of the native extensions and the native dialect writers.
 
-use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, MetaValue, Pandoc, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon_core::{Context, Extension, Extensions, WrapOption, WriterOptions};
 
 use crate::{SsgDialect, Variant, write_llm_markdown, write_ssg_markdown};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 fn str(text: &str) -> Inline {
     Inline::Str(text.into())
@@ -18,13 +20,6 @@ fn doc(blocks: Vec<Block>) -> Pandoc {
         meta: Meta::default(),
         blocks,
     }
-}
-
-fn span(class: &str, text: &str) -> Inline {
-    Inline::span(
-        Attr::new("", vec![class.into()], Vec::new()),
-        vec![str(text)],
-    )
 }
 
 fn callout(pairs: &[(&str, &str)], body: Vec<Block>) -> Block {
@@ -73,17 +68,11 @@ fn ssg_doc(dialect: SsgDialect, doc: Pandoc) -> Text {
 
 #[test]
 fn mdx_safe_escapes_braces_and_angle_brackets_in_text_only() {
-    let blocks = vec![
-        para(vec![
-            str("a{b}<c>"),
-            Inline::Space,
-            Inline::code(Attr::default(), "{x} <y>".into()),
-            Inline::Space,
-            Inline::Math(MathType::InlineMath, "\\frac{a}{b}".into()),
-        ]),
-        Block::code_block(Attr::default(), "fn f() { 1 < 2 }".into()),
-        para(vec![Inline::Math(MathType::DisplayMath, "x^{2}".into())]),
-    ];
+    let blocks = ast! {
+        Para["a{b}<c>" _ Code "{x} <y>" _ Math InlineMath "\\frac{a}{b}"]
+        CodeBlock "fn f() { 1 < 2 }"
+        Para[Math DisplayMath "x^{2}"]
+    };
     let mut extensions = gfm_with(Extension::XMdxSafe);
     extensions.disable(Extension::TexMathGfm);
     for variant in [Variant::Commonmark, Variant::Markdown] {
@@ -98,7 +87,7 @@ fn mdx_safe_escapes_braces_and_angle_brackets_in_text_only() {
     let out = write_with(
         Variant::Commonmark,
         weavon_core::default_extensions("gfm"),
-        vec![para(vec![str("a{b}<c>")])],
+        ast! { Para["a{b}<c>"] },
     );
     assert_eq!(out, "a{b}\\<c\\>");
 }
@@ -117,7 +106,7 @@ fn mdx_safe_writes_no_autolinks_and_no_html_comments() {
     let out = write_with(
         Variant::Commonmark,
         gfm_with(Extension::XMdxSafe),
-        vec![para(vec![link])],
+        ast! { Para[link] },
     );
     assert_eq!(out, "[https://example.com](https://example.com)");
     let list = || Block::BulletList(vec![vec![Block::Plain(vec![str("a")])]]);
@@ -129,28 +118,14 @@ fn mdx_safe_writes_no_autolinks_and_no_html_comments() {
     assert_eq!(out, "- a\n\n{/* */}\n\n- a");
 }
 
-fn raw_html(text: &str) -> Inline {
-    Inline::raw_inline(Format("html".into()), text.into())
-}
-
 /// Raw HTML with the MDX problems of M7, inline and as blocks.
 fn mdx_problem_blocks() -> Vec<Block> {
-    vec![
-        para(vec![
-            str("a"),
-            raw_html("<br>"),
-            str("b"),
-            Inline::Space,
-            raw_html("<!-- note -->"),
-            Inline::Space,
-            raw_html("<img src=\"a.png\">"),
-        ]),
-        Block::raw_block(
-            Format("html".into()),
-            "<div class=\"box\">\n<label for=\"x\">x</label><hr>\n</div>".into(),
-        ),
-        Block::raw_block(Format("html".into()), "<!-- comment -->".into()),
-    ]
+    ast! {
+        Para["a" RawInline "html" "<br>" "b" _ RawInline "html" "<!-- note -->" _
+            RawInline "html" "<img src=\"a.png\">"]
+        RawBlock "html" "<div class=\"box\">\n<label for=\"x\">x</label><hr>\n</div>"
+        RawBlock "html" "<!-- comment -->"
+    }
 }
 
 #[test]
@@ -177,10 +152,10 @@ fn mdx_safe_sanitizes_raw_html() {
     let out = write_with(
         Variant::Commonmark,
         gfm_with(Extension::XMdxSafe),
-        vec![para(vec![
-            raw_html("<Tabs class=\"a\">"),
-            raw_html("<span title=\"class=b\" class=\"c\">"),
-        ])],
+        ast! {
+            Para[RawInline "html" "<Tabs class=\"a\">"
+                RawInline "html" "<span title=\"class=b\" class=\"c\">"]
+        },
     );
     assert_eq!(
         out,
@@ -190,7 +165,7 @@ fn mdx_safe_sanitizes_raw_html() {
     let out = write_with(
         Variant::Commonmark,
         gfm_with(Extension::XMdxSafe),
-        vec![para(vec![str("a"), raw_html("<!-- -->"), str("b")])],
+        ast! { Para["a" RawInline "html" "<!-- -->" "b"] },
     );
     assert_eq!(out, "ab");
 }
@@ -219,18 +194,10 @@ fn raw_html_without_mdx_safe_is_unchanged() {
 
 #[test]
 fn criticmarkup_writes_each_change_kind() {
-    let blocks = vec![para(vec![
-        span("insertion", "new"),
-        Inline::Space,
-        span("deletion", "old"),
-        Inline::Space,
-        span("mark", "hi"),
-        Inline::Space,
-        span("comment", "note"),
-        Inline::Space,
-        span("deletion", "a"),
-        span("insertion", "b"),
-    ])];
+    let blocks = ast! {
+        Para[Span {"" "insertion"} ["new"] _ Span {"" "deletion"} ["old"] _ Span {"" "mark"} ["hi"]
+            _ Span {"" "comment"} ["note"] _ Span {"" "deletion"} ["a"] Span {"" "insertion"} ["b"]]
+    };
     let expected = "{++new++} {--old--} {==hi==} {>>note<<} {~~a~>b~~}";
     for variant in [Variant::Commonmark, Variant::Markdown] {
         let extensions = gfm_with(Extension::XCriticmarkup);
@@ -240,22 +207,17 @@ fn criticmarkup_writes_each_change_kind() {
     let out = write_with(
         Variant::Commonmark,
         weavon_core::default_extensions("gfm"),
-        vec![para(vec![span("insertion", "new")])],
+        ast! { Para[Span {"" "insertion"} ["new"]] },
     );
     assert_eq!(out, "<span class=\"insertion\">new</span>");
 }
 
 #[test]
 fn criticmarkup_pairs_only_a_deletion_directly_before_an_insertion() {
-    let blocks = vec![para(vec![
-        span("insertion", "b"),
-        span("deletion", "a"),
-        Inline::Space,
-        span("insertion", "c"),
-        span("deletion", "d"),
-        span("insertion", "e"),
-        span("insertion", "f"),
-    ])];
+    let blocks = ast! {
+        Para[Span {"" "insertion"} ["b"] Span {"" "deletion"} ["a"] _ Span {"" "insertion"} ["c"]
+            Span {"" "deletion"} ["d"] Span {"" "insertion"} ["e"] Span {"" "insertion"} ["f"]]
+    };
     assert_eq!(
         write_with(
             Variant::Commonmark,
@@ -283,18 +245,12 @@ fn comment_mark(class: &str, id: &str, text: &str) -> Inline {
 
 #[test]
 fn criticmarkup_writes_word_comments_as_highlights_and_comments() {
-    let blocks = vec![para(vec![
-        comment_mark("comment-start", "1", "note"),
-        span("mark", "hl"),
-        comment_mark("comment-end", "1", ""),
-        Inline::Space,
-        comment_mark("comment-start", "2", "alone"),
-        comment_mark("comment-end", "2", ""),
-        Inline::Space,
-        comment_mark("comment-start", "3", "plain"),
-        str("text"),
-        comment_mark("comment-end", "3", ""),
-    ])];
+    let blocks = ast! {
+        Para[comment_mark("comment-start", "1", "note") Span {"" "mark"} ["hl"]
+            comment_mark("comment-end", "1", "") _ comment_mark("comment-start", "2", "alone")
+            comment_mark("comment-end", "2", "") _ comment_mark("comment-start", "3", "plain")
+            "text" comment_mark("comment-end", "3", "")]
+    };
     assert_eq!(
         write_with(
             Variant::Markdown,
@@ -307,15 +263,10 @@ fn criticmarkup_writes_word_comments_as_highlights_and_comments() {
 
 #[test]
 fn criticmarkup_keeps_overlapping_word_comments_as_spans() {
-    let blocks = vec![para(vec![
-        comment_mark("comment-start", "1", "one"),
-        str("a"),
-        comment_mark("comment-start", "2", "two"),
-        str("b"),
-        comment_mark("comment-end", "1", ""),
-        str("c"),
-        comment_mark("comment-end", "2", ""),
-    ])];
+    let blocks = ast! {
+        Para[comment_mark("comment-start", "1", "one") "a" comment_mark("comment-start", "2", "two")
+            "b" comment_mark("comment-end", "1", "") "c" comment_mark("comment-end", "2", "")]
+    };
     let out = write_with(
         Variant::Markdown,
         gfm_with(Extension::XCriticmarkup),
@@ -327,10 +278,9 @@ fn criticmarkup_keeps_overlapping_word_comments_as_spans() {
     let out = write_with(
         Variant::Markdown,
         weavon_core::default_extensions("markdown"),
-        vec![para(vec![
-            comment_mark("comment-start", "1", "note"),
-            comment_mark("comment-end", "1", ""),
-        ])],
+        ast! {
+            Para[comment_mark("comment-start", "1", "note") comment_mark("comment-end", "1", "")]
+        },
     );
     assert!(out.contains("comment-start"), "{out}");
 }
@@ -344,13 +294,10 @@ fn criticmarkup_keeps_the_marks_inside_a_comment_end() {
     if let Inline::Span(b) = &mut end {
         b.1 = vec![comment_mark("comment-end", "2", ""), anchor];
     }
-    let blocks = vec![para(vec![
-        comment_mark("comment-start", "2", "outer"),
-        str("a"),
-        comment_mark("comment-start", "1", "note"),
-        str("text"),
-        end,
-    ])];
+    let blocks = ast! {
+        Para[comment_mark("comment-start", "2", "outer") "a"
+            comment_mark("comment-start", "1", "note") "text" end]
+    };
     let out = write_with(
         Variant::Markdown,
         gfm_with(Extension::XCriticmarkup),
@@ -364,13 +311,10 @@ fn criticmarkup_keeps_the_marks_inside_a_comment_end() {
 
 #[test]
 fn criticmarkup_keeps_a_partial_highlight_in_a_comment() {
-    let blocks = vec![para(vec![
-        comment_mark("comment-start", "1", "note"),
-        str("a"),
-        Inline::Space,
-        span("mark", "b"),
-        comment_mark("comment-end", "1", ""),
-    ])];
+    let blocks = ast! {
+        Para[comment_mark("comment-start", "1", "note") "a" _ Span {"" "mark"} ["b"]
+            comment_mark("comment-end", "1", "")]
+    };
     let out = write_with(
         Variant::Markdown,
         gfm_with(Extension::XCriticmarkup),
@@ -384,16 +328,7 @@ fn criticmarkup_keeps_a_partial_highlight_in_a_comment() {
 #[test]
 fn criticmarkup_escapes_literal_marks_in_text() {
     let blocks = || {
-        vec![para(vec![
-            str("{++text++}"),
-            Inline::Space,
-            str("{>>x<<}"),
-            Inline::Space,
-            Inline::span(
-                Attr::new("", vec!["insertion".into()], vec![]),
-                vec![str("a++}b")],
-            ),
-        ])]
+        ast! { Para["{++text++}" _ "{>>x<<}" _ Span {"" "insertion"} ["a++}b"]] }
     };
     let out = write_with(
         Variant::Markdown,
@@ -406,7 +341,7 @@ fn criticmarkup_escapes_literal_marks_in_text() {
     let out = write_with(
         Variant::Markdown,
         weavon_core::default_extensions("markdown"),
-        vec![para(vec![str("{++text++}")])],
+        ast! { Para["{++text++}"] },
     );
     assert_eq!(out, "{++text++}");
 }
@@ -414,40 +349,20 @@ fn criticmarkup_escapes_literal_marks_in_text() {
 #[test]
 fn llm_markdown_has_no_attributes_raw_html_or_fenced_divs() {
     let id_attr = Attr::new("intro", vec!["lead".into()], vec![("k".into(), "v".into())]);
-    let blocks = vec![
-        Block::header(1, id_attr.clone(), vec![str("Title")]),
-        Block::div(
-            id_attr.clone(),
-            vec![para(vec![
-                Inline::span(id_attr.clone(), vec![str("span")]),
-                Inline::Space,
-                str("text"),
-                Inline::SoftBreak,
-                str("more"),
-                Inline::Space,
-                Inline::raw_inline(Format("html".into()), "<b>".into()),
-            ])],
-        ),
-        Block::raw_block(Format("html".into()), "<div>raw</div>".into()),
-        Block::code_block(
-            Attr::new("c", vec!["rust".into()], Vec::new()),
-            "let x = 1;".into(),
-        ),
-        Block::code_block(Attr::default(), "plain".into()),
-        para(vec![Inline::image(
-            id_attr,
-            vec![str("alt")],
-            Target {
-                url: "a.png".into(),
-                title: Text::default(),
-            },
-        )]),
-        callout(
-            &[("kind", "warning"), ("title", "Be careful")],
-            vec![para(vec![str("Body")])],
-        ),
-        callout(&[("kind", "recipe")], vec![para(vec![str("Mix")])]),
-    ];
+    let blocks = ast! {
+        (Block::header(1, id_attr.clone(), ast! { "Title" }))
+        (Block::div(id_attr.clone(), ast! {
+            Para[(Inline::span(id_attr.clone(), ast! { "span" })) _ "text" SoftBreak "more" _
+                RawInline "html" "<b>"]
+        }))
+        RawBlock "html" "<div>raw</div>"
+        CodeBlock {"c" "rust"} "let x = 1;"
+        CodeBlock "plain"
+        para(vec![Inline::image(id_attr, ast! { "alt" },
+            Target { url: "a.png".into(), title: Text::default(), })])
+        callout(&[("kind", "warning"), ("title", "Be careful")], ast! { Para["Body"] })
+        callout(&[("kind", "recipe")], ast! { Para["Mix"] })
+    };
     let mut context = Context::pure();
     let out = write_llm_markdown(&doc(blocks), &WriterOptions::default(), &mut context);
     let out = crate::without_final_line(out.unwrap());
@@ -470,23 +385,15 @@ fn llm_markdown_writes_simple_tables_as_pipe_tables() {
         cells: texts
             .iter()
             .map(|text| weavon_ast::Cell {
-                content: vec![Block::Plain(vec![str(text)])],
+                content: ast! { Plain[str(text)] },
                 ..Default::default()
             })
             .collect(),
     };
-    let table = Block::Table(Box::new(weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); 2].into(),
-        head: weavon_ast::TableHead {
-            attr: Attr::default(),
-            rows: vec![row(["A", "B"])],
-        },
-        bodies: vec![weavon_ast::TableBody {
-            body: vec![row(["1", "2"])],
-            ..Default::default()
-        }],
-        ..Default::default()
-    }));
+    let table = table! {
+        vec![weavon_ast::ColSpec::default(); 2], head: vec![row(["A", "B"])],
+            body: vec![row(["1", "2"])]
+    };
     let out = write_llm_markdown(&doc(vec![table]), &options, &mut Context::pure()).unwrap();
     assert_eq!(out, "| A   | B   |\n|-----|-----|\n| 1   | 2   |\n");
 }
@@ -507,10 +414,7 @@ fn llm_markdown_standalone_renders_frontmatter_and_body_and_honors_empty_templat
     let mut options = WriterOptions::default();
     options.template = Some(default_tpl);
 
-    let body = vec![
-        Block::header(1, Attr::default(), vec![str("Heading")]),
-        para(vec![str("Hello"), Inline::Space, str("world.")]),
-    ];
+    let body = ast! { Header 1 ["Heading"] Para["Hello" _ "world."] };
 
     // With metadata: emits YAML front matter followed by the rendered body.
     let out_with_meta =
@@ -559,47 +463,36 @@ fn llm_markdown_standalone_renders_frontmatter_and_body_and_honors_empty_templat
         weavon_templates::Template::compile("empty.md", "", 32, &mut no_partials).unwrap();
     let mut empty_options = WriterOptions::default();
     empty_options.template = Some(empty_tpl);
-    assert_eq!(
-        write_llm_markdown(&with_meta(body), &empty_options, &mut Context::pure()).unwrap(),
-        ""
-    );
-    assert_eq!(
-        write_ssg_markdown(
-            &with_meta(vec![untitled()]),
-            SsgDialect::DocusaurusMdx,
-            &empty_options,
-            &mut Context::pure(),
-        )
-        .unwrap(),
-        ""
-    );
+    assert_rows! {
+        write_llm_markdown(&with_meta(body), &empty_options, &mut Context::pure()).unwrap() => "";
+        write_ssg_markdown(&with_meta(vec![untitled()]), SsgDialect::DocusaurusMdx, &empty_options,
+            &mut Context::pure()).unwrap()
+            => "";
+    }
 }
 
 fn titled() -> Block {
     callout(
         &[("kind", "tip"), ("title", "Use \"this\"")],
-        vec![para(vec![str("Body")])],
+        ast! { Para["Body"] },
     )
 }
 
 fn untitled() -> Block {
-    callout(&[("kind", "warning")], vec![para(vec![str("Body")])])
+    callout(&[("kind", "warning")], ast! { Para["Body"] })
 }
 
 fn folded(collapse: &str) -> Block {
     callout(
         &[("kind", "note"), ("title", "More"), ("collapse", collapse)],
-        vec![para(vec![str("Body")])],
+        ast! { Para["Body"] },
     )
 }
 
 fn nested() -> Block {
     callout(
         &[("kind", "danger")],
-        vec![
-            para(vec![str("Outer")]),
-            callout(&[("kind", "info")], vec![para(vec![str("Inner")])]),
-        ],
+        ast! { Para["Outer"] callout(&[("kind", "info")], ast! { Para["Inner"] }) },
     )
 }
 
@@ -607,131 +500,85 @@ fn with_meta(blocks: Vec<Block>) -> Pandoc {
     let mut doc = doc(blocks);
     doc.meta
         .0
-        .insert("title".into(), MetaValue::MetaInlines(vec![str("Page")]));
+        .insert("title".into(), MetaValue::MetaInlines(ast! { "Page" }));
     doc
 }
 
 #[test]
 fn docusaurus_writes_admonitions_and_mdx_safe_text() {
     let d = SsgDialect::DocusaurusMdx;
-    assert_eq!(
-        ssg(d, vec![titled()]),
-        ":::tip[Use \"this\"]\n\nBody\n\n:::"
-    );
-    assert_eq!(ssg(d, vec![untitled()]), ":::warning\n\nBody\n\n:::");
-    assert_eq!(
-        ssg(d, vec![folded("closed")]),
-        ":::note[More]\n\nBody\n\n:::"
-    );
-    assert_eq!(
-        ssg(d, vec![nested()]),
-        "::::danger\n\nOuter\n\n:::info\n\nInner\n\n:::\n\n::::"
-    );
-    assert_eq!(ssg(d, vec![para(vec![str("{x} <y>")])]), "\\{x\\} \\<y\\>");
-    assert_eq!(
-        ssg_doc(d, with_meta(vec![untitled()])),
-        "---\ntitle: Page\n---\n\n:::warning\n\nBody\n\n:::"
-    );
+    assert_rows! { ssg(d):
+        vec![titled()] => ":::tip[Use \"this\"]\n\nBody\n\n:::";
+        vec![untitled()] => ":::warning\n\nBody\n\n:::";
+        vec![folded("closed")] => ":::note[More]\n\nBody\n\n:::";
+        vec![nested()] => "::::danger\n\nOuter\n\n:::info\n\nInner\n\n:::\n\n::::";
+        vec![para(vec![str("{x} <y>")])] => "\\{x\\} \\<y\\>";
+    }
+    assert_rows! { ssg_doc:
+        d, with_meta(vec![untitled()]) => "---\ntitle: Page\n---\n\n:::warning\n\nBody\n\n:::";
+    }
 }
 
 #[test]
 fn mkdocs_writes_admonitions_with_an_indented_body() {
     let d = SsgDialect::MkDocsMaterial;
-    assert_eq!(
-        ssg(d, vec![titled()]),
-        "!!! tip \"Use &quot;this&quot;\"\n\n    Body"
-    );
-    assert_eq!(ssg(d, vec![untitled()]), "!!! warning\n\n    Body");
-    assert_eq!(
-        ssg(d, vec![folded("closed")]),
-        "??? note \"More\"\n\n    Body"
-    );
-    assert_eq!(
-        ssg(d, vec![folded("open")]),
-        "???+ note \"More\"\n\n    Body"
-    );
-    assert_eq!(
-        ssg(d, vec![nested()]),
-        "!!! danger\n\n    Outer\n\n    !!! info\n\n        Inner"
-    );
-    assert_eq!(
-        ssg_doc(d, with_meta(vec![untitled()])),
-        "---\ntitle: Page\n---\n\n!!! warning\n\n    Body"
-    );
+    assert_rows! { ssg(d):
+        vec![titled()] => "!!! tip \"Use &quot;this&quot;\"\n\n    Body";
+        vec![untitled()] => "!!! warning\n\n    Body";
+        vec![folded("closed")] => "??? note \"More\"\n\n    Body";
+        vec![folded("open")] => "???+ note \"More\"\n\n    Body";
+        vec![nested()] => "!!! danger\n\n    Outer\n\n    !!! info\n\n        Inner";
+    }
+    assert_rows! { ssg_doc:
+        d, with_meta(vec![untitled()]) => "---\ntitle: Page\n---\n\n!!! warning\n\n    Body";
+    }
 }
 
 #[test]
 fn hugo_writes_notice_shortcodes() {
     let d = SsgDialect::Hugo;
-    assert_eq!(
-        ssg(d, vec![titled()]),
-        "{{% notice tip \"Use \\\"this\\\"\" %}}\nBody\n{{% /notice %}}"
-    );
-    assert_eq!(
-        ssg(d, vec![untitled()]),
-        "{{% notice warning %}}\nBody\n{{% /notice %}}"
-    );
-    assert_eq!(
-        ssg(d, vec![folded("open")]),
-        "{{% notice note \"More\" %}}\nBody\n{{% /notice %}}"
-    );
-    assert_eq!(
-        ssg(d, vec![nested()]),
-        "{{% notice warning %}}\nOuter\n\n{{% notice info %}}\nInner\n{{% /notice %}}\n{{% /notice %}}"
-    );
-    assert_eq!(
-        ssg_doc(d, with_meta(vec![untitled()])),
-        "---\ntitle: Page\n---\n\n{{% notice warning %}}\nBody\n{{% /notice %}}"
-    );
+    assert_rows! { ssg(d):
+        vec![titled()] => "{{% notice tip \"Use \\\"this\\\"\" %}}\nBody\n{{% /notice %}}";
+        vec![untitled()] => "{{% notice warning %}}\nBody\n{{% /notice %}}";
+        vec![folded("open")] => "{{% notice note \"More\" %}}\nBody\n{{% /notice %}}";
+        vec![nested()]
+            => "{{% notice warning %}}\nOuter\n\n{{% notice info %}}\nInner\n{{% /notice %}}\n{{% /notice %}}";
+    }
+    assert_rows! { ssg_doc:
+        d, with_meta(vec![untitled()])
+            => "---\ntitle: Page\n---\n\n{{% notice warning %}}\nBody\n{{% /notice %}}";
+    }
 }
 
 #[test]
 fn starlight_writes_asides() {
     let d = SsgDialect::AstroStarlight;
-    assert_eq!(
-        ssg(d, vec![titled()]),
-        ":::tip[Use \"this\"]\n\nBody\n\n:::"
-    );
-    assert_eq!(ssg(d, vec![untitled()]), ":::caution\n\nBody\n\n:::");
-    assert_eq!(
-        ssg(d, vec![folded("closed")]),
-        ":::note[More]\n\nBody\n\n:::"
-    );
-    assert_eq!(
-        ssg(d, vec![nested()]),
-        "::::danger\n\nOuter\n\n:::note\n\nInner\n\n:::\n\n::::"
-    );
-    assert_eq!(
-        ssg_doc(d, with_meta(vec![untitled()])),
-        "---\ntitle: Page\n---\n\n:::caution\n\nBody\n\n:::"
-    );
-    // Starlight reads `.md` files, so the text keeps the gfm escapes.
-    assert_eq!(ssg(d, vec![para(vec![str("{x}")])]), "{x}");
+    assert_rows! { ssg(d):
+        vec![titled()] => ":::tip[Use \"this\"]\n\nBody\n\n:::";
+        vec![untitled()] => ":::caution\n\nBody\n\n:::";
+        vec![folded("closed")] => ":::note[More]\n\nBody\n\n:::";
+        vec![nested()] => "::::danger\n\nOuter\n\n:::note\n\nInner\n\n:::\n\n::::";
+    }
+    assert_rows! { ssg_doc:
+        d, with_meta(vec![untitled()]) => "---\ntitle: Page\n---\n\n:::caution\n\nBody\n\n:::";
+    }
+    assert_rows! { ssg:
+        // Starlight reads `.md` files, so the text keeps the gfm escapes.
+        d, ast! { Para["{x}"] } => "{x}";
+    }
 }
 
 #[test]
 fn myst_writes_directives() {
     let d = SsgDialect::Myst;
-    assert_eq!(
-        ssg(d, vec![titled()]),
-        "```{admonition} Use \"this\"\n:class: tip\n\nBody\n```"
-    );
-    assert_eq!(ssg(d, vec![untitled()]), "```{warning}\nBody\n```");
-    assert_eq!(
-        ssg(d, vec![folded("closed")]),
-        "```{admonition} More\n:class: note dropdown\n\nBody\n```"
-    );
-    assert_eq!(
-        ssg(d, vec![nested()]),
-        "````{danger}\nOuter\n\n```{admonition} Info\n:class: info\n\nInner\n```\n````"
-    );
-    let code = callout(
-        &[("kind", "note")],
-        vec![Block::code_block(
-            Attr::new("", vec!["py".into()], Vec::new()),
-            "x = 1".into(),
-        )],
-    );
+    assert_rows! { ssg(d):
+        vec![titled()] => "```{admonition} Use \"this\"\n:class: tip\n\nBody\n```";
+        vec![untitled()] => "```{warning}\nBody\n```";
+        vec![folded("closed")] => "```{admonition} More\n:class: note dropdown\n\nBody\n```";
+        vec![nested()]
+            => "````{danger}\nOuter\n\n```{admonition} Info\n:class: info\n\nInner\n```\n````";
+    }
+    let code = callout(&[("kind", "note")], ast! { CodeBlock {"" "py"} "x = 1" });
     assert_eq!(ssg(d, vec![code]), "````{note}\n``` py\nx = 1\n```\n````");
     assert_eq!(
         ssg_doc(d, with_meta(vec![untitled()])),
@@ -761,10 +608,7 @@ fn dialect_names_parse() {
 
 #[test]
 fn dialects_write_dollar_math_and_fenced_code() {
-    let blocks = vec![
-        para(vec![Inline::Math(MathType::InlineMath, "x".into())]),
-        Block::code_block(Attr::default(), "code".into()),
-    ];
+    let blocks = ast! { Para[Math InlineMath "x"] CodeBlock "code" };
     for dialect in [
         SsgDialect::DocusaurusMdx,
         SsgDialect::MkDocsMaterial,
@@ -836,38 +680,11 @@ fn nested_callouts_are_safe_on_a_small_stack() {
 
 #[test]
 fn docusaurus_mdx_emits_jsx_class_name_on_generated_html_tags() {
-    let blocks = vec![
-        Block::div(
-            Attr::new("box-id", vec!["notice".into(), "wide".into()], vec![]),
-            vec![Block::Para(vec![
-                Inline::span(
-                    Attr::new("", vec!["badge".into()], vec![]),
-                    vec![Inline::Str("New".into())],
-                ),
-                Inline::Space,
-                Inline::SmallCaps(vec![Inline::Str("Caps".into())]),
-                Inline::Space,
-                Inline::link(
-                    Attr::new("", vec!["cta".into()], vec![]),
-                    vec![Inline::Str("Go".into())],
-                    Target::new("https://example.com", ""),
-                ),
-            ])],
-        ),
-        Block::figure(
-            Attr::new("", vec!["diagram".into()], vec![]),
-            weavon_ast::Caption::default(),
-            vec![Block::Plain(vec![Inline::image(
-                Attr::new(
-                    "",
-                    vec!["hero".into()],
-                    vec![("width".into(), "200".into())],
-                ),
-                vec![Inline::Str("Alt".into())],
-                Target::new("pic.png", ""),
-            )])],
-        ),
-    ];
+    let blocks = ast! {
+        Div {"box-id" "notice" "wide"} [Para[Span {"" "badge"} ["New"] _ SmallCaps["Caps"] _
+            Link {"" "cta"} ["Go"] -> "https://example.com"]]
+        Figure {"" "diagram"} [Plain[Image {"" "hero", "width" = "200"} ["Alt"] -> "pic.png"]]
+    };
     let out = ssg(SsgDialect::DocusaurusMdx, blocks);
     let flat = out.replace('\n', " ");
     assert!(

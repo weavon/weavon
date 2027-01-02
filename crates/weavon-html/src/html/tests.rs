@@ -1,5 +1,7 @@
 use super::*;
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 fn render(blocks: Vec<Block>, options: &WriterOptions) -> Result<Text> {
     let doc = Pandoc {
         meta: Default::default(),
@@ -45,12 +47,12 @@ fn a_cancel_stops_a_list_of_simple_items() {
 fn text_presentation_arrows_match_pandoc() {
     let input = "↔ ↕ ↖ ↩ ↪ ™ ℹ © ® ‼ ⁉ ⌚ ▶ ◀ ☀ ☎ ✔ ✳ ❤ ⤴ ⬆ 〰 〽";
     let expected = "↔\u{fe0e} ↕ ↖ ↩\u{fe0e} ↪ ™ ℹ © ® ‼ ⁉ ⌚ ▶ ◀ ☀ ☎ ✔ ✳ ❤ ⤴ ⬆ 〰 〽";
-    let blocks = vec![
-        Block::Para(vec![Inline::Str("Page ↔ Instagram".into())]),
-        Block::Para(vec![Inline::Str(input.into())]),
-        Block::Para(vec![Inline::Emph(vec![Inline::Str("↔\u{fe0e}".into())])]),
-        Block::Para(vec![Inline::code(Attr::default(), "↔\u{fe0f}".into())]),
-    ];
+    let blocks = ast! {
+        Para["Page ↔ Instagram"]
+        Para[(Inline::Str(input.into()))]
+        Para[Emph["↔\u{fe0e}"]]
+        Para[Code "↔\u{fe0f}"]
+    };
     assert_eq!(
         render(blocks, &WriterOptions::default()).unwrap(),
         format!(
@@ -85,22 +87,13 @@ fn literate_haskell_blocks_keep_bird_tracks_with_or_without_highlighting() {
 fn title_slides_keep_the_final_break() {
     let mut options = WriterOptions::default();
     options.slide_level = Some(2);
-    for (level, expected) in [
-        (
-            1,
-            "<section class=\"title-slide slide level1\">\n<h1>A</h1>\n<p>B</p>\n</section>\n",
-        ),
-        (
-            2,
-            "<section class=\"slide level2\">\n<h2>A</h2>\n<p>B</p>\n</section>",
-        ),
-    ] {
-        let doc = Pandoc {
-            blocks: vec![
-                Block::header(level, Attr::default(), vec![Inline::Str("A".into())]),
-                Block::Para(vec![Inline::Str("B".into())]),
-            ],
-            ..Pandoc::default()
+    for (level, expected) in rows! {
+        1 => "<section class=\"title-slide slide level1\">\n<h1>A</h1>\n<p>B</p>\n</section>\n";
+        2 => "<section class=\"slide level2\">\n<h2>A</h2>\n<p>B</p>\n</section>";
+    } {
+        let doc = doc! {
+            (Block::header(level, Attr::default(), ast! { "A" }))
+            Para["B"]
         };
         let output = write_with_slides(
             &doc,
@@ -116,17 +109,10 @@ fn title_slides_keep_the_final_break() {
 
 #[test]
 fn dropped_raw_nodes_are_reported_in_order() {
-    let raw = |text: &str| Inline::raw_inline(Format::new("tex"), text.into());
-    let doc = Pandoc {
-        blocks: vec![
-            Block::raw_block(Format::new("latex"), "ä\n".into()),
-            Block::Plain(vec![raw("x")]),
-            Block::BlockQuote(vec![
-                Block::Para(vec![raw("y")]),
-                Block::Para(vec![Inline::Str("Z".into()), raw("z")]),
-            ]),
-        ],
-        ..Pandoc::default()
+    let doc = doc! {
+        RawBlock "latex" "ä\n"
+        Plain[RawInline "tex" "x"]
+        BlockQuote[Para[RawInline "tex" "y"] Para["Z" RawInline "tex" "z"]]
     };
     let mut context = Context::pure();
     let output = write(
@@ -136,16 +122,14 @@ fn dropped_raw_nodes_are_reported_in_order() {
         Version::Html5,
     )
     .unwrap();
-    assert_eq!(output, "<blockquote>\n<p>Z</p>\n</blockquote>");
-    assert_eq!(
-        context.log(),
-        [
-            LogMessage::BlockNotRendered(r#"RawBlock (Format "latex") "\228\n""#.into()),
-            LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "x""#.into()),
-            LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "y""#.into()),
-            LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "z""#.into()),
-        ]
-    );
+    assert_rows! {
+        output => "<blockquote>\n<p>Z</p>\n</blockquote>";
+        context.log()
+            => [LogMessage::BlockNotRendered(r#"RawBlock (Format "latex") "\228\n""#.into()),
+                LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "x""#.into()),
+                LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "y""#.into()),
+                LogMessage::InlineNotRendered(r#"RawInline (Format "tex") "z""#.into())];
+    }
 }
 
 #[test]
@@ -161,7 +145,7 @@ fn abbreviation_preserves_attributes_and_nests_special_classes() {
     );
     let span = Inline::span(attr, vec![Inline::Str("Dr.".into())]);
     assert_eq!(
-        render(vec![Block::Para(vec![span])], &options).unwrap(),
+        render(ast! { Para[span] }, &options).unwrap(),
         r#"<p><abbr id="name" class="last first" title="Doctor"><kbd>Dr.</kbd></abbr></p>"#,
     );
 }
@@ -172,16 +156,12 @@ fn media_links_use_plain_labels_and_keep_size_attributes() {
     options.wrap_text = WrapOption::WrapNone;
     let video = Inline::image(
         Attr::new("clip", vec![], vec![("width".into(), "24px".into())]),
-        vec![Inline::Emph(vec![Inline::Str("Show clip".into())])],
+        ast! { Emph["Show clip"] },
         Target::new("a.MP4?x=1&y=2#t=1", "Clip"),
     );
     let audio = Inline::image(Attr::default(), vec![], Target::new("b.oga", ""));
     assert_eq!(
-        render(
-            vec![Block::Para(vec![video]), Block::Para(vec![audio])],
-            &options
-        )
-        .unwrap(),
+        render(ast! { Para[video] Para[audio] }, &options).unwrap(),
         concat!(
             r#"<p><video src="a.MP4?x=1&amp;y=2#t=1" title="Clip" id="clip" width="24" controls=""><a href="a.MP4?x=1&amp;y=2#t=1">Show clip</a></video></p>"#,
             "\n",
@@ -321,14 +301,12 @@ fn a_caption_of_two_blocks_repeats_the_joined_alt_text() {
         )
         .unwrap()
     };
-    assert_eq!(
-        html("ab"),
-        "<figure>\n<img src=\"i.png\" alt=\"ab\" />\n<figcaption aria-hidden=\"true\">a\nb</figcaption>\n</figure>"
-    );
-    assert_eq!(
-        html("a"),
-        "<figure>\n<img src=\"i.png\" alt=\"a\" />\n<figcaption>a\nb</figcaption>\n</figure>"
-    );
+    assert_rows! { html:
+        "ab"
+            => "<figure>\n<img src=\"i.png\" alt=\"ab\" />\n<figcaption aria-hidden=\"true\">a\nb</figcaption>\n</figure>";
+        "a"
+            => "<figure>\n<img src=\"i.png\" alt=\"a\" />\n<figcaption>a\nb</figcaption>\n</figure>";
+    }
 }
 
 // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> with `--citeproc -M link-citations=true`: `-t html` gives
@@ -339,7 +317,7 @@ fn citation_links_to_entries_get_a_role_in_html5() {
     let link = |url: &str| {
         Inline::link(
             Attr::default(),
-            vec![Inline::Str("x".into())],
+            ast! { "x" },
             weavon_ast::Target::new(url, ""),
         )
     };
@@ -388,10 +366,7 @@ fn a_huge_heading_level_is_an_output_limit_error() {
     let heading = |level| Block::header(level, Attr::default(), vec![Inline::Str("h".into())]);
     let mut options = WriterOptions::default();
     options.number_sections = true;
-    let doc = Pandoc {
-        meta: Default::default(),
-        blocks: vec![heading(1), heading(i64::MAX)],
-    };
+    let doc = doc! { Header 1 ["h"] heading(i64::MAX) };
     let error = write(&doc, &options, &mut Context::pure(), Version::Html5).unwrap_err();
     assert!(error.to_string().contains("output limit"), "{error}");
 }
@@ -491,21 +466,8 @@ fn nested(kind: &str, levels: usize) -> Vec<Block> {
             "ordered" => Block::ordered_list(ListAttributes::default(), vec![vec![inner]]),
             "deflist" => Block::DefinitionList(vec![(text(), vec![vec![inner]])]),
             "figure" => Block::figure(Attr::default(), Caption::default(), vec![inner]),
-            "table" => Block::Table(Box::new(weavon_ast::Table {
-                col_specs: vec![weavon_ast::ColSpec::default()].into(),
-                bodies: vec![weavon_ast::TableBody {
-                    body: vec![weavon_ast::Row {
-                        cells: vec![weavon_ast::Cell {
-                            content: vec![inner],
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })),
-            _ => para(vec![Inline::Note(vec![inner])]),
+            "table" => table! { [AlignDefault], body: vec![row![cell!(ast!(inner))]] },
+            _ => para(ast! { Note[inner] }),
         }
     };
     let inline_kind = |inner: Inline| -> Inline {
@@ -527,10 +489,7 @@ fn nested(kind: &str, levels: usize) -> Vec<Block> {
             block = block_kind(block);
         }
         if kind == "div-in-quote" {
-            return vec![Block::BlockQuote(vec![Block::div(
-                Attr::default(),
-                vec![block],
-            )])];
+            return ast! { BlockQuote[Div[block]] };
         }
         return vec![block];
     }
@@ -642,10 +601,7 @@ fn a_div_chain_with_a_div_first_walks_each_div_once() {
             .spawn(move || {
                 let mut block = Block::Para(vec![Inline::Str("x".into())]);
                 for _ in 0..levels {
-                    block = Block::div(
-                        Attr::default(),
-                        vec![block, Block::Para(vec![Inline::Str("p".into())])],
-                    );
+                    block = Block::div(Attr::default(), ast! { block Para["p"] });
                 }
                 let doc = Pandoc {
                     meta: Default::default(),
@@ -685,11 +641,7 @@ fn a_heading_chain_gets_its_section_spans_once() {
             .spawn(move || {
                 let blocks: Vec<Block> = (1..=levels)
                     .map(|level| {
-                        Block::header(
-                            i64::try_from(level).unwrap(),
-                            Attr::default(),
-                            vec![Inline::Str("h".into())],
-                        )
+                        Block::header(i64::try_from(level).unwrap(), Attr::default(), ast! { "h" })
                     })
                     .collect();
                 let doc = Pandoc {
@@ -845,24 +797,13 @@ fn native_html_keeps_explicit_scope_on_table_headers() {
                 .map(|value| ("scope".into(), value.into()))
                 .collect(),
         ),
-        content: vec![Block::Plain(vec![Inline::Str(Text::new(text))])],
+        content: ast! { Plain[(Inline::Str(Text::new(text)))] },
         ..Default::default()
     };
-    let table = Block::Table(Box::new(weavon_ast::Table {
-        col_specs: vec![weavon_ast::ColSpec::default(); 3].into(),
-        bodies: vec![weavon_ast::TableBody {
-            body: vec![weavon_ast::Row {
-                cells: vec![
-                    cell("EU", None),
-                    cell("Germany", Some("ROW")),
-                    cell("Berlin", None),
-                ],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }],
-        ..Default::default()
-    }));
+    let table = table! {
+        vec![weavon_ast::ColSpec::default(); 3], body: vec![row![cell("EU", None),
+            cell("Germany", Some("ROW")), cell("Berlin", None)]]
+    };
     let native = render_native(vec![table.clone()]);
     assert!(
         native.contains(r#"<th scope="ROW">Germany</th>"#),
@@ -898,7 +839,7 @@ fn text_para(text: &str) -> Block {
 fn native_callouts_are_aside_elements() {
     let titled = callout_div(
         &[("kind", "warning"), ("title", "Be <careful>")],
-        vec![text_para("Body")],
+        ast! { Para["Body"] },
     );
     assert_eq!(
         render_native(vec![titled]),
@@ -927,7 +868,7 @@ fn native_callouts_that_fold_are_details_elements() {
     for (collapse, open) in [("open", " open"), ("closed", "")] {
         let block = callout_div(
             &[("kind", "recipe"), ("collapse", collapse)],
-            vec![text_para("Body")],
+            ast! { Para["Body"] },
         );
         assert_eq!(
             render_native(vec![block]),
@@ -939,7 +880,7 @@ fn native_callouts_that_fold_are_details_elements() {
         );
     }
     // A nested callout renders inside the body of the outer callout.
-    let inner = callout_div(&[("kind", "note")], vec![text_para("In")]);
+    let inner = callout_div(&[("kind", "note")], ast! { Para["In"] });
     let outer = callout_div(&[("kind", "tip"), ("collapse", "closed")], vec![inner]);
     let html = render_native(vec![outer]);
     assert!(html.contains("<div class=\"callout-body\">\n<aside class=\"callout callout-note\""));
@@ -957,15 +898,14 @@ fn native_tracked_changes_are_ins_and_del_elements() {
                     .map(|(key, value)| (Text::new(key), Text::new(value)))
                     .collect(),
             ),
-            vec![Inline::Str("w".into())],
+            ast! { "w" },
         )
     };
     let blocks = || {
-        vec![Block::Para(vec![
-            span("insertion", &[("author", "Ann"), ("date", "2026-01-02")]),
-            span("deletion", &[("author", "Bo")]),
-            span("mark", &[]),
-        ])]
+        ast! {
+            Para[span("insertion", &[("author", "Ann"), ("date", "2026-01-02")])
+                span("deletion", &[("author", "Bo")]) span("mark", &[])]
+        }
     };
     assert_eq!(
         render_native(blocks()),
@@ -984,7 +924,7 @@ fn compat_mode_keeps_the_pandoc_output_of_callouts() {
     let block = || {
         callout_div(
             &[("kind", "tip"), ("title", "T"), ("collapse", "open")],
-            vec![text_para("Body")],
+            ast! { Para["Body"] },
         )
     };
     let compat = render_mode(vec![block()], weavon_core::CompatMode::Pandoc);
@@ -1050,32 +990,11 @@ fn native_callouts_and_changes_are_safe_on_a_small_stack() {
 
 #[test]
 fn live_html_emission_matches_recorded_and_doc_layout() {
-    let blocks = vec![
-        Block::Para(vec![
-            Inline::Str("adjacent".into()),
-            Inline::Str("".into()),
-            Inline::Str("words".into()),
-            Inline::Space,
-            Inline::Str("a&b<c>".into()),
-            Inline::Space,
-            Inline::Str("café".into()),
-            Inline::SoftBreak,
-            Inline::Str("日本語".into()),
-            Inline::Space,
-            Inline::Str("two  spaces".into()),
-            Inline::Space,
-            Inline::Emph(vec![
-                Inline::Str("emph".into()),
-                Inline::Space,
-                Inline::Str("tail".into()),
-            ]),
-            Inline::Str(".".into()),
-        ]),
-        Block::code_block(
-            Attr::new("", vec!["python".into()], vec![]),
-            "def f(x):\n    return x + 1\n".into(),
-        ),
-    ];
+    let blocks = ast! {
+        Para["adjacent" "" "words" _ "a&b<c>" _ "café" SoftBreak "日本語" _ "two  spaces" _
+            Emph["emph" _ "tail"] "."]
+        CodeBlock {"" "python"} "def f(x):\n    return x + 1\n"
+    };
     let doc = Pandoc {
         blocks,
         ..Pandoc::default()
@@ -1120,23 +1039,10 @@ fn live_html_emission_matches_recorded_and_doc_layout() {
 
 #[test]
 fn image_element_matches_uppercase_data_scheme_case_insensitively() {
-    let doc = Pandoc {
-        meta: Default::default(),
-        blocks: vec![Block::Para(vec![
-            Inline::image(
-                Attr::new("", vec!["inline-svg".into()], vec![]),
-                vec![],
-                Target::new(
-                    "DATA:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==",
-                    "",
-                ),
-            ),
-            Inline::image(
-                Attr::default(),
-                vec![],
-                Target::new("DATA:video/mp4;base64,AAAA", ""),
-            ),
-        ])],
+    let doc = doc! {
+        Para[Image {"" "inline-svg"}
+            [] -> "DATA:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg=="
+            Image[] -> "DATA:video/mp4;base64,AAAA"]
     };
     let mut ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
     let out = write(&doc, &WriterOptions::default(), &mut ctx, Version::Html5).unwrap();
@@ -1147,31 +1053,11 @@ fn image_element_matches_uppercase_data_scheme_case_insensitively() {
 
 #[test]
 fn javascript_email_obfuscation_escapes_script_and_string_breakouts() {
-    let doc = Pandoc {
-        meta: Default::default(),
-        blocks: vec![Block::Para(vec![Inline::link(
-            Attr::new(
-                "id'</script>",
-                vec![
-                    "x');/*break*/('".into(),
-                    "</script><img src=x>".into(),
-                    "line\u{2028}sep\u{2029}end".into(),
-                ],
-                vec![
-                    ("title".into(), "a'\\</script>\u{2028}\u{2029}b".into()),
-                    ("bad\"'><script".into(), "val".into()),
-                    ("a\nb'".into(), "val".into()),
-                ],
-            ),
-            vec![
-                Inline::Str("mail".into()),
-                Inline::raw_inline(
-                    weavon_ast::Format::new("html"),
-                    "<!-- <script></script></noscript><img src=x>".into(),
-                ),
-            ],
-            Target::new("mailto:user@example.org", ""),
-        )])],
+    let doc = doc! {
+        Para[Link {"id'</script>" "x');/*break*/('" "</script><img src=x>"
+            "line\u{2028}sep\u{2029}end", "title" = "a'\\</script>\u{2028}\u{2029}b",
+            "bad\"'><script" = "val", "a\nb'" = "val"}
+            ["mail" RawInline "html" "<!-- <script></script></noscript><img src=x>"] -> "mailto:user@example.org"]
     };
     let mut options = WriterOptions::default();
     options.email_obfuscation = weavon_core::ObfuscationMethod::JavascriptObfuscation;

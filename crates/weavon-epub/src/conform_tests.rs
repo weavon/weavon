@@ -8,6 +8,8 @@ use weavon_core::{CompatMode, Context, HtmlMathMethod, LogMessage, PureHost, Wri
 
 use super::native_tests::{Book, heading, para, titled};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 struct Source {
     doc: Pandoc,
     options: WriterOptions,
@@ -235,22 +237,16 @@ fn deep_raw_html_stays_well_formed() {
 
 #[test]
 fn links_go_to_places_that_the_book_has() {
-    let link = |url: &str| {
-        Block::Para(vec![Inline::link(
-            Attr::default(),
-            vec![Inline::Str("go".into())],
-            Target::new(url, ""),
-        )])
-    };
-    let mut source = Source::new(vec![
-        heading("one", "One"),
-        link("#two"),
-        raw("<a href='#two'>raw</a> <a href='ch002.xhtml#two'>file</a>"),
-        link("other.html"),
-        link("#nowhere"),
-        link("file:///etc/hosts"),
-        heading("two", "Two"),
-    ]);
+    let link = |url: &str| Block::Para(ast! { Link["go"] -> (url, "") });
+    let mut source = Source::new(ast! {
+        heading("one", "One")
+        link("#two")
+        RawBlock "html" "<a href='#two'>raw</a> <a href='ch002.xhtml#two'>file</a>"
+        link("other.html")
+        link("#nowhere")
+        link("file:///etc/hosts")
+        heading("two", "Two")
+    });
     let book = source.write("epub3");
     let page = book.part("text/ch001.xhtml");
     assert_eq!(
@@ -312,14 +308,7 @@ q { background: url("../media/file2.png") }"#
 
 #[test]
 fn identifiers_and_their_links_change_together() {
-    let mut source = Source::new(vec![
-        heading("a:b", "One"),
-        Block::Para(vec![Inline::link(
-            Attr::default(),
-            vec![Inline::Str("up".into())],
-            Target::new("#a:b", ""),
-        )]),
-    ]);
+    let mut source = Source::new(ast! { heading("a:b", "One") Para[Link["up"] -> "#a:b"] });
     let book = source.write("epub2");
     let page = book.part("text/ch001.xhtml");
     assert!(page.contains("id=\"a_3ab\""), "{page}");
@@ -334,15 +323,15 @@ fn a_missing_image_leaves_its_description() {
     let image = || {
         Inline::image(
             Attr::default(),
-            vec![Inline::Str("Chart".into())],
+            ast! { "Chart" },
             Target::new("gone.png", ""),
         )
     };
-    let mut source = Source::new(vec![
-        heading("one", "One"),
-        Block::Para(vec![Inline::Str("See".into()), Inline::Space, image()]),
-        raw("<figure><img src=gone.png alt=Bars><figcaption>Sales</figcaption></figure>"),
-    ]);
+    let mut source = Source::new(ast! {
+        heading("one", "One")
+        Para["See" _ image()]
+        RawBlock "html" "<figure><img src=gone.png alt=Bars><figcaption>Sales</figcaption></figure>"
+    });
     let page = source.write("epub3").part("text/ch001.xhtml");
     assert!(page.contains("<p>See Chart</p>"), "{page}");
     assert!(
@@ -396,13 +385,7 @@ fn missing_figure(alt: Option<&str>, caption: Vec<Inline>) -> Block {
 #[test]
 fn a_figure_with_a_missing_image_shows_its_text_once() {
     let words = |text: &str| Inline::Str(text.into());
-    let emphasis = vec![
-        words("A"),
-        Inline::Space,
-        Inline::Emph(vec![words("big")]),
-        Inline::Space,
-        words("chart"),
-    ];
+    let emphasis = ast! { "A" _ Emph["big"] _ "chart" };
     let math = Inline::Math(MathType::InlineMath, "x^2".into());
     let note = Inline::Note(vec![Block::Para(vec![words("Source.")])]);
     for format in ["epub2", "epub3"] {
@@ -411,7 +394,7 @@ fn a_figure_with_a_missing_image_shows_its_text_once() {
             (Some("Bars"), emphasis.clone(), "Bars |A big chart"),
             (Some("A big"), emphasis.clone(), "A big |A big chart"),
             (Some(" A  big\nchart"), emphasis.clone(), "|A big chart"),
-            (None, vec![words("Sales"), note.clone()], "|Sales1"),
+            (None, ast! { "Sales" (note.clone()) }, "|Sales1"),
         ] {
             let mut source = Source::new(vec![missing_figure(alt, caption), para("End.")]);
             let page = source.write(format).part("text/ch001.xhtml");
@@ -515,25 +498,13 @@ fn a_figure_of_raw_html_loses_no_text_of_a_missing_image() {
 fn a_hidden_caption_with_other_text_does_not_replace_a_missing_image() {
     let caption = "Formula <span class=math>x</span>";
     let math = "Area <math><mi>x</mi></math>";
-    for (alt, caption, text) in [
-        ("B", "A", "B A"),
-        (
-            "Important description",
-            caption,
-            "Important description Formula x",
-        ),
-        (
-            "Formula of the area",
-            caption,
-            "Formula of the area Formula x",
-        ),
-        (
-            "Important description",
-            math,
-            "Important description Area x",
-        ),
-        ("Area x", math, "Area x"),
-    ] {
+    for (alt, caption, text) in rows! {
+        "B", "A" => "B A";
+        "Important description", caption => "Important description Formula x";
+        "Formula of the area", caption => "Formula of the area Formula x";
+        "Important description", math => "Important description Area x";
+        "Area x", math => "Area x";
+    } {
         for (open, close) in [
             ("<figcaption aria-hidden=true>", "</figcaption></figure>"),
             ("<div class=figcaption aria-hidden=true>", "</div></figure>"),
@@ -575,17 +546,12 @@ fn a_caption_that_readers_do_not_show_does_not_replace_a_missing_image() {
 #[test]
 fn the_caption_of_a_missing_image_keeps_its_attributes() {
     let caption = "id=\"fig1\" class=\"figcaption cap\" lang=\"fr\"";
-    for (format, element, start, end) in [
-        (
-            "epub3",
-            "figcaption",
-            "<figcaption ",
-            "</figcaption></figure>",
-        ),
-        ("epub2", "figcaption", "<div ", "</div></div>"),
-        ("epub3", "div", "<div ", "</div></figure>"),
-        ("epub2", "div", "<div ", "</div></div>"),
-    ] {
+    for (format, element, start, end) in rows! {
+        "epub3", "figcaption", "<figcaption " => "</figcaption></figure>";
+        "epub2", "figcaption", "<div " => "</div></div>";
+        "epub3", "div", "<div " => "</div></figure>";
+        "epub2", "div", "<div " => "</div></div>";
+    } {
         let hidden = if format == "epub3" {
             " aria-hidden=\"true\""
         } else {
