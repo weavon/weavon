@@ -2,8 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::Pandoc;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, default_extensions};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -19,41 +21,16 @@ fn read_muse(input: &str) -> TestResult<Pandoc> {
 #[test]
 fn nested_and_interleaved_regions_match_pandoc_rules() -> TestResult {
     let nested_same = read_muse("<quote>\n<quote>\na\n</quote>\n</quote>\n")?;
-    assert_eq!(
-        nested_same.blocks,
-        vec![Block::BlockQuote(vec![Block::BlockQuote(vec![
-            Block::Para(vec![Inline::Str("a".into())])
-        ])])]
-    );
+    assert_rows! { nested_same.blocks => ast! { BlockQuote[BlockQuote[Para["a"]]] }; }
 
     let interleaved = read_muse("<quote>\n<center>\na\n</quote>\n</center>\n")?;
-    assert_eq!(
-        interleaved.blocks,
-        vec![
-            Block::Para(vec![Inline::Str("<quote>".into())]),
-            Block::Para(vec![
-                Inline::Str("a".into()),
-                Inline::SoftBreak,
-                Inline::Str("</quote>".into()),
-            ]),
-        ]
-    );
+    assert_rows! { interleaved.blocks => ast! { Para["<quote>"] Para["a" SoftBreak "</quote>"] }; }
 
     let outer_preserved = read_muse("<center>\n<quote>\n</center>\n</quote>\n</center>\n")?;
-    assert_eq!(
-        outer_preserved.blocks,
-        vec![Block::BlockQuote(vec![Block::Para(vec![Inline::Str(
-            "</center>".into()
-        )])])]
-    );
+    assert_rows! { outer_preserved.blocks => ast! { BlockQuote[Para["</center>"]] }; }
 
     let indented = read_muse("<quote>\n <quote>\na\n </quote>\n</quote>\n")?;
-    assert_eq!(
-        indented.blocks,
-        vec![Block::BlockQuote(vec![Block::BlockQuote(vec![
-            Block::Para(vec![Inline::Str("a".into())])
-        ])])]
-    );
+    assert_rows! { indented.blocks => ast! { BlockQuote[BlockQuote[Para["a"]]] }; }
 
     Ok(())
 }

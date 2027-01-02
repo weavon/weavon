@@ -13,36 +13,19 @@ fn plain(text: &str) -> Block {
 
 #[test]
 fn t2t_writer_separates_rule_from_plain_like_pandoc() -> TestResult {
-    assert_eq!(
-        write("t2t", vec![plain("a"), Block::HorizontalRule])?,
-        format!("a\n\n{RULE}\n")
-    );
-    assert_eq!(
-        write("t2t", vec![plain("a"), Block::HorizontalRule, plain("b")])?,
-        format!("a\n\n{RULE}\n\nb\n")
-    );
-    assert_eq!(
-        write(
-            "t2t",
-            vec![Block::BlockQuote(vec![plain("a"), Block::HorizontalRule])]
-        )?,
-        format!("a\n\n{RULE}\n")
-    );
+    assert_rows! { write("t2t")?:
+        ast! { Plain["a"] HorizontalRule } => format!("a\n\n{RULE}\n");
+        ast! { Plain["a"] HorizontalRule Plain["b"] } => format!("a\n\n{RULE}\n\nb\n");
+        ast! { BlockQuote[Plain["a"] HorizontalRule] } => format!("a\n\n{RULE}\n");
+    }
     Ok(())
 }
 
 #[test]
 fn t2t_writer_keeps_other_spacing_around_rule() -> TestResult {
-    assert_eq!(write("t2t", vec![plain("a"), plain("b")])?, "a\nb\n");
-    assert_eq!(
-        write(
-            "t2t",
-            vec![
-                Block::Para(vec![Inline::Str("a".into())]),
-                Block::HorizontalRule
-            ]
-        )?,
-        format!("a\n\n\n{RULE}\n")
-    );
+    assert_rows! { write("t2t")?:
+        vec![plain("a"), plain("b")] => "a\nb\n";
+        ast! { Para["a"] HorizontalRule } => format!("a\n\n\n{RULE}\n");
+    }
     Ok(())
 }

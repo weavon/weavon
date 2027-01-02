@@ -22,43 +22,17 @@ fn words(text: &str) -> Vec<Inline> {
 
 #[test]
 fn muse_writer_puts_a_word_with_a_double_colon_in_verbatim_like_pandoc() -> TestResult {
-    let cases = [
-        (
-            vec![Block::Para(words("a :: b"))],
-            "a <verbatim>::</verbatim> b\n",
-        ),
-        (vec![Block::Para(words("::"))], "<verbatim>::</verbatim>\n"),
-        (
-            vec![Block::Para(words("a::b"))],
-            "<verbatim>a::b</verbatim>\n",
-        ),
-        (
-            vec![Block::Para(words("a ::: b"))],
-            "a <verbatim>:::</verbatim> b\n",
-        ),
-        (
-            vec![Block::Para(words("a:: b"))],
-            "<verbatim>a::</verbatim> b\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![Block::Plain(words("a :: b"))]])],
-            " - a <verbatim>::</verbatim> b\n",
-        ),
-        (
-            vec![Block::header(1, Default::default(), words("a :: b"))],
-            "* a <verbatim>::</verbatim> b\n",
-        ),
-        (
-            vec![Block::Para(vec![
-                s("a"),
-                Inline::Space,
-                Inline::Emph(vec![s("::")]),
-            ])],
-            "a *<verbatim>::</verbatim>*\n",
-        ),
-    ];
-    for (blocks, expected) in cases {
-        assert_eq!(write("muse", blocks)?, expected);
+    assert_rows! { write("muse")?:
+        vec![Block::Para(words("a :: b"))] => "a <verbatim>::</verbatim> b\n";
+        vec![Block::Para(words("::"))] => "<verbatim>::</verbatim>\n";
+        vec![Block::Para(words("a::b"))] => "<verbatim>a::b</verbatim>\n";
+        vec![Block::Para(words("a ::: b"))] => "a <verbatim>:::</verbatim> b\n";
+        vec![Block::Para(words("a:: b"))] => "<verbatim>a::</verbatim> b\n";
+        ast! { BulletList[[(Block::Plain(words("a :: b")))]] }
+            => " - a <verbatim>::</verbatim> b\n";
+        vec![Block::header(1, Default::default(), words("a :: b"))]
+            => "* a <verbatim>::</verbatim> b\n";
+        ast! { Para["a" _ Emph["::"]] } => "a *<verbatim>::</verbatim>*\n";
     }
     Ok(())
 }

@@ -3,6 +3,8 @@
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn string(text: impl Into<weavon_ast::Text>) -> Inline {
@@ -58,9 +60,7 @@ mod time {
     }
 
     fn paragraphs(count: usize) -> Vec<Vec<Block>> {
-        (0..count)
-            .map(|_| vec![Block::Para(vec![string("x")])])
-            .collect()
+        (0..count).map(|_| ast! { Para["x"] }).collect()
     }
 
     #[test]
@@ -74,41 +74,16 @@ mod time {
         });
         let definitions = paragraphs(3000)
             .into_iter()
-            .map(|cell| (vec![string("t")], vec![cell]))
+            .map(|cell| (ast! { "t" }, vec![cell]))
             .collect();
-        let cases = [
-            (
-                "icml",
-                "list",
-                with_long_style_name(Block::BulletList(paragraphs(3000))),
-            ),
-            (
-                "icml",
-                "terms",
-                with_long_style_name(Block::DefinitionList(definitions)),
-            ),
-            (
-                "xml",
-                "headers",
-                Block::div(Attr::default(), headers.collect()),
-            ),
-            (
-                "context",
-                "string",
-                Block::Para(vec![string("\\".repeat(1 << 20))]),
-            ),
-            (
-                "texinfo",
-                "string",
-                Block::Para(vec![string("@".repeat(1 << 20))]),
-            ),
-            (
-                "bbcode",
-                "string",
-                Block::Para(vec![string("—".repeat(1 << 20))]),
-            ),
-        ];
-        for (format, name, block) in cases {
+        for (format, name, block) in rows! {
+            "icml", "list" => with_long_style_name(Block::BulletList(paragraphs(3000)));
+            "icml", "terms" => with_long_style_name(Block::DefinitionList(definitions));
+            "xml", "headers" => Block::div(Attr::default(), headers.collect());
+            "context", "string" => Block::Para(vec![string("\\".repeat(1 << 20))]);
+            "texinfo", "string" => Block::Para(vec![string("@".repeat(1 << 20))]);
+            "bbcode", "string" => Block::Para(vec![string("—".repeat(1 << 20))]);
+        } {
             let doc = document(block);
             let limited = seconds(format, &doc, 256)?;
             let complete = seconds(format, &doc, NO_LIMIT)?;

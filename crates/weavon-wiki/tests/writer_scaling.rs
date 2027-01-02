@@ -12,23 +12,19 @@ use std::time::{Duration, Instant};
 use weavon_ast::{Block, Inline, ListAttributes, Pandoc};
 use weavon_core::{Context, Writer, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const DEPTH: usize = 4_500;
 
 const FORMATS: [&str; 5] = ["dokuwiki", "mediawiki", "jira", "xwiki", "zimwiki"];
 
 type List = fn(Vec<Block>) -> Block;
 
-const LISTS: [(List, &str); 3] = [
-    (|item| Block::BulletList(vec![item]), "bullets"),
-    (
-        |item| Block::ordered_list(ListAttributes::default(), vec![item]),
-        "numbers",
-    ),
-    (
-        |item| Block::DefinitionList(vec![(text("t"), vec![item])]),
-        "definitions",
-    ),
-];
+const LISTS: [(List, &str); 3] = rows! {
+    |item| Block::BulletList(vec![item]) => "bullets";
+    |item| Block::ordered_list(ListAttributes::default(), vec![item]) => "numbers";
+    |item| Block::DefinitionList(vec![(text("t"), vec![item])]) => "definitions";
+};
 
 fn text(word: &str) -> Vec<Inline> {
     vec![Inline::Str(word.into())]

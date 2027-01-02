@@ -2,7 +2,7 @@
 //! ends the document only when the code itself ends with a line break, as
 //! <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 
-use weavon_ast::{Attr, Block, Inline};
+use weavon_ast::{Attr, Block};
 
 use super::{TestResult, written};
 
@@ -20,37 +20,20 @@ fn line(text: &str) -> String {
 #[test]
 fn ansi_writer_ends_code_without_line_break_at_document_end_like_pandoc() -> TestResult {
     let x = line("x");
-    assert_eq!(written("ansi", vec![code("x")])?, format!("    {x}{END}"));
-    assert_eq!(
-        written("ansi", vec![code("x\ny")])?,
-        format!("    {x}\n    {}{END}", line("y"))
-    );
-    assert_eq!(
-        written(
-            "ansi",
-            vec![Block::Para(vec![Inline::Str("a".into())]), code("x")]
-        )?,
-        format!("a\n\n    {x}{END}")
-    );
-    assert_eq!(
-        written("ansi", vec![Block::BulletList(vec![vec![code("x")]])])?,
-        format!("• {x}{END}")
-    );
-    assert_eq!(
-        written(
-            "ansi",
-            vec![Block::Div(Box::new((Attr::default(), vec![code("x")])))]
-        )?,
-        format!("    {x}{END}")
-    );
+    assert_rows! { written("ansi")?:
+        vec![code("x")] => format!("    {x}{END}");
+        ast! { CodeBlock "x\ny" } => format!("    {x}\n    {}{END}", line("y"));
+        ast! { Para["a"] CodeBlock "x" } => format!("a\n\n    {x}{END}");
+        ast! { BulletList[[CodeBlock "x"]] } => format!("• {x}{END}");
+        ast! { Div[CodeBlock "x"] } => format!("    {x}{END}");
+    }
     Ok(())
 }
 
 #[test]
 fn ansi_writer_keeps_empty_line_after_code_ending_with_line_break() -> TestResult {
-    assert_eq!(
-        written("ansi", vec![code("x\n")])?,
-        format!("    {}\n\u{1b}[0m{END}", line("x"))
-    );
+    assert_rows! { written("ansi")?:
+        ast! { CodeBlock "x\n" } => format!("    {}\n\u{1b}[0m{END}", line("x"));
+    }
     Ok(())
 }

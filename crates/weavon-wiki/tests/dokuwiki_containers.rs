@@ -6,6 +6,8 @@ use weavon_ast::{
 };
 use weavon_core::{Context, Output, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(blocks: Vec<Block>) -> TestResult<String> {
@@ -65,112 +67,43 @@ fn note_in(value: &str, note: &str) -> Block {
 
 #[test]
 fn headings_in_quotes_and_list_items_match_pandoc() -> TestResult {
-    let cases = [
-        (
-            vec![Block::BlockQuote(vec![heading(2, "a")])],
-            "===== a =====\n",
-        ),
-        (
-            vec![Block::BlockQuote(vec![heading(1, "")])],
-            "======  ======\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![heading(2, "a")]])],
-            "  * <WRAP>\n===== a =====\n\n</WRAP>\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![heading(2, "")]])],
-            "  * <WRAP>\n=====  =====\n\n</WRAP>\n",
-        ),
-        (
-            vec![ordered(1, vec![vec![para("p"), heading(3, "a")]])],
-            "  - <WRAP>\np\n==== a ====\n\n</WRAP>\n",
-        ),
-        (
-            vec![Block::DefinitionList(vec![(
-                text("t"),
-                vec![vec![heading(2, "a")]],
-            )])],
-            "  * **t** <WRAP>\n===== a =====\n\n</WRAP>\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![Block::BlockQuote(vec![
-                para("p"),
-                heading(2, "a"),
-            ])]])],
-            "  * <WRAP>\n> p\n===== a =====\n\n</WRAP>\n",
-        ),
-        (
-            vec![
-                Block::div(
-                    Attr::default(),
-                    vec![Block::BlockQuote(vec![heading(2, "a")])],
-                ),
-                para("z"),
-            ],
-            "===== a =====\n\n\nz\n",
-        ),
-    ];
+    let cases = rows! {
+        ast! { BlockQuote[heading(2, "a")] } => "===== a =====\n";
+        ast! { BlockQuote[heading(1, "")] } => "======  ======\n";
+        ast! { BulletList[[heading(2, "a")]] } => "  * <WRAP>\n===== a =====\n\n</WRAP>\n";
+        ast! { BulletList[[heading(2, "")]] } => "  * <WRAP>\n=====  =====\n\n</WRAP>\n";
+        vec![ordered(1, vec![vec![para("p"), heading(3, "a")]])]
+            => "  - <WRAP>\np\n==== a ====\n\n</WRAP>\n";
+        vec![Block::DefinitionList(vec![(text("t"), vec![vec![heading(2, "a")]])])]
+            => "  * **t** <WRAP>\n===== a =====\n\n</WRAP>\n";
+        ast! { BulletList[[BlockQuote[para("p") heading(2, "a")]]] }
+            => "  * <WRAP>\n> p\n===== a =====\n\n</WRAP>\n";
+        ast! { Div[BlockQuote[heading(2, "a")]] para("z") } => "===== a =====\n\n\nz\n";
+    };
     check(cases)
 }
 
 #[test]
 fn quote_marks_follow_pandoc_into_lists_rules_and_notes() -> TestResult {
-    let cases = [
-        (
-            vec![Block::BlockQuote(vec![
-                Block::BulletList(vec![vec![para("p")], vec![plain("q")]]),
-                Block::code_block(Attr::default(), "c".into()),
-            ])],
-            ">   * > p\n>   * q\n\n> <code>\nc\n</code>\n",
-        ),
-        (
-            vec![Block::BlockQuote(vec![
-                para("p"),
-                Block::HorizontalRule,
-                para("q"),
-            ])],
-            "> p\n\n\n----\n\n> q\n",
-        ),
-        (
-            vec![Block::BlockQuote(vec![
-                Block::BlockQuote(vec![para("p")]),
-                ordered(1, vec![vec![para("q")]]),
-            ])],
-            ">> p\n\n>   - q\n",
-        ),
-        (
-            vec![Block::BlockQuote(vec![note_in("x", "n")])],
-            "> x((n\n))\n",
-        ),
-    ];
+    let cases = rows! {
+        ast! { BlockQuote[BulletList[[para("p")] [plain("q")]] CodeBlock "c"] }
+            => ">   * > p\n>   * q\n\n> <code>\nc\n</code>\n";
+        ast! { BlockQuote[para("p") HorizontalRule para("q")] } => "> p\n\n\n----\n\n> q\n";
+        ast! { BlockQuote[BlockQuote[para("p")] ordered(1, vec![vec![para("q")]])] }
+            => ">> p\n\n>   - q\n";
+        ast! { BlockQuote[note_in("x", "n")] } => "> x((n\n))\n";
+    };
     check(cases)
 }
 
 #[test]
 fn items_with_nested_lists_wrap_as_pandoc_does() -> TestResult {
-    let cases = [
-        (
-            vec![Block::BulletList(vec![vec![
-                plain("c"),
-                ordered(2, vec![vec![plain("s")]]),
-            ]])],
-            "  * <WRAP>\nc\n    - s\n</WRAP>\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![
-                plain("c"),
-                Block::BulletList(vec![vec![para("p"), para("q")]]),
-            ]])],
-            "  * <WRAP>\nc\n    * <WRAP>\np\nq\n</WRAP>\n</WRAP>\n",
-        ),
-        (
-            vec![Block::BulletList(vec![vec![
-                plain("c"),
-                ordered(1, vec![vec![plain("s")]]),
-            ]])],
-            "  * c\n    - s\n",
-        ),
-    ];
+    let cases = rows! {
+        ast! { BulletList[[plain("c") ordered(2, vec![vec![plain("s")]])]] }
+            => "  * <WRAP>\nc\n    - s\n</WRAP>\n";
+        ast! { BulletList[[plain("c") BulletList[[para("p") para("q")]]]] }
+            => "  * <WRAP>\nc\n    * <WRAP>\np\nq\n</WRAP>\n</WRAP>\n";
+        ast! { BulletList[[plain("c") ordered(1, vec![vec![plain("s")]])]] } => "  * c\n    - s\n";
+    };
     check(cases)
 }

@@ -1,9 +1,11 @@
-use weavon_ast::{Attr, Block, Inline, MathType, Meta, MetaValue, Pandoc};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::stringify_blocks;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WriterOptions, default_extensions};
 use weavon_templates::Template;
 
 use crate::{reader, writer};
+
+include!("../../weavon-native/tests/shared/table.rs");
 
 fn read(name: &str, input: &str, context: &mut Context) -> weavon_core::Result<Pandoc> {
     let Some(Reader::Text(reader)) = reader(name) else {
@@ -26,11 +28,7 @@ fn registry_and_templates() {
         meta.insert("title", MetaValue::MetaString("Title".into()));
         let doc = Pandoc {
             meta,
-            blocks: vec![Block::header(
-                1,
-                Attr::default(),
-                vec![Inline::Str("Section".into())],
-            )],
+            blocks: ast! { Header 1 ["Section"] },
         };
         let mut options = WriterOptions::default();
         options.template = Some(
@@ -362,23 +360,10 @@ fn writer_limits_indented_blocks_and_cells() {
         &mut context,
     );
     check_limit(
-        vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()].into(),
-            bodies: vec![weavon_ast::TableBody {
-                body: vec![weavon_ast::Row {
-                    cells: vec![weavon_ast::Cell {
-                        content: vec![quote(Block::code_block(
-                            Attr::default(),
-                            "x\n".repeat(400).into(),
-                        ))],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }))],
+        ast! {
+            table!([AlignDefault], body: vec![row![cell!(
+                ast!(quote(Block::code_block(Attr::default(), "x\n".repeat(400).into()))))]])
+        },
         &mut context,
     );
 }
@@ -406,10 +391,7 @@ fn deterministic_t2t_date_uses_the_context() {
     let mut context = Context::pure();
     context.set_source_date_epoch(Some(1_700_000_000));
     let doc = read("t2t", "%%date\n", &mut context).unwrap();
-    assert_eq!(
-        doc.blocks,
-        [Block::Para(vec![Inline::Str("2023-11-14".into())])]
-    );
+    assert_rows! { doc.blocks => [Block::Para(ast! { "2023-11-14" })]; }
 }
 
 #[test]
@@ -424,21 +406,12 @@ fn t2t_date_macros_use_the_host_clock() -> weavon_core::Result<()> {
         &mut Context::new(Box::new(host)),
     )?;
     let date = Inline::Str("1970-01-02".into());
-    assert_eq!(
-        doc.blocks,
-        [
-            Block::Para(vec![date.clone()]),
-            Block::Para(vec![
-                Inline::Str("x".into()),
-                Inline::Space,
-                date,
-                Inline::Space,
-                Inline::Str("y".into())
-            ]),
-            Block::Para(vec![Inline::Str(Default::default())]),
-            Block::Para(vec![Inline::Str(Default::default())]),
-        ]
-    );
+    assert_rows! {
+        doc.blocks
+            => [Block::Para(vec![date.clone()]), Block::Para(ast! { "x" _ date _ "y" }),
+                Block::Para(vec![Inline::Str(Default::default())]),
+                Block::Para(vec![Inline::Str(Default::default())])];
+    }
     Ok(())
 }
 
@@ -449,11 +422,7 @@ fn opml_escapes_metadata_rendered_as_markdown() {
     meta.insert("author", MetaValue::MetaString("A & B".into()));
     let doc = Pandoc {
         meta,
-        blocks: vec![Block::header(
-            1,
-            Attr::default(),
-            vec![Inline::Str("H".into())],
-        )],
+        blocks: ast! { Header 1 ["H"] },
     };
     let mut options = WriterOptions::default();
     options.template = Some(
@@ -495,41 +464,26 @@ fn opml_escapes_metadata_rendered_as_markdown() {
     let mut meta = Meta::default();
     meta.insert(
         "title",
-        MetaValue::MetaInlines(vec![
-            Inline::Str("a".into()),
-            Inline::Space,
-            Inline::Str("&".into()),
-            Inline::Space,
-            Inline::raw_inline(weavon_ast::Format::new("html"), "<b>".into()),
-            Inline::Space,
-            Inline::Quoted(
-                weavon_ast::QuoteType::DoubleQuote,
-                vec![Inline::Str("c".into())],
-            ),
-        ]),
+        MetaValue::MetaInlines(ast! {
+            "a"
+            _
+            "&"
+            _
+            RawInline "html" "<b>"
+            _
+            Quoted DoubleQuote["c"]
+        }),
     );
     meta.insert(
         "author",
-        MetaValue::MetaList(vec![MetaValue::MetaInlines(vec![
-            Inline::Str("x".into()),
-            Inline::Space,
-            Inline::Str("<".into()),
-            Inline::Space,
-            Inline::Str("y".into()),
-            Inline::Space,
-            Inline::Str("&".into()),
-            Inline::Space,
-            Inline::Str("z".into()),
-        ])]),
+        MetaValue::MetaList(vec![MetaValue::MetaInlines(
+            ast! { "x" _ "<" _ "y" _ "&" _ "z" },
+        )]),
     );
     meta.insert("date", MetaValue::MetaString("d & e".into()));
     let custom = Pandoc {
         meta,
-        blocks: vec![Block::header(
-            1,
-            Attr::default(),
-            vec![Inline::Str("h".into())],
-        )],
+        blocks: ast! { Header 1 ["h"] },
     };
     let mut options = WriterOptions::default();
     options.template = Some(
@@ -571,162 +525,35 @@ fn light_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
     };
 
     // OPML trims header text and escapes embedded line breaks.
-    assert_eq!(
-        run(
-            "opml",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::LineBreak, Inline::Str("x".into()), Inline::Space],
-            )],
-        ),
-        "<outline text=\"&lt;br /&gt;&#10;x\">\n</outline>"
-    );
-
-    // Haddock keeps edge spaces and leading line breaks in headers.
-    assert_eq!(
-        run(
-            "haddock",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::Space, Inline::Str("x".into())],
-            )],
-        ),
-        "=  x\n#h#\n"
-    );
-
-    // Muse escapes leading block space with <verbatim></verbatim> and keeps <br> inline on single-line blocks.
-    assert_eq!(
-        run(
-            "muse",
-            vec![Block::Para(vec![Inline::Space, Inline::Str("x".into())])],
-        ),
-        "<verbatim></verbatim> x\n"
-    );
-    assert_eq!(
-        run(
-            "muse",
-            vec![Block::LineBlock(vec![
-                vec![Inline::LineBreak, Inline::Str("x".into())],
-                vec![Inline::Str("b".into())],
-            ])],
-        ),
-        "> <br>x\n> b\n"
-    );
-
-    // T2t trims trailing spaces in list items, avoids hang indent on line breaks, and joins line blocks with \\.
-    assert_eq!(
-        run(
-            "t2t",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![
-                Inline::Str("☐".into()),
-                Inline::Space,
-            ])]])],
-        ),
-        "- ☐\n"
-    );
-    assert_eq!(
-        run(
-            "t2t",
-            vec![Block::BulletList(vec![vec![Block::Plain(vec![
-                Inline::LineBreak,
-                Inline::Str("x".into()),
-            ])]])],
-        ),
-        "- \\\\\nx\n"
-    );
-    assert_eq!(
-        run(
-            "t2t",
-            vec![Block::LineBlock(vec![
-                vec![Inline::Str("a".into())],
-                vec![Inline::Str("x".into()), Inline::LineBreak],
-            ])],
-        ),
-        "a\\\\\nx\\\\\n\n"
-    );
-
-    // Textile preserves edge line breaks in paragraphs, line blocks, and blockquotes, and trims them in table cells.
-    assert_eq!(
-        run(
-            "textile",
-            vec![Block::Para(vec![
-                Inline::Str("x".into()),
-                Inline::LineBreak
-            ])],
-        ),
-        "x\n\n"
-    );
-    assert_eq!(
-        run(
-            "textile",
-            vec![Block::BlockQuote(vec![Block::Para(vec![
-                Inline::Space,
-                Inline::Str("x".into()),
-            ])])],
-        ),
-        "bq.  x\n\n\n"
-    );
-
-    // Vimdoc counts line breaks in header tag alignment and handles multiline table cells.
-    assert_eq!(
-        run(
-            "vimdoc",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![Inline::LineBreak, Inline::Str("x".into())],
-            )],
-        ),
-        format!("{}\n\nx{}*h*\n", "=".repeat(72), " ".repeat(69))
-    );
+    assert_rows! { run:
+        "opml", ast! { Header 1 {"h"} [LineBreak "x" _] }
+            => "<outline text=\"&lt;br /&gt;&#10;x\">\n</outline>";
+        // Haddock keeps edge spaces and leading line breaks in headers.
+        "haddock", ast! { Header 1 {"h"} [_ "x"] } => "=  x\n#h#\n";
+        // Muse escapes leading block space with <verbatim></verbatim> and keeps <br> inline on single-line blocks.
+        "muse", ast! { Para[_ "x"] } => "<verbatim></verbatim> x\n";
+        "muse", ast! { LineBlock[[LineBreak "x"] ["b"]] } => "> <br>x\n> b\n";
+        // T2t trims trailing spaces in list items, avoids hang indent on line breaks, and joins line blocks with \\.
+        "t2t", ast! { BulletList[[Plain["☐" _]]] } => "- ☐\n";
+        "t2t", ast! { BulletList[[Plain[LineBreak "x"]]] } => "- \\\\\nx\n";
+        "t2t", ast! { LineBlock[["a"] ["x" LineBreak]] } => "a\\\\\nx\\\\\n\n";
+        // Textile preserves edge line breaks in paragraphs, line blocks, and blockquotes, and trims them in table cells.
+        "textile", ast! { Para["x" LineBreak] } => "x\n\n";
+        "textile", ast! { BlockQuote[Para[_ "x"]] } => "bq.  x\n\n\n";
+        // Vimdoc counts line breaks in header tag alignment and handles multiline table cells.
+        "vimdoc", ast! { Header 1 {"h"} [LineBreak "x"] }
+            => format!("{}\n\nx{}*h*\n", "=".repeat(72), " ".repeat(69));
+    }
     let make_table = |body_block: Block| {
-        vec![Block::Table(Box::new(weavon_ast::Table {
-            col_specs: vec![weavon_ast::ColSpec::default()].into(),
-            head: weavon_ast::TableHead {
-                rows: vec![weavon_ast::Row {
-                    cells: vec![weavon_ast::Cell {
-                        content: vec![Block::Plain(vec![Inline::Str("h".into())])],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            bodies: vec![weavon_ast::TableBody {
-                body: vec![weavon_ast::Row {
-                    cells: vec![weavon_ast::Cell {
-                        content: vec![body_block],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        }))]
+        ast! {
+            table!([AlignDefault], head: vec![row![cell!(ast!(Plain["h"]))]],
+                body: vec![row![cell!(ast!(body_block))]])
+        }
     };
-    assert_eq!(
-        run(
-            "vimdoc",
-            make_table(Block::Para(vec![
-                Inline::LineBreak,
-                Inline::Str("x".into())
-            ])),
-        ),
-        "[TABLE]\n"
-    );
-    assert_eq!(
-        run(
-            "vimdoc",
-            make_table(Block::Plain(vec![
-                Inline::LineBreak,
-                Inline::Str("x".into()),
-            ])),
-        ),
-        "    h ~\n\n    x\n"
-    );
+    assert_rows! { run("vimdoc"):
+        make_table(Block::Para(ast! { LineBreak "x" })) => "[TABLE]\n";
+        make_table(Block::Plain(ast! { LineBreak "x" })) => "    h ~\n\n    x\n";
+    }
 }
 
 #[test]
@@ -745,16 +572,12 @@ fn textile_code_block_at_the_end_keeps_the_pandoc_line_ends() {
             .expect("Textile output");
         String::from_utf8(output.into_bytes()).expect("UTF-8 output")
     };
-    assert_eq!(render(vec![code(vec![], "a\n")]), "bc. a\n\n\n");
-    assert_eq!(render(vec![code(vec![], "a")]), "bc. a\n\n");
-    assert_eq!(
-        render(vec![code(vec!["python".into()], "a\n  b\n")]),
-        "bc(python). a\n  b\n\n\n"
-    );
-    assert_eq!(
-        render(vec![code(vec![], "a\n\n")]),
-        "<pre>\na\n\n\n</pre>\n"
-    );
+    assert_rows! { render:
+        vec![code(vec![], "a\n")] => "bc. a\n\n\n";
+        vec![code(vec![], "a")] => "bc. a\n\n";
+        vec![code(vec!["python".into()], "a\n  b\n")] => "bc(python). a\n  b\n\n\n";
+        vec![code(vec![], "a\n\n")] => "<pre>\na\n\n\n</pre>\n";
+    }
 }
 
 fn muse_native(input: &str) -> String {
@@ -782,107 +605,35 @@ fn s(text: &str) -> Inline {
 #[test]
 fn muse_directives_match_pandoc() {
     let body = |text: &str| vec![Block::Para(vec![s(text)])];
-    let cases = [
-        (
-            "# Hi\ntext\n",
-            muse_expected(&[("", vec![s("Hi"), Inline::SoftBreak, s("text")])], vec![]),
-        ),
-        (
-            "# \nBody\n",
-            muse_expected(&[("", vec![s("Body")])], vec![]),
-        ),
-        (
-            "#title A\nB\n\nBody\n",
-            muse_expected(
-                &[("title", vec![s("A"), Inline::SoftBreak, s("B")])],
-                body("Body"),
-            ),
-        ),
-        (
-            "#title A\n#author B\nC\n\nBody\n",
-            muse_expected(
-                &[
-                    ("title", vec![s("A")]),
-                    ("author", vec![s("B"), Inline::SoftBreak, s("C")]),
-                ],
-                body("Body"),
-            ),
-        ),
-        (
-            "#title A\n; c\n\nB\n",
-            muse_expected(
-                &[(
-                    "title",
-                    vec![s("A"), Inline::SoftBreak, s(";"), Inline::Space, s("c")],
-                )],
-                body("B"),
-            ),
-        ),
-        (
-            "#title  x  \n  y  \n\nB\n",
-            muse_expected(
-                &[("title", vec![s("x"), Inline::SoftBreak, s("y")])],
-                body("B"),
-            ),
-        ),
-        (
-            "#title A\n\n\n#author B\n\nC\n",
-            muse_expected(
-                &[("title", vec![s("A")]), ("author", vec![s("B")])],
-                body("C"),
-            ),
-        ),
-        (
-            "#title A\n#title B\n\nC\n",
-            muse_expected(&[("title", vec![s("B")])], body("C")),
-        ),
-        (
-            "#ti-tle a\n\nB\n",
-            muse_expected(&[("ti-tle", vec![s("a")])], body("B")),
-        ),
-        (
-            "#é a\n\nB\n",
-            muse_expected(&[("é", vec![s("a")])], body("B")),
-        ),
-        (
-            "\n#title A\n\nB\n",
-            muse_expected(
-                &[],
-                vec![
-                    Block::Para(vec![
-                        Inline::span(Attr::new("title", vec![], vec![]), vec![]),
-                        s("A"),
-                    ]),
-                    Block::Para(vec![s("B")]),
-                ],
-            ),
-        ),
-        (
-            "#\n\nBody\n",
-            "Error at (line 1, column 2):\nunexpected '\\n'\n#\n ^".to_owned(),
-        ),
-        (
-            "#title\n\nBody\n",
-            "Error at (line 1, column 7):\nunexpected '\\n'\n#title\n      ^".to_owned(),
-        ),
-        (
-            "#title   \n\nB\n",
-            "Error at (line 1, column 10):\nunexpected ()\n#title   \n         ^".to_owned(),
-        ),
-        (
-            "#title \n#author B\n\nC\n",
-            "Error at (line 1, column 8):\nunexpected ()\n#title \n       ^".to_owned(),
-        ),
-        (
-            "#title A\n\n#1x b\n\nC\n",
-            "Error at (line 3, column 2):\nunexpected '1'\n#1x b\n ^".to_owned(),
-        ),
-        (
-            "#t_x a\n\nB\n",
-            "Error at (line 1, column 3):\nunexpected '_'\n#t_x a\n  ^".to_owned(),
-        ),
-    ];
-    for (input, expected) in cases {
+    for (input, expected) in rows! {
+        "# Hi\ntext\n" => muse_expected(&[("", ast! { "Hi" SoftBreak "text" })], vec![]);
+        "# \nBody\n" => muse_expected(&[("", ast! { "Body" })], vec![]);
+        "#title A\nB\n\nBody\n"
+            => muse_expected(&[("title", ast! { "A" SoftBreak "B" })], body("Body"));
+        "#title A\n#author B\nC\n\nBody\n"
+            => muse_expected(&[("title", ast! { "A" }), ("author", ast! { "B" SoftBreak "C" })],
+                body("Body"));
+        "#title A\n; c\n\nB\n"
+            => muse_expected(&[("title", ast! { "A" SoftBreak ";" _ "c" })], body("B"));
+        "#title  x  \n  y  \n\nB\n"
+            => muse_expected(&[("title", ast! { "x" SoftBreak "y" })], body("B"));
+        "#title A\n\n\n#author B\n\nC\n"
+            => muse_expected(&[("title", ast! { "A" }), ("author", ast! { "B" })], body("C"));
+        "#title A\n#title B\n\nC\n" => muse_expected(&[("title", ast! { "B" })], body("C"));
+        "#ti-tle a\n\nB\n" => muse_expected(&[("ti-tle", ast! { "a" })], body("B"));
+        "#é a\n\nB\n" => muse_expected(&[("é", ast! { "a" })], body("B"));
+        "\n#title A\n\nB\n" => muse_expected(&[], ast! { Para[Span {"title"} [] "A"] Para["B"] });
+        "#\n\nBody\n" => "Error at (line 1, column 2):\nunexpected '\\n'\n#\n ^".to_owned();
+        "#title\n\nBody\n"
+            => "Error at (line 1, column 7):\nunexpected '\\n'\n#title\n      ^".to_owned();
+        "#title   \n\nB\n"
+            => "Error at (line 1, column 10):\nunexpected ()\n#title   \n         ^".to_owned();
+        "#title \n#author B\n\nC\n"
+            => "Error at (line 1, column 8):\nunexpected ()\n#title \n       ^".to_owned();
+        "#title A\n\n#1x b\n\nC\n"
+            => "Error at (line 3, column 2):\nunexpected '1'\n#1x b\n ^".to_owned();
+        "#t_x a\n\nB\n" => "Error at (line 1, column 3):\nunexpected '_'\n#t_x a\n  ^".to_owned();
+    } {
         assert_eq!(muse_native(input), expected, "{input:?}");
     }
 }
@@ -1005,18 +756,12 @@ fn muse_separators_inside_closed_markup_stay_in_the_cell() {
 #[test]
 fn muse_header_rows_go_to_the_head() {
     let row = |kind, cells: &[&str]| (kind, cells.iter().map(|c| c.to_string()).collect());
-    assert_eq!(
-        muse_rows("a | b\nc || d\ne ||| f\n"),
-        vec![
-            row('H', &["c", "d"]),
-            row('B', &["a", "b"]),
-            row('B', &["e", "f"])
-        ]
-    );
-    assert_eq!(
-        muse_rows("| a | b |\n|| c || d ||\n"),
-        vec![row('H', &["|| c", "d", ""]), row('B', &["| a", "b", ""])]
-    );
+    assert_rows! { muse_rows:
+        "a | b\nc || d\ne ||| f\n"
+            => vec![row('H', &["c", "d"]), row('B', &["a", "b"]), row('B', &["e", "f"])];
+        "| a | b |\n|| c || d ||\n"
+            => vec![row('H', &["|| c", "d", ""]), row('B', &["| a", "b", ""])];
+    }
 }
 
 /// Each case is from `pandoc -f muse -t native` of
@@ -1027,31 +772,20 @@ fn muse_anchors_start_at_the_first_column() {
     let para = |xs: Vec<Inline>| Block::Para(xs);
     let words = || vec![s("#a"), Inline::Space, s("b")];
     let anchor = || {
-        vec![
-            Inline::Span(Box::new((Attr::new("a", vec![], vec![]), vec![]))),
-            s("b"),
-        ]
+        ast! { Span {"a"} [] "b" }
     };
     let x = || para(vec![s("x")]);
-    let cases = [
+    for (input, blocks) in [
         ("x\n\n#a b\n", vec![x(), para(anchor())]),
         ("x\n\n #a b\n", vec![x(), para(words())]),
-        (
-            "x\n\n  #a b\n",
-            vec![x(), Block::BlockQuote(vec![para(words())])],
-        ),
+        ("x\n\n  #a b\n", ast! { x() BlockQuote[para(words())] }),
         (
             "x\n\n  y\n  #a b\n",
-            vec![
-                x(),
-                Block::BlockQuote(vec![para(
-                    [vec![s("y"), Inline::SoftBreak], words()].concat(),
-                )]),
-            ],
+            ast! { x() BlockQuote[para([ast! { "y" SoftBreak }, words()].concat())] },
         ),
         (
             "x\n\n<quote>\n#a b\n</quote>\n",
-            vec![x(), Block::BlockQuote(vec![para(anchor())])],
+            ast! { x() BlockQuote[para(anchor())] },
         ),
         (
             "* #a b\n",
@@ -1062,7 +796,7 @@ fn muse_anchors_start_at_the_first_column() {
             vec![Block::header(
                 1,
                 Attr::new("h-b", vec![], vec![]),
-                [vec![s("H"), Inline::SoftBreak], anchor()].concat(),
+                [ast! { "H" SoftBreak }, anchor()].concat(),
             )],
         ),
         (
@@ -1070,11 +804,10 @@ fn muse_anchors_start_at_the_first_column() {
             vec![Block::header(
                 2,
                 Attr::new("h-a-b", vec![], vec![]),
-                [vec![s("H"), Inline::SoftBreak], words()].concat(),
+                [ast! { "H" SoftBreak }, words()].concat(),
             )],
         ),
-    ];
-    for (input, blocks) in cases {
+    ] {
         assert_eq!(muse_native(input), muse_expected(&[], blocks), "{input:?}");
     }
 }
@@ -1088,23 +821,17 @@ fn muse_note_definitions_need_a_space_or_tab() {
     let note = || para(vec![s("x"), Inline::Note(vec![para(vec![s("note")])])]);
     let image = Inline::image(
         Attr::default(),
-        vec![s("West"), Inline::Space, s("gate")],
+        ast! { "West" _ "gate" },
         weavon_ast::Target::new("gate.png", ""),
     );
-    let cases = [
-        ("[[gate.png][West gate]]\n", vec![para(vec![image])]),
-        ("x[1]\n\n[1] note\n", vec![note()]),
-        ("x[1]\n\n[1]\tnote\n", vec![note()]),
-        (
-            "x[1]\n\n[1]\u{3000}note\n",
-            vec![para(vec![s("x[1]")]), para(vec![s("[1]\u{3000}note")])],
-        ),
-        (
-            "x[1]\n\n[1]\u{a0}note\n",
-            vec![para(vec![s("x[1]")]), para(vec![s("[1]\u{a0}note")])],
-        ),
-    ];
-    for (input, blocks) in cases {
+    for (input, blocks) in rows! {
+        "[[gate.png][West gate]]\n" => vec![para(vec![image])];
+        "x[1]\n\n[1] note\n" => vec![note()];
+        "x[1]\n\n[1]\tnote\n" => vec![note()];
+        "x[1]\n\n[1]\u{3000}note\n"
+            => vec![para(ast! { "x[1]" }), para(ast! { "[1]\u{3000}note" })];
+        "x[1]\n\n[1]\u{a0}note\n" => vec![para(ast! { "x[1]" }), para(ast! { "[1]\u{a0}note" })];
+    } {
         assert_eq!(muse_native(input), muse_expected(&[], blocks), "{input:?}");
     }
 }
@@ -1116,43 +843,16 @@ fn muse_note_definitions_need_a_space_or_tab() {
 fn muse_white_space_is_a_space_or_a_tab() {
     let para = |xs: Vec<Inline>| Block::Para(xs);
     let wide = |text: &str| s(&format!("\u{3000}{text}"));
-    let cases = [
-        ("\u{3000}y\n", vec![para(vec![wide("y")])]),
-        ("a\u{3000}b\n", vec![para(vec![s("a\u{3000}b")])]),
-        ("*\u{3000}a*\n", vec![para(vec![s("*\u{3000}a*")])]),
-        (
-            "*a\u{3000}*\n",
-            vec![para(vec![Inline::Emph(vec![s("a\u{3000}")])])],
-        ),
-        (
-            "* \u{3000}H\n",
-            vec![Block::header(
-                1,
-                Attr::new("h", vec![], vec![]),
-                vec![wide("H")],
-            )],
-        ),
-        (
-            " - a\n \u{3000}b\n",
-            vec![Block::BulletList(vec![vec![para(vec![
-                s("a"),
-                Inline::SoftBreak,
-                wide("b"),
-            ])]])],
-        ),
-        (
-            " - \u{3000}a\n",
-            vec![Block::BulletList(vec![vec![para(vec![wide("a")])]])],
-        ),
-        (
-            " term :: \u{3000}def\n",
-            vec![Block::DefinitionList(vec![(
-                vec![s("term")],
-                vec![vec![para(vec![wide("def")])]],
-            )])],
-        ),
-    ];
-    for (input, blocks) in cases {
+    for (input, blocks) in rows! {
+        "\u{3000}y\n" => vec![para(vec![wide("y")])];
+        "a\u{3000}b\n" => vec![para(ast! { "a\u{3000}b" })];
+        "*\u{3000}a*\n" => vec![para(ast! { "*\u{3000}a*" })];
+        "*a\u{3000}*\n" => vec![para(ast! { Emph["a\u{3000}"] })];
+        "* \u{3000}H\n" => ast! { Header 1 {"h"} [wide("H")] };
+        " - a\n \u{3000}b\n" => ast! { BulletList[[para(ast! { "a" SoftBreak wide("b") })]] };
+        " - \u{3000}a\n" => ast! { BulletList[[para(vec![wide("a")])]] };
+        " term :: \u{3000}def\n" => ast! { DefinitionList[["term"] ([para(vec![wide("def")])])] };
+    } {
         assert_eq!(muse_native(input), muse_expected(&[], blocks), "{input:?}");
     }
 }
@@ -1162,27 +862,12 @@ fn muse_white_space_is_a_space_or_a_tab() {
 #[test]
 fn muse_directive_values_keep_wide_spaces() {
     let b = || vec![Block::Para(vec![s("b")])];
-    let cases = [
-        ("#title \u{3000}x\n\nb\n", vec![s("\u{3000}x")], b()),
-        ("#title x\u{3000}\n\nb\n", vec![s("x\u{3000}")], b()),
-        (
-            "#title x\n \u{3000}y\n\nb\n",
-            vec![s("x"), Inline::SoftBreak, s("\u{3000}y")],
-            b(),
-        ),
-        (
-            "#title x\n\u{3000}\nb\n",
-            vec![
-                s("x"),
-                Inline::SoftBreak,
-                s("\u{3000}"),
-                Inline::SoftBreak,
-                s("b"),
-            ],
-            vec![],
-        ),
-    ];
-    for (input, title, blocks) in cases {
+    for (input, title, blocks) in rows! {
+        "#title \u{3000}x\n\nb\n", ast! { "\u{3000}x" } => b();
+        "#title x\u{3000}\n\nb\n", ast! { "x\u{3000}" } => b();
+        "#title x\n \u{3000}y\n\nb\n", ast! { "x" SoftBreak "\u{3000}y" } => b();
+        "#title x\n\u{3000}\nb\n", ast! { "x" SoftBreak "\u{3000}" SoftBreak "b" } => vec![];
+    } {
         assert_eq!(
             muse_native(input),
             muse_expected(&[("title", title)], blocks),
@@ -1193,13 +878,7 @@ fn muse_directive_values_keep_wide_spaces() {
 
 #[test]
 fn textile_escapes_double_quotes_in_text_and_math() {
-    let doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::Para(vec![
-            Inline::Math(MathType::InlineMath, "a-b+\"'—…".into()),
-            Inline::Str("a-b+\"'—…".into()),
-        ])],
-    };
+    let doc = doc! { Para[Math InlineMath "a-b+\"'—…" "a-b+\"'—…"] };
     let output = writer("textile")
         .expect("Missing writer.")
         .write(&doc, &WriterOptions::default(), &mut Context::pure())
@@ -1223,7 +902,7 @@ fn an_unclosed_muse_element_is_the_parse_error_of_pandoc() {
     let class = |line: usize, text: &str| {
         format!("Error at (line {line}, column 1):\nunexpected '\\n'\n{text}\n^")
     };
-    let cases = [
+    for (input, expected) in [
         ("x | a <verbatim>| b\n", end(3)),
         ("x | <code>a | b\n", end(3)),
         ("a <math>x y\n", end(3)),
@@ -1244,8 +923,7 @@ fn an_unclosed_muse_element_is_the_parse_error_of_pandoc() {
         ("a\n\nc <class>x\n\nd\n", class(5, "d")),
         ("a <class>x\n \nb\n", class(3, "b")),
         ("a <class>x\n<example>\ny\n</example>\nz\n", class(7, "")),
-    ];
-    for (input, expected) in cases {
+    ] {
         assert_eq!(muse_native(input), expected, "{input:?}");
     }
 }
@@ -1321,93 +999,38 @@ fn muse_regions_match_pandoc() {
                 .collect(),
         )
     };
-    let cases = [
-        (
-            "<div id=\"x\">\npara\n</div>\n",
-            vec![Block::div(attr("x", &[], &[]), vec![para(&["para"])])],
-        ),
-        (
-            "<div id=\"x\" class=\"c d\" foo=\"z\">\npara\n</div>\n",
-            vec![Block::div(
-                attr("x", &["c", "d"], &[("foo", "z")]),
-                vec![para(&["para"])],
-            )],
-        ),
-        (
-            "<div id=\"a\" id=\"b\" class=\"c\" class=\"d\">\nx\n</div>\n",
-            vec![Block::div(attr("a", &["c"], &[]), vec![para(&["x"])])],
-        ),
-        (
-            "<div  id=\"x\">\np\n</div>\n",
-            vec![Block::div(attr("x", &[], &[]), vec![para(&["p"])])],
-        ),
-        (
-            "<div id=\"x\" >\np\n</div>\n",
-            vec![para(&["<div id=\"x\" >", "p", "</div>"])],
-        ),
-        ("<div>\npara\n", vec![para(&["<div>", "para"])]),
-        ("<div>\nx\n </div>\n", vec![para(&["<div>", "x", "</div>"])]),
-        (
-            " <div>\nx\n </div>\n",
-            vec![Block::div(attr("", &[], &[]), vec![para(&["x"])])],
-        ),
-        (
-            "<div>\n</div>\n",
-            vec![Block::div(attr("", &[], &[]), vec![])],
-        ),
-        (
-            "<div>\n<div id=\"i\">\nx\n</div>\n",
-            vec![
-                para(&["<div>"]),
-                Block::div(attr("i", &[], &[]), vec![para(&["x"])]),
-            ],
-        ),
-        (
-            "<div>\n<quote>\nx\n</div>\n",
-            vec![Block::div(
-                attr("", &[], &[]),
-                vec![para(&["<quote>", "x"])],
-            )],
-        ),
-        (
-            "<div>\n<quote>\nx\n</div>\n</quote>\n",
-            vec![
-                para(&["<div>"]),
-                Block::BlockQuote(vec![para(&["x", "</div>"])]),
-            ],
-        ),
-        (
-            "<div>\n* h\n</div>\n",
-            vec![Block::div(attr("", &[], &[]), vec![para(&["* h"])])],
-        ),
-        (
-            "<quote>\na\n* h\n</quote>\n",
-            vec![Block::BlockQuote(vec![para(&["a", "* h"])])],
-        ),
-        ("<quote>\nx\n", vec![para(&["<quote>", "x"])]),
-        ("<center>\n* h\n</center>\n", vec![para(&["* h"])]),
-        ("<center>\n  para\n</center>\n", vec![para(&["para"])]),
-        (
-            "  <div>\n    para\n  </div>\n",
-            vec![Block::div(attr("", &[], &[]), vec![para(&["para"])])],
-        ),
-        (
-            "<div>\n[1] note\n</div>\n",
-            vec![Block::div(attr("", &[], &[]), vec![para(&["[1] note"])])],
-        ),
-        (
-            " - * h\n",
-            vec![Block::BulletList(vec![vec![para(&["* h"])]])],
-        ),
-        (
-            "<div>\n<example>\n</div>\n</example>\n</div>\n",
-            vec![Block::div(
-                attr("", &[], &[]),
-                vec![Block::code_block(Attr::default(), "</div>".into())],
-            )],
-        ),
-    ];
-    for (input, blocks) in cases {
+    for (input, blocks) in rows! {
+        "<div id=\"x\">\npara\n</div>\n"
+            => vec![Block::div(attr("x", &[], &[]), vec![para(&["para"])])];
+        "<div id=\"x\" class=\"c d\" foo=\"z\">\npara\n</div>\n"
+            => vec![Block::div(attr("x", &["c", "d"], &[("foo", "z")]), vec![para(&["para"])])];
+        "<div id=\"a\" id=\"b\" class=\"c\" class=\"d\">\nx\n</div>\n"
+            => vec![Block::div(attr("a", &["c"], &[]), vec![para(&["x"])])];
+        "<div  id=\"x\">\np\n</div>\n" => vec![Block::div(attr("x", &[], &[]), vec![para(&["p"])])];
+        "<div id=\"x\" >\np\n</div>\n" => vec![para(&["<div id=\"x\" >", "p", "</div>"])];
+        "<div>\npara\n" => vec![para(&["<div>", "para"])];
+        "<div>\nx\n </div>\n" => vec![para(&["<div>", "x", "</div>"])];
+        " <div>\nx\n </div>\n" => vec![Block::div(attr("", &[], &[]), vec![para(&["x"])])];
+        "<div>\n</div>\n" => vec![Block::div(attr("", &[], &[]), vec![])];
+        "<div>\n<div id=\"i\">\nx\n</div>\n"
+            => vec![para(&["<div>"]), Block::div(attr("i", &[], &[]), vec![para(&["x"])])];
+        "<div>\n<quote>\nx\n</div>\n"
+            => vec![Block::div(attr("", &[], &[]), vec![para(&["<quote>", "x"])])];
+        "<div>\n<quote>\nx\n</div>\n</quote>\n"
+            => ast! { para(&["<div>"]) BlockQuote[para(&["x", "</div>"])] };
+        "<div>\n* h\n</div>\n" => vec![Block::div(attr("", &[], &[]), vec![para(&["* h"])])];
+        "<quote>\na\n* h\n</quote>\n" => ast! { BlockQuote[para(&["a", "* h"])] };
+        "<quote>\nx\n" => vec![para(&["<quote>", "x"])];
+        "<center>\n* h\n</center>\n" => vec![para(&["* h"])];
+        "<center>\n  para\n</center>\n" => vec![para(&["para"])];
+        "  <div>\n    para\n  </div>\n"
+            => vec![Block::div(attr("", &[], &[]), vec![para(&["para"])])];
+        "<div>\n[1] note\n</div>\n"
+            => vec![Block::div(attr("", &[], &[]), vec![para(&["[1] note"])])];
+        " - * h\n" => ast! { BulletList[[para(&["* h"])]] };
+        "<div>\n<example>\n</div>\n</example>\n</div>\n"
+            => vec![Block::div(attr("", &[], &[]), ast! { CodeBlock "</div>" })];
+    } {
         assert_eq!(muse_native(input), muse_expected(&[], blocks), "{input:?}");
     }
 }
@@ -1425,65 +1048,28 @@ fn words_of(text: &str) -> Vec<Inline> {
 
 #[test]
 fn muse_writer_chooses_emphasis_tags_like_pandoc() {
-    let s = |text: &str| Inline::Str(text.into());
-    let em = |xs| Inline::Emph(xs);
-    let strong = |xs| Inline::Strong(xs);
-    let cases = [
-        (vec![em(vec![s("a"), Inline::Space])], "<em>a </em>\n"),
-        (vec![em(vec![Inline::Space, s("a")])], "<em> a</em>\n"),
-        (vec![em(vec![s("a\t")])], "<em>a\t</em>\n"),
-        (
-            vec![em(vec![s("a"), Inline::Space, s("")])],
-            "<em>a </em>\n",
-        ),
-        (vec![em(vec![])], "<em></em>\n"),
-        (vec![strong(vec![s(" a")])], "<strong> a</strong>\n"),
-        (vec![strong(vec![s("")])], "<strong></strong>\n"),
-        (vec![s("1"), strong(vec![s("a")])], "1<strong>a</strong>\n"),
-        (
-            vec![s("x"), strong(vec![s("a")]), s("y")],
-            "x<strong>a</strong>y\n",
-        ),
-        (
-            vec![strong(vec![s("a")]), s("#x")],
-            "<strong>a</strong><verbatim>#x</verbatim>\n",
-        ),
-        (vec![strong(vec![s("a")]), strong(vec![s("b")])], "**ab**\n"),
-        (
-            vec![strong(vec![s("a")]), strong(vec![s("b"), Inline::Space])],
-            "<strong>ab </strong>\n",
-        ),
-        (
-            vec![em(vec![s("a")]), strong(vec![s("b")])],
-            "*a*<strong>b</strong>\n",
-        ),
-        (
-            vec![strong(vec![s("a")]), em(vec![s("b")]), strong(vec![s("c")])],
-            "**a**<em>b</em>**c**\n",
-        ),
-        (
-            vec![s("c"), em(vec![s("a")]), strong(vec![s("b")])],
-            "c<em>a</em>**b**\n",
-        ),
-        (
-            vec![em(vec![strong(vec![s("a"), Inline::Space])])],
-            "*<strong>a </strong>*\n",
-        ),
-        (
-            vec![strong(vec![em(vec![s("a")]), Inline::Space])],
-            "<strong>*a* </strong>\n",
-        ),
-        (
-            vec![s("x"), Inline::Space, strong(vec![s("a")])],
-            "x **a**\n",
-        ),
-        (
-            vec![strong(vec![s("a")]), Inline::Space, strong(vec![s("b")])],
-            "**a** **b**\n",
-        ),
-        (vec![em(vec![em(vec![s("a")])])], "**a**\n"),
-    ];
-    for (inlines, expected) in cases {
+    for (inlines, expected) in rows! {
+        ast! { Emph["a" _] } => "<em>a </em>\n";
+        ast! { Emph[_ "a"] } => "<em> a</em>\n";
+        ast! { Emph["a\t"] } => "<em>a\t</em>\n";
+        ast! { Emph["a" _ ""] } => "<em>a </em>\n";
+        ast! { Emph[] } => "<em></em>\n";
+        ast! { Strong[" a"] } => "<strong> a</strong>\n";
+        ast! { Strong[""] } => "<strong></strong>\n";
+        ast! { "1" Strong["a"] } => "1<strong>a</strong>\n";
+        ast! { "x" Strong["a"] "y" } => "x<strong>a</strong>y\n";
+        ast! { Strong["a"] "#x" } => "<strong>a</strong><verbatim>#x</verbatim>\n";
+        ast! { Strong["a"] Strong["b"] } => "**ab**\n";
+        ast! { Strong["a"] Strong["b" _] } => "<strong>ab </strong>\n";
+        ast! { Emph["a"] Strong["b"] } => "*a*<strong>b</strong>\n";
+        ast! { Strong["a"] Emph["b"] Strong["c"] } => "**a**<em>b</em>**c**\n";
+        ast! { "c" Emph["a"] Strong["b"] } => "c<em>a</em>**b**\n";
+        ast! { Emph[Strong["a" _]] } => "*<strong>a </strong>*\n";
+        ast! { Strong[Emph["a"] _] } => "<strong>*a* </strong>\n";
+        ast! { "x" _ Strong["a"] } => "x **a**\n";
+        ast! { Strong["a"] _ Strong["b"] } => "**a** **b**\n";
+        ast! { Emph[Emph["a"]] } => "**a**\n";
+    } {
         let doc = Pandoc {
             meta: Meta::default(),
             blocks: vec![Block::Para(inlines)],
@@ -1497,14 +1083,7 @@ fn muse_writer_chooses_emphasis_tags_like_pandoc() {
             expected
         );
     }
-    let header = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![Block::header(
-            1,
-            Attr::default(),
-            vec![strong(vec![s("a")]), strong(vec![s("b")])],
-        )],
-    };
+    let header = doc! { Header 1 [Strong["a"] Strong["b"]] };
     let output = writer("muse")
         .expect("Missing writer.")
         .write(&header, &WriterOptions::default(), &mut Context::pure())
@@ -1517,41 +1096,14 @@ fn muse_writer_chooses_emphasis_tags_like_pandoc() {
 
 #[test]
 fn muse_writer_skips_empty_strings_around_emphasis_like_pandoc() {
-    let s = |text: &str| Inline::Str(text.into());
-    let em = |xs| Inline::Emph(xs);
-    let strong = |xs| Inline::Strong(xs);
-    let cases = [
-        (
-            vec![s("x"), s(""), strong(vec![s("a")])],
-            "x<strong>a</strong>\n",
-        ),
-        (
-            vec![strong(vec![s("a")]), s(""), s("y")],
-            "<strong>a</strong>y\n",
-        ),
-        (
-            vec![em(vec![s("a")]), s(""), strong(vec![s("b")])],
-            "*a*<strong>b</strong>\n",
-        ),
-        (vec![em(vec![s("a")]), s(""), em(vec![s("b")])], "*ab*\n"),
-        (
-            vec![strong(vec![s("a")]), s(""), s(""), strong(vec![s("b")])],
-            "**ab**\n",
-        ),
-        (
-            vec![
-                s("x"),
-                s(""),
-                em(vec![s("a")]),
-                s(""),
-                em(vec![s("b")]),
-                s(""),
-                s("y"),
-            ],
-            "x<em>ab</em>y\n",
-        ),
-    ];
-    for (inlines, expected) in cases {
+    for (inlines, expected) in rows! {
+        ast! { "x" "" Strong["a"] } => "x<strong>a</strong>\n";
+        ast! { Strong["a"] "" "y" } => "<strong>a</strong>y\n";
+        ast! { Emph["a"] "" Strong["b"] } => "*a*<strong>b</strong>\n";
+        ast! { Emph["a"] "" Emph["b"] } => "*ab*\n";
+        ast! { Strong["a"] "" "" Strong["b"] } => "**ab**\n";
+        ast! { "x" "" Emph["a"] "" Emph["b"] "" "y" } => "x<em>ab</em>y\n";
+    } {
         let doc = Pandoc {
             meta: Meta::default(),
             blocks: vec![Block::Para(inlines)],

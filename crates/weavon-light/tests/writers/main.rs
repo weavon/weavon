@@ -3,6 +3,8 @@
 use weavon_ast::{Block, Meta, Pandoc};
 use weavon_core::{Context, WriterOptions};
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 mod haddock_links;
 mod muse_blank_before_blocks;
 mod muse_blank_before_headers;

@@ -19,6 +19,8 @@ use weavon_testkit::parity::{
     command_cases, env_path, oracle, oracle_document, suite_dir, text_difference,
 };
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 const FORMATS: [&str; 4] = ["mediawiki", "dokuwiki", "jira", "creole"];
 
 fn ast(format: &str, input: &str) -> Pandoc {
@@ -142,15 +144,11 @@ fn corpus(report: &mut Report) {
 }
 
 fn old(report: &mut Report) {
-    for (format, input, expected) in [
-        (
-            "mediawiki",
-            "mediawiki-reader.wiki",
-            "mediawiki-reader.native",
-        ),
-        ("jira", "jira-reader.jira", "jira-reader.native"),
-        ("creole", "creole-reader.txt", "creole-reader.native"),
-    ] {
+    for (format, input, expected) in rows! {
+        "mediawiki", "mediawiki-reader.wiki" => "mediawiki-reader.native";
+        "jira", "jira-reader.jira" => "jira-reader.native";
+        "creole", "creole-reader.txt" => "creole-reader.native";
+    } {
         let input = from_file(&suite_dir().join(input));
         let expected = ast("native", &from_file(&suite_dir().join(expected)));
         let actual =
@@ -167,80 +165,22 @@ fn old(report: &mut Report) {
 
     // The inventory gives duplicate MediaWiki case names. Test both writer
     // entry points with the same public fixture and the default template.
-    let cases = [
-        (
-            "mediawiki",
-            "writer/basic",
-            "writer.native",
-            "writer.mediawiki",
-            false,
-        ),
-        (
-            "mediawiki",
-            "writer/basic#2",
-            "writer.native",
-            "writer.mediawiki",
-            true,
-        ),
-        (
-            "mediawiki",
-            "writer/tables",
-            "tables.native",
-            "tables.mediawiki",
-            false,
-        ),
-        (
-            "mediawiki",
-            "writer/tables#2",
-            "tables.native",
-            "tables.mediawiki",
-            true,
-        ),
-        (
-            "mediawiki",
-            "writer/nordics table",
-            "tables/nordics.native",
-            "tables/nordics.mediawiki",
-            false,
-        ),
-        (
-            "mediawiki",
-            "writer/planets table",
-            "tables/planets.native",
-            "tables/planets.mediawiki",
-            false,
-        ),
-        (
-            "mediawiki",
-            "writer/students table",
-            "tables/students.native",
-            "tables/students.mediawiki",
-            false,
-        ),
-        ("jira", "writer/basic", "writer.native", "writer.jira", true),
-        (
-            "jira",
-            "writer/tables",
-            "tables.native",
-            "tables.jira",
-            false,
-        ),
-        (
-            "dokuwiki",
-            "writer/basic",
-            "writer.native",
-            "writer.dokuwiki",
-            false,
-        ),
-        (
-            "dokuwiki",
-            "writer/tables",
-            "tables.native",
-            "tables.dokuwiki",
-            false,
-        ),
-    ];
-    for (format, id, input, expected, standalone) in cases {
+    for (format, id, input, expected, standalone) in rows! {
+        in "mediawiki":
+        "writer/basic", "writer.native", "writer.mediawiki" => false;
+        "writer/basic#2", "writer.native", "writer.mediawiki" => true;
+        "writer/tables", "tables.native", "tables.mediawiki" => false;
+        "writer/tables#2", "tables.native", "tables.mediawiki" => true;
+        "writer/nordics table", "tables/nordics.native", "tables/nordics.mediawiki" => false;
+        "writer/planets table", "tables/planets.native", "tables/planets.mediawiki" => false;
+        "writer/students table", "tables/students.native", "tables/students.mediawiki" => false;
+        in "jira":
+        "writer/basic", "writer.native", "writer.jira" => true;
+        "writer/tables", "tables.native", "tables.jira" => false;
+        in "dokuwiki":
+        "writer/basic", "writer.native", "writer.dokuwiki" => false;
+        "writer/tables", "tables.native", "tables.dokuwiki" => false;
+    } {
         let doc = ast("native", &from_file(&suite_dir().join(input)));
         let actual = write(format, &doc, standalone, WrapOption::WrapAuto);
         let expected = from_file(&suite_dir().join(expected));
@@ -358,33 +298,19 @@ fn wave_10_wiki_regressions() {
         "~~~",
     ]
     .join("\n");
-    let cases = [
-        ("markdown", "jira", r"[g](h) [s](dir/page.html) [e]()"),
-        (
-            "markdown",
-            "jira",
-            "\\* star\n\n\\+ plus\n\n\\| pipe | x\n\nsnake_case\n",
-        ),
-        ("native", "jira", r#"[Para [Str "a\\b"]]"#),
-        ("html", "jira", table),
-        ("html", "dokuwiki", table),
-        (
-            "markdown",
-            "dokuwiki",
-            "1. Item:\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n2. Code:\n\n   ~~~\n   x\n   ~~~\n",
-        ),
-        (
-            "markdown",
-            "dokuwiki",
-            "- ~~~\n  code\n  ~~~\n\nTerm\n: One\n: Two\n",
-        ),
-        (
-            "markdown",
-            "dokuwiki",
-            "[lbl](mailto:a@b.c) <a@b.c> [a@b.c](mailto:a@b.c) [x](mailto:a@b.c?subject=hi) [a&b](mailto:a@b.c) [mail me](mailto:a@b.c) [*x* y](mailto:a@b.c) [a](MAILTO:a@b.c)",
-        ),
-        ("markdown", "mediawiki", fenced.as_str()),
-    ];
+    let cases = rows! {
+        "markdown", "jira" => r"[g](h) [s](dir/page.html) [e]()";
+        "markdown", "jira" => "\\* star\n\n\\+ plus\n\n\\| pipe | x\n\nsnake_case\n";
+        "native", "jira" => r#"[Para [Str "a\\b"]]"#;
+        "html", "jira" => table;
+        "html", "dokuwiki" => table;
+        "markdown", "dokuwiki"
+            => "1. Item:\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n2. Code:\n\n   ~~~\n   x\n   ~~~\n";
+        "markdown", "dokuwiki" => "- ~~~\n  code\n  ~~~\n\nTerm\n: One\n: Two\n";
+        "markdown", "dokuwiki"
+            => "[lbl](mailto:a@b.c) <a@b.c> [a@b.c](mailto:a@b.c) [x](mailto:a@b.c?subject=hi) [a&b](mailto:a@b.c) [mail me](mailto:a@b.c) [*x* y](mailto:a@b.c) [a](MAILTO:a@b.c)";
+        "markdown", "mediawiki" => fenced.as_str();
+    };
     let images =
         "![a](a.png){width=50%} ![b](b.png){width=300px height=2in} ![c](c.png){width=10em}";
     for (from, to, input) in cases.into_iter().chain([
@@ -406,65 +332,34 @@ fn wave_10_wiki_regressions() {
 #[test]
 #[ignore = "Requires the Pandoc 3.14 executable."]
 fn medium_wiki_cases() {
-    for (format, input) in [
-        (
-            "dokuwiki",
-            "a <user@example.com> <bad@x> <not an email> x<a@b.com>y",
-        ),
-        ("creole", "[[https://x.test|{{cat.png|A cat}}]]\n"),
-        ("creole", "|=A|=B\n|x|y\n|z|\nEnd\n"),
-        (
-            "creole",
-            "The <<<plugin foo>>> after.\n\nx<<<skip>>>y\n\n<<<a\nb>>>\n",
-        ),
-        (
-            "twiki",
-            "<pre id=\"sample\">\nabc &amp; xyz\n  two\n</pre> suffix",
-        ),
-        (
-            "twiki",
-            "<blockquote>Some *bold* text.</blockquote>\n\n<blockquote>\nAnother one.\n</blockquote>",
-        ),
-    ] {
+    for (format, input) in rows! {
+        "dokuwiki" => "a <user@example.com> <bad@x> <not an email> x<a@b.com>y";
+        "creole" => "[[https://x.test|{{cat.png|A cat}}]]\n";
+        "creole" => "|=A|=B\n|x|y\n|z|\nEnd\n";
+        "creole" => "The <<<plugin foo>>> after.\n\nx<<<skip>>>y\n\n<<<a\nb>>>\n";
+        "twiki" => "<pre id=\"sample\">\nabc &amp; xyz\n  two\n</pre> suffix";
+        "twiki"
+            => "<blockquote>Some *bold* text.</blockquote>\n\n<blockquote>\nAnother one.\n</blockquote>";
+    } {
         assert_eq!(
             read(format, "", input).unwrap(),
             ast(format, input),
             "{format}: {input}"
         );
     }
-    for (from, format, input) in [
-        (
-            "html",
-            "xwiki",
-            "<table><tr><td><p>one</p><p>two</p></td><td>x</td></tr></table>",
-        ),
-        (
-            "markdown",
-            "xwiki",
-            "| one\n| two\n\n`x`{.python} `y`{.unknown}",
-        ),
-        (
-            "markdown",
-            "jira",
-            "Before.\n\n$$\\begin{aligned}a&=b\\\\c&=d\\end{aligned}$$\n\nAfter.",
-        ),
-        (
-            "markdown",
-            "jira",
-            "[Small Caps]{.smallcaps} <https://x.test> <a@b.com> [mail](mailto:a@b.com) ![*alt*](i.png){width=2in} ![alt](i.png){.thumbnail}",
-        ),
-        (
-            "markdown",
-            "jira",
-            "> outer\n>\n>> inner\n>>\n>> two paragraphs\n>\n> end\n",
-        ),
-        ("markdown", "jira", "> outer\n>\n>> last quote\n"),
-        (
-            "markdown",
-            "mediawiki",
-            "[]{} [text]{}\n\n::: {#refs .references .csl-bib-body entry-spacing=1 line-spacing=2}\nText.\n:::",
-        ),
-    ] {
+    for (from, format, input) in rows! {
+        in "html":
+        "xwiki" => "<table><tr><td><p>one</p><p>two</p></td><td>x</td></tr></table>";
+        in "markdown":
+        "xwiki" => "| one\n| two\n\n`x`{.python} `y`{.unknown}";
+        "jira" => "Before.\n\n$$\\begin{aligned}a&=b\\\\c&=d\\end{aligned}$$\n\nAfter.";
+        "jira"
+            => "[Small Caps]{.smallcaps} <https://x.test> <a@b.com> [mail](mailto:a@b.com) ![*alt*](i.png){width=2in} ![alt](i.png){.thumbnail}";
+        "jira" => "> outer\n>\n>> inner\n>>\n>> two paragraphs\n>\n> end\n";
+        "jira" => "> outer\n>\n>> last quote\n";
+        "mediawiki"
+            => "[]{} [text]{}\n\n::: {#refs .references .csl-bib-body entry-spacing=1 line-spacing=2}\nText.\n:::";
+    } {
         let doc = ast(from, input);
         let output = run(&["-f", from, "-t", format, "--wrap=none"], input);
         assert!(output.status.success());

@@ -20,43 +20,25 @@ fn str(text: &str) -> Inline {
 #[test]
 fn vimdoc_writer_repeats_url_after_marked_up_label_like_pandoc() -> TestResult {
     let url = "http://a.b";
-    let cases = [
-        (
-            vec![Inline::Emph(vec![str(url)])],
-            "http://a.b http://a.b\n",
-        ),
-        (
-            vec![Inline::Strong(vec![str(url)])],
-            "http://a.b http://a.b\n",
-        ),
-        (
-            vec![Inline::Code(Box::new((Attr::default(), url.into())))],
-            "`http://a.b` http://a.b\n",
-        ),
-        (vec![str("http:"), str("//a.b")], "http://a.b http://a.b\n"),
-    ];
-    for (label, expected) in cases {
+    for (label, expected) in rows! {
+        ast! { Emph[str(url)] } => "http://a.b http://a.b\n";
+        ast! { Strong[str(url)] } => "http://a.b http://a.b\n";
+        vec![Inline::Code(Box::new((Attr::default(), url.into())))] => "`http://a.b` http://a.b\n";
+        ast! { "http:" "//a.b" } => "http://a.b http://a.b\n";
+    } {
         assert_eq!(write("vimdoc", vec![link(label, url)])?, expected);
     }
-    assert_eq!(
-        write(
-            "vimdoc",
-            vec![link(vec![Inline::Emph(vec![str("a@b.c")])], "mailto:a@b.c")]
-        )?,
-        "a@b.c a@b.c\n"
-    );
+    assert_rows! { write("vimdoc")?:
+        ast! { Para[Link[Emph["a@b.c"]] -> "mailto:a@b.c"] } => "a@b.c a@b.c\n";
+    }
     Ok(())
 }
 
 #[test]
 fn vimdoc_writer_keeps_bare_url_for_plain_label() -> TestResult {
-    assert_eq!(
-        write("vimdoc", vec![link(vec![str("http://a.b")], "http://a.b")])?,
-        "http://a.b\n"
-    );
-    assert_eq!(
-        write("vimdoc", vec![link(vec![str("a@b.c")], "mailto:a@b.c")])?,
-        "a@b.c\n"
-    );
+    assert_rows! { write("vimdoc")?:
+        ast! { Para[Link["http://a.b"] -> "http://a.b"] } => "http://a.b\n";
+        ast! { Para[Link["a@b.c"] -> "mailto:a@b.c"] } => "a@b.c\n";
+    }
     Ok(())
 }

@@ -3,6 +3,8 @@
 use weavon_ast::{Block, Meta, Pandoc};
 use weavon_core::{Context, WriterOptions};
 
+include!("../../../weavon-native/tests/shared/table.rs");
+
 mod jira_links;
 mod jira_math;
 mod mediawiki_blank_divs;

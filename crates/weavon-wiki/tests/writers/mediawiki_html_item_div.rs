@@ -9,22 +9,6 @@ fn s(text: &str) -> Inline {
     Inline::Str(text.into())
 }
 
-fn para(text: &str) -> Block {
-    Block::Para(vec![s(text)])
-}
-
-fn plain(text: &str) -> Block {
-    Block::Plain(vec![s(text)])
-}
-
-fn div(blocks: Vec<Block>) -> Block {
-    Block::Div(Box::new((Attr::default(), blocks)))
-}
-
-fn item(blocks: Vec<Block>) -> Block {
-    Block::BulletList(vec![blocks])
-}
-
 #[test]
 fn mediawiki_writer_writes_div_content_in_an_item_as_html_like_pandoc() -> TestResult {
     let attr = Attr {
@@ -32,46 +16,23 @@ fn mediawiki_writer_writes_div_content_in_an_item_as_html_like_pandoc() -> TestR
         classes: vec!["c".into()],
         attributes: Vec::new(),
     };
-    let cases = [
-        (
-            item(vec![div(vec![para("a")])]),
-            "<ul>\n<li><div>\n<p>a</p>\n</div></li></ul>\n",
-        ),
-        (
-            item(vec![div(vec![para("a"), para("b")])]),
-            "<ul>\n<li><div>\n<p>a</p>\n<p>b</p>\n</div></li></ul>\n",
-        ),
-        (
-            item(vec![div(vec![item(vec![plain("a")])])]),
-            "<ul>\n<li><div>\n<ul>\n<li>a</li></ul>\n\n</div></li></ul>\n",
-        ),
-        (
-            item(vec![div(vec![Block::HorizontalRule])]),
-            "<ul>\n<li><div>\n\n-----\n\n</div></li></ul>\n",
-        ),
-        (
-            item(vec![div(vec![div(vec![para("a")])])]),
-            "<ul>\n<li><div>\n<div>\n<p>a</p>\n</div>\n\n</div></li></ul>\n",
-        ),
-        (
-            item(vec![Block::Div(Box::new((attr, vec![para("a")])))]),
-            "<ul>\n<li><div id=\"i\" class=\"c\">\n<p>a</p>\n</div></li></ul>\n",
-        ),
-        (
-            Block::DefinitionList(vec![(vec![s("t")], vec![vec![div(vec![para("a")])]])]),
-            "<dl>\n<dt>t</dt>\n<dd><div>\n<p>a</p>\n</div></dd></dl>\n",
-        ),
-        (
-            item(vec![div(vec![plain("a")]), plain("c")]),
-            "<ul>\n<li><div>\na\n</div>\n\nc</li></ul>\n",
-        ),
-        (
-            item(vec![div(Vec::new()), plain("c")]),
-            "<ul>\n<li><div>\n</div>\n\nc</li></ul>\n",
-        ),
-    ];
-    for (block, expected) in cases {
-        assert_eq!(write("mediawiki", vec![block])?, expected);
+    assert_rows! { write("mediawiki")?:
+        ast! { BulletList[[Div[Para["a"]]]] } => "<ul>\n<li><div>\n<p>a</p>\n</div></li></ul>\n";
+        ast! { BulletList[[Div[Para["a"] Para["b"]]]] }
+            => "<ul>\n<li><div>\n<p>a</p>\n<p>b</p>\n</div></li></ul>\n";
+        ast! { BulletList[[Div[BulletList[[Plain["a"]]]]]] }
+            => "<ul>\n<li><div>\n<ul>\n<li>a</li></ul>\n\n</div></li></ul>\n";
+        ast! { BulletList[[Div[HorizontalRule]]] }
+            => "<ul>\n<li><div>\n\n-----\n\n</div></li></ul>\n";
+        ast! { BulletList[[Div[Div[Para["a"]]]]] }
+            => "<ul>\n<li><div>\n<div>\n<p>a</p>\n</div>\n\n</div></li></ul>\n";
+        ast! { BulletList[[(Block::Div(Box::new((attr, ast! { Para["a"] }))))]] }
+            => "<ul>\n<li><div id=\"i\" class=\"c\">\n<p>a</p>\n</div></li></ul>\n";
+        ast! { DefinitionList[["t"] ([Div[Para["a"]]])] }
+            => "<dl>\n<dt>t</dt>\n<dd><div>\n<p>a</p>\n</div></dd></dl>\n";
+        ast! { BulletList[[Div[Plain["a"]] Plain["c"]]] }
+            => "<ul>\n<li><div>\na\n</div>\n\nc</li></ul>\n";
+        ast! { BulletList[[Div[] Plain["c"]]] } => "<ul>\n<li><div>\n</div>\n\nc</li></ul>\n";
     }
     Ok(())
 }
@@ -79,9 +40,8 @@ fn mediawiki_writer_writes_div_content_in_an_item_as_html_like_pandoc() -> TestR
 #[test]
 fn mediawiki_writer_leaves_an_empty_line_after_a_header_in_an_item_like_pandoc() -> TestResult {
     let header = Block::header(2, Attr::default(), vec![s("h")]);
-    assert_eq!(
-        write("mediawiki", vec![item(vec![header, plain("c")])])?,
-        "<ul>\n<li>== h ==\n\nc</li></ul>\n"
-    );
+    assert_rows! { write("mediawiki")?:
+        ast! { BulletList[[header Plain["c"]]] } => "<ul>\n<li>== h ==\n\nc</li></ul>\n";
+    }
     Ok(())
 }

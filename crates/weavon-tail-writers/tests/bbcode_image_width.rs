@@ -4,6 +4,8 @@
 use weavon_ast::{Attr, Block, Inline, Meta, Pandoc, Target};
 use weavon_core::{Context, Output, WriterOptions};
 
+include!("../../weavon-native/tests/shared/table.rs");
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn write(format: &str, blocks: Vec<Block>) -> TestResult<String> {
@@ -38,17 +40,12 @@ fn image(widths: &[&str], alt: &str, url: &str, title: &str) -> Inline {
 
 #[test]
 fn only_xenforo_writes_a_whole_percent_width_like_pandoc() -> TestResult {
-    let blocks = vec![Block::Plain(vec![
-        image(&["40%"], "Alt", "a.jpg", "T"),
-        Inline::Space,
-        image(&["40px"], "", "b.jpg", ""),
-        Inline::Space,
-        image(&["40%", "5.5%"], "", "c.jpg", ""),
-        Inline::Space,
-        image(&["40px", "007%"], "", "d.jpg", ""),
-    ])];
+    let blocks = ast! {
+        Plain[image(&["40%"], "Alt", "a.jpg", "T") _ image(&["40px"], "", "b.jpg", "") _
+            image(&["40%", "5.5%"], "", "c.jpg", "") _ image(&["40px", "007%"], "", "d.jpg", "")]
+    };
     let plain = "[img]b.jpg[/img] [img]c.jpg[/img] [img]d.jpg[/img]";
-    let cases = [
+    for (format, expected) in [
         (
             "bbcode",
             format!("[img alt=\"Alt\" title=\"T\"]a.jpg[/img] {plain}"),
@@ -66,8 +63,7 @@ fn only_xenforo_writes_a_whole_percent_width_like_pandoc() -> TestResult {
              [img]c.jpg[/img] [img width=007%]d.jpg[/img]"
                 .to_owned(),
         ),
-    ];
-    for (format, expected) in cases {
+    ] {
         assert_eq!(
             write(format, blocks.clone())?.trim_end(),
             expected,
