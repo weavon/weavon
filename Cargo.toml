@@ -260,13 +260,13 @@ opt-level = 3
 # faster than `"z"` (measured on 2026-12-05),
 # and `zlib-rs` keeps `opt-level = 3` for fast decompression.
 # `weavon-alloc` uses `"s"` because each allocation of the program calls it.
-# For Apple silicon and x86-64 Linux, `tools/measure/dist_build.py` compiles most
-# hot crates at `"z"` and only their marked functions for speed.
+# Except for arm64 Linux, `tools/measure/dist_build.py` compiles most hot crates at
+# `"z"` and only their marked functions for speed.
 # The program crate `weavon-cli` must stay at `"z"`: fat LTO
 # optimizes the merged code with its level. `panic = "abort"` removes the
 # unwind tables and landing pads (about 2.2 MB). The program installs a panic
-# hook that keeps the exit code 62 of Pandoc. Lua errors do not unwind Rust
-# frames, so Lua filters work unchanged.
+# hook that keeps the exit code 62 of Pandoc. Only on Windows, a Lua error runs the
+# cleanup code of Rust frames, and `dist_build.py` removes that code.
 [profile.dist]
 inherits = "release"
 opt-level = "z"

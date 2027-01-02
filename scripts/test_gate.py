@@ -3241,6 +3241,21 @@ class FakeProgramPlantedFaultTests(GateTestCase):
             with mock.patch.object(gate, "run_cmd", return_value=(0, "Load command 1\n cmd LC_SEGMENT_64\n")):
                 self.assertIn("chained fixups", self.assertFails(gate.check_release_binary(mac)))
 
+    @planted_fault("release-binary")
+    def test_planted_fault_release_binary_that_stops_on_an_error_of_a_rust_callback(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-relbin-") as tmp, \
+                mock.patch.object(gate.dist_build, "import_faults", return_value=[]):
+            for caught in ("exit 134", "echo missed"):
+                with self.subTest(caught=caught):
+                    binary = self._program(
+                        Path(tmp),
+                        "weavon",
+                        'case "$*" in --version) echo "weavon test";; *fail.lua) echo boom-verify >&2; exit 83;; '
+                        f'*caught.lua) {caught};; *) exit 101;; esac\n',
+                    )
+                    ctx = gate.GateContext(profile="release-build", binary=binary, target="x86_64-pc-windows-msvc")
+                    self.assertIn("error that leaves a Rust callback", self.assertFails(gate.check_release_binary(ctx)))
+
     @planted_fault("c-abi-library")
     def test_planted_fault_c_abi_library_missing_a_symbol(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-cabi-") as tmp, \

@@ -571,12 +571,14 @@ records this decision. The step also leaves out the unwind tables, as
 [ADR 50](ADR.md#adr-50-the-program-for-apple-silicon-has-no-unwind-tables-2027-01-01)
 records.
 
-For Apple silicon and x86-64 Linux, the recipe sets the level of each hot
+On each target except arm64 Linux, the recipe sets the level of each hot
 function instead of each hot crate. The attribute
 `#[cfg_attr(weavon_dist, optimize(speed))]` marks these functions, and a plain
 build ignores it.
 [ADR 51](ADR.md#adr-51-the-program-for-apple-silicon-and-x86-64-linux-has-a-level-for-each-hot-function-2027-01-02)
-records this decision.
+records this decision, and
+[ADR 53](ADR.md#adr-53-each-release-target-has-the-size-recipe-2027-01-02)
+records the steps of the other targets.
 
 ## Licence boundary
 

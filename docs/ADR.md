@@ -1984,3 +1984,29 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Consequences.** The module is built at level `"s"`. At level `"z"` it is a
   little smaller, but an edit takes four times as long. A change of
   `companions/` starts a deploy of the website.
+
+## ADR 53: Each release target has the size recipe (2027-01-02)
+
+- **Context.** The size steps of ADR 50 and ADR 51 applied only to Apple silicon
+  and to x86-64 Linux with glibc. The programs for Windows, for the Intel Mac,
+  and for the other Linux targets were larger than necessary.
+- **Decision.** `dist_build.py` gives each step to each target, unless a
+  measurement or the platform stops it. arm64 Linux does not get the levels of
+  ADR 51 or the shared generic code, because its HTML and CommonMark readers
+  need 4% to 7% more instructions with them.
+- **Outlining.** On x86-64 Linux, LLVM moves each repeated sequence of
+  instructions into a function of its own, also when the sequence is short. On
+  Linux, the crates in `INLINE_CRATES` stay out of this step. They have 10% of the
+  bytes that outlining saves and 75% of the instructions that it adds.
+- **Windows.** An error of Lua is a `longjmp`, which runs the cleanup code of each
+  Rust frame on Windows. With `panic = "abort"`, that code stops the program. The
+  step `no-landing-pads` removes the code. The unwind tables stay, because
+  `longjmp` reads them. `cargo test` builds with another panic mode and cannot
+  find this fault, so the gate check `release-binary` runs a filter that catches
+  an error of a Rust callback. A plain `cargo build --profile dist` for Windows
+  still has the code.
+- **Alternatives.** Outlining in all crates saved 135 KB more on x86-64 Linux, and
+  most conversions needed 3% to 5% more instructions. Without frame pointers, the
+  same program is 556 KB larger.
+- **Consequences.** No run has measured the speed of the Windows and Intel Mac
+  programs with these steps. The `speed-probe` workflow has a job for Windows.

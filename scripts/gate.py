@@ -2561,8 +2561,23 @@ def _elf_checks(ctx: GateContext, binary: Path, target: str) -> Result:
     return PASSED
 
 
+# Only the release program has `panic = "abort"`, so the tests of `weavon-lua` cannot see
+# a Lua error that stops it in the frame of a Rust callback.
+CAUGHT_LUA_ERRORS = """
+local function walk(action)
+  return pandoc.Para({pandoc.Str 'x'}):walk { Str = action }
+end
+local function boom() error('boom') end
+function Str()
+  local first = pcall(pandoc.Attr, 123)
+  local nested = pcall(walk, function() walk(boom) end)
+  return pandoc.Str(not first and not nested and 'caught' or 'missed')
+end
+"""
+
+
 def check_release_binary(ctx: GateContext) -> Result:
-    """The release binary of --target: its format, its start, a Lua error and conversions."""
+    """The release binary of --target: its format, its start, Lua errors and conversions."""
     target = _target(ctx)
     binary = release_binary(ctx)
     if not binary.is_file():
@@ -2587,6 +2602,10 @@ def check_release_binary(ctx: GateContext) -> Result:
         lua = _run_binary(binary, ["-f", "markdown", "-t", "html", f"--lua-filter={work / 'fail.lua'}"], "hello\n")
         if lua.returncode != 83 or "boom-verify" not in lua.stdout + lua.stderr:
             return failed(f"a Lua filter error must exit with 83 and name the error, got {lua.returncode}: {lua.stderr!r}")
+        (work / "caught.lua").write_text(CAUGHT_LUA_ERRORS, encoding="utf-8")
+        caught = _run_binary(binary, ["-f", "markdown", "-t", "plain", f"--lua-filter={work / 'caught.lua'}"], "hello\n")
+        if caught.returncode != 0 or caught.stdout != "caught\n":
+            return failed(f"a filter must catch an error that leaves a Rust callback, got {caught.returncode}: {caught.stderr!r}")
         html = _run_binary(binary, ["-f", "markdown", "-t", "html"], "# Hello\n\n**world**\n")
         if '<h1 id="hello">Hello</h1>' not in html.stdout:
             return failed(f"markdown to html printed {html.stdout!r} {html.stderr!r}")

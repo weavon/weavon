@@ -30,7 +30,7 @@ import paths  # noqa: E402
 
 @dataclass(frozen=True)
 class SizeStep:
-    """Code generation flags that make the program smaller on each target that starts with `prefix`.
+    """Code generation flags that make the program smaller on each target that starts with one of `targets`.
 
     Fat LTO optimizes all crates together in the build of the program crate. A
     step with `lto_only` gives its flags only to that build. Steps that change
@@ -38,7 +38,7 @@ class SizeStep:
     """
 
     name: str
-    prefix: str
+    targets: tuple[str, ...]
     flags: tuple[str, ...] | Callable[[str], tuple[str, ...]] = ()
     lto_only: bool = False
 
@@ -87,8 +87,8 @@ BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
 # and `csel` pair and no size attribute. The linker fills the space before the
 # function. This value leaves out that alignment.
 FUNCTION_ALIGNMENT = ("-Cllvm-args=-aarch64-code-layout-opt-enable=fcmp-fcsel",)
-# Loop strength reduction stays on for x86-64 Linux, where most conversions need
-# more instructions without it.
+# Loop strength reduction stays on for x86-64, where most conversions need more
+# instructions without it.
 LOOP_SETUP = (
     "-Cllvm-args=-disable-machine-licm",
     "-Cllvm-args=-enable-load-pre=false",
@@ -101,54 +101,47 @@ LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
 LTO_INLINE_COST = ("-Cllvm-args=-inline-threshold=0", "-Cllvm-args=-inlinehint-threshold=20")
 SHORT_TAILS = ("-Cllvm-args=-tail-merge-size=1",)
 # The functions that call Lua have code for an exception that goes through them. An
-# error of Lua is a `longjmp`, so this code never runs. The compiler skips these passes
-# in LTO, so each crate has them.
+# error of Lua is a `longjmp`. On Windows, `longjmp` runs this code, which stops the
+# program. On the other systems this code never runs. The compiler skips these passes in
+# LTO, so each crate has them.
 NO_LANDING_PADS = ("-Cpasses=function(lower-invoke,simplifycfg)",)
 LTO_INLINE_STACK = ("-Cllvm-args=-inline-max-stacksize=512",)
 LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
+EACH_TARGET = ("",)
+APPLE_SILICON = ("aarch64-apple-darwin",)
+ARM64 = ("aarch64-",)
+X86_64 = ("x86_64-",)
+X86_64_LINUX = ("x86_64-unknown-linux-",)
+LINUX = (*X86_64_LINUX, "aarch64-unknown-linux-")
+# On arm64 Linux, the steps of this group slow down the HTML and CommonMark readers.
+EXCEPT_ARM64_LINUX = (*APPLE_SILICON, *X86_64)
+
 SIZE_STEPS = (
-    SizeStep("merge-functions", "aarch64-apple-darwin", MERGE_FUNCTIONS),
-    SizeStep("merge-functions", "x86_64-unknown-linux-gnu", MERGE_FUNCTIONS),
-    SizeStep("apple-icf", "aarch64-apple-darwin", apple_icf),
-    SizeStep("apple-icf", "x86_64-apple-darwin", apple_icf),
-    SizeStep("block-layout", "aarch64-apple-darwin", BLOCK_LAYOUT),
-    SizeStep("block-layout", "x86_64-apple-darwin", BLOCK_LAYOUT),
-    SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
-    SizeStep("aarch64-outliner", "aarch64-", AARCH64_OUTLINER),
-    SizeStep("share-generics", "aarch64-apple-darwin"),
-    SizeStep("share-generics", "x86_64-unknown-linux-gnu"),
-    SizeStep("small-std", "aarch64-apple-darwin"),
-    SizeStep("small-std", "x86_64-unknown-linux-gnu"),
-    SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
-    SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
-    SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
-    SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
-    SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
-    SizeStep("lto-inline-cost", "x86_64-unknown-linux-gnu", LTO_INLINE_COST, lto_only=True),
-    SizeStep("short-tails", "aarch64-apple-darwin", SHORT_TAILS, lto_only=True),
-    SizeStep("short-tails", "x86_64-unknown-linux-gnu", SHORT_TAILS, lto_only=True),
-    SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
-    SizeStep("no-landing-pads", "aarch64-apple-darwin", NO_LANDING_PADS),
-    SizeStep("no-landing-pads", "x86_64-unknown-linux-gnu", NO_LANDING_PADS),
-    SizeStep("lto-inline-stack", "aarch64-apple-darwin", LTO_INLINE_STACK, lto_only=True),
-    SizeStep("lto-inline-stack", "x86_64-unknown-linux-gnu", LTO_INLINE_STACK, lto_only=True),
-    SizeStep("marked-functions", "aarch64-apple-darwin"),
-    SizeStep("marked-functions", "x86_64-unknown-linux-gnu"),
-    SizeStep("shared-generics-crate", "aarch64-apple-darwin"),
-    SizeStep("shared-generics-crate", "x86_64-unknown-linux-gnu"),
-    SizeStep("outlined-alloc", "aarch64-apple-darwin"),
-    SizeStep("outlined-alloc", "x86_64-unknown-linux-gnu"),
-    SizeStep("inlined-mlua", "aarch64-apple-darwin"),
-    SizeStep("inlined-mlua", "x86_64-unknown-linux-gnu"),
-    SizeStep("no-cross-crate-copies", "aarch64-apple-darwin"),
-    SizeStep("no-cross-crate-copies", "x86_64-unknown-linux-gnu"),
-    SizeStep(
-        "linux-frame-pointers",
-        "x86_64-unknown-linux-gnu",
-        ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10"),
-    ),
-    SizeStep("x86-64-linux-outliner", "x86_64-unknown-linux-", ("-Cllvm-args=-enable-machine-outliner",)),
+    SizeStep("merge-functions", EACH_TARGET, MERGE_FUNCTIONS),
+    SizeStep("apple-icf", ("aarch64-apple-darwin", "x86_64-apple-darwin"), apple_icf),
+    SizeStep("block-layout", EACH_TARGET, BLOCK_LAYOUT),
+    SizeStep("aarch64-outliner", ARM64, AARCH64_OUTLINER),
+    SizeStep("share-generics", EXCEPT_ARM64_LINUX),
+    SizeStep("small-std", EACH_TARGET),
+    SizeStep("apple-silicon-copies", APPLE_SILICON, ("-Cllvm-args=-max-store-memcpy=2",)),
+    SizeStep("function-alignment", APPLE_SILICON, FUNCTION_ALIGNMENT),
+    SizeStep("loop-setup", EACH_TARGET, LOOP_SETUP),
+    SizeStep("no-loop-reduction", ARM64, ("-Cllvm-args=-disable-lsr",)),
+    SizeStep("lto-inline-hints", ARM64, LTO_INLINE_HINTS, lto_only=True),
+    SizeStep("lto-inline-cost", X86_64, LTO_INLINE_COST, lto_only=True),
+    SizeStep("short-tails", EACH_TARGET, SHORT_TAILS, lto_only=True),
+    SizeStep("lazy-imports", APPLE_SILICON, LAZY_IMPORTS),
+    SizeStep("no-landing-pads", EACH_TARGET, NO_LANDING_PADS),
+    SizeStep("lto-inline-stack", EACH_TARGET, LTO_INLINE_STACK, lto_only=True),
+    SizeStep("marked-functions", EXCEPT_ARM64_LINUX),
+    SizeStep("shared-generics-crate", EXCEPT_ARM64_LINUX),
+    SizeStep("outlined-alloc", EACH_TARGET),
+    SizeStep("inlined-mlua", EACH_TARGET),
+    SizeStep("no-cross-crate-copies", EXCEPT_ARM64_LINUX),
+    SizeStep("linux-frame-pointers", X86_64_LINUX, ("-Cforce-frame-pointers=yes",)),
+    SizeStep("x86-64-linux-outliner", X86_64_LINUX, ("-Cllvm-args=-enable-machine-outliner",)),
+    SizeStep("no-hot-outlining", LINUX),
 )
 
 
@@ -177,6 +170,10 @@ HOT_CRATES = (
     "std",
     "hashbrown",
 )
+# Each use of an outlined function adds a call and a return. On x86-64 Linux, most of these
+# calls run in the crates of this list, and outlining saves few bytes there.
+INLINE_CRATES = (*HOT_CRATES, "compact_str", "mlua", "weavon-data", "zlib-rs")
+NO_OUTLINING = "-Cllvm-args=-force-attribute=nooutline"
 # In these crates, `#[cfg_attr(weavon_dist, optimize(speed))]` marks the functions that
 # take most of the time of the speed suite or of a Lua filter. A marked function of
 # `SPEED_CRATES` has no limit on its size, and one of `SIZE_CRATES` has the "s" level.
@@ -235,7 +232,7 @@ ARM64_LINUX_PAGE = 65536
 
 
 def steps_for(target: str) -> list[SizeStep]:
-    return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
+    return [step for step in SIZE_STEPS if target.startswith(step.targets)]
 
 
 def step_flags(target: str, without: str | None, lto_only: bool) -> list[str]:
@@ -355,6 +352,8 @@ def std_args(target: str = "", without: str | None = None) -> list[str]:
         flags["mlua"] = MIR_FLAGS
     if "no-cross-crate-copies" in steps:
         profile = [f"--config=profile.dist.rustflags={json.dumps([NO_CROSS_CRATE_COPIES])}", '--config=profile.dist.package."*".rustflags=[]']
+    if "no-hot-outlining" in steps:
+        flags |= {crate: (*flags.get(crate, ()), NO_OUTLINING) for crate in INLINE_CRATES}
     if "shared-generics-crate" in steps:
         levels[SHARED_CRATE], flags[SHARED_CRATE] = 0, SHARED_FLAGS
     return [

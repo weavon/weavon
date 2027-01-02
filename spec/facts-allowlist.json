@@ -3139,6 +3139,42 @@
       "reason": "ADR hot function levels size and speed trial record"
     },
     {
+      "path": "docs/ADR.md",
+      "text": "need 4% to 7% more instructions with them.",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "Linux, the crates in `INLINE_CRATES` stay out of this step. They have 10% of the",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "bytes that outlining saves and 75% of the instructions that it adds.",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "- **Alternatives.** Outlining in all crates saved 135 KB more on x86-64 Linux, and",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "most conversions needed 3% to 5% more instructions. Without frame pointers, the",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
+      "path": "docs/ADR.md",
+      "text": "same program is 556 KB larger.",
+      "class": "record",
+      "reason": "ADR size recipe of each target, size and instruction count record"
+    },
+    {
       "path": "docs/adr/0014-text-measurement.md",
       "text": "5. The result is calibrated against the oracle, Mermaid 12.4.1. On 88 labels of the diagram corpus at 14 pixels, the estimate is on average 0.6 percent wider than the browser and at most 2.6 percent wider. It is never narrower.",
       "class": "record",
