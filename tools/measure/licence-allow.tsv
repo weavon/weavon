@@ -2,7 +2,6 @@
 path	part	sha256	reason
 crates/weavon-highlight/NOTICE.md	pandoc-source	fd9ee069204087ed10ea3c8e96335d575fb8f56ead247494c09fb107163ae2cd	Standard BSD-3-Clause/MIT/WTFPL licence disclaimer boilerplate (audited 2026-11-22)
 crates/weavon-highlight/data/syntax-definitions.txt	pandoc-source	1ab00ce4ecb5f6c714c31b5f3a173ffd34ba0f9b246a209d412898bf88162a1e	63 permissively licensed KDE syntax definitions (MIT/BSD-3-Clause/NCSA/WTFPL); hits are standard disclaimer text (audited 2026-11-22)
-crates/weavon-highlight/src/xml.rs	pandoc-source	f3fd25f8a82f942ea936e7bddb7b5d45630b3d09b2e393d7461b350565e26389	Generic XML whitespace and name character comparisons (audited 2026-11-22)
 crates/weavon-highlight/tools/data.py	pandoc-source	022f183796deefa63fbf8cee90b2da9a9567542f055bf66a9cb436985e1d5733	Standard BSD-3-Clause/MIT/WTFPL licence text templates emitted into NOTICE.md (audited 2026-11-22)
 third_party/licences/syntax-definitions.txt	pandoc-source	72fe0aa568e5c516d30ce83c41d83c87c0c915c02203bcfca44a0d04360d8047	Standard BSD-3-Clause/MIT/WTFPL licence disclaimer boilerplate for 63 permissive KDE syntax definitions (audited 2026-11-22)
 crates/weavon-archive/src/mathml.rs	pandoc-tests	8d20ad20e34f265e9e63b3ca0f16cdeeeb5bdf1ae11dff2cb3abd11694f3faa4	The matches are TeX matrix notation from the black-box EPUB oracle result, including arrows and named mathematical operators.

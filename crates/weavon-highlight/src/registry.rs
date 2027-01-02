@@ -15,7 +15,6 @@ use crate::syntax::{self, Context, KeywordBudget, Syntax};
 use crate::syntax::{LIST_FLAG_ASCII_LOWER, LIST_FLAG_SORTED, WordSet};
 use crate::token::{SourceLine, TokenType};
 use crate::tokenizer::HighlightError;
-use crate::xml;
 
 mod builtin;
 mod encoding;
@@ -902,9 +901,12 @@ pub fn utf8_message(bytes: &[u8], error: &std::str::Utf8Error) -> String {
     format!("Cannot decode byte '\\x{byte:x}': Data.Text.Internal.Encoding: Invalid UTF-8 stream")
 }
 
+/// The deepest element nesting of a definition file.
+const MAX_DEPTH: usize = 256;
+
 fn parse_definition(path: &str, text: &str) -> Result<Syntax, String> {
     encoding::validate_declared_encoding(text)?;
-    let root = xml::parse_definition(text)?;
+    let root = weavon_base::xml::parse_document(&text.replace('\r', ""), MAX_DEPTH, haskell_show)?;
     syntax::document_to_syntax(path, &root)
 }
 

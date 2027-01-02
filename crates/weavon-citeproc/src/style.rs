@@ -25,7 +25,7 @@ pub(crate) fn parse_style<E>(
 ) -> Result<Result<Style, CiteprocError>, E> {
     let root = match parse_document(text, max_depth) {
         Ok(root) => root,
-        Err(error) => return Ok(Err(CiteprocError::Xml(*error.0))),
+        Err(error) => return Ok(Err(CiteprocError::Xml(error))),
     };
     let default_locale = root
         .attr("default-locale")
@@ -61,7 +61,7 @@ pub(crate) fn parse_style<E>(
         }
         .style(default_locale, &parent_root)
         .map_err(CiteprocError::from),
-        Err(error) => Err(CiteprocError::Xml(*error.0)),
+        Err(error) => Err(CiteprocError::Xml(error)),
     })
 }
 
@@ -206,7 +206,7 @@ impl StyleParser {
     }
 
     fn element(&self, node: &XmlElement) -> CiteResult<Element> {
-        weavon_ast::match_name! { node.name.local.as_str(),
+        weavon_ast::match_name! { node.name.as_str(),
             "date" => {
                 let mut element = date(node);
                 if self.localize_years
@@ -258,7 +258,7 @@ impl StyleParser {
         let mut names = NamesFormat::default();
         let mut substitute = Vec::new();
         for child in node.elements() {
-            weavon_ast::match_name! { child.name.local.as_str(),
+            weavon_ast::match_name! { child.name.as_str(),
                 "label" => {
                     names.label = Some((
                         term_form(child.attr("form")),
@@ -299,7 +299,7 @@ impl StyleParser {
                     None => "No layout element present in ",
                     Some(_) => "Multiple layout elements present in ",
                 };
-                return fail(weavon_data::concat2(problem, &node.name.local));
+                return fail(weavon_data::concat2(problem, &node.name));
             }
         };
         let layout_formatting = formatting(layout);

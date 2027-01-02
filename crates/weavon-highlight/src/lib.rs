@@ -14,7 +14,6 @@ mod registry;
 mod style;
 mod syntax;
 mod tokenizer;
-mod xml;
 
 pub use weavon_highlight_core::token;
 

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::token::TokenType;
-use crate::xml::Element;
+use weavon_base::xml::XmlElement;
 
 const STANDARD_DELIMS: &str = " \n\t.():!+,-<=>%&*/;?[]^{|}~\\";
 
@@ -177,15 +177,15 @@ fn parse_context_switches(syntax_name: &str, t: &str) -> Vec<Switch> {
     }
 }
 
-fn get_list(el: &Element) -> Result<(String, Vec<ListItem>), String> {
+fn get_list(el: &XmlElement) -> Result<(String, Vec<ListItem>), String> {
     let name = el
-        .attrs
+        .attributes
         .iter()
         .find(|(k, _)| k == "name")
         .map(|(_, v)| v.clone())
         .ok_or_else(|| "No name attribute on list".to_string())?;
     let mut items = Vec::new();
-    for child in el.child_elements() {
+    for child in el.elements() {
         match child.name.as_str() {
             "item" => items.push(ListItem::Item(child.text().trim().to_string())),
             "include" => {
@@ -198,20 +198,20 @@ fn get_list(el: &Element) -> Result<(String, Vec<ListItem>), String> {
     Ok((name, items))
 }
 
-fn get_item_data(highlighting: &Element) -> HashMap<String, TokenType> {
+fn get_item_data(highlighting: &XmlElement) -> HashMap<String, TokenType> {
     let mut table = HashMap::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {
             table.insert(
-                item.attr("name").to_string(),
-                to_token_type(item.attr("defStyleNum")),
+                item.attr_or_empty("name").to_string(),
+                to_token_type(item.attr_or_empty("defStyleNum")),
             );
         }
     }
     table
 }
 
-fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KwAttr {
+fn get_keyword_attrs(case_sensitive: bool, root: &XmlElement) -> KwAttr {
     let keywords = root
         .children_named("general")
         .flat_map(|g| g.children_named("keywords"))
@@ -223,12 +223,12 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KwAttr {
         },
         Some(x) => {
             let mut delims = standard_delims();
-            delims.extend(x.attr("additionalDeliminator").chars());
-            for c in x.attr("weakDeliminator").chars() {
+            delims.extend(x.attr_or_empty("additionalDeliminator").chars());
+            for c in x.attr_or_empty("weakDeliminator").chars() {
                 delims.remove(&c);
             }
             KwAttr {
-                case_sensitive: v_bool(case_sensitive, x.attr("casesensitive")),
+                case_sensitive: v_bool(case_sensitive, x.attr_or_empty("casesensitive")),
                 delims,
             }
         }
@@ -240,21 +240,21 @@ fn get_rule(
     item_datas: &HashMap<String, TokenType>,
     kwattr: &KwAttr,
     context_attribute: &str,
-    el: &Element,
+    el: &XmlElement,
 ) -> Result<Rule, String> {
     let name = el.name.as_str();
-    let attribute = el.attr("attribute");
-    let char0 = read_char(el.attr("char"));
-    let char1 = read_char(el.attr("char1"));
-    let string_attr = el.attr("String");
-    let insensitive = v_bool(false, el.attr("insensitive"));
+    let attribute = el.attr_or_empty("attribute");
+    let char0 = read_char(el.attr_or_empty("char"));
+    let char1 = read_char(el.attr_or_empty("char1"));
+    let string_attr = el.attr_or_empty("String");
+    let insensitive = v_bool(false, el.attr_or_empty("insensitive"));
     let mut rule_delims = kwattr.delims.clone();
-    rule_delims.extend(el.attr("additionalDeliminator").chars());
-    for c in el.attr("weakDeliminator").chars() {
+    rule_delims.extend(el.attr_or_empty("additionalDeliminator").chars());
+    for c in el.attr_or_empty("weakDeliminator").chars() {
         rule_delims.remove(&c);
     }
     let children = el
-        .child_elements()
+        .elements()
         .map(|e| get_rule(syntax_name, item_datas, kwattr, attribute, e))
         .collect::<Result<Vec<_>, _>>()?;
     let tilde_regex = name == "RegExpr" && string_attr.starts_with('^');
@@ -266,9 +266,9 @@ fn get_rule(
     let column = if tilde_regex {
         Some(0)
     } else {
-        leading_decimal(el.attr("column"))
+        leading_decimal(el.attr_or_empty("column"))
     };
-    let context_switches = parse_context_switches(syntax_name, el.attr("context"));
+    let context_switches = parse_context_switches(syntax_name, el.attr_or_empty("context"));
     let matcher = match name {
         "DetectChar" => Matcher::DetectChar(char0),
         "Detect2Chars" => Matcher::Detect2Chars(char0, char1),
@@ -278,10 +278,10 @@ fn get_rule(
         "WordDetect" => Matcher::WordDetect(string.to_string()),
         "RegExpr" => Matcher::RegExpr {
             source: string.to_string(),
-            minimal: v_bool(false, el.attr("minimal")),
+            minimal: v_bool(false, el.attr_or_empty("minimal")),
         },
         "keyword" => {
-            let case_sensitive = if el.has_attr("insensitive") {
+            let case_sensitive = if el.attr("insensitive").is_some() {
                 !insensitive
             } else {
                 kwattr.case_sensitive
@@ -297,7 +297,9 @@ fn get_rule(
         "HlCHex" => Matcher::HlCHex,
         "HlCStringChar" => Matcher::HlCStringChar,
         "HlCChar" => Matcher::HlCChar,
-        "LineContinue" => Matcher::LineContinue(el.attr("char").chars().next().unwrap_or('\\')),
+        "LineContinue" => {
+            Matcher::LineContinue(el.attr_or_empty("char").chars().next().unwrap_or('\\'))
+        }
         "IncludeRules" => match context_switches.first() {
             Some(Switch::Push(target)) => Matcher::IncludeRules(target.clone()),
             _ => return Err("IncludeRules doesn't specify a syntax and context".to_string()),
@@ -317,13 +319,13 @@ fn get_rule(
             .get(attr_name)
             .copied()
             .unwrap_or(TokenType::Normal),
-        include_attribute: v_bool(false, el.attr("includeAttrib")),
+        include_attribute: v_bool(false, el.attr_or_empty("includeAttrib")),
         word_delimiters: rule_delims,
-        dynamic: v_bool(false, el.attr("dynamic")),
+        dynamic: v_bool(false, el.attr_or_empty("dynamic")),
         case_sensitive: !insensitive,
         children,
-        lookahead: v_bool(false, el.attr("lookAhead")),
-        first_non_space: v_bool(false, el.attr("firstNonSpace")),
+        lookahead: v_bool(false, el.attr_or_empty("lookAhead")),
+        first_non_space: v_bool(false, el.attr_or_empty("firstNonSpace")),
         column,
         context_switch: if name == "IncludeRules" {
             Vec::new()
@@ -337,21 +339,21 @@ fn get_context(
     syntax_name: &str,
     item_datas: &HashMap<String, TokenType>,
     kwattr: &KwAttr,
-    el: &Element,
+    el: &XmlElement,
 ) -> Result<Context, String> {
-    let attribute = el.attr("attribute");
+    let attribute = el.attr_or_empty("attribute");
     let rules = el
-        .child_elements()
+        .elements()
         .map(|e| get_rule(syntax_name, item_datas, kwattr, attribute, e))
         .collect::<Result<Vec<_>, _>>()?;
-    let line_end_context = parse_context_switches(syntax_name, el.attr("lineEndContext"));
-    let line_empty_context = match parse_context_switches(syntax_name, el.attr("lineEmptyContext"))
-    {
-        cs if cs.is_empty() => line_end_context.clone(),
-        cs => cs,
-    };
+    let line_end_context = parse_context_switches(syntax_name, el.attr_or_empty("lineEndContext"));
+    let line_empty_context =
+        match parse_context_switches(syntax_name, el.attr_or_empty("lineEmptyContext")) {
+            cs if cs.is_empty() => line_end_context.clone(),
+            cs => cs,
+        };
     Ok(Context {
-        name: el.attr("name").to_string(),
+        name: el.attr_or_empty("name").to_string(),
         rules,
         attribute: item_datas
             .get(attribute)
@@ -359,19 +361,22 @@ fn get_context(
             .unwrap_or(TokenType::Normal),
         line_empty_context,
         line_end_context,
-        fallthrough: v_bool(false, el.attr("fallthrough")),
-        fallthrough_context: parse_context_switches(syntax_name, el.attr("fallthroughContext")),
-        dynamic: v_bool(false, el.attr("dynamic")),
+        fallthrough: v_bool(false, el.attr_or_empty("fallthrough")),
+        fallthrough_context: parse_context_switches(
+            syntax_name,
+            el.attr_or_empty("fallthroughContext"),
+        ),
+        dynamic: v_bool(false, el.attr_or_empty("dynamic")),
     })
 }
 
 /// Compiles a parsed `<language>` XML element into the shared binary syntax
 /// format that `syntax_pack.rs` reads.
-pub(crate) fn encode_xml_language(root: &Element) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_xml_language(root: &XmlElement) -> Result<Vec<u8>, String> {
     if root.name != "language" {
         return Err("Root element is not language".to_string());
     }
-    let case_sensitive = v_bool(true, root.attr("casesensitive"));
+    let case_sensitive = v_bool(true, root.attr_or_empty("casesensitive"));
     let highlighting = root
         .children_named("highlighting")
         .next()
@@ -383,7 +388,7 @@ pub(crate) fn encode_xml_language(root: &Element) -> Result<Vec<u8>, String> {
     }
     let item_datas = get_item_data(highlighting);
     let kwattr = get_keyword_attrs(case_sensitive, root);
-    let syntax_name = root.attr("name");
+    let syntax_name = root.attr_or_empty("name");
     let mut contexts = BTreeMap::new();
     let mut starting_context = None;
     for contexts_el in highlighting.children_named("contexts") {
@@ -400,9 +405,9 @@ pub(crate) fn encode_xml_language(root: &Element) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(1024);
     // Header flags: bit 0 = XML metadata present (author, version, license).
     out.push(1);
-    put_str(&mut out, root.attr("author"));
-    put_str(&mut out, root.attr("version"));
-    put_str(&mut out, root.attr("license"));
+    put_str(&mut out, root.attr_or_empty("author"));
+    put_str(&mut out, root.attr_or_empty("version"));
+    put_str(&mut out, root.attr_or_empty("license"));
 
     let standard = standard_delims();
     let added_delims: String = kwattr.delims.difference(&standard).copied().collect();

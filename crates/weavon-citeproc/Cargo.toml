@@ -20,6 +20,7 @@ full-csl-locales = ["weavon-data/full-csl-locales"]
 
 [dependencies]
 weavon-ast = { workspace = true }
+weavon-base = { workspace = true }
 weavon-core = { workspace = true }
 weavon-data = { workspace = true }
 

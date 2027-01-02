@@ -817,12 +817,6 @@
       "reason": "Rust code comment describing single item or test/algorithm property (two name formats)"
     },
     {
-      "path": "crates/weavon-citeproc/src/xml.rs",
-      "text": "/// An XML error: the text after `CiteprocXMLError: `. Boxed to 8 bytes.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-citeproc/tests/depth.rs",
       "text": "// The oracle did not end in 60 seconds for this style (tests/replay notes).",
       "class": "not-a-fact",
@@ -1643,12 +1637,6 @@
       "text": "// A language that needs more than 60 seconds is a finding;",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (60 seconds)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/xml.rs",
-      "text": "/// Runs `f` on a thread with a 2 MB stack, as a library user has it.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-highlight/tests/replay.rs",

@@ -9,8 +9,6 @@ use std::path::PathBuf;
 
 #[path = "src/tokenizer/static_prefix.rs"]
 mod static_prefix;
-#[path = "src/xml.rs"]
-mod xml;
 
 use static_prefix::static_regex_prefix_full;
 use weavon_highlight_core::token;
@@ -565,7 +563,6 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/syntax-definitions.txt");
     println!("cargo:rerun-if-changed=clean_defs/java_classes.txt");
-    println!("cargo:rerun-if-changed=src/xml.rs");
     println!("cargo:rerun-if-changed=src/tokenizer/static_prefix.rs");
     println!("cargo:rerun-if-changed=../weavon-highlight-core/src/token.rs");
     println!("cargo:rerun-if-changed=syntax_pack.rs");
@@ -585,7 +582,7 @@ fn main() -> io::Result<()> {
         let Some((path, text)) = part.split_once('\n') else {
             continue;
         };
-        let root = xml::parse_definition(text)
+        let root = weavon_base::xml::parse_document(text, 32, |text| format!("{text:?}"))
             .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
         if root.name != "language" {
             return Err(io::Error::other(format!(
@@ -593,12 +590,12 @@ fn main() -> io::Result<()> {
             )));
         }
         let extensions = root
-            .attr("extensions")
+            .attr_or_empty("extensions")
             .split(|c: char| c == ';' || c.is_whitespace())
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(";");
-        let name = root.attr("name").to_owned();
+        let name = root.attr_or_empty("name").to_owned();
         let encoded = xml_encode::encode_xml_language(&root)
             .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
         let lazy_contexts = is_lazy_context_syntax(&name);

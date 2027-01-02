@@ -1,7 +1,7 @@
 //! Cold KDE XML syntax parser and keyword list resolver compiled at `opt-level = "z"`.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -9,7 +9,7 @@ pub use weavon_highlight_core::syntax::*;
 
 use crate::registry::MAX_TOTAL_DEFINITION_BYTES;
 use crate::token::TokenType;
-use crate::xml::Element;
+use weavon_base::xml::XmlElement;
 
 fn v_bool(default: bool, value: &str) -> bool {
     weavon_ast::match_name! { value,
@@ -22,12 +22,12 @@ fn v_bool(default: bool, value: &str) -> bool {
 /// Converts the root element of a definition file into a syntax. The
 /// keyword lists stay unresolved; see [`resolve_syntax_keywords`].
 #[inline(never)]
-pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, String> {
+pub(crate) fn document_to_syntax(path: &str, root: &XmlElement) -> Result<Syntax, String> {
     if root.name != "language" {
         return Err("Root element is not language".to_string());
     }
     let filename = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
-    let case_sensitive = v_bool(true, root.attr("casesensitive"));
+    let case_sensitive = v_bool(true, root.attr_or_empty("casesensitive"));
     let highlighting = root
         .children_named("highlighting")
         .next()
@@ -39,7 +39,7 @@ pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, S
     }
     let item_datas = get_item_data(highlighting);
     let kwattr = get_keyword_attrs(case_sensitive, root);
-    let syntax_name = root.attr("name").to_string();
+    let syntax_name = root.attr_or_empty("name").to_string();
     let mut contexts = NameMap::default();
     let mut starting_context = None;
     for contexts_el in highlighting.children_named("contexts") {
@@ -56,10 +56,10 @@ pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, S
         name: syntax_name,
         short_name: short_name(&filename),
         filename,
-        author: root.attr("author").to_string(),
-        version: root.attr("version").to_string(),
-        license: root.attr("license").to_string(),
-        extensions: extensions(root.attr("extensions")),
+        author: root.attr_or_empty("author").to_string(),
+        version: root.attr_or_empty("version").to_string(),
+        license: root.attr_or_empty("license").to_string(),
+        extensions: extensions(root.attr_or_empty("extensions")),
         lists,
         contexts,
         starting_context,
@@ -104,20 +104,26 @@ fn path_to_lang_name(stem: &str) -> String {
     }
 }
 
-fn get_list(el: &Element) -> Result<(String, Vec<ListItem>), String> {
+fn get_list(el: &XmlElement) -> Result<(String, Vec<ListItem>), String> {
     let name = el
-        .attrs
-        .iter()
-        .find(|(k, _)| k == "name")
-        .map(|(_, v)| v.clone())
-        .ok_or_else(|| "No name attribute on list".to_string())?;
+        .attr("name")
+        .ok_or_else(|| "No name attribute on list".to_string())?
+        .to_string();
+    let [mut words, mut includes] = [BTreeSet::new(), BTreeSet::new()];
     let mut items = Vec::new();
-    for child in el.child_elements() {
+    for child in el.elements() {
+        let text = child.text().trim().to_string();
         match child.name.as_str() {
-            "item" => items.push(ListItem::Item(child.text().trim().to_string())),
+            "item" => {
+                if words.insert(text.clone()) {
+                    items.push(ListItem::Item(text));
+                }
+            }
             "include" => {
-                let (syntax, list) = split_context(&child.text());
-                items.push(ListItem::IncludeList(syntax, list));
+                let (syntax, list) = split_context(&text);
+                if includes.insert(text) {
+                    items.push(ListItem::IncludeList(syntax, list));
+                }
             }
             other => return Err(format!("Unknown element {other:?} in list")),
         }
@@ -134,11 +140,14 @@ fn split_context(t: &str) -> (String, String) {
     }
 }
 
-fn get_item_data(highlighting: &Element) -> HashMap<&str, TokenType> {
+fn get_item_data(highlighting: &XmlElement) -> HashMap<&str, TokenType> {
     let mut table = HashMap::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {
-            table.insert(item.attr("name"), to_token_type(item.attr("defStyleNum")));
+            table.insert(
+                item.attr_or_empty("name"),
+                to_token_type(item.attr_or_empty("defStyleNum")),
+            );
         }
     }
     table
@@ -148,7 +157,7 @@ fn item_data_of(table: &HashMap<&str, TokenType>, name: &str) -> TokenType {
     table.get(name).copied().unwrap_or(TokenType::Normal)
 }
 
-fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
+fn get_keyword_attrs(case_sensitive: bool, root: &XmlElement) -> KeywordAttr {
     let keywords = root
         .children_named("general")
         .flat_map(|g| g.children_named("keywords"))
@@ -160,12 +169,12 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
         },
         Some(x) => {
             let mut delims = standard_delims();
-            delims.extend(x.attr("additionalDeliminator").chars());
-            for c in x.attr("weakDeliminator").chars() {
+            delims.extend(x.attr_or_empty("additionalDeliminator").chars());
+            for c in x.attr_or_empty("weakDeliminator").chars() {
                 delims.remove(c);
             }
             KeywordAttr {
-                case_sensitive: v_bool(case_sensitive, x.attr("casesensitive")),
+                case_sensitive: v_bool(case_sensitive, x.attr_or_empty("casesensitive")),
                 delims,
             }
         }
@@ -177,29 +186,32 @@ fn get_context(
     syntax_name: &str,
     item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
-    el: &Element,
+    el: &XmlElement,
 ) -> Result<Context, String> {
-    let attribute = el.attr("attribute");
+    let attribute = el.attr_or_empty("attribute");
     let rules = el
-        .child_elements()
+        .elements()
         .map(|e| get_rule(syntax_name, item_datas, kwattr, attribute, e))
         .collect::<Result<Vec<_>, _>>()?;
-    let line_end_context = parse_context_switches(syntax_name, el.attr("lineEndContext"));
-    let line_empty_context = match parse_context_switches(syntax_name, el.attr("lineEmptyContext"))
-    {
-        cs if cs.is_empty() => line_end_context.clone(),
-        cs => cs,
-    };
+    let line_end_context = parse_context_switches(syntax_name, el.attr_or_empty("lineEndContext"));
+    let line_empty_context =
+        match parse_context_switches(syntax_name, el.attr_or_empty("lineEmptyContext")) {
+            cs if cs.is_empty() => line_end_context.clone(),
+            cs => cs,
+        };
     Ok(Context {
-        name: el.attr("name").to_string(),
+        name: el.attr_or_empty("name").to_string(),
         syntax: syntax_name.to_string(),
         rules,
         attribute: item_data_of(item_datas, attribute),
         line_empty_context,
         line_end_context,
-        fallthrough: v_bool(false, el.attr("fallthrough")),
-        fallthrough_context: parse_context_switches(syntax_name, el.attr("fallthroughContext")),
-        dynamic: v_bool(false, el.attr("dynamic")),
+        fallthrough: v_bool(false, el.attr_or_empty("fallthrough")),
+        fallthrough_context: parse_context_switches(
+            syntax_name,
+            el.attr_or_empty("fallthroughContext"),
+        ),
+        dynamic: v_bool(false, el.attr_or_empty("dynamic")),
         index: RuleIndex::default(),
     })
 }
@@ -209,21 +221,21 @@ fn get_rule(
     item_datas: &HashMap<&str, TokenType>,
     kwattr: &KeywordAttr,
     context_attribute: &str,
-    el: &Element,
+    el: &XmlElement,
 ) -> Result<Rule, String> {
     let name = el.name.as_str();
-    let attribute = el.attr("attribute");
-    let char0 = read_char(el.attr("char"));
-    let char1 = read_char(el.attr("char1"));
-    let string_attr = el.attr("String");
-    let insensitive = v_bool(false, el.attr("insensitive"));
+    let attribute = el.attr_or_empty("attribute");
+    let char0 = read_char(el.attr_or_empty("char"));
+    let char1 = read_char(el.attr_or_empty("char1"));
+    let string_attr = el.attr_or_empty("String");
+    let insensitive = v_bool(false, el.attr_or_empty("insensitive"));
     let mut rule_delims = kwattr.delims.clone();
-    rule_delims.extend(el.attr("additionalDeliminator").chars());
-    for c in el.attr("weakDeliminator").chars() {
+    rule_delims.extend(el.attr_or_empty("additionalDeliminator").chars());
+    for c in el.attr_or_empty("weakDeliminator").chars() {
         rule_delims.remove(c);
     }
     let children = el
-        .child_elements()
+        .elements()
         .map(|e| get_rule(syntax_name, item_datas, kwattr, attribute, e))
         .collect::<Result<Vec<_>, _>>()?;
     let tilde_regex = name == "RegExpr" && string_attr.starts_with('^');
@@ -235,9 +247,9 @@ fn get_rule(
     let column = if tilde_regex {
         Some(0)
     } else {
-        leading_decimal(el.attr("column"))
+        leading_decimal(el.attr_or_empty("column"))
     };
-    let context_switches = parse_context_switches(syntax_name, el.attr("context"));
+    let context_switches = parse_context_switches(syntax_name, el.attr_or_empty("context"));
     let matcher = weavon_ast::match_name! { name,
         "DetectChar" => Matcher::DetectChar(char0),
         "Detect2Chars" => Matcher::Detect2Chars(char0, char1),
@@ -248,10 +260,10 @@ fn get_rule(
         "RegExpr" => Matcher::RegExpr(Box::new(Re::new(
             string.to_string(),
             !insensitive,
-            v_bool(false, el.attr("minimal")),
+            v_bool(false, el.attr_or_empty("minimal")),
         ))),
         "keyword" => {
-            let case_sensitive = if el.has_attr("insensitive") {
+            let case_sensitive = if el.attr("insensitive").is_some() {
                 !insensitive
             } else {
                 kwattr.case_sensitive
@@ -270,7 +282,7 @@ fn get_rule(
         "HlCHex" => Matcher::HlCHex,
         "HlCStringChar" => Matcher::HlCStringChar,
         "HlCChar" => Matcher::HlCChar,
-        "LineContinue" => Matcher::LineContinue(el.attr("char").chars().next().unwrap_or('\\')),
+        "LineContinue" => Matcher::LineContinue(el.attr_or_empty("char").chars().next().unwrap_or('\\')),
         "IncludeRules" => match context_switches.first() {
             Some(ContextSwitch::Push(target)) => Matcher::IncludeRules(target.clone()),
             _ => return Err("IncludeRules doesn't specify a syntax and context".to_string()),
@@ -287,13 +299,13 @@ fn get_rule(
     Ok(Rule {
         matcher,
         attribute: item_data_of(item_datas, attr_name),
-        include_attribute: v_bool(false, el.attr("includeAttrib")),
+        include_attribute: v_bool(false, el.attr_or_empty("includeAttrib")),
         word_delimiters: rule_delims,
-        dynamic: v_bool(false, el.attr("dynamic")),
+        dynamic: v_bool(false, el.attr_or_empty("dynamic")),
         case_sensitive: !insensitive,
         children,
-        lookahead: v_bool(false, el.attr("lookAhead")),
-        first_non_space: v_bool(false, el.attr("firstNonSpace")),
+        lookahead: v_bool(false, el.attr_or_empty("lookAhead")),
+        first_non_space: v_bool(false, el.attr_or_empty("firstNonSpace")),
         column,
         context_switch: if name == "IncludeRules" {
             Vec::new()
@@ -897,7 +909,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xml;
+    use weavon_base::xml::parse_document;
 
     fn definition(contexts: &str, extra: &str) -> String {
         format!(
@@ -913,7 +925,7 @@ mod tests {
     }
 
     fn parse(text: &str) -> Result<Syntax, String> {
-        let root = xml::parse(text)?;
+        let root = parse_document(text, 256, str::to_owned)?;
         document_to_syntax("dir/my-lang.xml", &root)
     }
 
@@ -1058,7 +1070,7 @@ mod tests {
                  <contexts><context name=\"x\"/></contexts></highlighting></language>";
         let (Ok(a), Ok(u)) = (
             parse(&a),
-            xml::parse(u).and_then(|r| document_to_syntax("u.xml", &r)),
+            parse_document(u, 64, str::to_owned).and_then(|r| document_to_syntax("u.xml", &r)),
         ) else {
             panic!("parse failed");
         };
