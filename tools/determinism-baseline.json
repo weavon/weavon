@@ -472,13 +472,9 @@
       1,
       "The native host sorts names before it returns them."
     ],
-    "crates/weavon-core/src/context/host.rs": [
+    "crates/weavon-core/src/context/forward.rs": [
       1,
-      "The boxed host passes the call to the host in the box."
-    ],
-    "crates/weavon-core/src/context/lent.rs": [
-      1,
-      "The borrowed host preserves the inner listing order."
+      "The macro passes the listing of the inner host on in the same order."
     ],
     "crates/weavon-core/src/context/open_folder.rs": [
       1,
@@ -499,10 +495,6 @@
     "crates/weavon-core/src/context/scoped.rs": [
       1,
       "The scoped host delegates to the native listing."
-    ],
-    "crates/weavon-core/src/context/start.rs": [
-      1,
-      "The wrapper preserves the host listing order."
     ],
     "crates/weavon-harness/src/cases.rs": [
       1,
@@ -560,14 +552,6 @@
       1,
       "System font discovery sorts filenames."
     ],
-    "crates/weavon-wasm/src/session.rs": [
-      1,
-      "The session delegates to the in-memory host which sorts names."
-    ],
-    "crates/weavon/src/cache/cached_host.rs": [
-      1,
-      "The cache preserves the inner listing order."
-    ],
     "crates/weavon/src/cache/persistent.rs": [
       1,
       "Pruning evicts cache files by modification time. Ties affect only which entries stay cached."
@@ -602,21 +586,13 @@
       1,
       "Watch mode compares the clock to file changes."
     ],
-    "crates/weavon-core/src/context/host.rs": [
+    "crates/weavon-core/src/context/forward.rs": [
       1,
-      "The boxed host passes the call to the host in the box."
-    ],
-    "crates/weavon-core/src/context/lent.rs": [
-      1,
-      "The borrowed host forwards the underlying clock."
+      "The macro passes the call to the clock of the inner host."
     ],
     "crates/weavon-core/src/context/native.rs": [
       1,
       "The native host supplies wall time to callers without an override."
-    ],
-    "crates/weavon-core/src/context/policy.rs": [
-      1,
-      "The policy delegates clock access to the inner host."
     ],
     "crates/weavon-core/src/context/recording.rs": [
       1,
@@ -625,10 +601,6 @@
     "crates/weavon-core/src/context/scoped.rs": [
       1,
       "The scoped host uses the native clock."
-    ],
-    "crates/weavon-core/src/context/start.rs": [
-      1,
-      "The wrapper forwards the inner clock."
     ],
     "crates/weavon-core/src/shared/date.rs": [
       1,
@@ -669,14 +641,6 @@
     "crates/weavon-server/src/lsp/workspace.rs": [
       1,
       "The editor rechecks recent files to account for coarse timestamps."
-    ],
-    "crates/weavon-server/src/preview/host.rs": [
-      1,
-      "The preview host delegates clock access to the scoped document host."
-    ],
-    "crates/weavon/src/cache/cached_host.rs": [
-      1,
-      "The cache forwards the inner clock."
     ]
   },
   "random": {
@@ -732,13 +696,9 @@
       3,
       "The host creates distinct temporary files and directories."
     ],
-    "crates/weavon-core/src/context/host.rs": [
+    "crates/weavon-core/src/context/forward.rs": [
       1,
-      "The boxed host passes the call to the host in the box."
-    ],
-    "crates/weavon-core/src/context/lent.rs": [
-      1,
-      "The borrowed host forwards random byte requests."
+      "The macro passes requests for random bytes to the inner host."
     ],
     "crates/weavon-core/src/context/native.rs": [
       1,
@@ -748,10 +708,6 @@
       2,
       "The pack store separates temporary downloads."
     ],
-    "crates/weavon-core/src/context/policy.rs": [
-      1,
-      "The policy forwards allowed requests for random bytes."
-    ],
     "crates/weavon-core/src/context/recording.rs": [
       1,
       "Recording preserves random byte requests."
@@ -759,10 +715,6 @@
     "crates/weavon-core/src/context/scoped.rs": [
       1,
       "The scoped host delegates random byte requests to the native host."
-    ],
-    "crates/weavon-core/src/context/start.rs": [
-      1,
-      "The wrapper forwards random byte requests."
     ],
     "crates/weavon-cos/src/map.rs": [
       1,
@@ -808,10 +760,6 @@
       1,
       "Each preview connection needs its own token."
     ],
-    "crates/weavon-server/src/preview/host.rs": [
-      1,
-      "The preview host forwards random byte requests to the scoped document host."
-    ],
     "crates/weavon-server/src/worker.rs": [
       1,
       "The server creates a fresh token for each session."
@@ -819,10 +767,6 @@
     "crates/weavon-testkit/src/folder.rs": [
       1,
       "The process ID makes the name of the temporary folder of a test unique."
-    ],
-    "crates/weavon/src/cache/cached_host.rs": [
-      1,
-      "The cache forwards random byte requests."
     ],
     "crates/weavon/src/cache/persistent.rs": [
       1,

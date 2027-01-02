@@ -811,12 +811,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-citeproc/src/types.rs",
-      "text": "/// Combines two name formats: a field of `self` wins over the field of `other`.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing single item or test/algorithm property (two name formats)"
-    },
-    {
       "path": "crates/weavon-citeproc/tests/depth.rs",
       "text": "// The oracle did not end in 60 seconds for this style (tests/replay notes).",
       "class": "not-a-fact",
