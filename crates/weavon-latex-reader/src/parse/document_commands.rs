@@ -858,10 +858,7 @@ pub(super) fn trim_number(value: f64) -> Text {
 }
 
 impl Cold<'_, '_, '_> {
-    /// Pandoc reads the argument after spaces, comments, line ends and blank
-    /// lines, as one group or one token. It stops at the end of the input and
-    /// at a blank line in the group.
-    pub(super) fn meta_argument_tokens(&mut self) -> R<Vec<Tok>> {
+    pub(super) fn skip_to_meta_argument(&mut self) -> R<()> {
         let mut line_ends = 0;
         while let Some(tok) = self.peek_raw().filter(|tok| {
             matches!(
@@ -879,6 +876,14 @@ impl Cold<'_, '_, '_> {
                 "unexpected ()"
             })?;
         }
+        Ok(())
+    }
+
+    /// Pandoc reads the argument after spaces, comments, line ends and blank
+    /// lines, as one group or one token. It stops at the end of the input and
+    /// at a blank line in the group.
+    pub(super) fn meta_argument_tokens(&mut self) -> R<Vec<Tok>> {
+        self.skip_to_meta_argument()?;
         let (tokens, closed) = self.argument_and_end()?;
         if let Some(blank) = tokens.iter().find(|tok| tok.tag() == KindTag::Par) {
             // Pandoc stops at the line after the first blank line.

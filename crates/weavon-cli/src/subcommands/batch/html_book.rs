@@ -731,30 +731,10 @@ pub(super) fn is_rtl_language(lang: &str) -> bool {
 }
 
 pub(super) fn slugify(text: &str) -> String {
-    let normalized = weavon::shared::nfc(text);
-    let mut out = String::new();
-    let mut dash = false;
-    for ch in normalized.chars() {
-        if ch.is_alphanumeric() {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-            dash = false;
-        } else if !ch.is_ascii()
-            && weavon::ast::ucd::general_category_15_1(ch).is_mark()
-            && !out.is_empty()
-            && !dash
-        {
-            out.push(ch);
-        } else if !dash && !out.is_empty() {
-            out.push('-');
-            dash = true;
-        }
-    }
-    let trimmed = out.trim_end_matches('-');
-    if trimmed.is_empty() {
+    let slug = crate::subcommands::merge::slugify_text(text);
+    if slug.is_empty() {
         "section".to_owned()
     } else {
-        trimmed.to_owned()
+        slug
     }
 }

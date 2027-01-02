@@ -798,7 +798,7 @@ fn resolve_meta_var(name: &str, frame: &Frame<'_>) -> Option<MergeValue> {
 }
 
 /// Converts arbitrary text into a lowercase Unicode URL or filename slug.
-pub(super) fn slugify_text(text: &str) -> String {
+pub(in crate::subcommands) fn slugify_text(text: &str) -> String {
     let normalized = weavon::shared::nfc(text);
     let mut out = String::with_capacity(normalized.len());
     let mut dash = false;

@@ -45,6 +45,7 @@ use paths::{
 };
 use render::{RenderShared, compile_layout_template, render_rows};
 use rows::{dry_run_results, emit_summary, plan_rows};
+pub(super) use template::slugify_text;
 use template::{CompiledTemplate, Escape, MAX_RENDERED_BYTES, RowContext};
 
 /// Default maximum number of worker threads when `--jobs` is omitted.

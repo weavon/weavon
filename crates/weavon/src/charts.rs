@@ -12,7 +12,6 @@
 //! Malformed specifications, unsupported chart types, or blocked external
 //! sources emit a `W_CHART_UNSUPPORTED` warning and leave the code block intact.
 
-use weavon_core::shared::IntoText;
 mod data;
 mod parse;
 mod render;
@@ -20,10 +19,10 @@ mod render;
 mod tests;
 
 use weavon_ast::walk::walk_blocks_mut;
-use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
-use weavon_core::{Context, Diagnostic, MediaItem, Result};
+use weavon_ast::{Block, Pandoc};
+use weavon_core::{Context, Diagnostic, Result};
 
-use crate::diagrams::{DiagramOutput, base64, content_hash, find_span, words};
+use crate::diagrams::{DiagramOutput, content_hash, drawing_block, drawing_path, find_span};
 
 /// The version of the chart renderer (included in deterministic media keys).
 pub const RENDERER_VERSION: &str = "weavon-charts-1";
@@ -168,8 +167,7 @@ pub fn render_chart_svg(
 
 /// Returns the media bag path for a rendered chart SVG.
 pub fn media_path(key: &str) -> String {
-    let prefix: String = key.chars().take(12).collect();
-    weavon_ast::join_text!("media/chart-", prefix, ".svg")
+    drawing_path("chart", key)
 }
 
 /// Replaces each `chart` / `weavon-chart` code block in `doc` with its vector SVG.
@@ -220,7 +218,7 @@ pub fn expand_charts(
             Ok(svg) => {
                 stats.rendered += 1;
                 let key = content_hash(&[RENDERER_VERSION.as_bytes(), svg.as_bytes()]);
-                *block = chart_block(attr, &kind, &key, svg, options.output, context);
+                *block = drawing_block("chart", attr, &kind, &key, svg, options.output, context);
             }
             Err(message) => {
                 stats.unsupported += 1;
@@ -252,64 +250,4 @@ pub fn expand_charts(
         Some(error) => Err(error),
         None => Ok(stats),
     }
-}
-
-fn chart_block(
-    attr: &Attr,
-    kind: &str,
-    key: &str,
-    svg: String,
-    output: DiagramOutput,
-    context: &mut Context,
-) -> Block {
-    let url = match output {
-        DiagramOutput::InlineSvg => {
-            let raw = Block::raw_block(Format("html".into_text()), svg.into_text());
-            if attr.id.is_empty() {
-                return raw;
-            }
-            return Block::div(
-                Attr {
-                    id: attr.id.clone(),
-                    classes: vec!["chart".into_text()],
-                    attributes: Vec::new(),
-                },
-                vec![raw],
-            );
-        }
-        DiagramOutput::DataUriImage => {
-            weavon_ast::join_text!("data:image/svg+xml;base64,", base64(svg.as_bytes()))
-        }
-        DiagramOutput::MediaBagSvg => {
-            let path = media_path(key);
-            context.media.insert(
-                path.clone(),
-                MediaItem {
-                    mime_type: "image/svg+xml".into_text(),
-                    contents: svg.into_bytes(),
-                },
-            );
-            path
-        }
-    };
-    let alt = attr
-        .attributes
-        .iter()
-        .find(|(k, _)| k == "alt")
-        .map_or_else(
-            || weavon_ast::join_text!(kind, " chart"),
-            |(_, v)| v.to_string(),
-        );
-    Block::Para(vec![Inline::image(
-        Attr {
-            id: attr.id.clone(),
-            classes: Vec::new(),
-            attributes: Vec::new(),
-        },
-        words(&alt),
-        Target {
-            url: url.into_text(),
-            title: Default::default(),
-        },
-    )])
 }

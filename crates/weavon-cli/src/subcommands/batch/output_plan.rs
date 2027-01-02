@@ -407,30 +407,11 @@ pub(super) fn plan_target_outputs(
 ///
 /// Only removes planned target output files and search indexes (never wiping
 /// unrelated user files, symlinks, or source images that live in `output-dir`).
-pub(super) fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) -> Result<()> {
-    let input_set: HashSet<String> = input_paths.iter().map(|p| path_key(p)).collect();
-    for plan in plans {
-        for path in std::iter::once(&plan.output_path).chain(plan.search_path.iter()) {
-            if input_set.contains(&path_key(path)) {
-                continue;
-            }
-            match std::fs::symlink_metadata(path) {
-                Ok(meta) if !meta.is_dir() => {
-                    if let Err(error) = std::fs::remove_file(path)
-                        && error.kind() != std::io::ErrorKind::NotFound
-                    {
-                        return Err(crate::io_error(
-                            &path.to_string_lossy(),
-                            "removeFile",
-                            &error,
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+fn clean_book_outputs(input_paths: &[PathBuf], plans: &[TargetPlan]) -> Result<()> {
+    let outputs = plans
+        .iter()
+        .flat_map(|plan| std::iter::once(&plan.output_path).chain(&plan.search_path));
+    clean_planned_paths(input_paths, outputs)
 }
 
 fn target_output_path(
