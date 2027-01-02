@@ -62,6 +62,8 @@ mod helvetica;
 mod html_attributes;
 mod identifiers;
 mod inlines;
+#[doc(hidden)]
+pub mod jpeg;
 mod lang;
 mod list_numbers;
 mod md5;

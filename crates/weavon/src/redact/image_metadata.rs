@@ -1,74 +1,13 @@
 //! Removes and reports the metadata of JPEG, PNG and GIF images.
 
+use weavon_core::shared::jpeg::{is_decoder_segment, is_frame};
+
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
-
-fn is_full(mut body: &[u8], table_len: fn(&[u8]) -> Option<usize>) -> bool {
-    while !body.is_empty() {
-        let Some(rest) = table_len(body).and_then(|len| body.get(len..)) else {
-            return false;
-        };
-        body = rest;
-    }
-    true
-}
-
-fn is_jpeg_frame(marker: u8) -> bool {
-    matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
-}
 
 /// A segment that a decoder needs has no other bytes (ISO/IEC 10918-1, Annex B).
 /// The JFIF header and the Adobe header set how a decoder shows the colors.
 fn is_allowed_jpeg_segment(marker: u8, payload: &[u8]) -> bool {
     match marker {
-        0xc4 => is_full(payload, |table| {
-            let counts = table.get(1..17)?.iter();
-            let values = counts.map(|&count| usize::from(count)).sum::<usize>();
-            (table.first()? & !0x13 == 0 && values <= 256).then_some(17 + values)
-        }),
-        0xcc => is_full(payload, |table| (table.first()? & !0x13 == 0).then_some(2)),
-        0xdb => is_full(payload, |table| match table.first()? {
-            0..=3 => Some(65),
-            0x10..=0x13 => Some(129),
-            _ => None,
-        }),
-        0xdc | 0xdd => payload.len() == 2,
-        0xda => {
-            let Some((&count @ 1..=4, fields)) = payload.split_first() else {
-                return false;
-            };
-            let Some((selectors, &[start, end, bits])) = fields.split_last_chunk() else {
-                return false;
-            };
-            let (pairs, rest) = selectors.as_chunks::<2>();
-            rest.is_empty()
-                && pairs.len() == usize::from(count)
-                && pairs.iter().all(|[_, tables]| tables & !0x33 == 0)
-                && start <= 63
-                && end <= 63
-                && (end == 0 || start <= end)
-                && bits >> 4 <= 13
-                && bits & 0xf <= 13
-        }
-        _ if is_jpeg_frame(marker) => {
-            let &[precision, _, _, x1, x2, count, ref fields @ ..] = payload else {
-                return false;
-            };
-            let is_precision = match marker {
-                0xc0 => precision == 8,
-                0xc3 | 0xc7 | 0xcb | 0xcf => (2..=16).contains(&precision),
-                _ => matches!(precision, 8 | 12),
-            };
-            let (components, rest) = fields.as_chunks::<3>();
-            let is_factor = |factor| (1..=4).contains(&factor);
-            is_precision
-                && x1 | x2 != 0
-                && count != 0
-                && rest.is_empty()
-                && components.len() == usize::from(count)
-                && components.iter().all(|&[_, factors, table]| {
-                    is_factor(factors >> 4) && is_factor(factors & 0xf) && table <= 3
-                })
-        }
         0xe0 => matches!(
             payload.strip_prefix(b"JFIF\0"),
             Some([1, 0..=2, 0..=2, x1 @ ..b' ', x2, y1 @ ..b' ', y2, 0, 0])
@@ -78,7 +17,7 @@ fn is_allowed_jpeg_segment(marker: u8, payload: &[u8]) -> bool {
             payload.strip_prefix(b"Adobe"),
             Some([0, 100 | 101, 0 | 0x40 | 0x80 | 0xc0, 0, 0, 0, 0..=2])
         ),
-        _ => false,
+        _ => is_decoder_segment(marker, payload),
     }
 }
 
@@ -150,7 +89,7 @@ fn scan_jpeg(bytes: &[u8], mut leaks: Option<&mut Vec<String>>) -> Option<Vec<u8
         let is_allowed = is_allowed_jpeg_segment(marker, payload);
         entropy = marker == 0xda;
         if strict {
-            let is_frame = is_jpeg_frame(marker);
+            let is_frame = is_frame(marker);
             if (is_frame || entropy) && !is_allowed {
                 return None;
             }
