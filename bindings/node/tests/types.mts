@@ -100,6 +100,17 @@ export async function checkTypes(
     return { ...doc, blocks: scope.to === "html" ? doc.blocks : [] };
   };
   const filteredHtml = convert("# Hi", { to: "html", filters: [filter] });
+  const inlineFilteredHtml = convert("# Hi", {
+    to: "html",
+    filters: [
+      (doc, scope) => {
+        const _inlineDocCheck: Assert<Exact<typeof doc, PandocDocument>> = true;
+        void _inlineDocCheck;
+        return { ...doc, blocks: scope.to === "html" ? doc.blocks : [] };
+      },
+    ],
+  });
+  const clientFilteredHtml = await client.convertAsync({ input: "# Hi", to: "html", filters: [filter] });
 
   const annotatedHtml: string = convert("x", { to: "html" });
   const annotatedPdf: Buffer = await convertAsync({ input: "x", to: "pdf" });
@@ -168,6 +179,8 @@ export async function checkTypes(
     Assert<Exact<typeof diffDocxAsync, Uint8Array>>,
     Assert<Exact<typeof diffDynAsync, string | Uint8Array>>,
     Assert<Exact<typeof filteredHtml, string>>,
+    Assert<Exact<typeof inlineFilteredHtml, string>>,
+    Assert<Exact<typeof clientFilteredHtml, string>>,
     Assert<Exact<typeof mappedHtml, string[]>>,
     Assert<Exact<typeof extractWarnings, Array<{ code: string; message: string }> | undefined>>,
     Assert<Exact<Parameters<FilterFunction>[0], PandocDocument>>,
@@ -176,7 +189,7 @@ export async function checkTypes(
     true, true, true, true, true, true, true, true, true, true,
     true, true, true, true, true, true, true, true, true, true,
     true, true, true, true, true, true, true, true, true, true,
-    true, true, true,
+    true, true, true, true, true,
   ];
   void _checks;
 

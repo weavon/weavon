@@ -1,13 +1,13 @@
 // Type declarations for the Weavon Node.js package (`index.mjs`).
 
 import type {
-  AsyncMethods,
+  AsyncMethods as CoreAsyncMethods,
   BinaryInput,
   BinaryOutputFormat,
   CallOptions,
   CheckResult,
   ChunkOptions,
-  ConvertOptions,
+  ConvertOptions as CoreConvertOptions,
   ConvertWithLogResult,
   DiffOptions,
   DocumentOptions,
@@ -15,6 +15,9 @@ import type {
   EditResult,
   ExtractOptions,
   ExtractResult,
+  Filter as CoreFilter,
+  FilterDocument,
+  FilterFunction as CoreFilterFunction,
   FormatNames,
   FormatsOptions,
   HtmlMathMethod,
@@ -26,7 +29,7 @@ import type {
   WeavonVersion,
   WasmSource,
 } from "./core.js";
-import type { Block, Document as AstDoc, Inline, VisitResult, WalkVisitors } from "./ast.js";
+import type { Block, Document as AstDoc, Inline, PandocDocument, VisitResult, WalkVisitors } from "./ast.js";
 
 export {
   MAX_INPUT_BYTES,
@@ -38,7 +41,6 @@ export {
   serveWorker,
 } from "./core.js";
 export type {
-  AsyncMethods,
   BinaryInput,
   BinaryOutputFormat,
   BlockAddress,
@@ -48,7 +50,6 @@ export type {
   CheckResult,
   ChunkOptions,
   CiteMethod,
-  ConvertOptions,
   ConversionDiagnostic,
   ConvertWithLogResult,
   DiagnosticLocation,
@@ -61,8 +62,7 @@ export type {
   ExtractOptions,
   ExtractResult,
   FetchedBody,
-  Filter,
-  FilterFunction,
+  FilterDocument,
   FormatNames,
   FormatsOptions,
   HighlightStyle,
@@ -89,6 +89,10 @@ export type {
   ResultCodeValue,
   WasmSource,
 } from "./core.js";
+export type FilterFunction<TDocument extends FilterDocument = PandocDocument> = CoreFilterFunction<TDocument>;
+export type Filter<TDocument extends FilterDocument = PandocDocument> = CoreFilter<TDocument>;
+export type ConvertOptions<TDocument extends FilterDocument = PandocDocument> = CoreConvertOptions<TDocument>;
+export type AsyncMethods<TDocument extends FilterDocument = PandocDocument> = CoreAsyncMethods<TDocument>;
 export type {
   Alignment,
   AstDocument,

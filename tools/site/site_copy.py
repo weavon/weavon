@@ -1147,7 +1147,7 @@ weavon completions powershell &gt;&gt; $PROFILE</code></pre>
         ("What do I need to build Weavon from source?", "You need Rust [[msrv]] or later and a C compiler, which compiles the bundled Lua 5.4.8 and LPeg 1.1.0 C sources."),
         ("How do I install the Python package?", "Run `pip install weavon`, `uv pip install weavon`, or `uv add weavon`. Prebuilt wheels bundle the native PyO3 extension `weavon._native` and `libweavon_c` for macOS, Linux, and Windows, alongside a source distribution for unsupported platforms."),
         ("How do I install the Node package?", "Run `npm install weavon` on Node.js 22 or later. The package bundles `weavon_wasm.wasm` with TypeScript types, and the optional N-API native addon builds from `bindings/node/native`."),
-        ("How do I uninstall Weavon?", f"Run `curl -fsSL {D.SITE_URL}/install.sh | sh -s -- --uninstall` on macOS or Linux, or `& ([scriptblock]::Create((irm {D.SITE_URL}/install.ps1))) -Uninstall` in PowerShell. For package managers, run `weavon setup pandoc --undo` then uninstall via Homebrew, Scoop, AUR, or `cargo uninstall weavon-cli`."),
+        ("How do I uninstall Weavon?", f"Run `curl -fsSL {D.SITE_URL}/install.sh | sh -s -- --uninstall` on macOS or Linux, or `irm {D.SITE_URL}/install.ps1 -OutFile install.ps1; .\\install.ps1 -Uninstall` in PowerShell. For package managers, run `weavon setup pandoc --undo` then uninstall via Homebrew, Scoop, AUR, or `cargo uninstall weavon-cli`."),
     ],
 }
 
