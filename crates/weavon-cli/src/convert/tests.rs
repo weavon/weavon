@@ -7,9 +7,8 @@ use super::input::{
 };
 use super::metadata::{apply_metadata, group_by_key};
 use super::{
-    Captures, clean_template, convert, decode, expand_tabs, is_binary_format, is_html_format,
-    log_text, remove_east_asian_line_breaks, run, shift_headings, supports_embed_resources,
-    write_log,
+    Captures, clean_template, convert, decode, is_binary_format, is_html_format, log_text,
+    remove_east_asian_line_breaks, run, shift_headings, supports_embed_resources, write_log,
 };
 use crate::settings::{Eol, Filter, Settings};
 
@@ -199,13 +198,15 @@ fn templates_lose_the_byte_order_mark_and_carriage_returns() {
 
 #[test]
 fn tabs_expand_to_the_next_stop() {
-    let expand = |text, stop| expand_tabs(text, stop, 1 << 20).unwrap_or_default();
+    let expand_within =
+        |text: &str, stop, max| weavon::shared::expand_tabs(text.to_owned(), stop, max);
+    let expand = |text: &str, stop| expand_within(text, stop, 1 << 20).unwrap_or_default();
     assert_eq!(expand("a\tb\n\tc", 4), "a   b\n    c");
     assert_eq!(expand("abcd\te", 4), "abcd    e");
     assert_eq!(expand("a\tb", 0), "a\tb");
-    assert_eq!(expand_tabs("a\tb", usize::MAX, 1 << 20), None);
-    assert_eq!(expand_tabs("\t", 8, 8).as_deref(), Some("        "));
-    assert_eq!(expand_tabs("\t", 9, 8), None);
+    assert_eq!(expand_within("a\tb", usize::MAX, 1 << 20), None);
+    assert_eq!(expand_within("\t", 8, 8).as_deref(), Some("        "));
+    assert_eq!(expand_within("\t", 9, 8), None);
 }
 
 #[test]

@@ -3,11 +3,11 @@
 
 use crate::shared::text_from;
 use std::sync::OnceLock;
-use weavon_ast::SortCold as _;
 
 use weavon_ast::Text;
 
 use super::packed::{self, NameFilter};
+use super::words::{Span, Words};
 
 /// The largest number of characters of an emoji.
 const MAX_EMOJI_CHARS: usize = 8;
@@ -28,15 +28,12 @@ fn may_start_emoji(c: char) -> bool {
         && packed::in_runs(STARTS.as_chunks().0, c)
 }
 
-/// A string of [`Tables::text`]: its start and end byte offsets.
-type Span = (u32, u32);
-
 /// The emoji tables. `build.rs` packs and compresses them, and [`tables`]
 /// inflates them on the first use.
 #[derive(Default)]
 struct Tables {
     /// Decoded emoji and alias strings.
-    text: String,
+    text: Words,
     /// The aliases of `emojis` 0.1.5 and their emoji, sorted by alias.
     by_alias: Vec<(Span, Span)>,
     /// Each emoji and its first alias, sorted by emoji.
@@ -102,24 +99,13 @@ impl Tables {
         if lines.next().is_some() {
             return None;
         }
-        by_alias.sort_cold_by(|&(a, _), &(b, _)| {
-            let sa = text.get(a.0 as usize..a.1 as usize).unwrap_or_default();
-            let sb = text.get(b.0 as usize..b.1 as usize).unwrap_or_default();
-            sa.cmp(sb)
-        });
+        let text = Words(text);
+        text.sort(&mut by_alias);
         Some(Self {
             text,
             by_alias,
             alias_by_emoji,
         })
-    }
-
-    fn str(&self, (start, end): Span) -> &str {
-        usize::try_from(start)
-            .ok()
-            .zip(usize::try_from(end).ok())
-            .and_then(|(start, end)| self.text.get(start..end))
-            .unwrap_or_default()
     }
 }
 
@@ -151,14 +137,7 @@ pub fn emoji_from_alias(alias: &str) -> Option<&'static str> {
         return None;
     }
     let tables = tables();
-    let index = tables
-        .by_alias
-        .binary_search_by(|&(key, _)| tables.str(key).cmp(alias))
-        .ok()?;
-    tables
-        .by_alias
-        .get(index)
-        .map(|&(_, emoji)| tables.str(emoji))
+    tables.text.find(&tables.by_alias, alias)
 }
 
 /// Returns the first alias of an emoji.
@@ -171,14 +150,7 @@ pub fn emoji_from_alias(alias: &str) -> Option<&'static str> {
 /// ```
 pub fn alias_from_emoji(emoji: &str) -> Option<&'static str> {
     let tables = tables();
-    let index = tables
-        .alias_by_emoji
-        .binary_search_by(|&(key, _)| tables.str(key).cmp(emoji))
-        .ok()?;
-    tables
-        .alias_by_emoji
-        .get(index)
-        .map(|&(_, alias)| tables.str(alias))
+    tables.text.find(&tables.alias_by_emoji, emoji)
 }
 
 /// Replaces each emoji in a text with its first alias.
@@ -248,7 +220,7 @@ mod tests {
         tables
             .by_alias
             .iter()
-            .map(|&(alias, emoji)| (tables.str(alias), tables.str(emoji)))
+            .map(|&(alias, emoji)| (tables.text.get(alias), tables.text.get(emoji)))
     }
 
     /// The emoji and the first alias of each row of `alias_by_emoji`.
@@ -257,7 +229,7 @@ mod tests {
         tables
             .alias_by_emoji
             .iter()
-            .map(|&(emoji, alias)| (tables.str(emoji), tables.str(alias)))
+            .map(|&(emoji, alias)| (tables.text.get(emoji), tables.text.get(alias)))
     }
 
     #[test]

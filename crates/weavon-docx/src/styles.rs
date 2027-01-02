@@ -437,30 +437,28 @@ impl StyleSheet {
         })
     }
 
+    /// The properties, the names and the left indent of a paragraph style. The
+    /// default style applies without an explicit one.
+    fn para_style(&self, explicit: Option<&str>) -> (ParaProps, StyleNames, i64) {
+        let unknown = |names| (ParaProps::default(), names, 0);
+        let Some(id) = explicit.or(self.default_para_style.as_deref()) else {
+            return unknown(StyleNames::new());
+        };
+        self.with_resolved(id, |style| match style {
+            Some(style) => (
+                style.para_props.clone(),
+                style.names.clone(),
+                style.style_indent_left,
+            ),
+            None if explicit.is_some() => unknown(StyleNames::from_vec(vec![text_from(id)])),
+            None => unknown(StyleNames::new()),
+        })
+    }
+
     /// Resolves paragraph properties and style-name ancestry directly from an
     /// optional style ID without needing an `<w:pPr>` XML element.
     pub(crate) fn resolve_para_by_id(&self, style_id: Option<&str>) -> (ParaProps, StyleNames) {
-        let resolved_id = style_id.or(self.default_para_style.as_deref());
-        let (mut resolved_p, names, style_left) = if let Some(id) = resolved_id {
-            self.with_resolved(id, |cached| {
-                if let Some(cached) = cached {
-                    (
-                        cached.para_props.clone(),
-                        cached.names.clone(),
-                        cached.style_indent_left,
-                    )
-                } else {
-                    let names = if style_id.is_some() {
-                        StyleNames::from_vec(vec![text_from(id)])
-                    } else {
-                        StyleNames::new()
-                    };
-                    (ParaProps::default(), names, 0)
-                }
-            })
-        } else {
-            (ParaProps::default(), StyleNames::new(), 0)
-        };
+        let (mut resolved_p, names, style_left) = self.para_style(style_id);
         resolved_p.has_explicit_style = style_id.is_some();
         resolved_p.style_indent_left = style_left;
         (resolved_p, names)
@@ -480,28 +478,7 @@ impl StyleSheet {
             ParaProps::parse_direct(el, ns, &mut direct, &mut direct_style_id, &mut extras);
         }
         extras.style_id = direct_style_id;
-        let style_id = direct_style_id.or(self.default_para_style.as_deref());
-
-        let (mut resolved_p, names, style_left) = if let Some(id) = style_id {
-            self.with_resolved(id, |cached| {
-                if let Some(cached) = cached {
-                    (
-                        cached.para_props.clone(),
-                        cached.names.clone(),
-                        cached.style_indent_left,
-                    )
-                } else {
-                    let names = if direct_style_id.is_some() {
-                        StyleNames::from_vec(vec![text_from(id)])
-                    } else {
-                        StyleNames::new()
-                    };
-                    (ParaProps::default(), names, 0)
-                }
-            })
-        } else {
-            (ParaProps::default(), StyleNames::new(), 0)
-        };
+        let (mut resolved_p, names, style_left) = self.para_style(direct_style_id);
 
         if direct.num_pr.is_some() {
             resolved_p.num_pr = direct.num_pr;

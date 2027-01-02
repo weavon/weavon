@@ -82,6 +82,7 @@ pub mod sections;
 mod text;
 pub mod toc;
 mod uri;
+mod words;
 pub mod xml_scan;
 
 pub use crate::context::fixed_timestamp;
@@ -117,8 +118,8 @@ pub use schemes::{is_data_uri, is_non_local_url, is_scheme_url, is_uri_scheme};
 #[doc(hidden)]
 pub use text::haskell_integer;
 pub use text::{
-    has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
-    stringify_blocks, stringify_meta,
+    expand_tabs, has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral,
+    read_as_int, read_haskell_int, stringify, stringify_blocks, stringify_meta,
 };
 pub use uri::{escape_uri, escape_uri_cow, percent_decode, percent_encode};
 #[doc(hidden)]

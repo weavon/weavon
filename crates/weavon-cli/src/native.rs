@@ -612,65 +612,17 @@ pub(crate) struct CliComplianceReport {
     pub(crate) standard_label: &'static str,
     pub(crate) passed: bool,
     pub(crate) checks: Vec<weavon_pdf::ComplianceCheck>,
-    single_report: Option<weavon_pdf::ComplianceReport>,
+    /// The combined check set has no schema name.
+    schema: Option<&'static str>,
 }
 
 impl CliComplianceReport {
-    #[inline(never)]
     pub(crate) fn format_human(&self) -> String {
-        if let Some(report) = &self.single_report {
-            return report.format_human();
-        }
-        let mut out = String::new();
-        let status = if self.passed { "PASS" } else { "FAIL" };
-        let passed_count = self.checks.iter().filter(|c| c.passed).count();
-        out.push_str(&say!(
-            "PDF compliance check ({}): {} ({}/{} checks passed)\n",
-            display: self.standard_label,
-            status,
-            passed_count,
-            self.checks.len()
-        ));
-        for check in &self.checks {
-            let mark = if check.passed { "PASS" } else { "FAIL" };
-            out.push_str(&say!(
-                "  [{}] {} ({}): {}\n",
-                mark,
-                check.id,
-                check.standard,
-                check.message
-            ));
-        }
-        out
+        weavon_pdf::human_report(self.standard_label, self.passed, &self.checks)
     }
 
-    #[inline(never)]
     pub(crate) fn format_json(&self) -> String {
-        if let Some(report) = &self.single_report {
-            return report.format_json();
-        }
-        let mut out = weavon::ast::json::JsonWriter::pretty(2);
-        out.object(|w| {
-            w.field_str("standard", self.standard_label);
-            w.field_bool("passed", self.passed);
-            w.field("checks", |w| {
-                w.array(|w| {
-                    for check in &self.checks {
-                        w.item(|w| {
-                            w.object(|w| {
-                                w.field_str("id", &check.id);
-                                w.field_str("standard", check.standard);
-                                w.field_bool("passed", check.passed);
-                                w.field_str("message", &check.message);
-                            });
-                        });
-                    }
-                });
-            });
-        });
-        let mut text = out.into_string();
-        text.push('\n');
-        text
+        weavon_pdf::json_report(self.schema, self.standard_label, self.passed, &self.checks)
     }
 }
 
@@ -692,8 +644,8 @@ impl PdfCheckTarget {
                 CliComplianceReport {
                     standard_label: std.as_str(),
                     passed: report.passed,
-                    checks: report.checks.clone(),
-                    single_report: Some(report),
+                    checks: report.checks,
+                    schema: Some(std.schema()),
                 }
             }
             Self::PdfA2bAndUa1 => {
@@ -715,7 +667,7 @@ impl PdfCheckTarget {
                     standard_label: self.as_str(),
                     passed,
                     checks,
-                    single_report: None,
+                    schema: None,
                 }
             }
         }

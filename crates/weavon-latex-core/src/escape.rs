@@ -17,32 +17,26 @@ pub enum StringContext {
     Url,
 }
 
-/// The UTF-8 bytes of the characters that text and code keep when
-/// `prefer_ascii` is `false`. Each character above ASCII that has an escape
-/// starts with the byte 0xC2 or 0xE2.
-const PLAIN_TEXT_RUN: [bool; 256] = {
+pub(crate) const fn letters_digits_and(extra: &[u8]) -> [bool; 256] {
     let mut table = [false; 256];
-    let mut b = b'0';
-    while b <= b'9' {
-        table[b as usize] = true;
+    let mut b = 0u8;
+    while b < 128 {
+        table[b as usize] = b.is_ascii_alphanumeric();
         b += 1;
     }
-    let mut b = b'A';
-    while b <= b'Z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let mut b = b'a';
-    while b <= b'z' {
-        table[b as usize] = true;
-        b += 1;
-    }
-    let extra = *b" .,;:()*+=/@\"";
     let mut i = 0;
     while i < extra.len() {
         table[extra[i] as usize] = true;
         i += 1;
     }
+    table
+}
+
+/// The UTF-8 bytes of the characters that text and code keep when
+/// `prefer_ascii` is `false`. Each character above ASCII that has an escape
+/// starts with the byte 0xC2 or 0xE2.
+const PLAIN_TEXT_RUN: [bool; 256] = {
+    let mut table = letters_digits_and(b" .,;:()*+=/@\"");
     let mut b = 0x80;
     while b < 256 {
         table[b] = b != 0xC2 && b != 0xE2;

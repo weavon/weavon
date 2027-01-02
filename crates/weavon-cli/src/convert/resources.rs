@@ -182,6 +182,48 @@ enum MediaFetch {
     Missing(String),
 }
 
+/// Fetches the image at `address` into `context.media`, and adds its size to
+/// `fetched_total`. `path` can show the type of the image, and `key` gives the
+/// media key from the MIME type and the bytes. Returns the key, or reports the
+/// error and returns `None`.
+fn fetch_into_media(
+    address: &str,
+    path: &str,
+    max_bytes: u64,
+    fetched_total: &mut u64,
+    context: &mut Context,
+    key: impl FnOnce(&str, &[u8]) -> String,
+) -> Option<String> {
+    let (bytes, response_mime) = match fetch_media_url(address, max_bytes, context) {
+        Ok(fetched) => fetched,
+        Err(detail) => {
+            context.report(LogMessage::CouldNotFetchResource(
+                address.into_text(),
+                detail.into_text(),
+            ));
+            return None;
+        }
+    };
+    *fetched_total = fetched_total.saturating_add(bytes.len() as u64);
+    let (_, sniffed_mime) = weavon_archive::media::image_size_and_mime(&bytes, Some(path));
+    let mime = response_mime
+        .as_deref()
+        .and_then(|ct| ct.split(';').next())
+        .map(str::trim)
+        .filter(|ct| !ct.is_empty())
+        .or(sniffed_mime)
+        .unwrap_or("application/octet-stream");
+    let key = key(mime, &bytes);
+    context.media.insert(
+        key.clone(),
+        weavon::MediaItem {
+            mime_type: mime.into_text(),
+            contents: bytes,
+        },
+    );
+    Some(key)
+}
+
 /// Puts the media of one image URL into `context.media` within the media
 /// budget, and adds its size to `fetched_total`.
 fn fetch_media_for_url(
@@ -220,40 +262,24 @@ fn fetch_media_for_url(
     }
     let remaining = max_total.saturating_sub(*fetched_total).min(max_single);
     if super::is_http_url(&url) {
-        return match fetch_media_url(&url, remaining, context) {
-            Ok((bytes, response_mime)) => {
-                *fetched_total = fetched_total.saturating_add(bytes.len() as u64);
-                let path_part = url.split(['?', '#']).next().unwrap_or(&url);
-                let (_, sniffed_mime) =
-                    weavon_archive::media::image_size_and_mime(&bytes, Some(path_part));
-                let mime = response_mime
-                    .as_deref()
-                    .and_then(|ct| ct.split(';').next())
-                    .map(str::trim)
-                    .filter(|ct| !ct.is_empty())
-                    .or(sniffed_mime)
-                    .unwrap_or("application/octet-stream");
-                let digest = weavon_archive::media::sha1_hex(&bytes);
-                let key = match extension_for_mime(mime) {
+        let path = url.split(['?', '#']).next().unwrap_or(&url);
+        let stored = fetch_into_media(
+            &url,
+            path,
+            remaining,
+            fetched_total,
+            context,
+            |mime, bytes| {
+                let digest = weavon_archive::media::sha1_hex(bytes);
+                match extension_for_mime(mime) {
                     Some(ext) => weavon_data::concat3(&digest, ".", ext),
                     None => weavon_data::concat2(&digest, ".so"),
-                };
-                context.media.insert(
-                    key.clone(),
-                    weavon::MediaItem {
-                        mime_type: mime.into_text(),
-                        contents: bytes,
-                    },
-                );
-                MediaFetch::Stored { url, key }
-            }
-            Err(detail) => {
-                context.report(LogMessage::CouldNotFetchResource(
-                    url.as_str().into_text(),
-                    detail.into_text(),
-                ));
-                MediaFetch::Missing(url)
-            }
+                }
+            },
+        );
+        return match stored {
+            Some(key) => MediaFetch::Stored { url, key },
+            None => MediaFetch::Missing(url),
         };
     }
     let remote_from_source = context
@@ -263,49 +289,27 @@ fn fetch_media_for_url(
         .and_then(|base| weavon::resolve_redirect(base, &url))
         .filter(|resolved| super::is_http_url(resolved));
     if let Some(resolved) = remote_from_source {
-        return match fetch_media_url(&resolved, remaining, context) {
-            Ok((bytes, response_mime)) => {
-                *fetched_total = fetched_total.saturating_add(bytes.len() as u64);
-                let path = weavon::shared::percent_decode(&url);
-                let (_, sniffed_mime) =
-                    weavon_archive::media::image_size_and_mime(&bytes, Some(&path));
-                let mime = response_mime
-                    .as_deref()
-                    .and_then(|ct| ct.split(';').next())
-                    .map(str::trim)
-                    .filter(|ct| !ct.is_empty())
-                    .or(sniffed_mime)
-                    .unwrap_or("application/octet-stream");
-                let key = if weavon_archive::media::is_safe_media_path(stripped)
-                    && !stripped.contains(['%', ' ', '[', ']'])
-                {
-                    stripped.to_owned()
-                } else if let Some(ext) = extension_for_mime(mime) {
-                    weavon_data::concat3(&(weavon_archive::media::sha1_hex(&bytes)), ".", ext)
-                } else {
-                    let key = weavon_archive::media::hashed_media_path(&path, &bytes);
-                    if key.contains('.') {
-                        key.into_string()
-                    } else {
-                        weavon_data::concat2(&key, ".so")
-                    }
-                };
-                context.media.insert(
-                    key.clone(),
-                    weavon::MediaItem {
-                        mime_type: mime.into_text(),
-                        contents: bytes,
-                    },
-                );
-                MediaFetch::Stored { url, key }
+        let path = weavon::shared::percent_decode(&url);
+        let key = |mime: &str, bytes: &[u8]| {
+            if weavon_archive::media::is_safe_media_path(stripped)
+                && !stripped.contains(['%', ' ', '[', ']'])
+            {
+                return stripped.to_owned();
             }
-            Err(detail) => {
-                context.report(LogMessage::CouldNotFetchResource(
-                    resolved.as_str().into_text(),
-                    detail.into_text(),
-                ));
-                MediaFetch::Missing(url)
+            if let Some(ext) = extension_for_mime(mime) {
+                return weavon_data::concat3(&weavon_archive::media::sha1_hex(bytes), ".", ext);
             }
+            let key = weavon_archive::media::hashed_media_path(&path, bytes);
+            if key.contains('.') {
+                key.into_string()
+            } else {
+                weavon_data::concat2(&key, ".so")
+            }
+        };
+        let stored = fetch_into_media(&resolved, &path, remaining, fetched_total, context, key);
+        return match stored {
+            Some(key) => MediaFetch::Stored { url, key },
+            None => MediaFetch::Missing(url),
         };
     }
     let mode = context.compat_mode();

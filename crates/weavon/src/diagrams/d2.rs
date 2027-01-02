@@ -12,6 +12,7 @@ use weavon_ast::SortCold as _;
 
 use super::budget::Budget;
 use super::graph::{Direction, Edge, Endpoint, Graph, Limits, Shape};
+use super::source::unquote;
 use super::svg::{Marker, Stroke};
 use super::warning::{Parsed, Warnings};
 
@@ -471,18 +472,6 @@ fn strip_comment(line: &str) -> &str {
         }
     }
     line
-}
-
-fn unquote(text: &str) -> String {
-    let text = text.trim();
-    text.strip_prefix('"')
-        .and_then(|inner| inner.strip_suffix('"'))
-        .or_else(|| {
-            text.strip_prefix('\'')
-                .and_then(|inner| inner.strip_suffix('\''))
-        })
-        .unwrap_or(text)
-        .to_owned()
 }
 
 /// Reads a size in pixels. A percentage, a non-positive number and a unit

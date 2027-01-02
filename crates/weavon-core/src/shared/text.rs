@@ -118,11 +118,54 @@ pub fn read_as_int(text: &str) -> Option<i64> {
     })
 }
 
+/// Reads an integer as Haskell's `read :: String -> Int` does. A number that
+/// is too large keeps its low 64 bits.
+pub fn read_haskell_int(text: &str) -> Option<i64> {
+    let (is_negative, radix, digits) = haskell_integer(text)?;
+    let value = digits
+        .chars()
+        .filter_map(|c| c.to_digit(radix))
+        .fold(0i64, |value, digit| {
+            value.wrapping_mul(radix.into()).wrapping_add(digit.into())
+        });
+    Some(if is_negative {
+        value.wrapping_neg()
+    } else {
+        value
+    })
+}
+
 /// Returns `true` when `text` contains the ASCII character `byte`. On a long
 /// text, `memchr` is faster than `str::contains`.
 #[cfg_attr(weavon_dist, optimize(speed))]
 pub fn has_byte(text: &str, byte: u8) -> bool {
     memchr::memchr(byte, text.as_bytes()).is_some()
+}
+
+/// Changes each tab to spaces up to the next tab stop.
+///
+/// Returns `None` when the result would be longer than `max_len` bytes. Pandoc
+/// runs out of memory for such a tab stop.
+pub fn expand_tabs(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
+    if tab_stop == 0 || !has_byte(&text, b'\t') {
+        return Some(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0;
+    for c in text.chars() {
+        if c == '\t' {
+            let spaces = tab_stop - column % tab_stop;
+            out.len()
+                .checked_add(spaces)
+                .filter(|&len| len <= max_len)?;
+            out.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+        } else {
+            out.push(c);
+            column = if c == '\n' { 0 } else { column + 1 };
+        }
+    }
+    Some(out)
 }
 
 /// Returns `text` with each `\r\n` and each lone `\r` changed to `\n`.

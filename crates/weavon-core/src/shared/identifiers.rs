@@ -198,8 +198,28 @@ fn estimate_capacity(inlines: &[Inline], depth: usize) -> usize {
 }
 
 trait IdSink {
-    fn push_str(&mut self, text: &str);
+    fn push_ascii_byte(&mut self, b: u8);
+    fn push_lower_char(&mut self, c: char);
     fn push_space(&mut self);
+
+    #[cfg_attr(weavon_dist, optimize(speed))]
+    fn push_str(&mut self, text: &str) {
+        if text.is_ascii() {
+            for &b in text.as_bytes() {
+                self.push_ascii_byte(b);
+            }
+            return;
+        }
+        for c in text.chars() {
+            if c.is_ascii() {
+                self.push_ascii_byte(c as u8);
+            } else {
+                for lc in c.to_lowercase() {
+                    self.push_lower_char(lc);
+                }
+            }
+        }
+    }
 }
 
 struct PandocSink {
@@ -232,6 +252,16 @@ impl PandocSink {
         }
     }
 
+    fn finish(self) -> Text {
+        if self.seen_letter {
+            self.out
+        } else {
+            Text::default()
+        }
+    }
+}
+
+impl IdSink for PandocSink {
     #[inline]
     fn push_ascii_byte(&mut self, b: u8) {
         match b {
@@ -277,35 +307,6 @@ impl PandocSink {
         }
     }
 
-    fn finish(self) -> Text {
-        if self.seen_letter {
-            self.out
-        } else {
-            Text::default()
-        }
-    }
-}
-
-impl IdSink for PandocSink {
-    #[cfg_attr(weavon_dist, optimize(speed))]
-    fn push_str(&mut self, text: &str) {
-        if text.is_ascii() {
-            for &b in text.as_bytes() {
-                self.push_ascii_byte(b);
-            }
-            return;
-        }
-        for c in text.chars() {
-            if c.is_ascii() {
-                self.push_ascii_byte(c as u8);
-            } else {
-                for lc in c.to_lowercase() {
-                    self.push_lower_char(lc);
-                }
-            }
-        }
-    }
-
     #[inline]
     fn push_space(&mut self) {
         if self.in_word {
@@ -328,6 +329,16 @@ impl GfmSink {
         }
     }
 
+    fn finish(self) -> Text {
+        if self.out.is_empty() {
+            Text::default()
+        } else {
+            self.out
+        }
+    }
+}
+
+impl IdSink for GfmSink {
     #[inline]
     fn push_ascii_byte(&mut self, b: u8) {
         match b {
@@ -347,35 +358,6 @@ impl GfmSink {
             && let Some(fc) = ascii_form(self.fold, c)
         {
             self.out.push(fc);
-        }
-    }
-
-    fn finish(self) -> Text {
-        if self.out.is_empty() {
-            Text::default()
-        } else {
-            self.out
-        }
-    }
-}
-
-impl IdSink for GfmSink {
-    #[cfg_attr(weavon_dist, optimize(speed))]
-    fn push_str(&mut self, text: &str) {
-        if text.is_ascii() {
-            for &b in text.as_bytes() {
-                self.push_ascii_byte(b);
-            }
-            return;
-        }
-        for c in text.chars() {
-            if c.is_ascii() {
-                self.push_ascii_byte(c as u8);
-            } else {
-                for lc in c.to_lowercase() {
-                    self.push_lower_char(lc);
-                }
-            }
         }
     }
 

@@ -5,7 +5,6 @@ use std::collections::HashSet;
 
 use crate::style::{Color, Style, TokenStyle};
 use crate::token::{SourceLine, TokenType};
-use weavon_core::shared::haskell_integer;
 use weavon_core::shared::{Quotes, escape_html_into};
 
 /// Options for the HTML and LaTeX formatters, as skylighting's
@@ -98,7 +97,7 @@ impl FormatOptions {
         let start_number = key_values
             .iter()
             .find(|(key, _)| key == "startFrom")
-            .and_then(|(_, value)| read_haskell_int(value))
+            .and_then(|(_, value)| weavon_core::shared::read_haskell_int(value))
             .unwrap_or(1);
         FormatOptions {
             number_lines: classes
@@ -120,25 +119,6 @@ impl FormatOptions {
             },
         }
     }
-}
-
-/// Reads an integer as Haskell's `read :: String -> Int` does.
-fn read_haskell_int(text: &str) -> Option<i64> {
-    let (negative, radix, digits) = haskell_integer(text)?;
-    let mut value: u64 = 0;
-    for c in digits.chars() {
-        let digit = c.to_digit(radix)?;
-        value = value
-            .wrapping_mul(u64::from(radix))
-            .wrapping_add(u64::from(digit));
-    }
-    // Haskell's `fromInteger` keeps the low 64 bits.
-    let value = value as i64;
-    Some(if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    })
 }
 
 /// The HTML version of a code block: HTML 4 has no `aria-` attributes on
@@ -940,7 +920,11 @@ b</code>"##,
             ("\u{663}", None),
         ];
         for (text, expected) in cases {
-            assert_eq!(read_haskell_int(text), *expected, "{text:?}");
+            assert_eq!(
+                weavon_core::shared::read_haskell_int(text),
+                *expected,
+                "{text:?}"
+            );
         }
     }
 
@@ -952,9 +936,9 @@ b</code>"##,
             .spawn(|| {
                 let n = 1_000_000;
                 let text = format!("{}7{}", "( ".repeat(n), " )".repeat(n));
-                assert_eq!(read_haskell_int(&text), Some(7));
+                assert_eq!(weavon_core::shared::read_haskell_int(&text), Some(7));
                 let unbalanced = format!("{}7{}", "(".repeat(n), ")".repeat(n - 1));
-                assert_eq!(read_haskell_int(&unbalanced), None);
+                assert_eq!(weavon_core::shared::read_haskell_int(&unbalanced), None);
             })
             .map(|h| h.join().is_ok());
         assert_eq!(done.ok(), Some(true));

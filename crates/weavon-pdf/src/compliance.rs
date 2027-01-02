@@ -89,6 +89,15 @@ pub enum ComplianceStandard {
 }
 
 impl ComplianceStandard {
+    /// The schema name in the JSON report.
+    pub const fn schema(self) -> &'static str {
+        match self {
+            Self::PdfUa1 => "weavon.check.access",
+            Self::PdfA2b | Self::PdfA2u => "weavon.check.archive",
+            Self::All => "weavon.check",
+        }
+    }
+
     /// Parses a compliance standard selector: `pdfa-2b`, `a-2b`, `pdfa-2u`, `a-2u`,
     /// `pdfa`, `pdfua-1`, `ua-1`, `pdfua`, or `all`.
     pub fn parse(text: &str) -> Option<Self> {
@@ -144,62 +153,80 @@ pub struct ComplianceReport {
 impl ComplianceReport {
     /// Formats the report as human-readable text.
     pub fn format_human(&self) -> String {
-        let status = if self.passed { "PASS" } else { "FAIL" };
-        let passed_count = self.checks.iter().filter(|c| c.passed).count();
-        let mut out = say!(
-            "PDF compliance check ({}): {} ({}/{} checks passed)
-",
-            self.standard.as_str(),
-            status,
-            passed_count,
-            self.checks.len()
-        );
-        for check in &self.checks {
-            let mark = if check.passed { "PASS" } else { "FAIL" };
-            out.push_str(&say!(
-                "  [{}] {} ({}): {}
-",
-                mark,
-                check.id,
-                check.standard,
-                check.message
-            ));
-        }
-        out
+        human_report(self.standard.as_str(), self.passed, &self.checks)
     }
 
     /// Formats the report as a JSON object string.
     pub fn format_json(&self) -> String {
-        let schema = match self.standard {
-            ComplianceStandard::PdfUa1 => "weavon.check.access",
-            ComplianceStandard::PdfA2b | ComplianceStandard::PdfA2u => "weavon.check.archive",
-            ComplianceStandard::All => "weavon.check",
-        };
-        let mut out = JsonWriter::pretty(2);
-        out.object(|w| {
+        let schema = self.standard.schema();
+        json_report(
+            Some(schema),
+            self.standard.as_str(),
+            self.passed,
+            &self.checks,
+        )
+    }
+}
+
+/// Formats the checks of `standard` as human-readable text.
+pub fn human_report(standard: &str, passed: bool, checks: &[ComplianceCheck]) -> String {
+    let status = if passed { "PASS" } else { "FAIL" };
+    let passed_count = checks.iter().filter(|c| c.passed).count();
+    let mut out = say!(
+        "PDF compliance check ({}): {} ({}/{} checks passed)
+",
+        standard,
+        status,
+        passed_count,
+        checks.len()
+    );
+    for check in checks {
+        let mark = if check.passed { "PASS" } else { "FAIL" };
+        out.push_str(&say!(
+            "  [{}] {} ({}): {}
+",
+            mark,
+            check.id,
+            check.standard,
+            check.message
+        ));
+    }
+    out
+}
+
+/// Formats the checks of `standard` as a JSON object string.
+pub fn json_report(
+    schema: Option<&str>,
+    standard: &str,
+    passed: bool,
+    checks: &[ComplianceCheck],
+) -> String {
+    let mut out = JsonWriter::pretty(2);
+    out.object(|w| {
+        if let Some(schema) = schema {
             w.field_str("schema", schema);
             w.field_str("schema_version", "1.0");
-            w.field_str("standard", self.standard.as_str());
-            w.field_bool("passed", self.passed);
-            w.field("checks", |w| {
-                w.array(|w| {
-                    for check in &self.checks {
-                        w.item(|w| {
-                            w.object(|w| {
-                                w.field_str("id", &check.id);
-                                w.field_str("standard", check.standard);
-                                w.field_bool("passed", check.passed);
-                                w.field_str("message", &check.message);
-                            });
+        }
+        w.field_str("standard", standard);
+        w.field_bool("passed", passed);
+        w.field("checks", |w| {
+            w.array(|w| {
+                for check in checks {
+                    w.item(|w| {
+                        w.object(|w| {
+                            w.field_str("id", &check.id);
+                            w.field_str("standard", check.standard);
+                            w.field_bool("passed", check.passed);
+                            w.field_str("message", &check.message);
                         });
-                    }
-                });
+                    });
+                }
             });
         });
-        let mut text = out.into_string();
-        text.push('\n');
-        text
-    }
+    });
+    let mut text = out.into_string();
+    text.push('\n');
+    text
 }
 
 /// Reads for the checks. An object that cannot be read is null.

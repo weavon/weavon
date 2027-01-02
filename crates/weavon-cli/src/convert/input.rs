@@ -144,55 +144,6 @@ pub(crate) fn native_format_spec(spec: &str) -> Option<FormatSpec> {
     formats::native_format_spec(spec)
 }
 
-/// Changes each tab to spaces up to the next tab stop.
-///
-/// Returns `None` when the result would be longer than `max_len` bytes. Pandoc
-/// runs out of memory for such a tab stop.
-pub fn expand_tabs(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !has_byte(text, b'\t') {
-        return Some(text.to_owned());
-    }
-    expand_tab_stops(text, tab_stop, max_len)
-}
-
-/// Expands the tabs as [`expand_tabs`] does. Text without a tab needs no copy.
-fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {
-    if tab_stop == 0 || !has_byte(&text, b'\t') {
-        return Some(text);
-    }
-    expand_tab_stops(&text, tab_stop, max_len)
-}
-
-fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0;
-    for c in text.chars() {
-        match c {
-            '\t' => {
-                let spaces = tab_stop - column % tab_stop;
-                if out
-                    .len()
-                    .checked_add(spaces)
-                    .is_none_or(|len| len > max_len)
-                {
-                    return None;
-                }
-                out.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
-            }
-            '\n' => {
-                out.push(c);
-                column = 0;
-            }
-            _ => {
-                out.push(c);
-                column += 1;
-            }
-        }
-    }
-    Some(out)
-}
-
 /// Decodes the bytes of a text input. Compat mode reads UTF-8, else rejects
 /// binary data with [`Error::InputNotText`] or falls back to Latin-1. Native
 /// mode detects the encoding with [`weavon::decode_text`].
@@ -895,7 +846,7 @@ impl InputReader {
                         }
                         text.push('\n');
                     }
-                    let text = expand_tabs_owned(text, tab_stop, max_len).ok_or_else(|| {
+                    let text = weavon::shared::expand_tabs(text, tab_stop, max_len).ok_or_else(|| {
                         app_err!(
                             "The tab expansion of {} with --tab-stop={} is larger than {} bytes.",
                             display: if name.is_empty() {

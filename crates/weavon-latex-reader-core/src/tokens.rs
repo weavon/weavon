@@ -55,6 +55,39 @@ pub fn line_column_at(input: &str, byte_offset: usize) -> (u32, u32) {
     (line, u32::try_from(col).unwrap_or(u32::MAX))
 }
 
+impl<'a, 'p> Tokenizer<'a, 'p> {
+    fn new(
+        input: &'a str,
+        pool: &'p mut TextPool,
+        base_start: u32,
+        literate_haskell: bool,
+        context: &'p Context,
+    ) -> Self {
+        Self {
+            context,
+            input,
+            bytes: input.as_bytes(),
+            pos: 0,
+            at_letter: false,
+            expl_syntax: false,
+            literate_haskell,
+            coalesce_text_runs: false,
+            extra_logical_tokens: 0,
+            has_text_runs: false,
+            out: Vec::new(),
+            line_end: 0,
+            line_last: HashMap::new(),
+            pool,
+            base_start,
+            has_part: false,
+            has_chapter: false,
+            stop_at_endinput: false,
+            open_groups: 0,
+            error: None,
+        }
+    }
+}
+
 /// Result of tokenizing the primary document input.
 pub struct Tokenized {
     pub tokens: Vec<Tok>,
@@ -77,28 +110,9 @@ pub fn tokenize(
     let base_start = TextSpan::try_source(0, input.len())?.start;
     // Growing the buffer after the first deadline check can copy its full capacity.
     let capacity = (input.len() / 4 + 32).min(BYTES_PER_DEADLINE_CHECK);
-    let mut tokenizer = Tokenizer {
-        context,
-        input,
-        bytes: input.as_bytes(),
-        pos: 0,
-        at_letter: false,
-        expl_syntax: false,
-        literate_haskell,
-        coalesce_text_runs: !literate_haskell,
-        extra_logical_tokens: 0,
-        has_text_runs: false,
-        out: Vec::with_capacity(capacity),
-        line_end: 0,
-        line_last: HashMap::new(),
-        pool,
-        base_start,
-        has_part: false,
-        has_chapter: false,
-        stop_at_endinput: false,
-        open_groups: 0,
-        error: None,
-    };
+    let mut tokenizer = Tokenizer::new(input, pool, base_start, literate_haskell, context);
+    tokenizer.out.reserve_exact(capacity);
+    tokenizer.coalesce_text_runs = !literate_haskell;
     tokenizer.run()?;
     let logical_tokens = tokenizer.out.len() + tokenizer.extra_logical_tokens;
     Ok(Tokenized {
@@ -128,28 +142,8 @@ pub fn tokenize_into_arena(
     let base = pool.arena.len();
     let base_start = TextSpan::try_arena(base, text.len())?.start;
     let capacity = (text.len() / 3 + 8).min(BYTES_PER_DEADLINE_CHECK);
-    let mut tokenizer = Tokenizer {
-        context,
-        input: text,
-        bytes: text.as_bytes(),
-        pos: 0,
-        at_letter: false,
-        expl_syntax: false,
-        literate_haskell,
-        coalesce_text_runs: false,
-        extra_logical_tokens: 0,
-        has_text_runs: false,
-        out: Vec::with_capacity(capacity),
-        line_end: 0,
-        line_last: HashMap::new(),
-        pool,
-        base_start,
-        has_part: false,
-        has_chapter: false,
-        stop_at_endinput: false,
-        open_groups: 0,
-        error: None,
-    };
+    let mut tokenizer = Tokenizer::new(text, pool, base_start, literate_haskell, context);
+    tokenizer.out.reserve_exact(capacity);
     tokenizer.run()?;
     let tokens = tokenizer.out;
     pool.arena.push_str(text);
@@ -173,28 +167,9 @@ pub fn tokenize_for_include(
     }
     let base_start = TextSpan::try_source(0, text.len())?.start;
     let capacity = (text.len() / 3).min(4096) + 8;
-    let mut tokenizer = Tokenizer {
-        context,
-        input: text,
-        bytes: text.as_bytes(),
-        pos: 0,
-        at_letter: false,
-        expl_syntax: false,
-        literate_haskell,
-        coalesce_text_runs: false,
-        extra_logical_tokens: 0,
-        has_text_runs: false,
-        out: Vec::with_capacity(capacity),
-        line_end: 0,
-        line_last: HashMap::new(),
-        pool,
-        base_start,
-        has_part: false,
-        has_chapter: false,
-        stop_at_endinput: true,
-        open_groups: 0,
-        error: None,
-    };
+    let mut tokenizer = Tokenizer::new(text, pool, base_start, literate_haskell, context);
+    tokenizer.out.reserve_exact(capacity);
+    tokenizer.stop_at_endinput = true;
     tokenizer.run()?;
     Ok(tokenizer.out)
 }

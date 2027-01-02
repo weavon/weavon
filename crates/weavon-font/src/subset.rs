@@ -207,37 +207,6 @@ pub struct SubsetFont {
     pub units_per_em: u16,
 }
 
-impl SubsetFont {
-    /// Returns the PDF CIDFont `/W` array, with widths in 1/1000 em.
-    ///
-    /// Example: `[0 [750] 1 [278 556 556]]`.
-    pub fn w_array(&self) -> String {
-        let upem = i64::from(self.units_per_em.max(1));
-        let mut out = String::from("[");
-        let mut prev: Option<u16> = None;
-        for &(gid, adv) in &self.widths {
-            let w = (i64::from(adv) * 1000 + upem / 2) / upem;
-            if prev.is_some_and(|p| p.checked_add(1) == Some(gid)) {
-                out.push(' ');
-                push_i64(&mut out, w);
-            } else {
-                if prev.is_some() {
-                    out.push_str("] ");
-                }
-                push_u64(&mut out, u64::from(gid));
-                out.push_str(" [");
-                push_i64(&mut out, w);
-            }
-            prev = Some(gid);
-        }
-        if prev.is_some() {
-            out.push(']');
-        }
-        out.push(']');
-        out
-    }
-}
-
 #[inline(never)]
 pub(crate) fn push_u64(out: &mut String, mut value: u64) {
     let mut digits = [0u8; 20];
@@ -253,14 +222,6 @@ pub(crate) fn push_u64(out: &mut String, mut value: u64) {
     for &byte in digits[..len].iter().rev() {
         out.push(char::from(byte));
     }
-}
-
-#[inline(never)]
-fn push_i64(out: &mut String, value: i64) {
-    if value < 0 {
-        out.push('-');
-    }
-    push_u64(out, value.unsigned_abs());
 }
 
 #[inline(never)]

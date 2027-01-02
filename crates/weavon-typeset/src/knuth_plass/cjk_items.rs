@@ -594,51 +594,13 @@ impl CjkItemStream<'_> {
     }
 
     fn finish(self) -> Option<BuiltItems> {
-        let CjkItemStream {
-            mut items,
-            anchors,
-            has_rtl,
-            ..
-        } = self;
-        while matches!(
-            items.last(),
-            Some(KpItem::Glue { .. } | KpItem::Penalty { .. })
-        ) {
-            items.pop();
-        }
-        if items.is_empty() {
-            return Some(BuiltItems {
-                items,
-                anchors,
-                has_rtl,
-                has_cjk_items: true,
-            });
-        }
-
-        items.push(KpItem::Glue {
-            width: 0.0,
-            stretch: INF_STRETCH,
-            shrink: 0.0,
-            kind: GlueKind::Finishing,
-        });
-        items.push(KpItem::Penalty {
-            width: 0.0,
-            penalty: NEG_INF_PENALTY,
-            flagged: false,
-            auto_hyphen: false,
-            insert_hyphen: None,
-            hyphen_right_prot: 0.0,
-        });
-        if items.len() > MAX_KP_ITEMS {
-            return None;
-        }
-
-        Some(BuiltItems {
-            items,
-            anchors,
-            has_rtl,
+        BuiltItems {
+            items: self.items,
+            anchors: self.anchors,
+            has_rtl: self.has_rtl,
             has_cjk_items: true,
-        })
+        }
+        .finished()
     }
 }
 

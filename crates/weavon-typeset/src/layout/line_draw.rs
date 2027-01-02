@@ -312,29 +312,7 @@ impl<'d> Layout<'d, '_> {
             }
             self.fg(Mark::Artifact).append(marks);
         }
-        let thickness = (size * 0.06).max(0.5);
-        if style.underline {
-            let fg = self.fg(mark);
-            line_to(
-                fg,
-                style.color,
-                thickness,
-                start_cursor,
-                y - size * 0.12,
-                start_cursor + group_total,
-            );
-        }
-        if style.strike {
-            let fg = self.fg(mark);
-            line_to(
-                fg,
-                style.color,
-                thickness,
-                start_cursor,
-                y + size * 0.28,
-                start_cursor + group_total,
-            );
-        }
+        self.draw_rules(mark, style, size, (start_cursor, y), group_total);
         if !self.tags.is_artifact()
             && let Some(link) = style.link
         {
@@ -348,6 +326,24 @@ impl<'d> Layout<'d, '_> {
             }
         }
         Some(end_pos)
+    }
+
+    /// Draws the underline and the strike of a text that starts at (`x`, `y`).
+    fn draw_rules(
+        &mut self,
+        mark: Mark,
+        style: &RunStyle,
+        size: f64,
+        (x, y): (f64, f64),
+        width: f64,
+    ) {
+        let thickness = (size * 0.06).max(0.5);
+        for (is_on, offset) in [(style.underline, -size * 0.12), (style.strike, size * 0.28)] {
+            if is_on {
+                let fg = self.fg(mark);
+                line_to(fg, style.color, thickness, x, y + offset, x + width);
+            }
+        }
     }
 
     fn draw_seg(
@@ -381,29 +377,7 @@ impl<'d> Layout<'d, '_> {
             }
             Some(SegBox::Checkbox(kind)) => {
                 self.draw_checkbox(mark, *kind, size, advance, style.color, (cursor, y));
-                let thickness = (size * 0.06).max(0.5);
-                if style.underline {
-                    let fg = self.fg(mark);
-                    line_to(
-                        fg,
-                        style.color,
-                        thickness,
-                        cursor,
-                        y - size * 0.12,
-                        cursor + advance,
-                    );
-                }
-                if style.strike {
-                    let fg = self.fg(mark);
-                    line_to(
-                        fg,
-                        style.color,
-                        thickness,
-                        cursor,
-                        y + size * 0.28,
-                        cursor + advance,
-                    );
-                }
+                self.draw_rules(mark, style, size, (cursor, y), advance);
             }
             Some(SegBox::Ruby(ruby)) => {
                 let half_excess = ((ruby.ruby_width - ruby.base_width) * 0.5).max(0.0);
@@ -513,29 +487,7 @@ impl<'d> Layout<'d, '_> {
             );
             self.fg(Mark::Artifact).append(marks);
         }
-        let thickness = (size * 0.06).max(0.5);
-        if style.underline {
-            let fg = self.fg(mark);
-            line_to(
-                fg,
-                style.color,
-                thickness,
-                cursor,
-                y - size * 0.12,
-                cursor + advance,
-            );
-        }
-        if style.strike {
-            let fg = self.fg(mark);
-            line_to(
-                fg,
-                style.color,
-                thickness,
-                cursor,
-                y + size * 0.28,
-                cursor + advance,
-            );
-        }
+        self.draw_rules(mark, style, size, (cursor, y), advance);
     }
 
     /// Places one line in the flow, with a page break first when needed.

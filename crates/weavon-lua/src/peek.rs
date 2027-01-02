@@ -474,7 +474,7 @@ impl<'a> Cx<'a> {
         let found = match value {
             Value::Integer(number) => Some(*number),
             Value::Number(number) => float_to_integer(*number),
-            Value::String(text) => read_integer(&self.lua_text(text)?),
+            Value::String(text) => weavon_core::shared::read_haskell_int(&self.lua_text(text)?),
             _ => None,
         };
         found.ok_or_else(|| mismatch(self.lua, "Integral", value))
@@ -827,50 +827,6 @@ pub(crate) fn depth_message(max_depth: usize) -> String {
 fn float_to_integer(number: f64) -> Option<i64> {
     let in_range = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&number);
     (number.fract() == 0.0 && in_range).then_some(number as i64)
-}
-
-/// Reads an integer as the Haskell function `read` does for `Int`: white
-/// space and parentheses around the number, a minus sign with optional
-/// white space after it, and decimal, hexadecimal (`0x`)
-/// or octal (`0o`) digits. A number that is too large wraps around.
-fn read_integer(text: &str) -> Option<i64> {
-    let mut text = text.trim_matches(|c: char| c.is_whitespace());
-    // `read` accepts parentheses around the number.
-    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-        text = inner.trim_matches(|c: char| c.is_whitespace());
-    }
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest.trim_start_matches(|c: char| c.is_whitespace())),
-        None => (false, text),
-    };
-    let (radix, digits) = if let Some(rest) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        (16, rest)
-    } else if let Some(rest) = digits
-        .strip_prefix("0o")
-        .or_else(|| digits.strip_prefix("0O"))
-    {
-        (8, rest)
-    } else {
-        (10, digits)
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let mut number: i64 = 0;
-    for c in digits.chars() {
-        let digit = c.to_digit(radix)?;
-        number = number
-            .wrapping_mul(i64::from(radix))
-            .wrapping_add(i64::from(digit));
-    }
-    Some(if negative {
-        number.wrapping_neg()
-    } else {
-        number
-    })
 }
 
 /// Reads a number as the Haskell function `read` does for `Double`.
