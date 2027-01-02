@@ -1171,3 +1171,258 @@ test("PreviewManager runs real weavon preview and cleans up on panel dispose", {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("package.json activates and sourceOf maps typst, asciidoc, djot, and bibtex", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+  for (const language of ["typst", "asciidoc", "djot", "bibtex"]) {
+    assert.ok(pkg.activationEvents.includes(`onLanguage:${language}`), `missing onLanguage:${language}`);
+    assert.equal(extension.INPUT_FORMATS[language], language);
+    const doc = { ...document(`/docs/file.${language}`, "body"), languageId: language, isDirty: true };
+    const source = extension.sourceOf(doc);
+    assert.deepEqual(source.args, ["-f", language, "-"]);
+  }
+});
+
+test("LSP converters map code actions, rename, folding, inlay hints, semantic tokens, formatting, and workspace symbols", () => {
+  const actions = extension.lspCodeActionsToVsCode([
+    {
+      title: "Replace with ## Sub",
+      kind: "quickfix",
+      isPreferred: true,
+      diagnostics: [
+        {
+          range: { start: { line: 2, character: 0 }, end: { line: 2, character: 7 } },
+          severity: 2,
+          code: "W001",
+          message: "heading level skips",
+        },
+      ],
+      edit: {
+        changes: {
+          "file:///docs/a.md": [
+            { range: { start: { line: 2, character: 0 }, end: { line: 2, character: 7 } }, newText: "## Sub" },
+          ],
+        },
+      },
+    },
+  ]);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].title, "Replace with ## Sub");
+  assert.equal(actions[0].kind, "quickfix");
+  assert.equal(actions[0].isPreferred, true);
+  assert.equal(actions[0].diagnostics[0].code, "W001");
+  assert.equal(actions[0].edit.changes["file:///docs/a.md"][0].newText, "## Sub");
+
+  const prep = extension.lspPrepareRenameToVsCode({
+    range: { start: { line: 1, character: 4 }, end: { line: 1, character: 12 } },
+    placeholder: "fig:plot",
+  });
+  assert.deepEqual(prep.range.start, { line: 1, character: 4 });
+  assert.equal(prep.placeholder, "fig:plot");
+  assert.equal(extension.lspPrepareRenameToVsCode(null), undefined);
+
+  const folding = extension.lspFoldingRangesToVsCode([
+    { startLine: 0, endLine: 4 },
+    { startLine: 6, endLine: 10 },
+  ]);
+  assert.deepEqual(folding, [
+    { start: 0, end: 4 },
+    { start: 6, end: 10 },
+  ]);
+
+  const hints = extension.lspInlayHintsToVsCode([
+    { position: { line: 3, character: 14 }, label: "Smith 2024", paddingLeft: true },
+  ]);
+  assert.equal(hints.length, 1);
+  assert.deepEqual(hints[0].position, { line: 3, character: 14 });
+  assert.equal(hints[0].label, "Smith 2024");
+  assert.equal(hints[0].paddingLeft, true);
+
+  const tokens = extension.lspSemanticTokensToVsCode({ data: [0, 0, 7, 0, 0, 2, 1, 5, 1, 0] });
+  assert.ok(tokens.data instanceof Uint32Array);
+  assert.deepEqual([...tokens.data], [0, 0, 7, 0, 0, 2, 1, 5, 1, 0]);
+  assert.equal(extension.lspSemanticTokensToVsCode(null), undefined);
+
+  const edits = extension.lspTextEditsToVsCode([
+    { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, newText: "# Hi\n" },
+  ]);
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].newText, "# Hi\n");
+
+  const wsSymbols = extension.lspWorkspaceSymbolsToVsCode([
+    {
+      name: "fig:plot",
+      kind: 20,
+      containerName: "notes.md",
+      location: {
+        uri: "file:///docs/notes.md",
+        range: { start: { line: 4, character: 0 }, end: { line: 4, character: 12 } },
+      },
+    },
+  ]);
+  assert.equal(wsSymbols.length, 1);
+  assert.equal(wsSymbols[0].name, "fig:plot");
+  assert.equal(wsSymbols[0].containerName, "notes.md");
+  assert.equal(wsSymbols[0].location.uri.fsPath, "/docs/notes.md");
+});
+
+test("activate wires all 7 LSP providers and sends framed JSON-RPC requests", async (t) => {
+  const child = fakeSpawnChild();
+  const parser = new lsp.MessageParser();
+  const received = [];
+  const uri = "file:///docs/paper.md";
+
+  const responses = {
+    initialize: { capabilities: { renameProvider: { prepareProvider: true }, semanticTokensProvider: { full: true } } },
+    "textDocument/codeAction": [
+      {
+        title: "Replace with ## Sub",
+        kind: "quickfix",
+        isPreferred: true,
+        edit: {
+          changes: {
+            [uri]: [{ range: { start: { line: 2, character: 0 }, end: { line: 2, character: 7 } }, newText: "## Sub" }],
+          },
+        },
+      },
+    ],
+    "textDocument/prepareRename": {
+      range: { start: { line: 1, character: 0 }, end: { line: 1, character: 8 } },
+      placeholder: "sec:one",
+    },
+    "textDocument/rename": {
+      changes: {
+        [uri]: [{ range: { start: { line: 1, character: 0 }, end: { line: 1, character: 8 } }, newText: "sec:two" }],
+      },
+    },
+    "textDocument/foldingRange": [{ startLine: 0, endLine: 5 }],
+    "textDocument/inlayHint": [{ position: { line: 3, character: 10 }, label: "Doe 2026", paddingLeft: true }],
+    "textDocument/semanticTokens/full": { data: [0, 0, 5, 0, 0] },
+    "textDocument/formatting": [
+      { range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, newText: "# Title\n" },
+    ],
+    "workspace/symbol": [
+      {
+        name: "Title",
+        kind: 15,
+        containerName: "paper.md",
+        location: { uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } } },
+      },
+    ],
+  };
+
+  child.stdin.on("data", (chunk) => {
+    for (const msg of parser.feed(chunk)) {
+      received.push(msg);
+      if (msg.id !== undefined && msg.method !== undefined) {
+        const result = msg.method in responses ? responses[msg.method] : null;
+        child.stdout.write(lsp.encodeMessage({ jsonrpc: "2.0", id: msg.id, result }));
+      }
+    }
+  });
+
+  const providers = {};
+  const originalStart = lsp.LspClient.prototype.start;
+  t.mock.method(lsp.LspClient.prototype, "start", function () {
+    this.spawnFn = () => child;
+    return originalStart.call(this);
+  });
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => (key === "lsp.enable" ? true : "weavon"),
+  }));
+  const savedLanguages = stub.languages;
+  const savedCommands = stub.commands;
+  t.after(async () => {
+    await extension.deactivate();
+    stub.languages = savedLanguages;
+    stub.commands = savedCommands;
+  });
+
+  stub.commands = { registerCommand: () => ({}), executeCommand: async () => {} };
+  stub.languages = {
+    createDiagnosticCollection: () => memoryCollection(),
+    registerDocumentFormattingEditProvider: (sel, provider) => {
+      providers.formatting = { sel, provider };
+      return {};
+    },
+    registerCodeActionsProvider: (sel, provider, meta) => {
+      providers.codeAction = { sel, provider, meta };
+      return {};
+    },
+    registerRenameProvider: (sel, provider) => {
+      providers.rename = { sel, provider };
+      return {};
+    },
+    registerFoldingRangeProvider: (sel, provider) => {
+      providers.folding = { sel, provider };
+      return {};
+    },
+    registerInlayHintsProvider: (sel, provider) => {
+      providers.inlayHints = { sel, provider };
+      return {};
+    },
+    registerDocumentSemanticTokensProvider: (sel, provider, legend) => {
+      providers.semanticTokens = { sel, provider, legend };
+      return {};
+    },
+    registerWorkspaceSymbolProvider: (provider) => {
+      providers.workspaceSymbols = { provider };
+      return {};
+    },
+  };
+  Object.assign(stub.workspace, { onDidSaveTextDocument: () => ({}), onDidCloseTextDocument: () => ({}) });
+
+  extension.activate({ subscriptions: [] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const initMsg = received.find((m) => m.method === "initialize");
+  assert.equal(initMsg.params.capabilities.textDocument.rename.prepareSupport, true);
+  assert.deepEqual(providers.semanticTokens.legend.tokenTypes, extension.SEMANTIC_TOKEN_TYPES);
+  const selectorLanguages = providers.codeAction.sel.map((entry) => entry.language);
+  for (const lang of ["markdown", "typst", "asciidoc", "djot", "bibtex"]) {
+    assert.ok(selectorLanguages.includes(lang), `selector missing ${lang}`);
+  }
+
+  const doc = document("/docs/paper.md", "# Title\n\n### Sub\n");
+  const pos = { line: 1, character: 2 };
+  const range = new Range(0, 0, 3, 0);
+
+  const actions = await providers.codeAction.provider.provideCodeActions(doc, range);
+  assert.equal(actions[0].title, "Replace with ## Sub");
+
+  const prep = await providers.rename.provider.prepareRename(doc, pos);
+  assert.equal(prep.placeholder, "sec:one");
+
+  const renameEdit = await providers.rename.provider.provideRenameEdits(doc, pos, "sec:two");
+  assert.equal(renameEdit.changes[uri][0].newText, "sec:two");
+
+  const folding = await providers.folding.provider.provideFoldingRanges(doc);
+  assert.deepEqual(folding, [{ start: 0, end: 5 }]);
+
+  const hints = await providers.inlayHints.provider.provideInlayHints(doc, range);
+  assert.equal(hints[0].label, "Doe 2026");
+
+  const tokens = await providers.semanticTokens.provider.provideDocumentSemanticTokens(doc);
+  assert.deepEqual([...tokens.data], [0, 0, 5, 0, 0]);
+
+  const fmtEdits = await providers.formatting.provider.provideDocumentFormattingEdits(doc, { tabSize: 2, insertSpaces: true });
+  assert.equal(fmtEdits[0].newText, "# Title\n");
+
+  const wsSymbols = await providers.workspaceSymbols.provider.provideWorkspaceSymbols("Tit");
+  assert.equal(wsSymbols[0].name, "Title");
+  assert.equal(wsSymbols[0].containerName, "paper.md");
+
+  const sentMethods = received.map((m) => m.method);
+  for (const method of [
+    "textDocument/codeAction",
+    "textDocument/prepareRename",
+    "textDocument/rename",
+    "textDocument/foldingRange",
+    "textDocument/inlayHint",
+    "textDocument/semanticTokens/full",
+    "textDocument/formatting",
+    "workspace/symbol",
+  ]) {
+    assert.ok(sentMethods.includes(method), `expected LSP request ${method}`);
+  }
+});

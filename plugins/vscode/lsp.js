@@ -140,6 +140,24 @@ class LspClient {
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           definition: {},
           references: {},
+          codeAction: {
+            codeActionLiteralSupport: {
+              codeActionKind: { valueSet: ["quickfix"] },
+            },
+          },
+          rename: { prepareSupport: true },
+          foldingRange: {},
+          inlayHint: {},
+          semanticTokens: {
+            requests: { full: true },
+            tokenTypes: ["heading", "emphasis", "strong", "code", "link", "citation", "math", "footnote"],
+            tokenModifiers: [],
+            formats: ["relative"],
+          },
+          formatting: {},
+        },
+        workspace: {
+          symbol: {},
         },
       },
     });
@@ -254,6 +272,42 @@ class LspClient {
 
   documentSymbols(uri) {
     return this.request("textDocument/documentSymbol", { textDocument: { uri } });
+  }
+
+  codeAction(uri, range, diagnostics = []) {
+    return this.request("textDocument/codeAction", {
+      textDocument: { uri },
+      range,
+      context: { diagnostics },
+    });
+  }
+
+  prepareRename(uri, position) {
+    return this.request("textDocument/prepareRename", { textDocument: { uri }, position });
+  }
+
+  rename(uri, position, newName) {
+    return this.request("textDocument/rename", { textDocument: { uri }, position, newName });
+  }
+
+  foldingRanges(uri) {
+    return this.request("textDocument/foldingRange", { textDocument: { uri } });
+  }
+
+  inlayHints(uri, range) {
+    return this.request("textDocument/inlayHint", { textDocument: { uri }, range });
+  }
+
+  semanticTokensFull(uri) {
+    return this.request("textDocument/semanticTokens/full", { textDocument: { uri } });
+  }
+
+  formatting(uri, options = { tabSize: 2, insertSpaces: true }) {
+    return this.request("textDocument/formatting", { textDocument: { uri }, options });
+  }
+
+  workspaceSymbols(query = "") {
+    return this.request("workspace/symbol", { query });
   }
 
   async stop() {

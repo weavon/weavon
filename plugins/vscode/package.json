@@ -25,7 +25,11 @@
     "onLanguage:restructuredtext",
     "onLanguage:org",
     "onLanguage:latex",
-    "onLanguage:html"
+    "onLanguage:html",
+    "onLanguage:typst",
+    "onLanguage:asciidoc",
+    "onLanguage:djot",
+    "onLanguage:bibtex"
   ],
   "contributes": {
     "commands": [
@@ -114,7 +118,7 @@
         "weavon.lsp.enable": {
           "type": "boolean",
           "default": false,
-          "description": "Start the built-in weavon lsp language server for diagnostics, hover, completion, definitions, references and outline."
+          "description": "Start the built-in weavon lsp language server for diagnostics, hover, completion, definitions, references, outline, workspace symbols, rename, code actions, folding, inlay hints, semantic tokens, and formatting."
         },
         "weavon.preview.format": {
           "type": "string",
